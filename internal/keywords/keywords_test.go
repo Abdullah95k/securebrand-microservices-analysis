@@ -23,11 +23,12 @@ import (
 )
 
 // TestParse: two or three columns, a byte-order mark, CRLF, comments and
-// blank lines; a one-word ASCII keyword is its own group, others need the
-// group column (KeywordID's group is lower-case ASCII), and their lines
-// are skipped by number until they have one; a script subtag is written as
-// the contract does (ar-Latn); the same ID twice is kept once; a malformed
-// line is refused by its line number, without its words.
+// blank lines, read through contracts.ParseKeywordLine; the group is the
+// third column or the keyword, through contracts.KeywordGroup (zain,
+// zain-iraq, korek-telecom, a "k-" hash for اربيل); a script subtag is
+// written as the contract does (ar-Latn); the same ID twice is kept once;
+// a line without a keyword or language, or with a language that isn't a
+// code, is left out by its line number and the rest is kept.
 func TestParse(t *testing.T) {
 	in := "\ufeff# the owner's list\r\nبغداد\tar\tbaghdad\r\n\nBaghdad\tEN\tBaghdad\nبَغداد\tar\tbaghdad\nZain  Iraq\ten\n  \nاربيل\tckb\n" +
 		"Zain\ten\nbaghdad\tAR-LATN\tbaghdad\nكورك\tar\tKorek Telecom\nآسياسيل\tar\tasia_cell-1\n"
@@ -35,30 +36,34 @@ func TestParse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	erbil := contracts.KeywordGroup("اربيل")
 	want := []store.Keyword{
 		{ID: "baghdad:ar:بغداد", Keyword: "بغداد", Group: "baghdad", Language: "ar"},
 		{ID: "baghdad:en:baghdad", Keyword: "Baghdad", Group: "baghdad", Language: "en"},
+		{ID: "zain-iraq:en:zain iraq", Keyword: "Zain Iraq", Group: "zain-iraq", Language: "en"},
+		{ID: contracts.KeywordID(erbil, "ckb", "اربيل"), Keyword: "اربيل", Group: erbil, Language: "ckb"},
 		{ID: "zain:en:zain", Keyword: "Zain", Group: "zain", Language: "en"},
 		{ID: "baghdad:ar-latn:baghdad", Keyword: "baghdad", Group: "baghdad", Language: "ar-Latn"},
-		{ID: contracts.KeywordID("asia_cell-1", "ar", "آسياسيل"), Keyword: "آسياسيل", Group: "asia_cell-1", Language: "ar"},
+		{ID: contracts.KeywordID("korek-telecom", "ar", "كورك"), Keyword: "كورك", Group: "korek-telecom", Language: "ar"},
+		{ID: contracts.KeywordID("asia-cell-1", "ar", "آسياسيل"), Keyword: "آسياسيل", Group: "asia-cell-1", Language: "ar"},
 	}
-	if len(got) != len(want) {
-		t.Fatalf("got %+v", got)
+	if len(got) != len(want) || len(skipped) != 0 || !strings.HasPrefix(erbil, "k-") {
+		t.Fatalf("got %+v, skipped %v", got, skipped)
 	}
 	for i := range want {
 		if got[i] != want[i] || !contracts.ValidKeywordID(got[i].ID) {
 			t.Fatalf("keyword %d: %+v, want %+v", i, got[i], want[i])
 		}
 	}
-	// "Zain Iraq" and اربيل have no ASCII group; "Korek Telecom" isn't one.
-	if fmt.Sprint(skipped) != "[6 8 11]" {
-		t.Fatalf("skipped lines %v, want [6 8 11]", skipped)
-	}
-	for _, bad := range []string{"سر\n", "a\tar\tb\tc\n", "\tar\n", "a\tarabic\n", "a\t\n"} {
-		_, _, err := keywords.Parse(strings.NewReader("ok\tar\n" + bad))
-		if err == nil || !strings.Contains(err.Error(), "line 2") || strings.Contains(err.Error(), "سر") {
-			t.Fatalf("%q: %v", bad, err)
+	for _, bad := range []string{"سر\n", "\tar\n", "a\tarabic\n", "a\t\n", "\u064e\tar\n"} {
+		list, skipped, err := keywords.Parse(strings.NewReader("ok\tar\n" + bad + "fine\ten\n"))
+		if err != nil || len(list) != 2 || fmt.Sprint(skipped) != "[2]" {
+			t.Fatalf("%q: %+v %v %v", bad, list, skipped, err)
 		}
+	}
+	// A fourth column is the shared reader's to ignore.
+	if list, _, err := keywords.Parse(strings.NewReader("a\tar\tb\tc\n")); err != nil || len(list) != 1 || list[0].Group != "b" {
+		t.Fatalf("four columns: %+v %v", list, err)
 	}
 	if _, _, err := keywords.Load(filepath.Join(t.TempDir(), "none.tsv")); !errors.Is(err, keywords.ErrNoList) {
 		t.Fatalf("missing file: %v", err)
@@ -193,7 +198,7 @@ func TestJobKeepsVariants(t *testing.T) {
 	if listed, _, err := st.KeywordCounts(ctx, "kw1"); err != nil || listed != 3 {
 		t.Fatalf("emptied list: %d listed %v", listed, err)
 	}
-	write(t, file, "زين\tar\tzain\nكورك\tar\tkorek\nاسيا سيل\tar\tasiacell\nZain Iraq\ten\n")
+	write(t, file, "زين\tar\tzain\nكورك\tar\tkorek\nاسيا سيل\tar\tasiacell\nZain Iraq\tarabic\n")
 	before := p.calls()
 	s, err = j.Run(ctx)
 	if err != nil || s.Added != 1 || s.Unlisted != 1 || s.Requests != 1 || s.Expanded != 1 || s.Skipped != 1 {

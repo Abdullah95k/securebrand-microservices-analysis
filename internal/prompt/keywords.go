@@ -48,9 +48,10 @@ type KeywordInput struct {
 	Group    string
 }
 
-// KeywordsUser renders the keywords. A keyword's group is shown when it
-// isn't the keyword itself ("baghdad" for بغداد): it tells the model what
-// the keyword means.
+// KeywordsUser renders the keywords. A keyword's group is shown when the
+// list set it (it isn't contracts.KeywordGroup of the keyword: "baghdad"
+// for بغداد): it tells the model what the keyword means. A derived group
+// (zain, zain-iraq, or a "k-" hash) says nothing the keyword doesn't.
 func KeywordsUser(in []KeywordInput, maxVariants int) string {
 	type shown struct {
 		ID       string `json:"id"`
@@ -61,7 +62,7 @@ func KeywordsUser(in []KeywordInput, maxVariants int) string {
 	list := make([]shown, len(in))
 	for i, k := range in {
 		list[i] = shown{ID: k.ID, Keyword: k.Keyword, Language: k.Language}
-		if k.Group != contracts.FoldKeyword(k.Keyword) {
+		if k.Group != contracts.KeywordGroup(k.Keyword) {
 			list[i].Group = k.Group
 		}
 	}

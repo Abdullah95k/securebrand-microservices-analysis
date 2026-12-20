@@ -89,8 +89,10 @@ func TestKeywordsPrompt(t *testing.T) {
 	u := KeywordsUser([]KeywordInput{
 		{ID: "k1", Keyword: "بغداد", Language: "ar", Group: "baghdad"},
 		{ID: "k2", Keyword: "Zain", Language: "en", Group: "zain"},
+		{ID: "k3", Keyword: "Zain Iraq", Language: "en", Group: "zain-iraq"},
+		{ID: "k4", Keyword: "اربيل", Language: "ckb", Group: contracts.KeywordGroup("اربيل")},
 	}, 30)
-	if !strings.Contains(u, "At most 30 variants") || !strings.Contains(u, `"group":"baghdad"`) || strings.Contains(u, `"group":"zain"`) {
+	if !strings.Contains(u, "At most 30 variants") || !strings.Contains(u, `"group":"baghdad"`) || strings.Count(u, `"group"`) != 1 {
 		t.Fatalf("user text: %s", u)
 	}
 	b, err := json.Marshal(KeywordsSchema())

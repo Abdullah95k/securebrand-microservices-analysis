@@ -35,6 +35,8 @@ github.com/MirrexOne/unqueryvet v1.5.4/go.mod h1:fs9Zq6eh1LRIhsDIsxf9PONVUjYdFHd
 github.com/OpenPeeDeeP/depguard/v2 v2.2.1/go.mod h1:q4DKzC4UcVaAvcfd41CZh0PWpGgzrVxUYBlgKNGquUo=
 github.com/abdullah95k/securebrand-contracts v1.2.0 h1:yPEbGql79pxDMeyB/meqS/nLD0FoEs4Rl17DZxJwizw=
 github.com/abdullah95k/securebrand-contracts v1.2.0/go.mod h1:u+FKXRwTV6g6eohS61WtlVDEEawSW1mmtbM7rsK+/6Y=
+github.com/abdullah95k/securebrand-contracts v1.5.0 h1:9Y2RRatxTwOarx/+VWWcwO9XUXLXMdXhqMN2rpHXUgY=
+github.com/abdullah95k/securebrand-contracts v1.5.0/go.mod h1:u+FKXRwTV6g6eohS61WtlVDEEawSW1mmtbM7rsK+/6Y=
 github.com/abdullah95k/securebrand-microservices v0.0.0-20261105235346-f87d6aef08b9 h1:/jvQvHf/8pB/bxVdI272LcerGOTWhWhBrqGSCVnRvfo=
 github.com/abdullah95k/securebrand-microservices v0.0.0-20261105235346-f87d6aef08b9/go.mod h1:IZAVGeA4nS/huRcZXPJzv97nirzjrvxZ+RfrypQrCmY=
 github.com/alecthomas/chroma/v2 v2.27.0/go.mod h1:NjJ3ciIgrqBNeIkWZ4e46nseoLDslxU1LmfCoL+wcY8=

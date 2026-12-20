@@ -41,52 +41,47 @@ var ErrNoList = errors.New("keywords: the keyword list is not there yet")
 // the script ("ar-Latn", Arabizi).
 var languageRe = regexp.MustCompile(`^[a-z]{2,3}(-[a-z0-9]+)?$`)
 
-// groupRe is what contracts.KeywordID's group may hold
-// (contracts.ValidKeywordID): lower-case ASCII letters, digits, - and _.
-var groupRe = regexp.MustCompile(`^[a-z0-9_-]+$`)
-
-// Parse reads a keyword list: one keyword per line, "keyword<TAB>language"
-// or "keyword<TAB>language<TAB>group". Empty lines and lines starting with
-// # are skipped. Without a group, the keyword (folded) is its own group.
-// The same keyword ID twice is kept once.
+// Parse reads a keyword list through the shared reader,
+// contracts.ParseKeywordLine (v1.5.0): one keyword per line,
+// "keyword<TAB>language" or "keyword<TAB>language<TAB>group"; empty lines
+// and lines starting with # are skipped. The group is the third column
+// or, without one, the keyword, both through contracts.KeywordGroup, so
+// every service derives the same keyword ID: "Zain Iraq" is zain-iraq, and
+// an Arabic or Kurdish keyword without a group gets a stable "k-" hash
+// (the list ties بغداد to Baghdad by giving both the group baghdad). The
+// same keyword ID twice is kept once.
 //
-// A keyword ID's group must be lower-case ASCII (contracts.ValidKeywordID),
-// so a line whose group isn't, or with no group and a keyword that isn't
-// one such word (بغداد, "Zain Iraq"), can't have an ID: it is left out,
-// and its line number returned in skipped, until the list gives it a
-// group. A malformed line is an error. Errors and skipped lines name line
-// numbers only (the list is the owner's: its words are never logged).
+// A line the shared reader can't read (no keyword or no language), or
+// whose language isn't an ISO 639 code, has no valid keyword ID: it is
+// left out and its line number returned in skipped. Line numbers only:
+// the list is the owner's, and its words are never logged.
 func Parse(r io.Reader) (list []store.Keyword, skipped []int, err error) {
 	seen := map[string]bool{}
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for n := 1; sc.Scan(); n++ {
-		line := strings.TrimRight(sc.Text(), "\r")
+		line := sc.Text()
 		if n == 1 {
 			line = strings.TrimPrefix(line, "\ufeff")
 		}
-		if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
+		kw, lang, group, ok := contracts.ParseKeywordLine(line)
+		if !ok {
+			if t := strings.TrimSpace(line); t != "" && !strings.HasPrefix(t, "#") {
+				skipped = append(skipped, n)
+			}
 			continue
 		}
-		f := strings.Split(line, "\t")
-		if len(f) < 2 || len(f) > 3 {
-			return nil, nil, fmt.Errorf("keywords: line %d: want keyword<TAB>language[<TAB>group]", n)
-		}
-		kw := strings.Join(strings.Fields(f[0]), " ")
-		lang := strings.ToLower(strings.TrimSpace(f[1]))
-		if contracts.FoldKeyword(kw) == "" || !languageRe.MatchString(lang) {
-			return nil, nil, fmt.Errorf("keywords: line %d: empty keyword or a language that isn't an ISO 639 code", n)
-		}
-		group := contracts.FoldKeyword(kw)
-		if len(f) == 3 && strings.TrimSpace(f[2]) != "" {
-			group = strings.ToLower(strings.TrimSpace(f[2]))
-		}
-		if !groupRe.MatchString(group) {
+		kw = strings.Join(strings.Fields(kw), " ")
+		if !languageRe.MatchString(lang) {
 			skipped = append(skipped, n)
 			continue
 		}
 		lang = Language(lang)
 		id := contracts.KeywordID(group, lang, kw)
+		if !contracts.ValidKeywordID(id) {
+			skipped = append(skipped, n)
+			continue
+		}
 		if seen[id] {
 			continue
 		}
@@ -142,7 +137,8 @@ type Job struct {
 // Stats counts one run.
 type Stats struct {
 	store.KeywordSync
-	// Skipped: lines of the list left out for want of an ASCII group.
+	// Skipped: lines of the list left out (no keyword or language, or a
+	// language that isn't an ISO 639 code).
 	Skipped                    int
 	Expanded, Failed, Requests int
 }
