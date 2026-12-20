@@ -25,6 +25,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/discover"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/embed"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/faces"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ingest"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/keywords"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/media"
@@ -53,7 +54,10 @@ type App struct {
 	S3       *minio.Client
 	// Objects, when set, is where the media role reads files instead of
 	// S3 (tests).
-	Objects  media.Objects
+	Objects media.Objects
+	// Crops, when set, is where the media role keeps face crops instead of
+	// analysis.faces.bucket (tests).
+	Crops    media.Crops
 	Producer *kafka.Producer
 	// File is the taxonomy file: the fixed list, or the seed of the
 	// dynamic one.
@@ -315,6 +319,23 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 				objs = media.MinioObjects{Client: a.S3}
 			}
 			w := &media.Worker{P: a.Pipeline, Objects: objs, Cfg: cfg.Media}
+			if cfg.Faces.Enabled {
+				// Faces (REQ-028): set up before the worker starts, so
+				// nothing changes under it.
+				if crops := a.faceCrops(cfg.Faces); crops != nil {
+					w.Faces, w.Crops = faces.New(cfg.Faces), crops
+					fns = append(fns, func(ctx context.Context) error {
+						// Crops an erasure (apply mode) queued.
+						return Every(ctx, "face-crop-deletes", time.Minute, func(ctx context.Context) error {
+							n, err := media.DeleteCrops(ctx, a.Store, crops, 500)
+							if n > 0 {
+								slog.Info("analysis: face crops deleted after an erasure", "crops", n)
+							}
+							return err
+						})
+					})
+				}
+			}
 			fns = append(fns, w.Run, func(ctx context.Context) error {
 				return Every(ctx, "media-ttl", time.Minute, func(ctx context.Context) error {
 					n, err := a.Store.TTLAtRisk(ctx, 6*time.Hour)
@@ -523,4 +544,37 @@ func sharedLimiters(cfg *config.Config) (registry.LimiterFunc, error) {
 		l.OnFallback = func(error) { ametrics.RateFallback.WithLabelValues(name).Inc() }
 		return l
 	}, nil
+}
+
+// faceCrops sets faces up for the media role (REQ-028): the crops' bucket
+// (analysis.faces.bucket) and analysis.faces in Postgres. Without either it
+// says why and returns nil: the media worker runs without faces, and the
+// pod's other roles go on (a restart tries again).
+func (a *App) faceCrops(fc config.AnalysisFaces) media.Crops {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	crops := a.Crops
+	if crops == nil {
+		if fc.Bucket == "" {
+			slog.Error("analysis: faces off, no bucket for the crops (S3_BUCKET_FACES in platform-credentials)",
+				"env", "SB_ANALYSIS_ANALYSIS__FACES__BUCKET")
+			return nil
+		}
+		if a.S3 == nil {
+			slog.Error("analysis: faces off, no S3 client")
+			return nil
+		}
+		ok, err := a.S3.BucketExists(ctx, fc.Bucket)
+		if err != nil || !ok {
+			slog.Error("analysis: faces off, the crops' bucket isn't there or can't be read", "bucket", fc.Bucket, "err", err)
+			return nil
+		}
+		crops = media.MinioCrops{Client: a.S3, Bucket: fc.Bucket}
+	}
+	if err := a.Store.EnsureFaces(ctx); err != nil {
+		slog.Error("analysis: faces off, analysis.faces not set up", "err", err)
+		return nil
+	}
+	slog.Info("analysis: faces on", "url", fc.URL, "bucket", fc.Bucket)
+	return crops
 }

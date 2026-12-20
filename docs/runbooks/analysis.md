@@ -364,13 +364,16 @@ Since the owner's D-094 (20 Dec 2026), the vectors can come from OpenAI's embedd
 
 ## Faces (REQ-028)
 
-The owner's D-095: every face is checked, linked to a known person or grouped as "Unknown person #N". Design: [`face-recognition-plan.md`](../master/face-recognition-plan.md). **F1 (built):** the face server, its client, the settings and a benchmark. The media worker sends it files from F2; people and groups come in F3. Nothing is stored yet.
+The owner's D-095: every face is checked, linked to a known person or grouped as "Unknown person #N". Design: [`face-recognition-plan.md`](../master/face-recognition-plan.md).
+- **F1 (built):** the face server, its client, the settings and a benchmark.
+- **F2a (built):** the media worker sends the server every image it analyses and keeps the faces found (below, "Faces kept").
+- **To come:** video frames (F2b), then people and unknown groups (F3).
 - **The server:** the chart's `faces` component, built from this repository (`deploy/docker/Dockerfile --target analysis-faces`; the platform builds it and sets `faces.image`). Python with OpenCV 4.12:
   - YuNet (`face_detection_yunet_2023mar`, MIT) finds the faces;
   - SFace (`face_recognition_sface_2021dec`, Apache 2.0) turns each into 128 numbers.
   
   Both models are inside the image, pinned to a commit and a SHA-256, so it needs no volume and no download at start. It runs on CPU: one replica requests 1 CPU and 1 GiB. It keeps nothing and logs nothing about an image.
-- **On:** `faces.enabled: true` starts the server and turns `analysis.faces` on with its url (`http://<release>-faces:80`). In F1 nothing calls it but the commands below. More throughput: `faces.replicas`, or `faces.workers` with more CPU.
+- **On:** `faces.enabled: true` starts the server and turns `analysis.faces` on with its url (`http://<release>-faces:80`), and the bucket from `platform-credentials`' `S3_BUCKET_FACES` (below). More throughput: `faces.replicas`, or `faces.workers` with more CPU.
 - **API:** `POST /v1/faces` with an image's bytes (JPEG, PNG, WebP, BMP or TIFF; up to 32 MiB and 40 million pixels). `GET /healthz` gives the models.
   - Faces are looked for on a copy whose long side is `detect_max_side` (1280) pixels. Boxes, crops and vectors use the full image.
   - For each kept face: its box and 5 landmarks in the image's pixels, the detector's score, yaw and roll, sharpness, its vector (L2-normalised, so cosine similarity is a dot product), and its crop (112×112 JPEG, aligned as ArcFace expects, so a later model can re-embed the crops).
@@ -379,7 +382,7 @@ The owner's D-095: every face is checked, linked to a known person or grouped as
   - `min_face_px` (40): a face's short side at full size;
   - `min_score` (0.8): the detector's confidence;
   - `max_yaw` (0.45): 0 facing the camera, about 0.5 in profile;
-  - `min_sharpness` (0, off until F2 measures real faces): the variance of the Laplacian of the crop;
+  - `min_sharpness` (0, off until real faces are measured): the variance of the Laplacian of the crop;
   - `max_faces` (30): per image, the largest first.
   
   The others are counted as `small`, `turned`, `over_limit` or `blurred`.
@@ -396,10 +399,31 @@ The owner's D-095: every face is checked, linked to a known person or grouped as
     2. Run the bench against a folder of sample images on your own machine: `sb-analysis faces bench --url http://localhost:8080 --dir ./sample --repeat 5`.
     
     Keep the images off the repository.
-- **Watch** (from F2, when the media worker calls it):
+- **Faces kept (F2a).** With faces on, the media worker sends every image it analyses to the server: post images, comment images, covers, monitored accounts' profile pictures and banners, YouTube thumbnails (at full size). Commenters' avatars, GIFs and stickers are still skipped (D-061), and videos wait for F2b.
+  - **The bucket:** `analysis.faces.bucket`, which the chart reads from `S3_BUCKET_FACES` in `platform-credentials` (the master: `securebrand-prod-faces`, no expiry, in the nightly copy to B2). analysis's S3 key must read and write it. The key is optional in the chart: without it, or with the bucket missing, the pods start and the media role logs `analysis: faces off, ...` and analyses as before. A restart picks the bucket up.
+  - **Postgres:** the media role makes `analysis.faces` at start. Its vectors need pgvector, already there for the embeddings. Without it the role logs `faces off` and goes on without faces.
+  - **What is stored**, per file (its SHA-256):
+    - `analysis.face_files`: the image size, the models, and faces found, kept and skipped (too small, turned, over the limit, blurred). A file the server can't read is kept as `unreadable`, so it isn't sent again.
+    - `analysis.faces`: per kept face, its box, landmarks, score, yaw, roll, sharpness, quality, vector (`halfvec(128)`) and crop key.
+    - `analysis.face_media`: every media item that carries the file, with its source and owning item.
+    - The crops in the bucket, as `<sha256>/<n>.jpg` (about 5 KB each).
+    
+    Nothing face-related is published or shown in the agent views yet (F4).
+  - **Duplicates:** a file with the same SHA-256 as one looked at before is only linked, not sent again; that includes a file whose vision result is reused.
+  - **Before the budget:** faces cost nothing. While the vision budget is spent, a file is fetched once for its faces and goes back to wait for the budget. When it comes back, its faces are known and it isn't sent again.
+  - **When the server fails** (unreachable, an error, or a crop not written), the file goes back to the queue for `analysis.faces.retry_after` (2 minutes) without losing a try, and before its vision call. Within `media.video.frames_only_within` of its deadline (at least an hour), it is analysed without its faces. An image the server refuses (too large) is analysed without faces.
+  - **Erasure:** in apply mode, the erased subject's media are unlinked. A file no other media carries goes with its faces, and its crops are deleted from the bucket by the media role, within a minute (they wait in `analysis.face_crop_deletes`). In record mode, production's mode today, nothing changes.
+- **Watch:**
+  - `sb_analysis_face_files_total{outcome}`, the files looked at:
+    - checked: sent and kept;
+    - reused: the same file looked at before;
+    - unreadable, refused;
+    - unavailable: the server or bucket failed, and the file comes back;
+    - missed: near its deadline, analysed without its faces. Steady `unavailable` or any `missed` means the server or the bucket needs a look.
   - `sb_analysis_face_requests_total{outcome}`: ok; unreadable (an image OpenCV can't read); refused (too large, or a setting out of range); error (may pass on a retry).
   - `sb_analysis_face_request_seconds`, per image.
   - `sb_analysis_faces_total{outcome}`: kept, small, turned, over_limit, blurred.
+  - `sb_analysis_face_crop_deletes_total{outcome}`: deleted, failed (tried again).
 - **Legal points for the owner (not decided here):** face vectors and crops are biometric data, and private people's faces will be grouped. See section 10 of the design note.
 
 ## Accounts by name

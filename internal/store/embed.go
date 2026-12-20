@@ -34,19 +34,8 @@ func (s *Store) EnsureEmbeddings(ctx context.Context, dims int, model string) er
 	if dims <= 0 || dims > 4000 {
 		return fmt.Errorf("store: embedding length %d, want 1 to 4000", dims)
 	}
-	var have bool
-	if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')`).Scan(&have); err != nil {
+	if err := s.ensureVector(ctx); err != nil {
 		return err
-	}
-	if !have {
-		if _, err := s.DB.Exec(ctx, `CREATE EXTENSION IF NOT EXISTS vector`); err != nil {
-			var pg *pgconn.PgError
-			if errors.As(err, &pg) && (pg.Code == "42501" || pg.Code == "0A000" || pg.Code == "58P01") {
-				// No right to create it, or not installed on the server.
-				return fmt.Errorf("%w (%s)", ErrNoVector, pg.Message)
-			}
-			return err
-		}
 	}
 	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		// One process at a time, so two starting roles don't race.
@@ -116,6 +105,27 @@ func (s *Store) EnsureEmbeddings(ctx context.Context, dims int, model string) er
 		}
 		return nil
 	})
+}
+
+// ensureVector makes the pgvector extension when it isn't there yet;
+// ErrNoVector when this role may not, or the server doesn't have it.
+func (s *Store) ensureVector(ctx context.Context) error {
+	var have bool
+	if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')`).Scan(&have); err != nil {
+		return err
+	}
+	if have {
+		return nil
+	}
+	if _, err := s.DB.Exec(ctx, `CREATE EXTENSION IF NOT EXISTS vector`); err != nil {
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && (pg.Code == "42501" || pg.Code == "0A000" || pg.Code == "58P01") {
+			// No right to create it, or not installed on the server.
+			return fmt.Errorf("%w (%s)", ErrNoVector, pg.Message)
+		}
+		return err
+	}
+	return nil
 }
 
 // EmbedJob is a queued item and the text to embed.

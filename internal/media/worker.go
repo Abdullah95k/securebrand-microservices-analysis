@@ -89,6 +89,11 @@ type Worker struct {
 	sttOnce sync.Once
 	// claims counts this process's claims, for deadline_share's turns.
 	claims atomic.Uint64
+	// Faces and Crops: the face server and the crops' bucket (REQ-028);
+	// faces are looked for when both are set (analysis.faces.enabled with
+	// a bucket, and analysis.faces in Postgres).
+	Faces FaceFinder
+	Crops Crops
 }
 
 // errSTTBusy: every speech-to-text slot is taken; the video goes back to
@@ -407,13 +412,15 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 		}
 	}
 	// The same file (SHA-256) analysed before, under another media ID: its
-	// result is reused, without fetching the file or calling a provider.
+	// result is reused, without calling a provider (nor fetching the file,
+	// unless its faces are still to be looked for).
 	res, reused, err := w.reuse(ctx, j)
 	if err == nil && reused {
-		w.finish(ctx, *res, "reused")
-		return
-	}
-	if err == nil {
+		if err = w.reusedFaces(ctx, j); err == nil {
+			w.finish(ctx, *res, "reused")
+			return
+		}
+	} else if err == nil {
 		res, err = w.analyse(ctx, j)
 	}
 	if err != nil {
@@ -434,6 +441,17 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 				until = r
 			}
 			if rerr := w.P.Store.HoldMediaForOwner(context.WithoutCancel(ctx), j.MediaID, j.OwnerContentID, until); rerr != nil {
+				slog.Error("analysis: media job not released", "media", j.MediaID, "err", rerr)
+			}
+			return
+		}
+		if errors.Is(err, errFacesUnavailable) {
+			// Not this file's fault: the face server (or the crops' bucket)
+			// failed. It comes back without losing a try (the TTL still
+			// applies; near the deadline it goes on without its faces).
+			ametrics.FaceFiles.WithLabelValues("unavailable").Inc()
+			slog.Warn("analysis: faces not looked for; the file comes back later", "media", j.MediaID, "err", err)
+			if rerr := w.P.Store.ReleaseMedia(context.WithoutCancel(ctx), j.MediaID, w.P.Cfg.Faces.RetryAfter); rerr != nil {
 				slog.Error("analysis: media job not released", "media", j.MediaID, "err", rerr)
 			}
 			return
@@ -544,10 +562,18 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 	// The day's (or the route's) budget already spent: back to the queue
 	// before the file is fetched or decoded, so a paused budget costs no
 	// download and no CPU. The exact check, with the request's estimate,
-	// still comes before the paid call.
+	// still comes before the paid call. Faces cost nothing: with faces on,
+	// the file is fetched for them alone first (once: a file whose faces
+	// are known is only linked).
 	if spent, err := w.P.Budget.Exhausted(ctx, route); err != nil {
 		return nil, err
 	} else if spent {
+		if w.facesOn(j) {
+			if err := w.facesAlone(ctx, j); err != nil {
+				ametrics.FaceFiles.WithLabelValues("unavailable").Inc()
+				slog.Warn("analysis: faces not looked for while the file waits for the budget", "media", j.MediaID, "err", err)
+			}
+		}
 		return nil, errBudget
 	}
 	owner, err := w.P.Store.OwnerContext(ctx, j.OwnerContentID)
@@ -610,26 +636,21 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 		}
 		audio = f.Audio
 	} else {
-		side := w.Cfg.ImageMaxSide
-		if j.Role == "thumbnail" && w.Cfg.ThumbnailMaxSide > 0 && (side <= 0 || w.Cfg.ThumbnailMaxSide < side) {
-			side = w.Cfg.ThumbnailMaxSide
-		}
-		img, err := Resize(imageData, side, w.Cfg.ImageMaxPixels)
-		if errors.Is(err, ErrNotReadYet) && w.Cfg.HEIFConvert != "" {
-			// HEIC or AVIF (TikTok's photos): converted to JPEG first. If
-			// that fails the image waits as before (ErrNotReadYet).
-			if name, _ := Sniff(imageData); Convertible(name) {
-				jpg, cerr := ConvertHEIF(ctx, w.Cfg.HEIFConvert, imageData, w.Cfg.Video.TempDir)
-				if cerr == nil {
-					slog.Info("analysis: image converted to JPEG", "platform", j.Platform, "format", name)
-					img, err = Resize(jpg, side, w.Cfg.ImageMaxPixels)
-				} else if !errors.Is(cerr, ErrNoConverter) {
-					slog.Warn("analysis: image not converted", "media", j.MediaID, "platform", j.Platform, "format", name, "err", cerr)
-				}
-			}
-		}
+		img, faceImg, err := w.readImage(ctx, j, imageData)
 		if err != nil {
 			return nil, err
+		}
+		// Its faces, before the paid call: the server unreachable sends
+		// the file back to the queue (errFacesUnavailable), unless its
+		// deadline is near.
+		if w.facesOn(j) {
+			if err := w.findFaces(ctx, j, faceImg); err != nil {
+				if w.facesCanWait(j) {
+					return nil, err
+				}
+				ametrics.FaceFiles.WithLabelValues("missed").Inc()
+				slog.Warn("analysis: faces not looked for, near the file's deadline; analysed without them", "media", j.MediaID, "err", err)
+			}
 		}
 		images = append(images, provider.Image{MediaType: "image/jpeg", Data: img})
 	}
@@ -762,6 +783,53 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 }
 
 var errBudget = errors.New("media: daily budget reached")
+
+// readImage reads an image as the vision call wants it (a JPEG, its longer
+// side at most media.image_max_side, a thumbnail's thumbnail_max_side) and
+// as the face server wants it (the file's own bytes at full size, or its
+// JPEG conversion: OpenCV doesn't read HEIC or AVIF).
+func (w *Worker) readImage(ctx context.Context, j core.MediaJob, data []byte) (vision, face []byte, err error) {
+	side := w.Cfg.ImageMaxSide
+	if j.Role == "thumbnail" && w.Cfg.ThumbnailMaxSide > 0 && (side <= 0 || w.Cfg.ThumbnailMaxSide < side) {
+		side = w.Cfg.ThumbnailMaxSide
+	}
+	face = data
+	vision, err = Resize(data, side, w.Cfg.ImageMaxPixels)
+	if errors.Is(err, ErrNotReadYet) && w.Cfg.HEIFConvert != "" {
+		// HEIC or AVIF (TikTok's photos): converted to JPEG first. If that
+		// fails the image waits as before (ErrNotReadYet).
+		if name, _ := Sniff(data); Convertible(name) {
+			jpg, cerr := ConvertHEIF(ctx, w.Cfg.HEIFConvert, data, w.Cfg.Video.TempDir)
+			if cerr == nil {
+				slog.Info("analysis: image converted to JPEG", "platform", j.Platform, "format", name)
+				face = jpg
+				vision, err = Resize(jpg, side, w.Cfg.ImageMaxPixels)
+			} else if !errors.Is(cerr, ErrNoConverter) {
+				slog.Warn("analysis: image not converted", "media", j.MediaID, "platform", j.Platform, "format", name, "err", cerr)
+			}
+		}
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return vision, face, nil
+}
+
+// reusedFaces looks for the faces of a file whose vision result is reused.
+// errFacesUnavailable sends it back to the queue, unless its deadline is
+// near: then the result is reused without its faces.
+func (w *Worker) reusedFaces(ctx context.Context, j core.MediaJob) error {
+	if !w.facesOn(j) {
+		return nil
+	}
+	err := w.facesAlone(ctx, j)
+	if err == nil || w.facesCanWait(j) {
+		return err
+	}
+	ametrics.FaceFiles.WithLabelValues("missed").Inc()
+	slog.Warn("analysis: faces not looked for, near the file's deadline; its result reused without them", "media", j.MediaID, "err", err)
+	return nil
+}
 
 // pipelineTopics adds the "@<entity>" topics of the media's linked
 // entities, as for text.

@@ -247,6 +247,9 @@ jobs:
           ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/faces.yaml
           grep -q 'image: "ghcr.io/abdullah95k/sb-analysis-faces:' /tmp/faces.yaml
           grep -q "url: http://sba-faces:80" /tmp/faces.yaml
+          # The crops' bucket from platform-credentials, optional (F2).
+          grep -q "key: S3_BUCKET_FACES, optional: true" /tmp/faces.yaml
+          ! helm template sba $c -f $c/values-production.yaml | grep -q S3_BUCKET_FACES
           test "$(grep -cE '^  replicas: [1-9]' /tmp/faces.yaml)" = 4
           ! helm template sba $c | grep -q sba-faces
       - name: Compose files are valid (test stack and the pilot deployment)

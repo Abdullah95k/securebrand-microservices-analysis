@@ -267,8 +267,9 @@ analysis:
   # Faces (REQ-028, the owner's D-095): the face server finds faces in
   # images and video frames and gives each a 128-number vector (SFace) and
   # a 112x112 crop. F1 adds the server (the chart's faces.enabled sets
-  # enabled and url) and `sb-analysis faces bench`; the media worker uses
-  # it from F2. No AI cost.
+  # enabled and url) and `sb-analysis faces bench`. From F2 the media
+  # worker sends it every image it analyses (video frames follow) and keeps
+  # the faces in analysis.faces, their crops in bucket. No AI cost.
   faces:
     enabled: false
     url: ""
@@ -280,6 +281,14 @@ analysis:
     max_faces: 30          # per image, the largest first
     detect_max_side: 1280  # faces are looked for on a copy this size
     crop_quality: 90
+    # The crops' bucket (the master: securebrand-prod-faces, no expiry); the
+    # chart reads it from platform-credentials' S3_BUCKET_FACES. Without it
+    # the media worker finds no faces, and says so.
+    bucket: ""
+    # The face server unreachable (or a crop not written): the file comes
+    # back after this, without losing a try; near its deadline it goes on
+    # without its faces.
+    retry_after: 2m
   # Keyword variants (the owner, 20 Dec 2026): each keyword of the owner's
   # list goes to the model, which gives the other ways people write it
   # (Iraqi dialect, Arabizi, nicknames, misspellings, Kurdish, hashtags),
