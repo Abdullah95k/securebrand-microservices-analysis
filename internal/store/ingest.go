@@ -13,11 +13,14 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
 )
 
-// Plan says how an item is queued.
+// Plan says how an item is queued, and why it is read: core.ReadPost for
+// a post; for a comment always read, core.ReadBrand or core.ReadHot; ""
+// for any other comment, which Ingest reads as top or sample, or holds.
 type Plan struct {
 	Route    string
 	Lane     string
 	Priority int
+	Read     string
 }
 
 // Planner decides an item's route, lane and priority.
@@ -33,9 +36,14 @@ type IngestStats struct {
 	// first time through the contract: their stored analysis is published,
 	// with no new AI call (the cut-over, decision 17).
 	Adopted int
-	// NotSampled counts new comments outside analysis.comments.sample_share:
-	// counted per day and platform, not stored.
+	// NotSampled counts new comments in none of the groups read (owner
+	// D-093: brand, hot, top or the sample): counted per day and platform,
+	// and held unread (analysis.comment_holds) while always_top is set,
+	// else not stored.
 	NotSampled int
+	// Reads counts the comments stored to be read, by reason (core.ReadBrand,
+	// ReadHot, ReadTop, ReadSample).
+	Reads map[string]int
 	// Stale counts contract copies whose envelope.version is at or below
 	// the stored one: the same reading again, or an older one (fbs's
 	// version is the reading's time and only rises per item). Nothing is
@@ -44,8 +52,12 @@ type IngestStats struct {
 }
 
 // sampleCount is one Iraq day and platform's comment records: received,
-// in the sample, and kept outside it because they take the real-time lane.
-type sampleCount struct{ received, sampled, urgent int }
+// in the sample, and kept outside it because they take the real-time lane;
+// and the new ones read by reason, and held.
+type sampleCount struct {
+	received, sampled, urgent     int
+	brand, hot, top, sample, held int
+}
 
 type indexRow struct {
 	createdAt time.Time
@@ -76,7 +88,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 		return st, err
 	}
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		st = IngestStats{}
+		st = IngestStats{Reads: map[string]int{}}
 		erased, err := erasedSubjects(ctx, tx, items)
 		if err != nil {
 			return err
@@ -134,6 +146,10 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 					st.Redacted++
 				case seen:
 					st.RedactedKept++
+				case s.DeletesOnErasure() && s.CommentTop > 0 && it.Kind != core.KindPost:
+					// A held comment redacted: its text and counts go.
+					b.Queue(`DELETE FROM analysis.comment_holds WHERE content_id = $1`, it.ContentID)
+					b.Queue(`DELETE FROM analysis.comment_ranks WHERE content_id = $1`, it.ContentID)
 				}
 				continue
 			case core.StatusDeleted:
@@ -142,6 +158,14 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 						WHERE created_at = $1 AND content_id = $2 AND status = 'visible'`, ex.createdAt, it.ContentID, now)
 					b.Queue(`UPDATE analysis.content_index SET visible = false, updated_at = now() WHERE content_id = $1`, it.ContentID)
 					st.Deleted++
+				} else if !seen && s.CommentTop > 0 && it.Kind != core.KindPost {
+					// A held comment deleted: kept, marked, never read.
+					b.Queue(`UPDATE analysis.comment_holds SET status = 'deleted', updated_at = now()
+						WHERE content_id = $1 AND status = 'visible'`, it.ContentID)
+				}
+				if s.CommentTop > 0 && it.Kind != core.KindPost && it.ThreadID != "" {
+					// Its place among the post's top comments is free.
+					b.Queue(`INSERT INTO analysis.comment_rank_todo (post_id) VALUES ($1) ON CONFLICT (post_id) DO NOTHING`, it.ThreadID)
 				}
 				continue
 			}
@@ -154,27 +178,72 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 				st.Stale++
 				continue
 			}
+			pl := plan(it)
+			read := pl.Read
 			if it.Kind != core.KindPost {
-				// The owner's D-053: a fixed share of comments, by ID. A
-				// comment outside it is counted, and stored only if it is
-				// stored already (its edits keep it current) or takes the
-				// real-time lane.
+				// Which comments are read (owner D-053, D-093): those naming
+				// a tracked brand, those on a hot-tier account's posts, each
+				// post's top comments (the ranking job: RankComments), then
+				// a fixed share of the rest, by ID. A comment stored already
+				// stays (its edits keep it current). Any other is counted
+				// and held, unread, so it can still climb into the top.
 				k := dayPlatform{now.In(s.Loc).Format(time.DateOnly), it.Platform}
 				c := counts[k]
 				if c == nil {
 					c = &sampleCount{}
 					counts[k] = c
 				}
-				c.received++
+				inSample := core.InSample(it.ContentID, share)
+				if it.ReadAs == "" {
+					c.received++
+					if inSample {
+						c.sampled++
+					}
+				}
+				if s.CommentTop > 0 && it.Counted && it.ThreadID != "" {
+					queueRank(b, core.CommentCounts{ContentID: it.ContentID, PostID: it.ThreadID, Platform: it.Platform,
+						Score: it.Score, ObservedAt: it.ObservedAt})
+				}
 				switch {
-				case core.InSample(it.ContentID, share):
-					c.sampled++
 				case seen:
-				case plan(it).Priority == core.PriorityUrgent:
-					c.urgent++
+					read = "" // its stored reason stands
+				case read == core.ReadBrand || read == core.ReadHot:
+				case pl.Priority == core.PriorityUrgent:
+					// The real-time lane is always read (the pipeline's plan
+					// also gives its reason, brand or hot).
+				case it.ReadAs == core.ReadTop:
+					read = core.ReadTop
+				case inSample:
+					read = core.ReadSample
+					if share < 1 && pl.Priority == core.PriorityNormal {
+						// The sample waits behind the comments always read.
+						pl.Priority = core.PriorityBackground
+					}
 				default:
 					st.NotSampled++
+					if s.CommentTop > 0 && it.ThreadID != "" {
+						if err := queueHold(b, it); err != nil {
+							return err
+						}
+						c.held++
+					}
 					continue
+				}
+				if !seen && !inSample && pl.Priority == core.PriorityUrgent {
+					c.urgent++
+				}
+				if read != "" {
+					st.Reads[read]++
+					switch read {
+					case core.ReadBrand:
+						c.brand++
+					case core.ReadHot:
+						c.hot++
+					case core.ReadTop:
+						c.top++
+					case core.ReadSample:
+						c.sample++
+					}
 				}
 			}
 			// The accounts it names, by their latest name (a stored item's
@@ -275,14 +344,18 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 			default:
 				b.Queue(`INSERT INTO analysis.content_items (created_at, content_id, platform, kind, source_id, source_name,
 					thread_id, parent_id, author_key, author_is_source, text, lang_hint, hashtags, media_ids, status, skip_reason,
-					first_seen_at, last_seen_at, tag_spans, content_version, depth, author_id, captions, captions_lang, captions_source)
-					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'visible',$15,$16,$16,$17,$18,$19,$20,$21,$22,$23)
+					first_seen_at, last_seen_at, tag_spans, content_version, depth, author_id, captions, captions_lang, captions_source,
+					read_reason)
+					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'visible',$15,$16,$16,$17,$18,$19,$20,$21,$22,$23,$24)
 					ON CONFLICT (created_at, content_id) DO NOTHING`,
 					it.CreatedAt, it.ContentID, it.Platform, it.Kind, it.SourceID, nilIfEmpty(it.SourceName),
 					nilIfEmpty(it.ThreadID), nilIfEmpty(it.ParentID), nilIfEmptyBytes(it.AuthorKey), it.AuthorIsSource,
 					nilIfEmpty(it.Text), nilIfEmpty(it.LangHint), it.Hashtags, it.MediaIDs, skip, now, textnorm.SpansToInts(it.RemoveSpans),
 					it.Version, it.Depth, nilIfEmpty(it.AuthorID), nilIfEmpty(it.Captions), nilIfEmpty(it.CaptionsLang),
-					nilIfEmpty(it.CaptionsSource))
+					nilIfEmpty(it.CaptionsSource), nilIfEmpty(read))
+				if it.ReadAs != "" {
+					b.Queue(`UPDATE analysis.comment_holds SET read_at = now() WHERE content_id = $1 AND read_at IS NULL`, it.ContentID)
+				}
 				b.Queue(`INSERT INTO analysis.content_index (content_id, created_at, text_hash, state) VALUES ($1,$2,$3,$4)
 					ON CONFLICT (content_id) DO NOTHING`, it.ContentID, it.CreatedAt, hash, state)
 				st.New++
@@ -291,7 +364,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 				st.Skipped++
 				continue
 			}
-			p := plan(it)
+			p := pl
 			reason := "new"
 			if seen {
 				reason = "edit"
@@ -325,12 +398,18 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 				a.ID, a.Platform, nilIfEmpty(a.Handle), nilIfEmpty(a.DisplayName), nilIfEmpty(a.URL))
 		}
 		for k, c := range counts {
-			b.Queue(`INSERT INTO analysis.comment_sample_daily (day, platform, received, sampled, urgent, share)
-				VALUES ($1::date, $2, $3, $4, $5, $6)
+			b.Queue(`INSERT INTO analysis.comment_sample_daily (day, platform, received, sampled, urgent, share,
+				read_brand, read_hot, read_top, read_sample, held)
+				VALUES ($1::date, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 				ON CONFLICT (day, platform) DO UPDATE SET received = analysis.comment_sample_daily.received + EXCLUDED.received,
 					sampled = analysis.comment_sample_daily.sampled + EXCLUDED.sampled,
-					urgent = analysis.comment_sample_daily.urgent + EXCLUDED.urgent, share = EXCLUDED.share`,
-				k.day, k.platform, c.received, c.sampled, c.urgent, share)
+					urgent = analysis.comment_sample_daily.urgent + EXCLUDED.urgent, share = EXCLUDED.share,
+					read_brand = analysis.comment_sample_daily.read_brand + EXCLUDED.read_brand,
+					read_hot = analysis.comment_sample_daily.read_hot + EXCLUDED.read_hot,
+					read_top = analysis.comment_sample_daily.read_top + EXCLUDED.read_top,
+					read_sample = analysis.comment_sample_daily.read_sample + EXCLUDED.read_sample,
+					held = analysis.comment_sample_daily.held + EXCLUDED.held`,
+				k.day, k.platform, c.received, c.sampled, c.urgent, share, c.brand, c.hot, c.top, c.sample, c.held)
 		}
 		if b.Len() > 0 {
 			if err := tx.SendBatch(ctx, b).Close(); err != nil {

@@ -331,7 +331,34 @@ type AnalysisComments struct {
 	// later analysis. Items that take the real-time lane (hot accounts,
 	// tracked entities) are kept whatever the share, and a comment already
 	// stored keeps getting its edits and deletions. Posts aren't sampled.
+	// The owner's D-093 reads more before the sample (AlwaysTop,
+	// AlwaysBrand, the hot tier); while the share is below 1 the sample is
+	// queued behind them, at background priority.
 	SampleShare float64 `koanf:"sample_share"`
+	// AlwaysTop: each post's top comments by likes plus replies (replies
+	// count as their post's comments) are always read, re-ranked as their
+	// counts change, so one that climbs in later is read then; 0 = off.
+	// A comment in none of the groups read is held (its text kept, unread)
+	// so it can still be read if it climbs. TopMinScore: the least score
+	// that counts ("loud": at least one like or reply).
+	AlwaysTop   int   `koanf:"always_top"`
+	TopMinScore int64 `koanf:"top_min_score"`
+	// AlwaysBrand: a comment that names a tracked registry entity (own
+	// brand, competitor or watch list), or a keyword of the owner's list
+	// tied to one (its group or spelling resolves to it) or one of its
+	// published variants, is always read.
+	AlwaysBrand bool `koanf:"always_brand"`
+	// SampleBudgetShare: the sample (and backfill, also at background
+	// priority) is sent only while today's spend is under this share of
+	// the daily cap, and the route's under this share of the route's cap,
+	// so the rest is kept for the comments always read (1 = no reserve).
+	SampleBudgetShare float64 `koanf:"sample_budget_share"`
+	// MetricsTopic: read the comments' counts on content.metrics.v1 too
+	// (with AlwaysTop); off, only the counts on the comment records rank.
+	MetricsTopic bool `koanf:"metrics_topic"`
+	// RankEvery: how often the posts whose comments' counts changed are
+	// ranked again.
+	RankEvery time.Duration `koanf:"rank_every"`
 }
 
 // AnalysisBackpressure caps the analysis queue's depth.
@@ -574,6 +601,15 @@ func (a *Analysis) Validate() error {
 	}
 	if a.Comments.SampleShare <= 0 || a.Comments.SampleShare > 1 {
 		errs = append(errs, fmt.Errorf("analysis.comments.sample_share %v must be above 0 and at most 1", a.Comments.SampleShare))
+	}
+	if a.Comments.AlwaysTop < 0 || a.Comments.TopMinScore < 0 {
+		errs = append(errs, errors.New("analysis.comments.always_top and top_min_score must be >= 0"))
+	}
+	if a.Comments.SampleBudgetShare <= 0 || a.Comments.SampleBudgetShare > 1 {
+		errs = append(errs, fmt.Errorf("analysis.comments.sample_budget_share %v must be above 0 and at most 1", a.Comments.SampleBudgetShare))
+	}
+	if a.Comments.AlwaysTop > 0 && a.Comments.RankEvery <= 0 {
+		errs = append(errs, errors.New("analysis.comments.rank_every must be > 0 when always_top is set"))
 	}
 	if a.Grouping.MaxItems <= 0 || a.Grouping.MaxChars <= 0 {
 		errs = append(errs, errors.New("analysis.grouping.max_items and max_chars must be > 0"))

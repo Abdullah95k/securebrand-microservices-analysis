@@ -15,6 +15,9 @@ topics:
   # discovery's candidates.
   - {name: content.account.v1,         partitions: 12, retention: 168h}
   - {name: discovery.candidate.v1,     partitions: 12, retention: 168h}
+  # The posts' and comments' counts (key: the post ID): the comments' rank
+  # them among their post's comments (analysis.comments.metrics_topic).
+  - {name: content.metrics.v1,         partitions: 12, retention: 168h}
   # Analysis results (the contract's securebrand.analysis.v1).
   - {name: analysis.result.v1,         partitions: 96, retention: 168h}
   - {name: analysis.media.v1,          partitions: 24, retention: 168h}

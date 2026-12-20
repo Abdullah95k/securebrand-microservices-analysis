@@ -31,7 +31,8 @@ func TestOwnTopicsOnly(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"analysis.result.v1", "analysis.author.v1", "analysis.keyword_variants.v1", "analysis.candidate_score.v1",
-		"content.post.v1", "content.comment.v1", "content.account.v1", "discovery.candidate.v1"} {
+		"content.post.v1", "content.comment.v1", "content.account.v1", "discovery.candidate.v1",
+		"content.metrics.v1"} {
 		if !seen[want] {
 			t.Errorf("%s missing", want)
 		}

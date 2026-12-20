@@ -69,6 +69,7 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	st := store.New(db, loc)
 	st.ErasureMode = cfg.Analysis.Erasure.Mode
 	st.CommentShare = cfg.Analysis.Comments.SampleShare
+	st.CommentTop = cfg.Analysis.Comments.AlwaysTop
 	st.EmbedEnabled = cfg.Analysis.Embed.Enabled
 	tax, err := taxonomy.Load(a.TaxonomyFile)
 	if err != nil {
@@ -180,6 +181,43 @@ func (a *App) ScoreBots(ctx context.Context) (store.BotRun, error) {
 	})
 }
 
+// rankPosts is how many posts one ranking pass reads from the work list;
+// a tick runs passes until the list is empty or rankPasses ran.
+const (
+	rankPosts  = 500
+	rankPasses = 20
+)
+
+// RankComments ranks the comments of the posts on the work list and
+// stores the held ones now among their post's top comments, to be read
+// (owner D-093).
+func (a *App) RankComments(ctx context.Context) error {
+	c := a.Cfg.Analysis.Comments
+	var posts, read, raised int
+	for range rankPasses {
+		run, err := a.Store.RankComments(ctx, c.AlwaysTop, c.TopMinScore, rankPosts, a.Pipeline.Plan)
+		posts, raised = posts+run.Posts, raised+run.Raised
+		for platform, reasons := range run.Read {
+			for reason, n := range reasons {
+				read += n
+				if n > 0 {
+					ametrics.CommentReads.WithLabelValues(platform, reason).Add(float64(n))
+				}
+			}
+		}
+		if err != nil {
+			return err
+		}
+		if run.Posts < rankPosts {
+			break
+		}
+	}
+	if read > 0 || raised > 0 {
+		slog.Info("analysis: comments ranked", "posts", posts, "read", read, "sample_raised", raised)
+	}
+	return nil
+}
+
 // RefreshEntities reloads the registry snapshot.
 func (a *App) RefreshEntities(ctx context.Context) error {
 	reg, err := a.Store.LoadRegistry(ctx)
@@ -207,12 +245,38 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 			}
 			dec := adapter.NewDecoder(cfg.Inputs)
 			dec.Candidates = cfg.Candidates.Enabled
+			dec.CommentMetrics = cfg.Comments.MetricsTopic && cfg.Comments.AlwaysTop > 0
 			c, err := ingest.New(ingest.Config{Kafka: a.Kafka, Group: cfg.ConsumerGroup, Decoder: dec,
 				Store: a.Store, Plan: a.Pipeline.Plan, Media: cfg.Media.Enabled, Consumer: cfg.Media.Consumer, Gate: gate, PostGate: postGate})
 			if err != nil {
 				return nil, err
 			}
 			fns = append(fns, c.Run)
+			if cfg.Comments.AlwaysBrand {
+				// The keywords tied to a brand, resolved again every minute
+				// against the registry (owner D-093). Counts only: the
+				// owner's list is never logged.
+				last := -1
+				fns = append(fns, func(ctx context.Context) error {
+					return Every(ctx, "brand-keywords", time.Minute, func(ctx context.Context) error {
+						terms, err := a.Store.CandidateKeywords(ctx)
+						if err != nil {
+							return err
+						}
+						if n := a.Pipeline.SetBrandKeywords(terms); n != last {
+							slog.Info("analysis: keywords tied to a brand", "keywords", n)
+							last = n
+						}
+						return nil
+					})
+				})
+			}
+			if cfg.Comments.AlwaysTop > 0 {
+				// Ranking takes row locks (SKIP LOCKED): replicas share it.
+				fns = append(fns, func(ctx context.Context) error {
+					return Every(ctx, "comment-ranks", cfg.Comments.RankEvery, a.RankComments)
+				})
+			}
 			if cfg.Candidates.Enabled {
 				// Scoring takes row locks (SKIP LOCKED): replicas share it.
 				job := a.CandidateJob()

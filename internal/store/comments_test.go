@@ -1,0 +1,227 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+)
+
+// outOfSample returns n content IDs with the prefix that the share leaves
+// out, and one it takes.
+func outOfSample(prefix string, share float64, n int) (out []string, in string) {
+	for i := 0; len(out) < n || in == ""; i++ {
+		id := fmt.Sprintf("%s%d", prefix, i)
+		if core.InSample(id, share) {
+			if in == "" {
+				in = id
+			}
+		} else if len(out) < n {
+			out = append(out, id)
+		}
+	}
+	return out, in
+}
+
+func counted(it *core.Item, score int64) *core.Item {
+	it.Counted, it.Score = true, score
+	return it
+}
+
+// TestCommentReading (owner D-093): a brand comment and the sample are
+// read at once (the sample behind, at background priority); any other
+// comment is held with its counts. The ranking job reads the held ones
+// among their post's top comments (score at least 1), raises a waiting
+// sample comment there to top, and reads a held comment again ranked
+// when its counts climb, from content.metrics.v1. A deleted held comment
+// is never read; an erased author's held comments go.
+func TestCommentReading(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	s.CommentShare, s.CommentTop = 0.10, 3
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	readPlan := func(it *core.Item) Plan {
+		p := plan(it)
+		if it.Text == "زين العراق" {
+			p.Read = core.ReadBrand
+		}
+		return p
+	}
+
+	ids, sampleID := outOfSample("fb:comment:r", 0.10, 7)
+	var items []*core.Item
+	// Held: scores 0..5 (ids[0..5]); ids[6] is the brand comment, score 0.
+	for i := range 6 {
+		items = append(items, counted(comment(ids[i], fmt.Sprintf("تعليق %d", i), at, fmt.Sprintf("u%d", i)), int64(i)))
+	}
+	items = append(items, counted(comment(ids[6], "زين العراق", at, "u6"), 0))
+	items = append(items, counted(comment(sampleID, "تعليق في العينة", at, "u7"), 100))
+	st, err := s.Ingest(ctx, items, readPlan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.New != 2 || st.NotSampled != 6 || st.Reads[core.ReadBrand] != 1 || st.Reads[core.ReadSample] != 1 {
+		t.Fatalf("ingest %+v: want the brand and sample comments new, 6 held", st)
+	}
+	reason := func(id string) string {
+		t.Helper()
+		var r *string
+		if err := s.DB.QueryRow(ctx, `SELECT read_reason FROM analysis.content_items WHERE content_id = $1`, id).Scan(&r); err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		if r == nil {
+			return ""
+		}
+		return *r
+	}
+	priority := func(id string) int {
+		return count(t, s, `SELECT priority FROM analysis.analysis_queue WHERE content_id = $1`, id)
+	}
+	if reason(ids[6]) != core.ReadBrand || priority(ids[6]) != core.PriorityNormal {
+		t.Fatalf("brand comment: %q at priority %d", reason(ids[6]), priority(ids[6]))
+	}
+	if reason(sampleID) != core.ReadSample || priority(sampleID) != core.PriorityBackground {
+		t.Fatalf("sample comment: %q at priority %d, want background", reason(sampleID), priority(sampleID))
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.comment_holds WHERE status = 'visible' AND read_at IS NULL`); n != 6 {
+		t.Fatalf("%d held, want 6", n)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.comment_ranks WHERE post_id = 'fb:post:1'`); n != 8 {
+		t.Fatalf("%d ranked, want 8", n)
+	}
+	var brand, sample, held int
+	if err := s.DB.QueryRow(ctx, `SELECT read_brand, read_sample, held FROM analysis.comment_sample_daily WHERE platform = 'facebook'`).
+		Scan(&brand, &sample, &held); err != nil || brand != 1 || sample != 1 || held != 6 {
+		t.Fatalf("daily counts: brand %d, sample %d, held %d (%v)", brand, sample, held, err)
+	}
+
+	// A held comment deleted: never read, whatever its counts.
+	gone := &core.Item{ContentID: ids[4], Platform: "facebook", Kind: core.KindComment, ThreadID: "fb:post:1",
+		CreatedAt: at, ObservedAt: at.Add(time.Minute), Status: core.StatusDeleted}
+	if _, err := s.Ingest(ctx, []*core.Item{gone}, readPlan); err != nil {
+		t.Fatal(err)
+	}
+
+	// Top 3: the sample comment (100), ids[5] (5), and ids[4] (4) deleted,
+	// so ids[3] (3) is read as top; the sample comment, still waiting,
+	// moves up.
+	run, err := s.RankComments(ctx, 3, 1, 100, readPlan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Posts != 1 || run.Read["facebook"][core.ReadTop] != 2 || run.Raised != 1 {
+		t.Fatalf("rank %+v: want 1 post, 2 read as top, the sample raised", run)
+	}
+	for _, id := range []string{ids[5], ids[3], sampleID} {
+		if reason(id) != core.ReadTop || priority(id) != core.PriorityNormal {
+			t.Fatalf("%s: %q at priority %d, want top at normal", id, reason(id), priority(id))
+		}
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.content_items WHERE content_id = $1`, ids[4]); n != 0 {
+		t.Fatal("a deleted held comment was read")
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.comment_holds WHERE read_at IS NOT NULL`); n != 2 {
+		t.Fatalf("%d holds marked read, want 2", n)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.comment_rank_todo`); n != 0 {
+		t.Fatalf("%d posts left on the work list", n)
+	}
+
+	// ids[1] climbs to 50 on content.metrics.v1: read as top. An older
+	// observation of ids[2] changes nothing. ids[0] (score 0) is never
+	// loud.
+	n, err := s.UpsertCommentCounts(ctx, []core.CommentCounts{
+		{ContentID: ids[1], PostID: "fb:post:1", Platform: "facebook", Score: 50, ObservedAt: at.Add(time.Hour)},
+		{ContentID: ids[2], PostID: "fb:post:1", Platform: "facebook", Score: 900, ObservedAt: at.Add(-time.Hour)},
+	})
+	if err != nil || n != 2 {
+		t.Fatalf("counts: %d %v", n, err)
+	}
+	if run, err = s.RankComments(ctx, 3, 1, 100, readPlan); err != nil {
+		t.Fatal(err)
+	}
+	if run.Read["facebook"][core.ReadTop] != 1 || reason(ids[1]) != core.ReadTop {
+		t.Fatalf("rank after counts %+v: want ids[1] read as top", run)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.content_items WHERE content_id = ANY($1)`, []string{ids[0], ids[2]}); n != 0 {
+		t.Fatal("a comment outside the top, or with no likes or replies, was read")
+	}
+	// Unchanged counts again: the post isn't ranked again.
+	if _, err := s.UpsertCommentCounts(ctx, []core.CommentCounts{
+		{ContentID: ids[1], PostID: "fb:post:1", Platform: "facebook", Score: 50, ObservedAt: at.Add(2 * time.Hour)}}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.comment_rank_todo`); n != 0 {
+		t.Fatalf("unchanged counts put the post on the work list (%d)", n)
+	}
+
+	// An erased author's held comment goes, with its counts.
+	if _, err := s.Erase(ctx, core.Erasure{RequestID: "e-hold", Subject: "author", AuthorKey: []byte("u0")}, "analysis"); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.comment_holds WHERE content_id = $1`, ids[0]); n != 0 {
+		t.Fatal("an erased author's held comment was kept")
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.comment_ranks WHERE content_id = $1`, ids[0]); n != 0 {
+		t.Fatal("an erased author's comment counts were kept")
+	}
+}
+
+// TestCommentReadingOff: with always_top 0 nothing is held or ranked, as
+// before D-093.
+func TestCommentReadingOff(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	s.CommentShare = 0.10
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	ids, _ := outOfSample("fb:comment:off", 0.10, 3)
+	var items []*core.Item
+	for i, id := range ids {
+		items = append(items, counted(comment(id, "تعليق", at, fmt.Sprintf("o%d", i)), 10))
+	}
+	st, err := s.Ingest(ctx, items, plan)
+	if err != nil || st.NotSampled != 3 {
+		t.Fatalf("%+v %v", st, err)
+	}
+	for _, q := range []string{`SELECT count(*) FROM analysis.comment_holds`, `SELECT count(*) FROM analysis.comment_ranks`,
+		`SELECT count(*) FROM analysis.comment_rank_todo`} {
+		if n := count(t, s, q); n != 0 {
+			t.Fatalf("%s: %d", q, n)
+		}
+	}
+	if n, err := s.UpsertCommentCounts(ctx, []core.CommentCounts{{ContentID: ids[0], PostID: "fb:post:1", Score: 5, ObservedAt: at}}); err != nil || n != 0 {
+		t.Fatalf("counts kept while off: %d %v", n, err)
+	}
+}
+
+// TestClaimLiveOnly: past the sample's share of the day's cap a claim
+// takes no background entry (the sample and backfill wait).
+func TestClaimLiveOnly(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	background := func(it *core.Item) Plan {
+		p := plan(it)
+		if it.ContentID == "fb:comment:bg" {
+			p.Priority = core.PriorityBackground
+		}
+		return p
+	}
+	if _, err := s.Ingest(ctx, []*core.Item{comment("fb:comment:bg", "خلفية", at, "b1"), comment("fb:comment:live", "مباشر", at, "b2")}, background); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := s.Claim(LiveOnly(ctx), core.LaneBatch, core.RouteComment, 10, time.Minute, 0)
+	if err != nil || len(cs) != 1 || cs[0].Item.ContentID != "fb:comment:live" {
+		t.Fatalf("live-only claim: %d %v", len(cs), err)
+	}
+	more, err := s.ClaimThreads(LiveOnly(ctx), core.LaneBatch, core.RouteComment, []string{"fb:post:1"}, []int{10}, 10, time.Minute)
+	if err != nil || len(more) != 0 {
+		t.Fatalf("live-only top-up took %d (%v)", len(more), err)
+	}
+	cs, err = s.Claim(ctx, core.LaneBatch, core.RouteComment, 10, time.Minute, 0)
+	if err != nil || len(cs) != 1 || cs[0].Item.ContentID != "fb:comment:bg" {
+		t.Fatalf("plain claim: %d %v", len(cs), err)
+	}
+}

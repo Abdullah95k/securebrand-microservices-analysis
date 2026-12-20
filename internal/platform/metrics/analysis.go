@@ -21,7 +21,7 @@ func analysisHist(name, help string, buckets []float64, labels ...string) *prome
 
 var (
 	// Ingest.
-	AnalysisIngested          = analysisCounter("items_ingested_total", "Items ingested by platform, kind and outcome (new, edited, unchanged, skipped, deleted, redacted, suppressed; adopted: analysed from fb.*, its first contract version published without a new AI call; not_sampled: a new comment outside analysis.comments.sample_share, counted, not stored; stale: a contract copy at or below the stored envelope.version, ignored).", "platform", "outcome")
+	AnalysisIngested          = analysisCounter("items_ingested_total", "Items ingested by platform, kind and outcome (new, edited, unchanged, skipped, deleted, redacted, suppressed; adopted: analysed from fb.*, its first contract version published without a new AI call; not_sampled: a new comment in none of the groups read (brand, hot, top or the sample of analysis.comments.sample_share), counted and held unread while analysis.comments.always_top is set, else not stored; stale: a contract copy at or below the stored envelope.version, ignored).", "platform", "outcome")
 	AnalysisUndecodable       = analysisCounter("records_undecodable_total", "Input records that could not be decoded.", "topic")
 	AnalysisIngestPaused      = analysisGauge("ingest_paused", "1 while new comments wait in Kafka because the analysis queue is full (analysis.backpressure); posts keep flowing.")
 	AnalysisIngestPostsPaused = analysisGauge("ingest_posts_paused", "1 while new posts wait in Kafka too, the queue being at its much higher post cap (analysis.backpressure.max_queue_posts).")
@@ -73,6 +73,10 @@ var (
 	AnalysisCandidatesReceived = analysisCounter("candidates_received_total", "Candidate scores' inputs stored by ingest, by kind (candidate: a new or changed discovery.candidate.v1 record; account: a content.account.v1 profile).", "kind")
 	AnalysisCandidateScores    = analysisCounter("candidate_scores_total", "Candidates scored, by outcome (published: a new score on analysis.candidate_score.v1; unchanged: the same as the last one, not sent again; undecodable: a stored record that could not be read).", "outcome")
 	AnalysisCandidatesPending  = analysisGauge("candidates_pending", "Candidates waiting to be scored (a new record or profile).")
+
+	// Reading the loud comments (owner D-093).
+	AnalysisCommentReads  = analysisCounter("comment_reads_total", "Comments stored to be read, by platform and reason (brand: names a tracked entity or a keyword tied to one; hot: on a hot-tier account's post; top: among its post's top comments by likes plus replies; sample: the fixed share of the rest).", "platform", "reason")
+	AnalysisCommentCounts = analysisCounter("comment_counts_total", "Comments' counts received without their text (a partial comment record or content.metrics.v1), to rank them.")
 
 	// Outbox, erasure, rollups.
 	AnalysisOutboxBacklog = analysisGauge("outbox_backlog", "Records waiting in the outbox.")

@@ -43,6 +43,13 @@ func decodeContract(topic string, value []byte) ([]Event, error) {
 			return nil, fmt.Errorf("comment without envelope.id")
 		}
 		it = FromContractComment(&m)
+		if it == nil {
+			// A partial record with no text: its counts, when it carries
+			// them, still rank the comment.
+			if c := commentCounts(&m); c != nil {
+				return []Event{{Counts: c}}, nil
+			}
+		}
 	}
 	if it == nil {
 		return nil, nil
@@ -143,6 +150,7 @@ func FromContractComment(m *contentv1.Comment) *core.Item {
 	if env.GetPartial() {
 		return partial(it)
 	}
+	it.Score, it.Counted = commentScore(m.GetCounts())
 	it.Text, it.RemoveSpans = joinTexts(m.GetText())
 	it.LangHint = m.GetText().GetPlatformLanguage()
 	for _, md := range m.GetAttachments() {

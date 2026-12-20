@@ -245,6 +245,10 @@ func printRequests(b *strings.Builder, r store.PlatformReport) {
 		}
 		fmt.Fprintf(b, "comments, %s (by Iraq day, since the window's first): %d received, %d in the %.4g%% sample (%.1f%%), %d kept outside it for the real-time lane; the rest counted, not stored%s\n",
 			c.Platform, c.Received, c.Sampled, 100*c.Share, pct, c.Urgent, scale)
+		if c.Brand+c.Hot+c.Top+c.Read+c.Held > 0 {
+			fmt.Fprintf(b, "  new comments read (D-093): %d naming a brand, %d from a hot account, %d among their post's top, %d by the sample; %d held outside the sample for the ranking (stored, not analysed). Only the sample scales: the others are chosen, not random\n",
+				c.Brand, c.Hot, c.Top, c.Read, c.Held)
+		}
 	}
 }
 

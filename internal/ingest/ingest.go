@@ -70,6 +70,9 @@ func New(cfg Config) (*Consumer, error) {
 	// The candidate scores' inputs (analysis.candidates.enabled): few
 	// records, never paused.
 	base = append(base, cfg.Decoder.CandidateTopics()...)
+	// The comments' counts (analysis.comments.metrics_topic): they only
+	// rank comments, never paused.
+	base = append(base, cfg.Decoder.MetricsTopics()...)
 	if len(base) == 0 {
 		return nil, errors.New("ingest: no input topics (analysis.inputs)")
 	}
@@ -220,6 +223,7 @@ func (c *Consumer) Flush(ctx context.Context, recs []*kgo.Record) error {
 		erasures []*core.Erasure
 		accounts []core.AccountProfile
 		cands    []core.Candidate
+		counts   []core.CommentCounts
 	)
 	for _, r := range recs {
 		topic := strings.TrimPrefix(r.Topic, c.prefix)
@@ -248,6 +252,8 @@ func (c *Consumer) Flush(ctx context.Context, recs []*kgo.Record) error {
 					e.Candidate.Key = string(r.Key)
 				}
 				cands = append(cands, *e.Candidate)
+			case e.Counts != nil:
+				counts = append(counts, *e.Counts)
 			}
 		}
 	}
@@ -266,6 +272,20 @@ func (c *Consumer) Flush(ctx context.Context, recs []*kgo.Record) error {
 				ametrics.Ingested.WithLabelValues(platform, k).Add(float64(v))
 			}
 		}
+		for reason, v := range st.Reads {
+			if v > 0 {
+				ametrics.CommentReads.WithLabelValues(platform, reason).Add(float64(v))
+			}
+		}
+	}
+	// Comments' counts without their text: they rank the comments
+	// (analysis.comments.always_top; ignored when it is 0).
+	if len(counts) > 0 {
+		n, err := c.store.UpsertCommentCounts(ctx, counts)
+		if err != nil {
+			return fmt.Errorf("comment counts: %w", err)
+		}
+		ametrics.CommentCounts.WithLabelValues().Add(float64(n))
 	}
 	// Files announced before their post (or comment) wait for it
 	// (analysis.media.owner_wait): now that it is stored, they go ahead. A

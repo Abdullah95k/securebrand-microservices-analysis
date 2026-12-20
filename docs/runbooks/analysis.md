@@ -133,8 +133,9 @@ Credentials come from the platform's secrets (`platform-credentials`, `ai-provid
 
 **The comment sample** (the owner's D-053, 11 Nov): `analysis.comments.sample_share` (production 0.10) is the share of comments analysed.
 - **Which ones:** a comment is in or out by its content ID alone (a hash), so the same comment always gets the same answer, on every platform, the backlog included. Posts aren't sampled.
-- **Outside the share:** a new comment is counted, not stored or analysed. Its raw text stays with the platform (ClickHouse; fbs's Postgres for Facebook) for a later analysis. `sb_analysis_items_ingested_total{outcome="not_sampled"}` counts these.
+- **Outside the share:** a new comment is counted, not analysed. Its raw text stays with the platform (ClickHouse; fbs's Postgres for Facebook) for a later analysis. `sb_analysis_items_ingested_total{outcome="not_sampled"}` counts these. Since 20 Dec (D-093) it is also held here, unread, in case its likes and replies place it among its post's top comments: see [Reading the loud comments](#reading-the-loud-comments).
 - **Always kept:**
+  - a comment naming a tracked brand, from a hot account, or among its post's top comments ([Reading the loud comments](#reading-the-loud-comments));
   - a comment that takes the real-time lane (hot account, tracked entity);
   - a comment already stored, so its edits and deletions keep it current.
 - **To read it:** `sb-analysis stats` prints per platform the comments received, those in the sample, those kept outside it, and the factor to scale analysed comments by (1/share). Counts are per Iraq day (`analysis.comment_sample_daily`). A re-sent comment counts each time, in or out alike, so sampled ÷ received stays close to the share.
@@ -148,6 +149,32 @@ Credentials come from the platform's secrets (`platform-credentials`, `ai-provid
 - Ingest of comments resumes once the queue is down to `resume_queue` (150,000). The queue can pass the cap by one ingest batch, plus the posts.
 - **Kafka keeps 7 days.** Comments paused longer than that are gone from Kafka, and comes back only through a backfill from the permanent store. `AnalysisIngestPaused` warns after an hour paused.
 - **To clear it,** fix the cause above. Raise `max_queue` only if Postgres has room: each queued item is a row.
+
+## Reading the loud comments
+
+Since 20 Dec 2026 (the owner's D-093, item 6; REQ-026), the comments people react to and those naming a client's brand are always read, and the 1-in-10 sample covers the rest. Each new comment stored gets the reason it was read, in `content_items.read_reason` (also in `agent.items`):
+
+| Reason | Which comments | Config |
+|---|---|---|
+| `brand` | Names a tracked entity (an own brand, a competitor or the watch list: the entity finder, unambiguous aliases only), or a keyword of the owner's list tied to one. A keyword is tied when its group is a tracked entity's ID, or its spelling finds one tracked entity; its current non-ambiguous variants count with it. The tie is worked out again every minute (the log gives the count of tied keywords, never the keywords). | `analysis.comments.always_brand` (true) |
+| `hot` | From an account in `analysis.urgent.hot_accounts`, as before. | |
+| `top` | Among its post's `always_top` (50) comments by score, with a score of at least `top_min_score` (1): its likes (else the total of its reactions) plus its replies. Replies count as comments of their post. A comment with no reactions falls to the sample. | `always_top`, `top_min_score`, `rank_every` (2 min) |
+| `sample` | In the hash sample (`sample_share`, production 0.10), as before. | `sample_share` |
+| `post` | A post (posts are not sampled). | |
+
+A comment stored before (or by an older version) keeps its stored reason, or none.
+
+- **Counts:** the counts come with each comment record (a record with counts and no text, a partial one, counts too) and, with `analysis.comments.metrics_topic: true`, from `content.metrics.v1` (the platform's count updates, keyed by post; `target_kind` comment, `parent_id` its post). Post metrics are not used. Each comment's latest counts are kept in `analysis.comment_ranks` (the latest observation wins), so a post ranks all its comments, read or not.
+- **Held comments:** a new comment outside every group above is held unread in `analysis.comment_holds` with its text (the latest version wins; a deletion marks it `deleted`, never removes it). Nothing is deleted outside erasure. Only with `always_top` above 0.
+- **The ranking job** (ingest role, every `rank_every`; replicas share it, `SKIP LOCKED`): a post goes on a work list (`analysis.comment_rank_todo`) when a comment's score changes, a comment is held, or a comment is deleted (a place frees up). The job takes the posts on the list, finds each one's top comments (deleted ones take no place), and:
+  - stores and queues a held comment now among them, read as `top` (or `brand` or `hot` if that applies now);
+  - moves a sample comment still waiting in the queue up to normal priority, with reason `top`.
+  A comment once read stays read: dropping out of the top later changes nothing.
+- **The budget:** the caps stay (`analysis.budget.daily_usd`, $60; each route's `daily_usd`, the comment route $40 in production). When the day's spend reaches `sample_budget_share` (0.8) of the day's cap, or a route's spend that share of its own cap (the comment route at $32), only that route's live items are claimed (urgent and normal priority: brand, hot, top and posts); sample comments (background priority) wait for the next day. At a cap everything on it stops, as before.
+- **Erasure (apply mode):** an erased author's or source's held comments and counts are deleted with the rest.
+- **To read it:** `sb-analysis stats` prints per platform and Iraq day the new comments read by reason and those held. Only the sample scales to all comments (×1/share); brand, hot and top reads are chosen, not random.
+- **Watch:** `sb_analysis_comment_reads_total{platform,reason}` (new comments queued to be read, by reason), `sb_analysis_comment_counts_total` (comment counts received without their text); the log line `analysis: comments ranked`.
+- **Off:** `always_top: 0` stops holding, ranking and reading `content.metrics.v1`; `always_brand: false` stops the brand reason for keywords (tracked entities named in a comment still make it urgent, as before, while `analysis.urgent.tracked_entities` is on).
 
 ## Media
 
@@ -522,6 +549,8 @@ The password file is created by the operator. Never pass passwords on the comman
 | Metric | Meaning |
 |---|---|
 | `sb_analysis_items_ingested_total{outcome}` | new, edited, unchanged, skipped, deleted, redacted, suppressed |
+| `sb_analysis_comment_reads_total{platform,reason}` | new comments queued to be read, by reason: brand, hot, top, sample ([Reading the loud comments](#reading-the-loud-comments)) |
+| `sb_analysis_comment_counts_total` | comment counts received without their text (partial comment records, `content.metrics.v1`) |
 | `sb_analysis_items_analyzed_total{route,model,outcome}` | written, stale (edited meanwhile), duplicate |
 | `sb_analysis_items_failed_total{route,reason}` | missing, invalid, truncated, refused, error |
 | `sb_analysis_items_deduplicated_total{route}` | items that shared the answer of an identical item of the same thread and parent (not sent to the model) |

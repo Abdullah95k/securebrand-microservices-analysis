@@ -158,6 +158,16 @@ func (s *Store) applyErasure(ctx context.Context, e core.Erasure, consumer strin
 		if err != nil {
 			return err
 		}
+		// Their held comments (owner D-093), never read, go as well.
+		col := "author_key"
+		if e.Subject == "source" {
+			col = "source_id"
+		}
+		held, err := eraseHolds(ctx, tx, col, arg)
+		if err != nil {
+			return err
+		}
+		stats["held_comments"] = held
 		if e.Subject == "author" {
 			// The author's behaviour profile (bot detection) goes too.
 			tag, err := tx.Exec(ctx, `DELETE FROM analysis.authors WHERE author_key = $1`, e.AuthorKey)
@@ -294,6 +304,13 @@ func eraseItems(ctx context.Context, tx pgx.Tx, s *Store, keys []itemKey, keepRo
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM analysis.embed_queue WHERE content_id = ANY($1)`, ids); err != nil {
 		return nil, fmt.Errorf("erase embed queue: %w", err)
+	}
+	// A comment read after it was held: its held copy and its counts.
+	if _, err := tx.Exec(ctx, `DELETE FROM analysis.comment_holds WHERE content_id = ANY($1)`, ids); err != nil {
+		return nil, fmt.Errorf("erase held comments: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM analysis.comment_ranks WHERE content_id = ANY($1)`, ids); err != nil {
+		return nil, fmt.Errorf("erase comment counts: %w", err)
 	}
 	var tag interface{ RowsAffected() int64 }
 	var err error

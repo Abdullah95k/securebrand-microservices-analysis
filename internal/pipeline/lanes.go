@@ -62,7 +62,14 @@ func (p *Pipeline) RealtimeOnce(ctx context.Context) (int, error) {
 		if rc, ok := p.Cfg.Routes[route]; !ok || !rc.On() {
 			continue
 		}
-		claimed, err := p.Store.Claim(ctx, core.LaneRealtime, route, p.Cfg.Grouping.MaxItems*2, p.Cfg.Realtime.Lease, p.Cfg.Realtime.Wait)
+		cctx := ctx
+		if reserved, err := p.Budget.Reserved(ctx, route); err != nil {
+			errs = append(errs, err)
+			continue
+		} else if reserved {
+			cctx = store.LiveOnly(ctx) // the sample waits (owner D-093)
+		}
+		claimed, err := p.Store.Claim(cctx, core.LaneRealtime, route, p.Cfg.Grouping.MaxItems*2, p.Cfg.Realtime.Lease, p.Cfg.Realtime.Wait)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -245,6 +252,13 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 	} else if spent {
 		slog.Info("analysis: batch round skipped: the budget is spent for today", "route", route)
 		return nil
+	}
+	// Past the sample's share of the day's cap, only live entries are
+	// claimed: the comment sample and backfill wait (owner D-093).
+	if reserved, err := p.Budget.Reserved(ctx, route); err != nil {
+		return err
+	} else if reserved {
+		ctx = store.LiveOnly(ctx)
 	}
 	// Shared across the platforms waiting, so a new collector's items
 	// aren't held behind an older backlog, and the recently published first
