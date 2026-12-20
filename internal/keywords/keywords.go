@@ -37,17 +37,26 @@ import (
 // job waits for it.
 var ErrNoList = errors.New("keywords: the keyword list is not there yet")
 
-// languageRe is a keyword's language: a lower-case ISO 639 code.
-var languageRe = regexp.MustCompile(`^[a-z]{2,3}$`)
+// languageRe is a keyword's language: an ISO 639 code, with a subtag for
+// the script ("ar-Latn", Arabizi).
+var languageRe = regexp.MustCompile(`^[a-z]{2,3}(-[a-z0-9]+)?$`)
+
+// groupRe is what contracts.KeywordID's group may hold
+// (contracts.ValidKeywordID): lower-case ASCII letters, digits, - and _.
+var groupRe = regexp.MustCompile(`^[a-z0-9_-]+$`)
 
 // Parse reads a keyword list: one keyword per line, "keyword<TAB>language"
 // or "keyword<TAB>language<TAB>group". Empty lines and lines starting with
 // # are skipped. Without a group, the keyword (folded) is its own group.
-// The same keyword ID twice is kept once. A malformed line is an error
-// naming its line number only (the list is the owner's: its words are
-// never logged).
-func Parse(r io.Reader) ([]store.Keyword, error) {
-	var out []store.Keyword
+// The same keyword ID twice is kept once.
+//
+// A keyword ID's group must be lower-case ASCII (contracts.ValidKeywordID),
+// so a line whose group isn't, or with no group and a keyword that isn't
+// one such word (بغداد, "Zain Iraq"), can't have an ID: it is left out,
+// and its line number returned in skipped, until the list gives it a
+// group. A malformed line is an error. Errors and skipped lines name line
+// numbers only (the list is the owner's: its words are never logged).
+func Parse(r io.Reader) (list []store.Keyword, skipped []int, err error) {
 	seen := map[string]bool{}
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -61,35 +70,53 @@ func Parse(r io.Reader) ([]store.Keyword, error) {
 		}
 		f := strings.Split(line, "\t")
 		if len(f) < 2 || len(f) > 3 {
-			return nil, fmt.Errorf("keywords: line %d: want keyword<TAB>language[<TAB>group]", n)
+			return nil, nil, fmt.Errorf("keywords: line %d: want keyword<TAB>language[<TAB>group]", n)
 		}
 		kw := strings.Join(strings.Fields(f[0]), " ")
 		lang := strings.ToLower(strings.TrimSpace(f[1]))
 		if contracts.FoldKeyword(kw) == "" || !languageRe.MatchString(lang) {
-			return nil, fmt.Errorf("keywords: line %d: empty keyword or a language that isn't an ISO 639 code", n)
+			return nil, nil, fmt.Errorf("keywords: line %d: empty keyword or a language that isn't an ISO 639 code", n)
 		}
 		group := contracts.FoldKeyword(kw)
 		if len(f) == 3 && strings.TrimSpace(f[2]) != "" {
-			group = contracts.FoldKeyword(f[2])
+			group = strings.ToLower(strings.TrimSpace(f[2]))
 		}
+		if !groupRe.MatchString(group) {
+			skipped = append(skipped, n)
+			continue
+		}
+		lang = Language(lang)
 		id := contracts.KeywordID(group, lang, kw)
 		if seen[id] {
 			continue
 		}
 		seen[id] = true
-		out = append(out, store.Keyword{ID: id, Keyword: kw, Group: group, Language: lang})
+		list = append(list, store.Keyword{ID: id, Keyword: kw, Group: group, Language: lang})
 	}
-	return out, sc.Err()
+	return list, skipped, sc.Err()
+}
+
+// Language writes a language tag as the contract does: the code in lower
+// case, a four-letter script subtag capitalised ("ar-Latn").
+func Language(tag string) string {
+	code, sub, ok := strings.Cut(strings.ToLower(tag), "-")
+	if ok && len(sub) == 4 {
+		return code + "-" + strings.ToUpper(sub[:1]) + sub[1:]
+	}
+	if ok {
+		return code + "-" + sub
+	}
+	return code
 }
 
 // Load reads the list file; ErrNoList when it doesn't exist.
-func Load(path string) ([]store.Keyword, error) {
+func Load(path string) ([]store.Keyword, []int, error) {
 	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, ErrNoList
+		return nil, nil, ErrNoList
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
 	return Parse(f)
@@ -109,11 +136,14 @@ type Job struct {
 	MaxRequests int
 
 	waiting bool
+	skipped string
 }
 
 // Stats counts one run.
 type Stats struct {
 	store.KeywordSync
+	// Skipped: lines of the list left out for want of an ASCII group.
+	Skipped                    int
 	Expanded, Failed, Requests int
 }
 
@@ -126,7 +156,18 @@ const lease = 10 * time.Minute
 // that is down, or a budget reached, defers the rest to the next run.
 func (j *Job) Run(ctx context.Context) (Stats, error) {
 	var st Stats
-	list, err := Load(j.Cfg.File)
+	list, skipped, err := Load(j.Cfg.File)
+	st.Skipped = len(skipped)
+	ametrics.Keywords.WithLabelValues("skipped").Set(float64(len(skipped)))
+	if s := fmt.Sprint(skipped); len(skipped) > 0 && s != j.skipped {
+		// Line numbers only, once per change of the list.
+		first := skipped[:min(len(skipped), 20)]
+		slog.Warn("analysis: keyword lines left out: no ASCII group for their ID; give them a third column",
+			"count", len(skipped), "first_lines", fmt.Sprint(first))
+	}
+	if err == nil {
+		j.skipped = fmt.Sprint(skipped)
+	}
 	switch {
 	case errors.Is(err, ErrNoList):
 		if !j.waiting {

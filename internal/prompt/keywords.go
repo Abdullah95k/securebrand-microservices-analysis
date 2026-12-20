@@ -21,21 +21,22 @@ const KeywordsPromptVersion = "kw1"
 const KeywordsSystem = `You help a service that monitors Iraqi social media (Facebook, Instagram, TikTok, YouTube, X) for brands and media analysts. Collectors search and match a list of keywords; a post that writes a keyword another way is missed. For every keyword given, list the other spellings people in Iraq really type to mean the same person, place, brand or thing:
 
 - dialect: Iraqi Arabic forms and colloquial words for it.
-- arabizi: Arabic in Latin letters and digits (2 for hamza, 3 for ain, 5 for kha, 6 for ta, 7 for ha, 8 or g for qaf, 9 for sad), as people commonly write it.
+- arabizi: Arabic in Latin letters and digits (2 for hamza, 3 for ain, 5 for kha, 6 for ta, 7 for ha, 8 or g for qaf, 9 for sad), as people commonly write it; language ar-Latn.
 - nickname: nicknames, short forms, abbreviations and popular names for the same person, place, brand or thing.
 - misspelling: typing mistakes people really make (swapped, missing or doubled letters, a near letter on the keyboard).
 - kurdish: the Sorani form (language ckb, Arabic script) and the Kurmanji or Badini form (language kmr, Latin script).
 - hashtag: hashtags people use for it, with the # and underscores between words (#بغداد, #بغداد_الان).
-- other: the usual name in English or Turkmen, and other forms.
+- other: the usual name in English, and other forms.
 
-Spellings that differ only in hamza forms (أ إ آ ا), ة or ه, ى or ي, ك or ک, diacritics, tatweel, letter case or apostrophes are already matched: don't list them. Don't repeat the keyword itself. Give the language of each spelling (ar for Arabic, including Arabizi; ckb, kmr, en, tr, fa). Set ambiguous to true when the spelling is also a common word or another well-known name, so a match on it alone would mostly find unrelated posts. confidence (0 to 100) is how sure you are that people really write it this way for this keyword. List the most used first. Fewer is fine: never invent spellings nobody uses.
+Spellings that differ only in hamza forms (أ إ آ ا), ة or ه, ى or ي, ك or ک, diacritics, tatweel, letter case or apostrophes are already matched: don't list them. Don't repeat the keyword itself. Give the language of each spelling: ar (Arabic in Arabic letters), ar-Latn (Arabizi), ckb, kmr or en. Set ambiguous to true when the spelling is also a common word or another well-known name, so a match on it alone would mostly find unrelated posts. confidence (0 to 100) is how sure you are that people really write it this way for this keyword. List the most used first. Fewer is fine: never invent spellings nobody uses.
 
 Answer only with the JSON object the schema requires, one entry per keyword id.`
 
 // The answer's closed lists.
 var (
 	keywordKinds = []string{"dialect", "arabizi", "nickname", "misspelling", "kurdish", "hashtag", "other"}
-	keywordLangs = []string{"ar", "ckb", "kmr", "en", "tr", "fa"}
+	// The contract's variant languages (analysis.v1.KeywordVariant).
+	keywordLangs = []string{"ar", "ar-Latn", "ckb", "kmr", "en"}
 )
 
 // KeywordInput is one keyword shown to the model. ID is the request's own
@@ -144,9 +145,18 @@ func ParseKeywords(raw string, in []KeywordInput, maxVariants int) (map[string][
 				!oneOf(v.Kind, keywordKinds) || !oneOf(v.Language, keywordLangs) {
 				continue
 			}
+			// Arabic in Latin letters is Arabizi (ar-Latn), and ar-Latn in
+			// Arabic letters is plain ar, whatever the model said.
+			lang, script := v.Language, Script(sp)
+			switch {
+			case lang == "ar" && script == "latin":
+				lang = "ar-Latn"
+			case lang == "ar-Latn" && script == "arabic":
+				lang = "ar"
+			}
 			var p Problems
-			vs = append(vs, KeywordVariant{ID: contracts.KeywordID(k.Group, v.Language, sp), Spelling: sp, Language: v.Language,
-				Script: Script(sp), Kind: v.Kind, Confidence: clamp(percent(v.Confidence), 0, 1, &p), Ambiguous: v.Ambiguous})
+			vs = append(vs, KeywordVariant{ID: contracts.KeywordID(k.Group, lang, sp), Spelling: sp, Language: lang,
+				Script: script, Kind: v.Kind, Confidence: clamp(percent(v.Confidence), 0, 1, &p), Ambiguous: v.Ambiguous})
 		}
 		// The most confident first; of spellings folding alike, the most
 		// confident stays.

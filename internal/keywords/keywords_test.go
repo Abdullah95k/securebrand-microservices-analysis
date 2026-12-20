@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,37 +23,48 @@ import (
 )
 
 // TestParse: two or three columns, a byte-order mark, CRLF, comments and
-// blank lines; the folded keyword is its own group unless one is given;
-// the same ID twice is kept once; a malformed line is refused by its line
-// number, without its words.
+// blank lines; a one-word ASCII keyword is its own group, others need the
+// group column (KeywordID's group is lower-case ASCII), and their lines
+// are skipped by number until they have one; a script subtag is written as
+// the contract does (ar-Latn); the same ID twice is kept once; a malformed
+// line is refused by its line number, without its words.
 func TestParse(t *testing.T) {
-	in := "\ufeff# the owner's list\r\nبغداد\tar\tbaghdad\r\n\nBaghdad\tEN\tBaghdad\nبَغداد\tar\tbaghdad\nZain  Iraq\ten\n  \nاربيل\tckb\n"
-	got, err := keywords.Parse(strings.NewReader(in))
+	in := "\ufeff# the owner's list\r\nبغداد\tar\tbaghdad\r\n\nBaghdad\tEN\tBaghdad\nبَغداد\tar\tbaghdad\nZain  Iraq\ten\n  \nاربيل\tckb\n" +
+		"Zain\ten\nbaghdad\tAR-LATN\tbaghdad\nكورك\tar\tKorek Telecom\nآسياسيل\tar\tasia_cell-1\n"
+	got, skipped, err := keywords.Parse(strings.NewReader(in))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []store.Keyword{
 		{ID: "baghdad:ar:بغداد", Keyword: "بغداد", Group: "baghdad", Language: "ar"},
 		{ID: "baghdad:en:baghdad", Keyword: "Baghdad", Group: "baghdad", Language: "en"},
-		{ID: "zain iraq:en:zain iraq", Keyword: "Zain Iraq", Group: "zain iraq", Language: "en"},
-		{ID: contracts.KeywordID("اربیل", "ckb", "اربيل"), Keyword: "اربيل", Group: "اربیل", Language: "ckb"},
+		{ID: "zain:en:zain", Keyword: "Zain", Group: "zain", Language: "en"},
+		{ID: "baghdad:ar-latn:baghdad", Keyword: "baghdad", Group: "baghdad", Language: "ar-Latn"},
+		{ID: contracts.KeywordID("asia_cell-1", "ar", "آسياسيل"), Keyword: "آسياسيل", Group: "asia_cell-1", Language: "ar"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %+v", got)
 	}
 	for i := range want {
-		if got[i] != want[i] {
+		if got[i] != want[i] || !contracts.ValidKeywordID(got[i].ID) {
 			t.Fatalf("keyword %d: %+v, want %+v", i, got[i], want[i])
 		}
 	}
+	// "Zain Iraq" and اربيل have no ASCII group; "Korek Telecom" isn't one.
+	if fmt.Sprint(skipped) != "[6 8 11]" {
+		t.Fatalf("skipped lines %v, want [6 8 11]", skipped)
+	}
 	for _, bad := range []string{"سر\n", "a\tar\tb\tc\n", "\tar\n", "a\tarabic\n", "a\t\n"} {
-		_, err := keywords.Parse(strings.NewReader("ok\tar\n" + bad))
+		_, _, err := keywords.Parse(strings.NewReader("ok\tar\n" + bad))
 		if err == nil || !strings.Contains(err.Error(), "line 2") || strings.Contains(err.Error(), "سر") {
 			t.Fatalf("%q: %v", bad, err)
 		}
 	}
-	if _, err := keywords.Load(filepath.Join(t.TempDir(), "none.tsv")); !errors.Is(err, keywords.ErrNoList) {
+	if _, _, err := keywords.Load(filepath.Join(t.TempDir(), "none.tsv")); !errors.Is(err, keywords.ErrNoList) {
 		t.Fatalf("missing file: %v", err)
+	}
+	if keywords.Language("ar-latn") != "ar-Latn" || keywords.Language("CKB") != "ckb" || keywords.Language("en-gb") != "en-gb" {
+		t.Fatal("language tags")
 	}
 }
 
@@ -151,7 +163,7 @@ func TestJobKeepsVariants(t *testing.T) {
 	if s, err := j.Run(ctx); err != nil || s.Requests != 0 {
 		t.Fatalf("empty list: %+v %v", s, err)
 	}
-	write(t, file, "بغداد\tar\tbaghdad\nزين\tar\tzain\nكورك\tar\n")
+	write(t, file, "بغداد\tar\tbaghdad\nزين\tar\tzain\nكورك\tar\tkorek\n")
 	s, err := j.Run(ctx)
 	if err != nil || s.Added != 3 || s.Requests != 2 || s.Expanded != 3 || s.Failed != 0 {
 		t.Fatalf("first run: %+v %v", s, err)
@@ -181,10 +193,10 @@ func TestJobKeepsVariants(t *testing.T) {
 	if listed, _, err := st.KeywordCounts(ctx, "kw1"); err != nil || listed != 3 {
 		t.Fatalf("emptied list: %d listed %v", listed, err)
 	}
-	write(t, file, "زين\tar\tzain\nكورك\tar\nاسيا سيل\tar\n")
+	write(t, file, "زين\tar\tzain\nكورك\tar\tkorek\nاسيا سيل\tar\tasiacell\nZain Iraq\ten\n")
 	before := p.calls()
 	s, err = j.Run(ctx)
-	if err != nil || s.Added != 1 || s.Unlisted != 1 || s.Requests != 1 || s.Expanded != 1 {
+	if err != nil || s.Added != 1 || s.Unlisted != 1 || s.Requests != 1 || s.Expanded != 1 || s.Skipped != 1 {
 		t.Fatalf("changed list: %+v %v", s, err)
 	}
 	if last := p.users[before]; !strings.Contains(last, "اسيا سيل") || strings.Contains(last, "زين") {
@@ -199,7 +211,7 @@ func TestJobKeepsVariants(t *testing.T) {
 		t.Fatalf("an unlisted keyword lost its variants: %+v", vs)
 	}
 	// Back on the list: listed again, not run again (same input).
-	write(t, file, "بغداد\tar\tbaghdad\nزين\tar\tzain\nكورك\tar\nاسيا سيل\tar\n")
+	write(t, file, "بغداد\tar\tbaghdad\nزين\tar\tzain\nكورك\tar\tkorek\nاسيا سيل\tar\tasiacell\n")
 	if s, err := j.Run(ctx); err != nil || s.Relisted != 1 || s.Requests != 0 {
 		t.Fatalf("relisted: %+v %v", s, err)
 	}

@@ -32,13 +32,16 @@ func TestParseKeywords(t *testing.T) {
 			{"spelling":"   ","language":"ar","kind":"dialect","ambiguous":false,"confidence":70},
 			{"spelling":"#","language":"ar","kind":"hashtag","ambiguous":false,"confidence":70},
 			{"spelling":"` + strings.Repeat("ب", MaxSpellingRunes+1) + `","language":"ar","kind":"dialect","ambiguous":false,"confidence":70},
-			{"spelling":"بغدات","language":"ar","kind":"misspelling","ambiguous":true,"confidence":140}
+			{"spelling":"بغدات","language":"ar","kind":"misspelling","ambiguous":true,"confidence":140},
+			{"spelling":"bexda","language":"ar","kind":"arabizi","ambiguous":false,"confidence":85},
+			{"spelling":"بغداديه","language":"ar-Latn","kind":"dialect","ambiguous":false,"confidence":10},
+			{"spelling":"Bağdat","language":"tr","kind":"other","ambiguous":false,"confidence":90}
 		]},
 		{"id":"k1","variants":[{"spelling":"x","language":"en","kind":"other","ambiguous":false,"confidence":90}]},
 		{"id":"k9","variants":[{"spelling":"y","language":"en","kind":"other","ambiguous":false,"confidence":90}]},
 		{"id":"k2","variants":[]}
 	]}` + "\n```"
-	got, err := ParseKeywords(raw, in, 4)
+	got, err := ParseKeywords(raw, in, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,9 +55,9 @@ func TestParseKeywords(t *testing.T) {
 	for _, v := range got["k1"] {
 		spellings = append(spellings, v.Spelling)
 	}
-	// Folded "baghdad" twice: the first (arabizi, 60) is kept; the cap of 4
-	// drops the least confident.
-	if want := "بغدات,Baghdad,#بغداد,بەغدا"; strings.Join(spellings, ",") != want {
+	// Folded "baghdad" twice: the more confident (other, 95) is kept; the
+	// cap of 5 drops the least confident; Turkmen isn't a variant language.
+	if want := "بغدات,Baghdad,#بغداد,bexda,بەغدا"; strings.Join(spellings, ",") != want {
 		t.Fatalf("k1 variants %v, want %s", spellings, want)
 	}
 	v := got["k1"]
@@ -64,8 +67,15 @@ func TestParseKeywords(t *testing.T) {
 	if v[1].ID != "baghdad:en:baghdad" || v[1].Script != "latin" || v[1].Kind != "other" || v[1].Confidence != 0.95 {
 		t.Fatalf("second variant %+v", v[1])
 	}
-	if v[3].Language != "ckb" || v[3].Confidence != 0.8 {
-		t.Fatalf("fraction confidence %+v", v[3])
+	// Arabic in Latin letters is Arabizi, whatever language the model gave.
+	if v[3].Language != "ar-Latn" || v[3].ID != "baghdad:ar-latn:bexda" || v[3].Script != "latin" {
+		t.Fatalf("arabizi %+v", v[3])
+	}
+	if v[4].Language != "ckb" || v[4].Confidence != 0.8 {
+		t.Fatalf("fraction confidence %+v", v[4])
+	}
+	if !contracts.ValidKeywordID(v[3].ID) || !contracts.ValidKeywordID(v[0].ID) {
+		t.Fatalf("IDs not in KeywordID's form: %s %s", v[3].ID, v[0].ID)
 	}
 	if _, err := ParseKeywords("no json", in, 4); err == nil {
 		t.Fatal("an answer with no JSON was accepted")

@@ -221,7 +221,7 @@ func keywordsAnswer(req provider.Request) string {
 	out := []map[string]any{}
 	for _, k := range kws {
 		lang := k.Language
-		if lang != "ar" && lang != "ckb" && lang != "kmr" && lang != "en" {
+		if lang != "ar" && lang != "ar-Latn" && lang != "ckb" && lang != "kmr" && lang != "en" {
 			lang = "ar"
 		}
 		v := map[string]any{"spelling": "#" + strings.ReplaceAll(k.Keyword, " ", "_"), "language": lang, "kind": "hashtag",
