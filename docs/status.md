@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 21 December 2026, 02:01 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 21 December 2026, 02:16 (Iraq time).*
 
 ## Where it stands
 
@@ -838,3 +838,14 @@
 - **21 Dec, 01:54 Iraq time: L1b merged** (pull request #115, `976456b`); sent to the master to pin. Off by default: to switch it on, create `analysis.account_location.v1`, then set `analysis.location.enabled`.
 - **21 Dec, 01:56 Iraq time: the master pinned L1b (`976456b`) with `analysis.location.enabled` true and `publish: all`** (platform #278, merged). The topic already existed (platform #276). Account locations are now on. Next for D-101, at the master's request: the audience mix (`analysis.audience_mix.v1`).
 - **21 Dec, 02:01 Iraq time: faces scope; pull request #116 open.** The media's owner kind (`MediaReady.owner_kind`) is now kept with each media job and in `face_media`. Without it, the owner ID's kind is used. Migration 00037 fills it for media stored before, from their owner IDs, and deletes nothing. An organisation's user acts on, and sees, only faces in its sources' posts and comments. Anything else is refused as out of scope, which the outcomes PR will report as `OUT_OF_SCOPE`. A media whose kind isn't known counts as staff only. Seeding a person from an account was already staff only.
+- **21 Dec, 02:03 Iraq time: the master approved the audience mix plan (L5)**: L5a (the comment network) and L5b (the daily mix), both off by default.
+  - Languages come from what the AI already read until L2. The AI budget is $0.01 a day, so coverage starts near zero, and `commenters_with_language` must show that honestly. L2 (the local dialect detector, no AI spend) comes right after L5 and fills the languages.
+  - Size is fine: the new server is an AX102 with about 1.9 TB of mirrored NVMe, and no production measurement is needed. The master asked for counts-only metrics of the network's rows and size.
+- **21 Dec, 02:06 Iraq time: faces scope merged** (pull request #116, `3c0bfaa`); sent to the master to pin. Nothing to switch on.
+- **21 Dec, 02:16 Iraq time: D-101 L5a, the comment network; pull request #117 open. Off by default** (`analysis.audience.enabled`). With it on, every comment and reply record, read or not, adds one row: the post's account, the commenter, and the Iraq day it was published.
+  - A comment read again counts once: each comment has one row, keyed by a hash of its ID, rather than +1 per page, commenter and day.
+  - Rows are kept 35 days (`keep_days`), then rolled into monthly totals every hour; a comment published before that isn't counted. Nothing is thrown away.
+  - Erasure: an erased account's rows, monthly totals and number go.
+  - Measured locally: about 118 bytes a comment with its indexes. That's about 11 GB at today's 2.7 million comment records a day, and 35 GB at the worst day seen. My earlier figure for the master (9 to 28 GB, with 60 days kept) was too low; with 35 days kept it's this.
+  - New: migration 00038, config `analysis.audience`, metrics `sb_analysis_audience_*` (rows by table, bytes, comments counted). No topic, field or schema others use changed. No AI cost.
+  - Next: L5b, the daily `AudienceMix`, then L2.

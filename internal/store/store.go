@@ -45,6 +45,11 @@ type Store struct {
 	// EmbedEnabled is analysis.embed.enabled: analysed posts and comments
 	// are queued in analysis.embed_queue for the embed role.
 	EmbedEnabled bool
+	// AudienceEdges is analysis.audience.enabled: every comment record
+	// adds its row to the comment network (D-101 L5a), kept as rows
+	// AudienceKeepDays (analysis.audience.keep_days).
+	AudienceEdges    bool
+	AudienceKeepDays int
 
 	mu     sync.Mutex
 	months map[string]bool // partitions known to exist

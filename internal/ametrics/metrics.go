@@ -67,6 +67,10 @@ var (
 	LocationPublished = metrics.AnalysisLocationPublished
 	LocationPending   = metrics.AnalysisLocationPending
 	LocationQueue     = metrics.AnalysisLocationPublishQueue
+	AudienceComments  = metrics.AnalysisAudienceComments
+	AudienceRolled    = metrics.AnalysisAudienceRolled
+	AudienceRows      = metrics.AnalysisAudienceRows
+	AudienceBytes     = metrics.AnalysisAudienceBytes
 	CommentReads      = metrics.AnalysisCommentReads
 	CommentCounts     = metrics.AnalysisCommentCounts
 	Transcribed       = metrics.AnalysisTranscriptions

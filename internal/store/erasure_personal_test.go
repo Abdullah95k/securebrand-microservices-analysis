@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/abdullah95k/securebrand-contracts/conformance"
 	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
 
@@ -134,6 +136,16 @@ func TestErasePersonalAccount(t *testing.T) {
 		t.Fatalf("location before the erasure: %+v", st)
 	}
 
+	// Who comments on whose posts (D-101 L5a): it and another account on
+	// the page's posts.
+	if err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		_, err := insertAudienceEdges(ctx, tx, []audienceEdge{{key: 1, day: "2026-12-20", owner: erPage, commenter: erSubject},
+			{key: 2, day: "2026-12-20", owner: erPage, commenter: erOther}})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	// Record mode keeps the request and changes nothing.
 	e := core.PersonalErasure{EventID: "ev1", RequestID: "req1", Subject: core.ErasureAccount, Platform: "tt", SubjectID: erSubject,
 		ReplacementID: erRep, OrderRef: "D-098/1"}
@@ -172,6 +184,9 @@ func TestErasePersonalAccount(t *testing.T) {
 		`SELECT count(*) FROM analysis.comment_holds WHERE item::text LIKE '%' || $1 || '%'`:                        0,
 		`SELECT count(*) FROM analysis.location_inputs WHERE account_id = $1`:                                       0,
 		`SELECT count(*) FROM analysis.account_locations WHERE account_id = $1`:                                     0,
+		`SELECT count(*) FROM analysis.account_numbers WHERE account_id = $1`:                                       0,
+		`SELECT count(*) FROM analysis.audience_comments WHERE comment_key = 1 AND $1 <> ''`:                        0,
+		`SELECT count(*) FROM analysis.audience_comments WHERE comment_key = 2 AND $1 <> ''`:                        1,
 	} {
 		if n := count(t, s, q, erSubject); n != want {
 			t.Fatalf("%s: %d, want %d", q, n, want)

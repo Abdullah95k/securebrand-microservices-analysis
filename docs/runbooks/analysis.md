@@ -665,6 +665,19 @@ Since 21 Dec 2026 (the owner's D-101; contracts v1.12.0; design note `docs/maste
 - **Off again:** `false` stops reading and publishing; what was kept stays. Display names of items stored before it was turned on are not read again.
 - **Watch:** `sb_analysis_location_records_total{outcome}` (read, stored, undecodable), `sb_analysis_location_decided_total{outcome}` (known, unknown, changed), `sb_analysis_location_published_total{outcome}` (record, tombstone, unchanged), `sb_analysis_location_decide_pending` and `sb_analysis_location_publish_queue` (both should stay near 0), `sb_analysis_published_total{topic="analysis.account_location.v1"}`; the log lines `analysis: account locations decided` and `analysis: account locations published` (counts only).
 
+## Comment network (D-101 L5a)
+
+Who comments on whose posts: the network the audience mix (L5b, `analysis.audience_mix.v1`) and the estimated locations (L4) are worked out from (design note `docs/master/location-plan.md`, section 5). Counts only: nothing of a comment but its account pair and day. The master approved it on 21 Dec.
+- **On:** `analysis.audience.enabled: true` (off by default). The ingest role then:
+  - adds one row for every comment and reply record, whether stored and read or not (before the comment sample, D-093): the post's account (`Comment.account_id`), the commenter, and the Iraq day it was published (else when it was read). A comment read again counts once (the row's key is a 64-bit hash of its ID). No row for a post, a hidden author, the account's own comments, a deleted or redacted comment, or an erased account (or its replacement ID);
+  - doesn't count a comment published more than `analysis.audience.keep_days` (35) days ago, so one read again after its row rolled up isn't counted twice;
+  - every `analysis.audience.every` (1 hour), one pod at a time, moves rows older than `keep_days` into monthly totals, `batch` (50,000) rows a transaction, and measures the network's size.
+- **What is kept** (migration 00038): `analysis.account_numbers` (each account's number, so rows stay small), `analysis.audience_comments` (one row per comment: key, day, post's account, commenter) and `analysis.audience_monthly` (per month, post's account and commenter: comments). Nothing is thrown away (the owner's "keep all data").
+- **Size:** about 118 bytes a comment, indexes included (measured on 2 million rows). At today's usual 2.7 million comment records a day, about 11 GB for 35 days; at the worst day seen (8.5 million), about 35 GB. The monthly totals add one row per month, post's account and commenter. The master confirmed the new server has room (21 Dec).
+- **Erasure (D-098):** an erased account's rows go, both as commenter and as the post's account, with its monthly totals and its number (`comment_network` in the erasure's counts).
+- **Off again:** `false` stops adding and rolling up; what was kept stays.
+- **Watch:** `sb_analysis_audience_comments_total{outcome}` (counted, repeated, old), `sb_analysis_audience_rolled_total`, `sb_analysis_audience_rows{table}` (comments, monthly, accounts: Postgres's estimates) and `sb_analysis_audience_bytes` (tables and indexes); the log line `analysis: comment network rows rolled into monthly totals` (counts only).
+
 ## Erasure
 
 Personal data is erased from **`lifecycle.erasure.v1`** requests (contracts v1.8.0, the owner's D-098): "not delete the posts and their data, just delete the personal information". The ingest role reads the topic in its own consumer group, `analysis-erasure` (`analysis.erasure.consumer_group`; the platform grants it Read). `fb.erasure.v1` and `content.erasure.v1` requests are **recorded only, never applied** (D-098), whatever the mode.
@@ -838,6 +851,8 @@ The password file is created by the operator. Never pass passwords on the comman
 | `sb_analysis_face_actions_total{action,outcome}` | the portal's face actions: applied, replayed, refused, invalid_id, invalid |
 | `sb_analysis_location_records_total{outcome}`, `sb_analysis_location_decided_total{outcome}`, `sb_analysis_location_published_total{outcome}` | account locations ([Account location](#account-location-d-101)): records read, stored or undecodable; accounts decided known, unknown or changed; records, tombstones and unchanged |
 | `sb_analysis_location_decide_pending`, `sb_analysis_location_publish_queue` | accounts waiting for the location decision and for its publish job |
+| `sb_analysis_audience_comments_total{outcome}`, `sb_analysis_audience_rolled_total` | the comment network ([Comment network](#comment-network-d-101-l5a)): comment records counted, repeated or too old; rows rolled into monthly totals |
+| `sb_analysis_audience_rows{table}`, `sb_analysis_audience_bytes` | the comment network's rows (estimates) and disk use |
 | `sb_analysis_queue_depth`, `sb_analysis_queue_oldest_seconds` | queue by lane and route |
 | `sb_analysis_spent_today_usd`, `sb_analysis_budget_paused` | budget |
 | `sb_analysis_media_total`, `sb_analysis_media_ttl_at_risk` | media outcomes and deadlines |

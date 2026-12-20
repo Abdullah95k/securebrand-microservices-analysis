@@ -514,3 +514,30 @@ func TestLocationDefaults(t *testing.T) {
 		t.Errorf("public: %v", err)
 	}
 }
+
+// analysis.audience (owner D-101, L5a): off by default; on, it keeps at
+// least 31 days of rows and needs an interval and a batch.
+func TestAudienceDefaults(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := c.Analysis.Audience; a != (AnalysisAudience{KeepDays: 35, Every: time.Hour, Batch: 50000}) {
+		t.Fatalf("defaults %+v", a)
+	}
+	c.Analysis.Audience.Enabled = true
+	if err := c.Validate(); err != nil {
+		t.Fatalf("on with the defaults: %v", err)
+	}
+	for name, bad := range map[string]func(*AnalysisAudience){
+		"keep_days": func(a *AnalysisAudience) { a.KeepDays = 30 },
+		"every":     func(a *AnalysisAudience) { a.Every = 0 },
+		"batch":     func(a *AnalysisAudience) { a.Batch = 0 },
+	} {
+		cc := *c
+		bad(&cc.Analysis.Audience)
+		if err := cc.Validate(); err == nil || !strings.Contains(err.Error(), "analysis.audience") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

@@ -55,6 +55,7 @@ type Analysis struct {
 	Keywords     AnalysisKeywords     `koanf:"keywords"`
 	Candidates   AnalysisCandidates   `koanf:"candidates"`
 	Location     AnalysisLocation     `koanf:"location"`
+	Audience     AnalysisAudience     `koanf:"audience"`
 	Privacy      AnalysisPrivacy      `koanf:"privacy"`
 	Erasure      AnalysisErasure      `koanf:"erasure"`
 	Rollups      Rollups              `koanf:"rollups"`
@@ -380,6 +381,23 @@ type AnalysisLocation struct {
 	ConsumerGroup string `koanf:"consumer_group"`
 	// Every: how often waiting accounts are decided and changed locations
 	// published; Batch: how many in one transaction.
+	Every time.Duration `koanf:"every"`
+	Batch int           `koanf:"batch"`
+}
+
+// AnalysisAudience configures the comment network (owner D-101, L5a,
+// docs/master/location-plan.md section 5): every comment record, stored
+// or not, adds a row (the post's account, the commenter, the day), from
+// which the audience mix is worked out.
+type AnalysisAudience struct {
+	// Enabled: the ingest role adds the rows and rolls the old ones up.
+	Enabled bool `koanf:"enabled"`
+	// KeepDays: rows are kept this many Iraq days, then rolled into monthly
+	// totals; a comment published before is not counted. At least 31, so
+	// a 30-day window is whole; 35 leaves a few days for late readings.
+	KeepDays int `koanf:"keep_days"`
+	// Every: how often old rows are rolled up and the sizes measured;
+	// Batch: rows moved in one transaction.
 	Every time.Duration `koanf:"every"`
 	Batch int           `koanf:"batch"`
 }
@@ -967,6 +985,9 @@ func (a *Analysis) Validate() error {
 	if l := a.Location; l.Enabled && (l.Publish != LocationPublishAll && l.Publish != LocationPublishPublic ||
 		l.ConsumerGroup == "" || l.Every <= 0 || l.Batch <= 0) {
 		errs = append(errs, errors.New("analysis.location needs publish all or public, consumer_group, and every and batch > 0 when enabled"))
+	}
+	if au := a.Audience; au.Enabled && (au.KeepDays < 31 || au.Every <= 0 || au.Batch <= 0) {
+		errs = append(errs, errors.New("analysis.audience needs keep_days >= 31, and every and batch > 0 when enabled"))
 	}
 	if a.Media.RecentFirst < 0 || a.Media.DeadlineWithin < 0 || a.Media.DeadlineShare < 0 || a.Media.DeadlineShare > 1 {
 		errs = append(errs, errors.New("analysis.media.recent_first and deadline_within must be >= 0, deadline_share from 0 to 1"))

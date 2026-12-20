@@ -407,6 +407,15 @@ analysis:
     consumer_group: analysis-location
     every: 1m
     batch: 500
+  # Who comments on whose posts (owner D-101, L5a): every comment record,
+  # stored or not, adds a row (the post's account, the commenter, the Iraq
+  # day it was published). Rows are kept keep_days, then rolled into
+  # monthly totals (every: how often; batch: rows a transaction).
+  audience:
+    enabled: false
+    keep_days: 35
+    every: 1h
+    batch: 50000
   media:
     enabled: true
     consumer: analysis     # fbs's acks (fb.media.processed.v1); the contract's carry "sb-analysis"
