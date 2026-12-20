@@ -42,6 +42,14 @@ media worker transcribes as many at once as there are servers. */ -}}
 {{- $_ := set $analysis "embed" $embed -}}
 {{- $_ := set $cfg "analysis" $analysis -}}
 {{- end -}}
+{{- if .Values.keywords.enabled -}}
+{{- /* The owner's keyword list, mounted from its Secret. */ -}}
+{{- $analysis := default (dict) $cfg.analysis -}}
+{{- $keywords := default (dict) $analysis.keywords -}}
+{{- $_ := set $keywords "file" (printf "/etc/sb-analysis-keywords/%s" .Values.keywords.key) -}}
+{{- $_ := set $analysis "keywords" $keywords -}}
+{{- $_ := set $cfg "analysis" $analysis -}}
+{{- end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:

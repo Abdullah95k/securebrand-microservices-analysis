@@ -80,6 +80,8 @@ func (p *Provider) Complete(_ context.Context, req provider.Request) (*provider.
 		r.Text = curationAnswer(req)
 	case req.SchemaName == "entity_decisions":
 		r.Text = entityCurationAnswer(req)
+	case req.SchemaName == "keyword_variants":
+		r.Text = keywordsAnswer(req)
 	case len(req.Images) > 0 || req.SchemaName == "media":
 		r.Text = mediaAnswer(req)
 	default:
@@ -203,6 +205,30 @@ func curationAnswer(req provider.Request) string {
 		ds = append(ds, map[string]any{"id": c.ID, "action": "approve", "into": "", "en": c.EN, "ar": c.AR, "parent": c.Parent})
 	}
 	b, _ := json.Marshal(map[string]any{"decisions": ds})
+	return string(b)
+}
+
+// keywordsAnswer gives each keyword one variant: its hashtag (spaces as
+// underscores).
+func keywordsAnswer(req provider.Request) string {
+	var kws []struct {
+		ID, Keyword, Language string
+	}
+	start, end := strings.Index(req.User, "<keywords>"), strings.LastIndex(req.User, "</keywords>")
+	if start >= 0 && end > start {
+		_ = json.Unmarshal([]byte(strings.TrimSpace(req.User[start+len("<keywords>"):end])), &kws)
+	}
+	out := []map[string]any{}
+	for _, k := range kws {
+		lang := k.Language
+		if lang != "ar" && lang != "ckb" && lang != "kmr" && lang != "en" {
+			lang = "ar"
+		}
+		v := map[string]any{"spelling": "#" + strings.ReplaceAll(k.Keyword, " ", "_"), "language": lang, "kind": "hashtag",
+			"ambiguous": false, "confidence": 90}
+		out = append(out, map[string]any{"id": k.ID, "variants": []map[string]any{v}})
+	}
+	b, _ := json.Marshal(map[string]any{"keywords": out})
 	return string(b)
 }
 

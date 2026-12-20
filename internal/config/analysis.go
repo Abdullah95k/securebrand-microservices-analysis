@@ -50,6 +50,7 @@ type Analysis struct {
 	Comments     AnalysisComments     `koanf:"comments"`
 	Media        AnalysisMedia        `koanf:"media"`
 	Embed        AnalysisEmbed        `koanf:"embed"`
+	Keywords     AnalysisKeywords     `koanf:"keywords"`
 	Privacy      AnalysisPrivacy      `koanf:"privacy"`
 	Erasure      AnalysisErasure      `koanf:"erasure"`
 	Rollups      Rollups              `koanf:"rollups"`
@@ -85,6 +86,28 @@ type AnalysisEmbed struct {
 	IdlePoll time.Duration `koanf:"idle_poll"`
 	Lease    time.Duration `koanf:"lease"`
 	Timeout  time.Duration `koanf:"timeout"`
+}
+
+// AnalysisKeywords configures the keyword variants (the owner, 20 Dec
+// 2026): every keyword of the owner's list is shown to a model, which
+// gives the other ways people write it (Iraqi dialect, Arabizi, nicknames,
+// misspellings, Kurdish, hashtags). Collectors get them on
+// analysis.keyword_variants.v1; only new or changed keywords are run.
+type AnalysisKeywords struct {
+	// File is the owner's list, keywords.tsv from the Secret keyword-list
+	// (never in git): "keyword<TAB>language", or
+	// "keyword<TAB>language<TAB>group", one per line. "" turns the job off;
+	// a file not there yet makes it wait.
+	File string `koanf:"file"`
+	// Every is how often the file is read again and new keywords run.
+	Every time.Duration `koanf:"every"`
+	// Route: provider and model of the variants, and their budget line
+	// (daily_usd), within analysis.budget.daily_usd.
+	Route Route `koanf:"route"`
+	// PerRequest is how many keywords go in one request; MaxVariants caps
+	// the variants kept per keyword.
+	PerRequest  int `koanf:"per_request"`
+	MaxVariants int `koanf:"max_variants"`
 }
 
 // AnalysisTopics configures the dynamic topic list: the model proposes
@@ -546,6 +569,14 @@ func (a *Analysis) Validate() error {
 	}
 	if e := a.Embed; e.Enabled && (e.URL == "" || e.Model == "" || e.Dims <= 0 || e.Dims > 4000 || e.Batch <= 0 || e.Lease <= 0 || e.Timeout <= 0) {
 		errs = append(errs, errors.New("analysis.embed needs url, model, dims (1 to 4000, pgvector's halfvec index limit), batch, lease and timeout when enabled"))
+	}
+	if k := a.Keywords; k.File != "" {
+		if _, ok := a.Providers[k.Route.Provider]; !ok {
+			errs = append(errs, fmt.Errorf("analysis.keywords.route.provider %q is not in analysis.providers", k.Route.Provider))
+		}
+		if k.Route.Model == "" || k.Route.MaxTokens <= 0 || k.PerRequest <= 0 || k.MaxVariants <= 0 || k.Every <= 0 {
+			errs = append(errs, errors.New("analysis.keywords needs route.model, route.max_tokens, per_request, max_variants and every when file is set"))
+		}
 	}
 	if a.Media.RecentFirst < 0 || a.Media.DeadlineWithin < 0 || a.Media.DeadlineShare < 0 || a.Media.DeadlineShare > 1 {
 		errs = append(errs, errors.New("analysis.media.recent_first and deadline_within must be >= 0, deadline_share from 0 to 1"))

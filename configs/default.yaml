@@ -240,6 +240,19 @@ analysis:
     idle_poll: 30s
     lease: 5m
     timeout: 2m
+  # Keyword variants (the owner, 20 Dec 2026): each keyword of the owner's
+  # list goes to the model, which gives the other ways people write it
+  # (Iraqi dialect, Arabizi, nicknames, misspellings, Kurdish, hashtags),
+  # for the collectors. Only new or changed keywords run. Off until file is
+  # set; the chart sets it when keywords.enabled (the Secret keyword-list).
+  # About $0.004 a request of 10 keywords at Haiku's prices; daily_usd is
+  # the job's own budget line, inside budget.daily_usd.
+  keywords:
+    file: ""
+    every: 10m
+    route: {provider: anthropic, model: claude-haiku-5-5, thinking: "off", effort: low, max_tokens: 16000, daily_usd: 1}
+    per_request: 10
+    max_variants: 30
   media:
     enabled: true
     consumer: analysis     # fbs's acks (fb.media.processed.v1); the contract's carry "sb-analysis"

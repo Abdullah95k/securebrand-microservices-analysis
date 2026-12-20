@@ -160,6 +160,18 @@ embed:
     limits: {memory: 6Gi}
   # Up to an hour for the first start's download (startup probe every 20 s).
   startupFailureThreshold: 180
+
+# The owner's keyword list for the keyword variants (the owner, 20 Dec
+# 2026): a Secret the platform's bootstrap writes (never in git), one
+# "keyword<TAB>language[<TAB>group]" per line. On: it is mounted on the
+# component that runs the scheduled jobs (rollup role) and
+# analysis.keywords.file points at it; the job waits until the Secret is
+# there, and reads it again every analysis.keywords.every (a changed list
+# reaches the pod within a minute or two, no restart).
+keywords:
+  enabled: false
+  secret: keyword-list
+  key: keywords.tsv
 podSecurityContext:
   runAsNonRoot: true
   runAsUser: 65532

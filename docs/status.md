@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 12:10 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 11:50 (Iraq time).*
 
 ## Where it stands
 
@@ -536,13 +536,21 @@
 - **14 Nov, 00:40 Iraq time: the converter works; the catch-up caps are in.**
   - **The master's counts on d47c6ab** (2 hours to 00:37 Iraq time, counts only): 43 to 45 `image converted to JPEG`, 0 `format not read yet`, 0 `image not converted`. About 20 an hour: TikTok's HEIC photos as they arrive, plus the files kept earlier as their waits ended.
   - **D-065:** image $39 and total $78, live since 00:02 Iraq time (platform #151, settings only) for 14 and 15 Nov; the master removes both just after midnight at the end of 15 Nov. The master reads the budget meter and the media pace with the morning's `analysis-stats`.
-- **20 Dec, 11:30 Iraq time: the owner's 20 Dec decisions (via the master); accounts by name (in review).**
+- **20 Dec, 11:30 Iraq time: the owner's 20 Dec decisions (via the master); accounts by name (merged, `0cd20d5`).**
   - **Asked:** keyword expansion with Haiku (own budget line), embeddings with a local CPU model (D-086), a relevance score for discovery candidates, and names of every account and page, not only codes ("hide nothing"; replaces the writer-hidden and pseudonym rule). The $60 cap stays.
   - **Plan sent to the master:** four PRs: identity, embeddings (bge-m3 on text-embeddings-inference, CPU, pgvector `halfvec(1024)`), keyword variants (a table plus a compacted topic), candidate scores (a compacted topic). Open: where the shared keyword list lives, the two new topics' names and contract messages, pgvector on the new server's Postgres.
   - **Legal points put to the owner, not decided here:** whether "hide nothing" also ends hiding tagged names in text sent to Anthropic, and phone and email masking (both kept until the owner says); the image rule (never identify a person in a picture, D-061) is kept; the client's earlier condition (a lawyer's review before client screens name who wrote a flagged item) is the client's.
   - **First PR, accounts by name:** `analysis.accounts` (migration 00014) keeps every account a record names by its latest handle, name and link; `agent.items`, `agent.texts` and `agent.mentions` show the source's and the author's handle and name. Names in `analysis.*` messages need contracts v1.3.0 (the platform's).
-- **20 Dec, 12:10 Iraq time: embeddings, D-086 (in review).**
+- **20 Dec, 11:37 Iraq time: embeddings, D-086 (merged, `955890c`).**
   - **The role:** `embed`. Storing an analysis queues the item (`analysis.embed_queue`, migration 00015). The role sends texts to the cluster's own embedding server and stores the vectors in `analysis.embeddings`, as pgvector `halfvec(1024)` keyed by `content_id` with an HNSW index. The agent view is `agent.item_embeddings`.
   - **pgvector:** the role makes the table, index and view at start, so a database without pgvector still migrates. Until a superuser runs `CREATE EXTENSION vector`, the role waits and says so.
   - **The server:** the chart's `embed` component, Hugging Face text-embeddings-inference `cpu-1.9.4` (by digest) with BAAI/bge-m3 at commit 5617a9f. It requests 4 CPU and 5 GiB, with a 10 GiB volume for the model. Off by default: the master turns it on with the new server's storage class. Throughput is to be measured on the new server (the runbook gives the command); this container can't reach Hugging Face's file host.
   - **Next:** how each item was found (`matched_by`: keyword, AI tag or embedding), in its own PR.
+  - **pgvector on the new server:** platform PR #238 (Postgres 19.0 with the `vector` extension made in the analysis database); the role's wait stays as a safety net. The master times the server with the runbook's command once the new server is up.
+- **20 Dec, 11:50 Iraq time: keyword variants (in review).**
+  - **The master's answers (08:09Z):** the owner's list is a Secret `keyword-list` in each namespace (key `keywords.tsv`, "keyword<TAB>language" per line, written by the platform's bootstrap, never in git); the topics `analysis.keyword_variants.v1` and `analysis.candidate_score.v1` (compacted) exist; contracts v1.3.0 will carry their messages and the author names on `analysis.*`. I sent the proposed proto messages to copy unchanged.
+  - **The job:** in the scheduled-jobs role, every 10 minutes it reads the list, copies it to `analysis.keywords` (migration 00016) and asks Claude Haiku for each new or changed keyword's variants: Iraqi dialect, Arabizi, nicknames, misspellings, Kurdish, hashtags. They are kept in `analysis.keyword_variants` with their kind, language, confidence and an "ambiguous" flag (also a common word). An unchanged keyword never runs again (an input hash). Nothing is deleted: a keyword that leaves the list is marked unlisted, and a variant a later run drops keeps its row.
+  - **Budget:** its own line, `analysis.keywords.route.daily_usd: 1`, inside the $60. About $0.004 a request of 10 keywords at Haiku's prices.
+  - **Keyword IDs:** `contracts.KeywordID(group, language, keyword)`. The list may have a third column, the group; without it the keyword (folded) is its own group. A variant takes its keyword's group, so it counts for the same group. Asked the master to confirm.
+  - **Not yet:** publishing on `analysis.keyword_variants.v1` needs the contract's message (v1.3.0); it follows in its own PR. The chart's `keywords.enabled` mounts the Secret; off until the master turns it on.
+  - **Privacy:** the list goes to the AI provider (the owner's decision: Haiku makes the variants). Logs and the request log carry counts only, never the keywords.

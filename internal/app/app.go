@@ -24,6 +24,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/embed"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ingest"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/keywords"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/media"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/kafka"
@@ -157,6 +158,13 @@ func (a *App) EntityCurator() *curate.EntityCurator {
 		MaskTags: c.Privacy.MaskTaggedUsers, Allow: a.budgetAllow}
 }
 
+// KeywordJob returns the keyword variants job.
+func (a *App) KeywordJob() *keywords.Job {
+	c := a.Cfg.Analysis
+	return &keywords.Job{Store: a.Store, Providers: a.Pipeline.Providers, Pricing: provider.Pricing(c.Pricing), Cfg: c.Keywords,
+		Allow: a.budgetAllow}
+}
+
 // ScoreBots scores the authors active in the window.
 func (a *App) ScoreBots(ctx context.Context) (store.BotRun, error) {
 	b := a.Cfg.Analysis.Bots
@@ -288,8 +296,9 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 			rl := &relay.Relay{Store: a.Store, Producer: a.Producer}
 			fns = append(fns, rl.Run)
 		case "rollup":
-			// The scheduled jobs: rollups, topic curation, bot scoring
-			// (each takes a database lock, so replicas do not overlap),
+			// The scheduled jobs: rollups, topic curation, keyword
+			// variants, bot scoring (each takes a database lock or a
+			// lease, so replicas do not overlap),
 			// and the page backfill of queued short posts (migration
 			// 00011), until it is done.
 			fns = append(fns, func(ctx context.Context) error {
@@ -315,6 +324,18 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 				fns = append(fns, func(ctx context.Context) error {
 					return Every(ctx, "entity-curation", cfg.Entities.CurateEvery, func(ctx context.Context) error {
 						_, err := ec.Run(ctx)
+						return err
+					})
+				})
+			}
+			if cfg.Keywords.File != "" {
+				kj := a.KeywordJob()
+				fns = append(fns, func(ctx context.Context) error {
+					return Every(ctx, "keyword-variants", cfg.Keywords.Every, func(ctx context.Context) error {
+						st, err := kj.Run(ctx)
+						if st.Requests > 0 {
+							slog.Info("analysis: keyword variants", "expanded", st.Expanded, "failed", st.Failed, "requests", st.Requests)
+						}
 						return err
 					})
 				})

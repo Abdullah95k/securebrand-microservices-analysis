@@ -297,3 +297,40 @@ func TestProductionBudgetFile(t *testing.T) {
 		t.Fatalf("a production file without a cap loaded: %v", err)
 	}
 }
+
+// TestKeywordsDefaults: the keyword variants are off until a list file is
+// set; then they run on Haiku with their own budget line of $1 a day, and
+// a missing provider, model or size is refused.
+func TestKeywordsDefaults(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := c.Analysis.Keywords
+	if k.File != "" || k.Route.Provider != "anthropic" || k.Route.Model != "claude-haiku-5-5" || k.Route.DailyUSD != 1 ||
+		k.Route.Thinking != "off" || k.PerRequest != 10 || k.MaxVariants != 30 || k.Every != 10*time.Minute {
+		t.Errorf("defaults %+v", k)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("defaults refused: %v", err)
+	}
+	k.File = "/etc/sb-analysis-keywords/keywords.tsv"
+	for _, bad := range []func(*AnalysisKeywords){
+		func(k *AnalysisKeywords) { k.Route.Provider = "nope" },
+		func(k *AnalysisKeywords) { k.Route.Model = "" },
+		func(k *AnalysisKeywords) { k.Route.MaxTokens = 0 },
+		func(k *AnalysisKeywords) { k.PerRequest = 0 },
+		func(k *AnalysisKeywords) { k.MaxVariants = 0 },
+		func(k *AnalysisKeywords) { k.Every = 0 },
+	} {
+		c.Analysis.Keywords = k
+		bad(&c.Analysis.Keywords)
+		if c.Validate() == nil {
+			t.Errorf("keywords %+v accepted", c.Analysis.Keywords)
+		}
+	}
+	c.Analysis.Keywords = k
+	if err := c.Validate(); err != nil {
+		t.Errorf("a list file refused: %v", err)
+	}
+}
