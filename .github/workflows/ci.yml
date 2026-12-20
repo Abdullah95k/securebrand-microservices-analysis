@@ -183,6 +183,17 @@ jobs:
           grep -q "url: http://sba-embed:80" /tmp/embed.yaml
           test "$(grep -c 'pipeline,relay,rollup,embed' /tmp/embed.yaml)" = 1
           ! grep -q '"media,embed"' /tmp/embed.yaml
+          # Embeddings from OpenAI instead (D-094): no own server, the embed
+          # role on the pipeline's component only, the key from its own
+          # secret (optional), and both at once refused.
+          helm template sba $c -f $c/values-production.yaml --set config.analysis.embed.enabled=true,config.analysis.embed.provider=openai \
+            --set 'providerSecrets[0].provider=openai,providerSecrets[0].secret=openai-provider' > /tmp/embed-openai.yaml
+          ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/embed-openai.yaml
+          ! grep -q "claimName: sba-embed" /tmp/embed-openai.yaml
+          test "$(grep -c 'pipeline,relay,rollup,embed' /tmp/embed-openai.yaml)" = 1
+          ! grep -q '"media,embed"' /tmp/embed-openai.yaml
+          grep -A2 'SB_ANALYSIS_ANALYSIS__PROVIDERS__OPENAI__API_KEY' /tmp/embed-openai.yaml | grep -q 'name: openai-provider, key: API_KEY, optional: true'
+          ! helm template sba $c --set embed.enabled=true,config.analysis.embed.provider=openai > /dev/null 2>&1
           # The keyword list (keywords.enabled): its Secret mounted, optional,
           # on the scheduled jobs' component only, and analysis.keywords.file
           # pointed at it.

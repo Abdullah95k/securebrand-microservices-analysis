@@ -334,3 +334,44 @@ func TestKeywordsDefaults(t *testing.T) {
 		t.Errorf("a list file refused: %v", err)
 	}
 }
+
+// analysis.embed (D-094): the own server needs its url; an outside
+// provider needs no url but must name an openai_compat provider; its
+// budget line is a dollar amount, 3 by default, and a quoted value from a
+// values file reads as a number.
+func TestEmbedProvider(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Analysis.Embed.Provider != "" || c.Analysis.Embed.DailyUSD != 3 {
+		t.Fatalf("defaults: provider %q, daily_usd %v", c.Analysis.Embed.Provider, c.Analysis.Embed.DailyUSD)
+	}
+	c.Analysis.Embed.Enabled = true
+	if c.Validate() == nil {
+		t.Error("the own server without a url accepted")
+	}
+	c.Analysis.Embed.Provider, c.Analysis.Embed.Model = "openai", "text-embedding-3-large"
+	if err := c.Validate(); err != nil {
+		t.Errorf("openai without a url refused: %v", err)
+	}
+	for _, p := range []string{"anthropic", "nobody"} {
+		c.Analysis.Embed.Provider = p
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "openai_compat") {
+			t.Errorf("provider %q: %v", p, err)
+		}
+	}
+	c.Analysis.Embed.Provider, c.Analysis.Embed.DailyUSD = "openai", -1
+	if c.Validate() == nil {
+		t.Error("a negative daily_usd accepted")
+	}
+	t.Setenv("SB_ANALYSIS_ANALYSIS__EMBED__DAILY_USD", "2.5")
+	t.Setenv("SB_ANALYSIS_ANALYSIS__EMBED__PROVIDER", "openai")
+	c, err = Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Analysis.Embed.DailyUSD != 2.5 || c.Analysis.Embed.Provider != "openai" {
+		t.Errorf("from the environment: provider %q, daily_usd %v", c.Analysis.Embed.Provider, c.Analysis.Embed.DailyUSD)
+	}
+}

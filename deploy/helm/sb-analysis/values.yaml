@@ -65,6 +65,15 @@ aiProvider:
   key: API_KEY
   provider: anthropic
 
+# More providers' API keys, each from its own secret, for the provider of
+# config.analysis.providers named (as aiProvider). The owner's D-094
+# (20 Dec 2026), OpenAI for the embeddings:
+#   - {provider: openai, secret: openai-provider, key: API_KEY}
+# Optional: with the secret missing the pods still start, and what needs the
+# key says so in its log and waits (the embed role stays idle until a
+# restart after the secret is written).
+providerSecrets: []
+
 # Any other variables, from an existing secret (envFrom), e.g. a fallback
 # provider's key as SB_ANALYSIS_ANALYSIS__PROVIDERS__GEMINI__API_KEY.
 secretEnv:

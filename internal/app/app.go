@@ -36,6 +36,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/relay"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/taxonomy"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
 )
 
 // Roles a process can run.
@@ -346,11 +347,32 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 			}
 			ec := cfg.Embed
 			w := &embed.Worker{Store: a.Store, Cfg: ec, Embedder: &embed.Client{URL: ec.URL, HTTP: &http.Client{Timeout: ec.Timeout}}}
+			if ec.Provider != "" {
+				// An outside provider (D-094): its key and endpoint from
+				// analysis.providers, text as it may leave the service,
+				// and the embeddings' own budget line.
+				pc := cfg.Providers[ec.Provider]
+				w.Embedder = &embed.OpenAI{BaseURL: pc.BaseURL, APIKey: pc.APIKey, Model: ec.Model, Dims: ec.Dims,
+					HTTP: &http.Client{Timeout: ec.Timeout}}
+				w.Outbound = func(text string, tags []textnorm.Span) string { return a.Pipeline.Outbound(text, tags, 0) }
+				w.Allow, w.Pricing = a.budgetAllow, provider.Pricing(cfg.Pricing)
+			}
 			fns = append(fns, func(ctx context.Context) error {
-				// The vectors' table needs pgvector: until it is there the
-				// role waits, saying so, and the pod's other roles go on.
+				// An outside provider without its key: nothing is sent; the
+				// role says so and stays idle, and the pod's other roles go
+				// on (the key comes as an environment variable, so a
+				// restart picks it up).
+				if ec.Provider != "" && cfg.Providers[ec.Provider].APIKey == "" {
+					slog.Error("analysis: embeddings off, the provider has no key; the embed role waits for a restart",
+						"provider", ec.Provider, "env", "SB_ANALYSIS_ANALYSIS__PROVIDERS__"+strings.ToUpper(ec.Provider)+"__API_KEY")
+					<-ctx.Done()
+					return nil
+				}
+				// The vectors' table needs pgvector, and must not hold
+				// another model's vectors: until then the role waits,
+				// saying so, and the pod's other roles go on.
 				for {
-					err := a.Store.EnsureEmbeddings(ctx, ec.Dims)
+					err := a.Store.EnsureEmbeddings(ctx, ec.Dims, ec.Model)
 					if err == nil {
 						break
 					}

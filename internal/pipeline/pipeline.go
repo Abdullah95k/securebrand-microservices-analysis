@@ -76,6 +76,10 @@ func New(st *store.Store, providers *registry.Registry, tax *taxonomy.Taxonomy, 
 	if cfg.Keywords.File != "" {
 		routeCaps[core.RouteKeywords] = cfg.Keywords.Route.DailyUSD
 	}
+	// The embeddings' line, when an outside provider makes them (D-094).
+	if cfg.Embed.Enabled && cfg.Embed.Provider != "" {
+		routeCaps[core.RouteEmbed] = cfg.Embed.DailyUSD
+	}
 	p.Budget = &Budget{Store: st, DailyUSD: cfg.Budget.DailyUSD, RouteUSD: routeCaps, UrgentExempt: cfg.Budget.UrgentExempt}
 	if cfg.Comments.SampleShare < 1 {
 		// The sample waits behind the comments always read (owner D-093).

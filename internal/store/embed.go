@@ -10,19 +10,27 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
 )
 
 // ErrNoVector means the database lacks the pgvector extension (or the
 // right to create it): a superuser runs CREATE EXTENSION vector once.
 var ErrNoVector = errors.New("store: the pgvector extension is missing; a superuser runs CREATE EXTENSION vector in the analysis database once")
 
+// ErrOtherModel means analysis.embeddings holds another model's vectors:
+// they are not comparable with the configured model's, and are never
+// overwritten (the owner keeps all data). The role waits.
+var ErrOtherModel = errors.New("store: analysis.embeddings holds another model's vectors")
+
 // EnsureEmbeddings makes analysis.embeddings, its nearest-neighbour index
 // and the agent view agent.item_embeddings, with vectors of dims values
 // (pgvector's halfvec: 2 bytes a value). It is idempotent, and kept out of
 // the migrations so a database without pgvector still migrates. An
-// existing table of another length is an error: a new model needs its
-// vectors made again.
-func (s *Store) EnsureEmbeddings(ctx context.Context, dims int) error {
+// existing table of another length is an error, and so is one holding
+// another model's vectors (ErrOtherModel; model "" skips that check): a new
+// model needs its vectors made again, in a table of its own.
+func (s *Store) EnsureEmbeddings(ctx context.Context, dims int, model string) error {
 	if dims <= 0 || dims > 4000 {
 		return fmt.Errorf("store: embedding length %d, want 1 to 4000", dims)
 	}
@@ -53,6 +61,17 @@ func (s *Store) EnsureEmbeddings(ctx context.Context, dims int) error {
 		if typmod != nil {
 			if *typmod != dims {
 				return fmt.Errorf("store: analysis.embeddings holds vectors of %d values, the model gives %d: make them again under a new table", *typmod, dims)
+			}
+			if model == "" {
+				return nil
+			}
+			var other string
+			err := tx.QueryRow(ctx, `SELECT model FROM analysis.embeddings WHERE model <> $1 LIMIT 1`, model).Scan(&other)
+			if err == nil {
+				return fmt.Errorf("%w (%s, not %s): keep them; the new model's vectors need a table of their own", ErrOtherModel, other, model)
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
 			}
 			return nil
 		}
@@ -107,6 +126,9 @@ type EmbedJob struct {
 	SourceID  string
 	Kind      string
 	Text      string
+	// Spans are the tagged people's names in Text (content_items.tag_spans),
+	// for analysis.privacy.mask_tagged_users when the text goes out.
+	Spans []textnorm.Span
 }
 
 // ClaimEmbeds leases up to limit queued items, the longest waiting first,
@@ -123,7 +145,7 @@ func (s *Store) ClaimEmbeds(ctx context.Context, limit int, lease time.Duration)
 			FROM c WHERE e.content_id = c.content_id
 			RETURNING e.content_id, e.created_at)
 		SELECT q.content_id, q.created_at, coalesce(i.platform, ''), coalesce(i.source_id, ''), coalesce(i.kind, ''),
-		       CASE WHEN i.status = 'redacted' THEN '' ELSE coalesce(i.text, '') END
+		       CASE WHEN i.status = 'redacted' THEN '' ELSE coalesce(i.text, '') END, coalesce(i.tag_spans, '{}')
 		FROM q LEFT JOIN analysis.content_items i ON i.created_at = q.created_at AND i.content_id = q.content_id`,
 		limit, lease.Seconds())
 	if err != nil {
@@ -133,9 +155,11 @@ func (s *Store) ClaimEmbeds(ctx context.Context, limit int, lease time.Duration)
 	var out []EmbedJob
 	for rows.Next() {
 		var j EmbedJob
-		if err := rows.Scan(&j.ContentID, &j.CreatedAt, &j.Platform, &j.SourceID, &j.Kind, &j.Text); err != nil {
+		var spans []int32
+		if err := rows.Scan(&j.ContentID, &j.CreatedAt, &j.Platform, &j.SourceID, &j.Kind, &j.Text, &spans); err != nil {
 			return nil, err
 		}
+		j.Spans = textnorm.IntsToSpans(spans)
 		out = append(out, j)
 	}
 	return out, rows.Err()
@@ -216,4 +240,25 @@ func VectorLiteral(v []float32) string {
 	}
 	b.WriteByte(']')
 	return b.String()
+}
+
+// RecordCall logs an answered call that isn't an analysis (the embed
+// role's calls to an outside provider) as a done provider request, so the
+// day's spend and the route's budget line count it. Failed calls cost
+// nothing and aren't logged.
+func (s *Store) RecordCall(ctx context.Context, r RequestRow, out RequestOutcome) error {
+	hashes := r.InputHashes
+	if hashes == nil {
+		hashes = make([][]byte, len(r.ContentIDs))
+		for i := range hashes {
+			hashes[i] = []byte{}
+		}
+	}
+	_, err := s.DB.Exec(ctx, `INSERT INTO analysis.provider_requests (request_id, route, lane, provider, model, items,
+			content_ids, input_hashes, status, fallback, est_cost_usd, est_max_usd, completed_at, input_tokens, output_tokens,
+			cache_read_tokens, cache_write_tokens, cost_usd, latency_ms)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'done', false, $9, $9, now(), $10, $11, $12, $13, $14, $15)`,
+		r.ID, r.Route, r.Lane, r.Provider, r.Model, len(r.ContentIDs), r.ContentIDs, hashes, r.EstCostUSD,
+		out.Usage[0], out.Usage[1], out.Usage[2], out.Usage[3], out.CostUSD, out.LatencyMS)
+	return err
 }

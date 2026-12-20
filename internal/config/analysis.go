@@ -62,20 +62,33 @@ type Analysis struct {
 }
 
 // AnalysisEmbed configures the embed role (D-086, the owner, 20 Dec 2026):
-// analysed posts and comments are turned into vectors by a local model on
-// the cluster's CPUs (text-embeddings-inference serving BAAI/bge-m3; no
-// outside vendor, no bill), kept with pgvector in analysis.embeddings.
+// analysed posts and comments are turned into vectors, kept with pgvector
+// in analysis.embeddings. By a local model on the cluster's CPUs
+// (text-embeddings-inference serving BAAI/bge-m3; no outside vendor, no
+// bill), or, since D-094 (the owner, 20 Dec 2026), by OpenAI's embeddings
+// API (Provider).
 type AnalysisEmbed struct {
 	// Enabled queues analysed items for embedding and runs the embed role.
 	Enabled bool `koanf:"enabled"`
-	// URL is the embedding server (its /embed endpoint is called); the
+	// Provider: "" calls the own embedding server at URL; otherwise the
+	// name of an openai_compat provider in analysis.providers (openai),
+	// whose /embeddings endpoint is called with its key. Text sent out
+	// follows analysis.privacy, as the analysis prompts do.
+	Provider string `koanf:"provider"`
+	// URL is the own embedding server (its /embed endpoint is called); the
 	// chart sets it when embed.enabled.
 	URL string `koanf:"url"`
-	// Model names the model the server runs, kept with each vector.
+	// Model names the model, kept with each vector (bge-m3 on the own
+	// server; text-embedding-3-large from OpenAI).
 	Model string `koanf:"model"`
-	// Dims is the model's vector length (bge-m3: 1024); the table's column
-	// is made with it, and a server answering otherwise is refused.
+	// Dims is the vector length (bge-m3: 1024); the table's column is made
+	// with it, an outside provider is asked for it (OpenAI's dimensions),
+	// and an answer of another length is refused.
 	Dims int `koanf:"dims"`
+	// DailyUSD is the outside provider's budget line (route embed), inside
+	// analysis.budget.daily_usd (0 = only the daily total). Unused with the
+	// own server, which has no bill.
+	DailyUSD float64 `koanf:"daily_usd"`
 	// Batch is how many texts go in one request; MaxChars cuts a text
 	// (the server also truncates to the model's 8192 tokens).
 	Batch    int `koanf:"batch"`
@@ -633,8 +646,16 @@ func (a *Analysis) Validate() error {
 	if a.Media.Enabled && (a.Media.MaxBytes <= 0 || a.Media.ImageMaxBytes <= 0 || a.Media.ImageMaxPixels <= 0 || a.Media.WorkerMemoryMiB <= 0) {
 		errs = append(errs, errors.New("analysis.media.max_bytes, image_max_bytes, image_max_pixels and worker_memory_mib must be > 0"))
 	}
-	if e := a.Embed; e.Enabled && (e.URL == "" || e.Model == "" || e.Dims <= 0 || e.Dims > 4000 || e.Batch <= 0 || e.Lease <= 0 || e.Timeout <= 0) {
-		errs = append(errs, errors.New("analysis.embed needs url, model, dims (1 to 4000, pgvector's halfvec index limit), batch, lease and timeout when enabled"))
+	if e := a.Embed; e.Enabled && ((e.Provider == "" && e.URL == "") || e.Model == "" || e.Dims <= 0 || e.Dims > 4000 || e.Batch <= 0 || e.Lease <= 0 || e.Timeout <= 0) {
+		errs = append(errs, errors.New("analysis.embed needs a url (or a provider), model, dims (1 to 4000, pgvector's halfvec index limit), batch, lease and timeout when enabled"))
+	}
+	if e := a.Embed; e.Enabled && e.Provider != "" {
+		if p, ok := a.Providers[e.Provider]; !ok || p.Kind != "openai_compat" {
+			errs = append(errs, fmt.Errorf("analysis.embed.provider %q must name an openai_compat provider in analysis.providers", e.Provider))
+		}
+		if e.DailyUSD < 0 {
+			errs = append(errs, fmt.Errorf("analysis.embed.daily_usd %v must be >= 0", e.DailyUSD))
+		}
 	}
 	if k := a.Keywords; k.File != "" {
 		if _, ok := a.Providers[k.Route.Provider]; !ok {
