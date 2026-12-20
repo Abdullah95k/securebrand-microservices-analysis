@@ -21,15 +21,16 @@ import (
 )
 
 // The face topics' names in analysis.face_publish_queue, in the order the
-// publish job sends them: a person before the groups and proposals that
-// name it.
+// publish job sends them: a person before the groups, proposals and media
+// that name it.
 const (
 	facePubPerson   = "person"
 	facePubGroup    = "group"
 	facePubProposal = "proposal"
+	facePubMedia    = "media"
 )
 
-var facePubOrder = []string{facePubPerson, facePubGroup, facePubProposal}
+var facePubOrder = []string{facePubPerson, facePubGroup, facePubProposal, facePubMedia}
 
 // facePubTopics are the topics (contracts v1.9.0) and their keys' form.
 var facePubTopics = map[string]struct {
@@ -39,16 +40,19 @@ var facePubTopics = map[string]struct {
 	facePubPerson:   {topics.AnalysisPersons, "person:", &analysisv1.Person{}},
 	facePubGroup:    {topics.AnalysisFaceGroups, "fg:", &analysisv1.FaceGroup{}},
 	facePubProposal: {topics.AnalysisFaceProposals, "prop:", &analysisv1.FaceProposal{}},
+	facePubMedia:    {topics.AnalysisMediaFaces, "", &analysisv1.MediaFaces{}},
 }
 
 // FacePublishStats is what one round of the publish job did.
 type FacePublishStats struct {
 	Read       int            // queued changes read (a key may be queued many times)
 	Keys       int            // distinct keys among them
-	Records    map[string]int // records written, by topic name (person, group, proposal)
-	Tombstones int            // keys whose row is gone (an erased person, its proposals)
+	Records    map[string]int // records written, by topic name (person, group, proposal, media)
+	Tombstones int            // keys whose row is gone (an erased person, its proposals; an erased account's pictures)
 	Unchanged  int            // keys whose record is as last sent
-	Waiting    int            // proposals held back: a face they name isn't in a published media item yet
+	// Held back: proposals naming a face not yet in a published media
+	// item; media items with a face not yet matched.
+	Waiting int
 }
 
 // PublishFaces reads up to limit queued keys (oldest first) and writes
@@ -69,7 +73,7 @@ func (s *Store) PublishFaces(ctx context.Context, limit int) (FacePublishStats, 
 		if err != nil {
 			return err
 		}
-		keys := map[string][]int64{}
+		keys := map[string][]string{}
 		seen := map[string]bool{}
 		for rows.Next() {
 			var topic, key string
@@ -78,12 +82,11 @@ func (s *Store) PublishFaces(ctx context.Context, limit int) (FacePublishStats, 
 				return err
 			}
 			st.Read++
-			id, err := strconv.ParseInt(key, 10, 64)
-			if err != nil || seen[topic+" "+key] {
+			if seen[topic+" "+key] {
 				continue
 			}
 			seen[topic+" "+key] = true
-			keys[topic] = append(keys[topic], id)
+			keys[topic] = append(keys[topic], key)
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
@@ -91,26 +94,17 @@ func (s *Store) PublishFaces(ctx context.Context, limit int) (FacePublishStats, 
 		}
 		now := time.Now().UTC()
 		for _, topic := range facePubOrder {
-			ids := keys[topic]
-			if len(ids) == 0 {
+			ks := keys[topic]
+			if len(ks) == 0 {
 				continue
 			}
-			st.Keys += len(ids)
-			var recs map[int64]proto.Message
-			var held map[int64]bool
-			switch topic {
-			case facePubPerson:
-				recs, err = personRecords(ctx, tx, ids)
-			case facePubGroup:
-				recs, err = groupRecords(ctx, tx, ids)
-			case facePubProposal:
-				recs, held, err = proposalRecords(ctx, tx, ids)
-			}
+			st.Keys += len(ks)
+			recs, held, err := faceRecords(ctx, tx, topic, ks)
 			if err != nil {
 				return fmt.Errorf("%s records: %w", topic, err)
 			}
-			for _, id := range ids {
-				if err := sendFaceRecord(ctx, tx, topic, id, recs[id], held[id], now, &st); err != nil {
+			for _, k := range ks {
+				if err := sendFaceRecord(ctx, tx, topic, k, recs[k], held[k], now, &st); err != nil {
 					return err
 				}
 			}
@@ -118,6 +112,39 @@ func (s *Store) PublishFaces(ctx context.Context, limit int) (FacePublishStats, 
 		return nil
 	})
 	return st, err
+}
+
+// faceRecords builds the records of one topic's keys, and says which are
+// held back.
+func faceRecords(ctx context.Context, tx pgx.Tx, topic string, keys []string) (map[string]proto.Message, map[string]bool, error) {
+	if topic == facePubMedia {
+		return mediaRecords(ctx, tx, keys)
+	}
+	var ids []int64
+	for _, k := range keys {
+		if id, err := strconv.ParseInt(k, 10, 64); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	var recs map[int64]proto.Message
+	var held map[int64]bool
+	var err error
+	switch topic {
+	case facePubPerson:
+		recs, err = personRecords(ctx, tx, ids)
+	case facePubGroup:
+		recs, err = groupRecords(ctx, tx, ids)
+	case facePubProposal:
+		recs, held, err = proposalRecords(ctx, tx, ids)
+	}
+	out, hold := map[string]proto.Message{}, map[string]bool{}
+	for id, m := range recs {
+		out[strconv.FormatInt(id, 10)] = m
+	}
+	for id, h := range held {
+		hold[strconv.FormatInt(id, 10)] = h
+	}
+	return out, hold, err
 }
 
 // FacePublishBacklog is how many keys wait in the publish queue.
@@ -130,11 +157,12 @@ func (s *Store) FacePublishBacklog(ctx context.Context) (int64, error) {
 // sendFaceRecord writes one key's record (nil: its row is gone) to the
 // outbox if it changed since it was last sent. A held record (a proposal
 // readers can't judge yet) that was never sent stays back: a new media
-// item of its faces' files queues it again.
-func sendFaceRecord(ctx context.Context, tx pgx.Tx, topic string, id int64, msg proto.Message, hold bool, now time.Time,
+// item of its faces' files queues it again. A media item with a face not
+// yet matched stays as last sent (if at all): the matcher's update queues
+// it again.
+func sendFaceRecord(ctx context.Context, tx pgx.Tx, topic, key string, msg proto.Message, hold bool, now time.Time,
 	st *FacePublishStats) error {
 	t := facePubTopics[topic]
-	key := strconv.FormatInt(id, 10)
 	var version int
 	var last []byte
 	sent := true
@@ -145,7 +173,7 @@ func sendFaceRecord(ctx context.Context, tx pgx.Tx, topic string, id int64, msg 
 	} else if err != nil {
 		return err
 	}
-	if hold && !sent {
+	if hold && (!sent || topic == facePubMedia) {
 		st.Waiting++
 		return nil
 	}
@@ -196,6 +224,8 @@ func stampFaceRecord(msg proto.Message, key string, version int, now time.Time) 
 	case *analysisv1.FaceGroup:
 		m.EventId, m.Version, m.Provenance = ev, v, prov
 	case *analysisv1.FaceProposal:
+		m.EventId, m.Version, m.Provenance = ev, v, prov
+	case *analysisv1.MediaFaces:
 		m.EventId, m.Version, m.Provenance = ev, v, prov
 	}
 }

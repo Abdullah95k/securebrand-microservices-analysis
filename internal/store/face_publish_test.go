@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"fmt"
+	"math"
+	"sort"
 	"testing"
 
 	"github.com/google/uuid"
@@ -10,7 +12,9 @@ import (
 
 	"github.com/abdullah95k/securebrand-contracts/conformance"
 	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
+	contentv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/content/v1"
 
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/topics"
 )
 
@@ -20,16 +24,27 @@ type facePub struct {
 	msg        proto.Message // nil: a tombstone
 }
 
-// takeFacePubs runs the publish job and takes the face records it wrote
-// from the outbox, each checked against the contract (production mode).
+// takeFacePubs runs the publish job and takes the person, group and
+// proposal records it wrote from the outbox, each checked against the
+// contract (production mode).
 func takeFacePubs(t *testing.T, s *Store) []facePub {
+	t.Helper()
+	return takePubs(t, s, topics.AnalysisPersons, topics.AnalysisFaceGroups, topics.AnalysisFaceProposals)
+}
+
+// takeMediaPubs is takeFacePubs for analysis.media_faces.v1.
+func takeMediaPubs(t *testing.T, s *Store) []facePub {
+	t.Helper()
+	return takePubs(t, s, topics.AnalysisMediaFaces)
+}
+
+func takePubs(t *testing.T, s *Store, ts ...string) []facePub {
 	t.Helper()
 	ctx := context.Background()
 	if _, err := s.PublishFaces(ctx, 1000); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := s.DB.Query(ctx, `DELETE FROM analysis.outbox WHERE topic = ANY($1) RETURNING id, topic, key, payload`,
-		[]string{topics.AnalysisPersons, topics.AnalysisFaceGroups, topics.AnalysisFaceProposals})
+	rows, err := s.DB.Query(ctx, `DELETE FROM analysis.outbox WHERE topic = ANY($1) RETURNING id, topic, key, payload`, ts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,6 +62,7 @@ func takeFacePubs(t *testing.T, s *Store) []facePub {
 		recs = append(recs, r)
 	}
 	rows.Close()
+	sort.Slice(recs, func(i, j int) bool { return recs[i].id < recs[j].id })
 	opt := conformance.Options{Production: true}
 	var out []facePub
 	for _, r := range recs {
@@ -74,6 +90,13 @@ func takeFacePubs(t *testing.T, s *Store) []facePub {
 				p.msg, cerr = m, conformance.FaceProposal(m, opt)
 				if m.GetProposalId() != r.key {
 					t.Fatalf("proposal key %q, record %q", r.key, m.GetProposalId())
+				}
+			case topics.AnalysisMediaFaces:
+				m := &analysisv1.MediaFaces{}
+				mustUnmarshal(t, r.payload, m)
+				p.msg, cerr = m, conformance.MediaFaces(m, opt)
+				if m.GetMediaId() != r.key {
+					t.Fatalf("media key %q, record %q", r.key, m.GetMediaId())
 				}
 			}
 			if cerr != nil {
@@ -283,5 +306,162 @@ func TestPublishFaces(t *testing.T) {
 	}
 	if again := takeFacePubs(t, s); len(again) != 0 {
 		t.Fatalf("after the erasure, a second round sent %d records", len(again))
+	}
+}
+
+// contractFile stores a file's faces under a media item announced through
+// the contract (its job first, as when content.media.ready.v1 is read),
+// of post fb:post:1 in account fb:account:9.
+func contractFile(t *testing.T, s *Store, media, kind string, f FaceFile, faces ...StoredFace) string {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.media_jobs (media_id, owner_content_id, platform, source_id, kind, role,
+			bucket, key, ack_format, state)
+		VALUES ($1, 'fb:post:1', 'facebook', 'fb:account:9', $2, 'content', 'media', $1, $3, 'done')`, media, kind, core.AckContract); err != nil {
+		t.Fatal(err)
+	}
+	testFileN++
+	sha := fmt.Sprintf("%064x", testFileN)
+	f.SHA256, f.Status, f.Detector, f.Embedder, f.Kept = sha, FacesChecked, "yunet-2023mar", "sface-2021dec", len(faces)
+	for j := range faces {
+		x := &faces[j]
+		x.Index, x.Score, x.Sharpness, x.Quality, x.Embedder = j, 0.9, 100, 0.7, "sface-2021dec"
+		x.CropKey = fmt.Sprintf("%s/%d.jpg", sha, j)
+	}
+	job := core.MediaJob{MediaID: media, OwnerContentID: "fb:post:1", Platform: "facebook", SourceID: "fb:account:9", Kind: kind}
+	if _, err := s.StoreFaces(ctx, f, faces, job); err != nil {
+		t.Fatal(err)
+	}
+	return sha
+}
+
+func near(a, b float32) bool { return math.Abs(float64(a-b)) < 1e-5 }
+
+// TestPublishMediaFaces (F4 part 2, contracts v1.9.0): a media item
+// announced through the contract goes on analysis.media_faces.v1 once all
+// its file's faces are matched (at once if it has none), and again, at its
+// next version, when a face is matched, moved, marked not a face or linked,
+// or its job's details change; its job gone (an erased account's
+// pictures), a tombstone. A video's face carries its frame; fbs's own
+// media have no record. Every record passes the contract's checks.
+func TestPublishMediaFaces(t *testing.T) {
+	s := facesStore(t)
+	ctx := context.Background()
+	const key = "fb:media:1"
+	img := contractFile(t, s, key, "image", FaceFile{Width: 200, Height: 100, Frames: 1, Found: 3, Small: 1},
+		StoredFace{Box: [4]float32{20, 10, 40, 50}, Vector: personFace(11, 1)},
+		StoredFace{Box: [4]float32{180, 60, 40, 50}, Vector: personFace(12, 1)})
+	// A checked file without faces needs no matching.
+	contractFile(t, s, "fb:media:3", "image", FaceFile{Width: 100, Height: 100, Frames: 1})
+	ps := takeMediaPubs(t, s)
+	if p := lastPub(ps, topics.AnalysisMediaFaces, key); p != nil {
+		t.Fatalf("a media item went out before its faces were matched: %v", p.msg)
+	}
+	if p := lastPub(ps, topics.AnalysisMediaFaces, "fb:media:3"); p == nil || len(p.msg.(*analysisv1.MediaFaces).GetFaces()) != 0 {
+		t.Fatalf("the file without faces: %+v", p)
+	}
+
+	if _, err := s.MatchFaces(ctx, testMatch, 100); err != nil {
+		t.Fatal(err)
+	}
+	g0, _, _ := groupOf(t, s, img, 0)
+	g1, _, _ := groupOf(t, s, img, 1)
+	f0 := faceID(t, s, img)
+	f1 := int64(count(t, s, `SELECT face_id FROM analysis.faces WHERE sha256 = $1 AND idx = 1`, img))
+	ps = takeMediaPubs(t, s)
+	p := lastPub(ps, topics.AnalysisMediaFaces, key)
+	if p == nil {
+		t.Fatalf("no record once the faces were matched: %+v", ps)
+	}
+	m := p.msg.(*analysisv1.MediaFaces)
+	v := m.GetVersion()
+	if m.GetEventId() != fmt.Sprintf("%s:%d", key, v) || m.GetOwnerId() != "fb:post:1" || m.GetOwnerKind() != "post" ||
+		m.GetPlatform() != "fb" || m.GetAccountId() != "fb:account:9" || m.GetType() != contentv1.MediaType_MEDIA_TYPE_IMAGE ||
+		m.GetRole() != contentv1.MediaRole_MEDIA_ROLE_CONTENT || m.GetFrames() != 1 || m.GetFacesFound() != 3 ||
+		m.GetSkipped().GetSmall() != 1 || m.GetDetector() != "yunet-2023mar" || len(m.GetFaces()) != 2 {
+		t.Fatalf("media record: %v", m)
+	}
+	a, b := m.GetFaces()[0], m.GetFaces()[1]
+	if a.GetFaceId() != fmt.Sprintf("face:%d", f0) || a.GetGroupId() != fmt.Sprintf("fg:%d", g0) ||
+		a.GetMatch() != analysisv1.FaceMatch_FACE_MATCH_UNKNOWN || a.GetPersonId() != "" || a.GetCropKey() != img+"/0.jpg" ||
+		!near(a.GetLeft(), 0.1) || !near(a.GetTop(), 0.1) || !near(a.GetWidth(), 0.2) || !near(a.GetHeight(), 0.5) {
+		t.Fatalf("first face: %v", a)
+	}
+	// The second box runs past the image's edges: cut at them.
+	if b.GetGroupId() != fmt.Sprintf("fg:%d", g1) || !near(b.GetLeft(), 0.9) || !near(b.GetWidth(), 0.1) ||
+		!near(b.GetTop(), 0.6) || !near(b.GetHeight(), 0.4) {
+		t.Fatalf("second face: %v", b)
+	}
+	if again := takeMediaPubs(t, s); len(again) != 0 {
+		t.Fatalf("a second round with nothing changed sent %d records", len(again))
+	}
+
+	// The second face marked not a face: dropped and counted.
+	mustAct(t, s, FaceAction{Kind: FaceActNotFace, Face: f1})
+	m = lastPub(takeMediaPubs(t, s), topics.AnalysisMediaFaces, key).msg.(*analysisv1.MediaFaces)
+	if len(m.GetFaces()) != 1 || m.GetSkipped().GetNotFace() != 1 || m.GetFacesFound() != 3 || m.GetVersion() != v+1 {
+		t.Fatalf("after not_face: %v", m)
+	}
+
+	// The first face's group defined as a person: linked through its group
+	// (readers take the group's person).
+	mustAct(t, s, FaceAction{Kind: FaceActDefine, Group: g0, Name: "Person Eleven"})
+	m = lastPub(takeMediaPubs(t, s), topics.AnalysisMediaFaces, key).msg.(*analysisv1.MediaFaces)
+	if f := m.GetFaces()[0]; f.GetMatch() != analysisv1.FaceMatch_FACE_MATCH_LINKED || f.GetPersonId() != "" || m.GetVersion() != v+2 {
+		t.Fatalf("after define: %v", m)
+	}
+	// Linked on its own to someone else, by an entity's user (as F5's
+	// face-level link will): its person, with the link waiting for our team.
+	p2 := mustAct(t, s, FaceAction{Kind: FaceActPersonAdd, Name: "Person Two"}).Person
+	if _, err := s.DB.Exec(ctx, `UPDATE analysis.faces SET person_id = $2, link_entity = 'acme' WHERE face_id = $1`, f0, p2); err != nil {
+		t.Fatal(err)
+	}
+	m = lastPub(takeMediaPubs(t, s), topics.AnalysisMediaFaces, key).msg.(*analysisv1.MediaFaces)
+	if f := m.GetFaces()[0]; f.GetPersonId() != fmt.Sprintf("person:%d", p2) || f.GetLinkEntityId() != "acme" ||
+		f.GetLinkReview() != analysisv1.LinkReview_LINK_REVIEW_PENDING {
+		t.Fatalf("a face linked on its own: %v", m)
+	}
+
+	// An erasure's replacement account (D-098 E2): the record again, under it.
+	if _, err := s.DB.Exec(ctx, `UPDATE analysis.media_jobs SET source_id = 'fb:account:99' WHERE media_id = $1`, key); err != nil {
+		t.Fatal(err)
+	}
+	if m := lastPub(takeMediaPubs(t, s), topics.AnalysisMediaFaces, key).msg.(*analysisv1.MediaFaces); m.GetAccountId() != "fb:account:99" {
+		t.Fatalf("after the account was replaced: %v", m)
+	}
+
+	// A video's best face, in the third of three frames checked.
+	ms := int64(2000)
+	contractFile(t, s, "fb:media:2", "video", FaceFile{Width: 100, Height: 100, Frames: 3, Found: 2, Duplicate: 1},
+		StoredFace{Frame: 2, FrameMS: &ms, Box: [4]float32{10, 10, 20, 20}, Vector: personFace(13, 1)})
+	// fbs's own media: no record.
+	storeAt(t, s, "fb:page:1", 14)
+	fbs := fmt.Sprintf("m%d", testFileN)
+	if _, err := s.MatchFaces(ctx, testMatch, 100); err != nil {
+		t.Fatal(err)
+	}
+	ps = takeMediaPubs(t, s)
+	if p := lastPub(ps, topics.AnalysisMediaFaces, fbs); p != nil {
+		t.Fatalf("fbs's own media went out: %v", p.msg)
+	}
+	vid := lastPub(ps, topics.AnalysisMediaFaces, "fb:media:2")
+	if vid == nil {
+		t.Fatalf("no video record: %+v", ps)
+	}
+	if m := vid.msg.(*analysisv1.MediaFaces); m.GetType() != contentv1.MediaType_MEDIA_TYPE_VIDEO || m.GetFrames() != 3 ||
+		m.GetSkipped().GetDuplicate() != 1 || len(m.GetFaces()) != 1 || m.GetFaces()[0].GetFrame() != 2 || m.GetFaces()[0].GetFrameMs() != 2000 {
+		t.Fatalf("video record: %v", m)
+	}
+
+	// Its job gone, as an erased account's pictures' are: a tombstone.
+	if _, err := s.DB.Exec(ctx, `DELETE FROM analysis.media_jobs WHERE media_id = $1`, key); err != nil {
+		t.Fatal(err)
+	}
+	ps = takeMediaPubs(t, s)
+	if tb := lastPub(ps, topics.AnalysisMediaFaces, key); tb == nil || tb.msg != nil {
+		t.Fatalf("media item gone: %+v, want a tombstone", tb)
+	}
+	if again := takeMediaPubs(t, s); len(again) != 0 {
+		t.Fatalf("after the tombstone, a second round sent %d records", len(again))
 	}
 }
