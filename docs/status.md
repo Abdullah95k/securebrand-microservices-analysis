@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 12:55 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 13:05 (Iraq time).*
 
 ## Where it stands
 
@@ -547,14 +547,14 @@
   - **The server:** the chart's `embed` component, Hugging Face text-embeddings-inference `cpu-1.9.4` (by digest) with BAAI/bge-m3 at commit 5617a9f. It requests 4 CPU and 5 GiB, with a 10 GiB volume for the model. Off by default: the master turns it on with the new server's storage class. Throughput is to be measured on the new server (the runbook gives the command); this container can't reach Hugging Face's file host.
   - **Next:** how each item was found (`matched_by`: keyword, AI tag or embedding), in its own PR.
   - **pgvector on the new server:** platform PR #238 (Postgres 19.0 with the `vector` extension made in the analysis database); the role's wait stays as a safety net. The master times the server with the runbook's command once the new server is up.
-- **20 Dec, 11:50 Iraq time: keyword variants (in review).**
+- **20 Dec, 11:50 Iraq time: keyword variants (merged as `8a4c8de`).**
   - **The master's answers (08:09Z):** the owner's list is a Secret `keyword-list` in each namespace (key `keywords.tsv`, "keyword<TAB>language" per line, written by the platform's bootstrap, never in git); the topics `analysis.keyword_variants.v1` and `analysis.candidate_score.v1` (compacted) exist; contracts v1.3.0 will carry their messages and the author names on `analysis.*`. I sent the proposed proto messages to copy unchanged.
   - **The job:** in the scheduled-jobs role, every 10 minutes it reads the list, copies it to `analysis.keywords` (migration 00016) and asks Claude Haiku for each new or changed keyword's variants: Iraqi dialect, Arabizi, nicknames, misspellings, Kurdish, hashtags. They are kept in `analysis.keyword_variants` with their kind, language, confidence and an "ambiguous" flag (also a common word). An unchanged keyword never runs again (an input hash). Nothing is deleted: a keyword that leaves the list is marked unlisted, and a variant a later run drops keeps its row.
   - **Budget:** its own line, `analysis.keywords.route.daily_usd: 1`, inside the $60. About $0.004 a request of 10 keywords at Haiku's prices.
   - **Keyword IDs:** `contracts.KeywordID(group, language, keyword)`. The list is read with the shared reader `contracts.ParseKeywordLine` (contracts v1.5.0; the master decided 20 Dec: the services derive the group, the bootstrap and the owner's list stay as they are). The group is the third column or the keyword, through `contracts.KeywordGroup`: an ASCII term becomes a slug (`zain-iraq`), any other a stable `k-` hash. A variant takes its keyword's group, so it counts for the same group. No line is left out for its group any more; only a line without a keyword or language, or with a language that isn't a code, is left out and counted (line numbers only).
   - **Languages:** variants carry the contract's (v1.3.0): `ar`, `ar-Latn` for Arabizi, `ckb`, `kmr`, `en`.
   - **Merged:** #79 as `8a4c8de` (sent to the master to pin). The chart's `keywords.enabled` mounts the Secret; off until the master turns it on.
-- **20 Dec, 12:30 Iraq time: publishing keyword variants (in review).**
+- **20 Dec, 12:30 Iraq time: publishing keyword variants (merged as `f8dbb8b`).**
   - **The topic:** `analysis.keyword_variants.v1` (compacted, keyed by keyword ID), contracts' `KeywordVariants`. Each run publishes the keyword's whole current set with its version. A keyword that leaves the list gets a tombstone; one that comes back is published again without a new run.
   - **How:** through the outbox, in the same transaction as the tables. Migration 00017 lets an outbox row have no payload (a tombstone, sent with no value) and keeps each keyword's provider for the record's provenance. Additions only.
   - **Checked:** the records pass the contract's conformance check (`conformance.KeywordVariants`).
@@ -570,7 +570,7 @@
   - **Later:** `embedding` matches, once embeddings run on the new server.
   - **Then:** candidate scores (`analysis.candidate_score.v1`).
   - **Privacy:** the list goes to the AI provider (the owner's decision: Haiku makes the variants). Logs and the request log carry counts only, never the keywords.
-- **20 Dec, 12:55 Iraq time: candidate scores (in review).**
+- **20 Dec, 12:55 Iraq time: candidate scores (merged as `a991a7d`, sent to the master to pin).**
   - **What:** every account a discovery source finds (`discovery.candidate.v1`) gets a relevance score on `analysis.candidate_score.v1` (compacted, keyed exactly as the candidate record), as the master confirmed. Nothing is dropped for a low score (D-092). Off by default: `analysis.candidates.enabled`; the master turns it on.
   - **Score v1, no AI cost:** keyword hits (the owner's list and its published variants) in the name, handle, bio and evidence; Iraq signals (the candidate's own rules, Iraqi places, Arabic or Kurdish script); tracked entities in the name, bio and evidence; the evidence's sightings and distinct sources; and the share of the account's analysed posts that mention tracked entities, whose topics give `topic_matches` (`ai`, score = share). Bands: high from 0.7, medium from 0.4 (config). The weights are in the runbook ("Candidate scores").
   - **Bio:** the ingest role also reads `content.account.v1` and keeps each account's bio in `analysis.accounts` (latest version wins); a new bio scores its candidates again, and `inputs` says `bio`.
@@ -578,4 +578,5 @@
   - **Checked:** every score passes `conformance.CandidateScore` (production mode), in unit, database and end-to-end tests.
   - **Erasure (apply mode only):** an erased account's candidates and scores go, and a tombstone removes its score from the compacted topic. Erasure itself still records only, by default.
   - **Fixed on the way:** #82 had dropped the runbook's "Keyword variants" heading; restored.
+  - **Merged:** #83 as `a991a7d` (13:03 Iraq time). Sent to the master with what to turn on (`config.analysis.candidates.enabled: true`); no ACL change needed. All four PRs from the owner's 20 Dec decisions are merged.
   - **Later (the master):** Haiku for the medium band, and embedding topic matches.
