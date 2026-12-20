@@ -182,7 +182,8 @@ func (j *Job) Run(ctx context.Context) (Stats, error) {
 		return st, err
 	}
 	if st.Added+st.Relisted+st.Unlisted > 0 {
-		slog.Info("analysis: keyword list changed", "added", st.Added, "relisted", st.Relisted, "unlisted", st.Unlisted)
+		slog.Info("analysis: keyword list changed", "added", st.Added, "relisted", st.Relisted, "unlisted", st.Unlisted,
+			"republished", st.Republished, "tombstoned", st.Tombstoned)
 	}
 	defer j.gauge(ctx)
 	rc := j.Cfg.Route
@@ -270,7 +271,7 @@ func (j *Job) expand(ctx context.Context, kws []store.Keyword, st *Stats) (bool,
 		write[id] = out
 	}
 	if len(write) > 0 {
-		if _, err := j.Store.WriteKeywordVariants(ctx, prompt.KeywordsPromptVersion, rc.Model, write); err != nil {
+		if _, err := j.Store.WriteKeywordVariants(ctx, prompt.KeywordsPromptVersion, rc.Provider, rc.Model, write); err != nil {
 			return true, errors.Join(err, j.Store.ReleaseKeywords(ctx, ids))
 		}
 	}

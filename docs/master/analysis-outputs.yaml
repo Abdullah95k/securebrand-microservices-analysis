@@ -95,6 +95,26 @@ messages:
       - {name: scored_at, type: timestamp, example: "2026-11-04T21:00:00Z", present: always}
     not_published: ["the correction log (who, when, why): Postgres analysis.author_overrides"]
 
+  - name: KeywordVariants
+    topic: analysis.keyword_variants.v1
+    key: keyword_id
+    partitions: 3
+    cleanup: compact
+    published_when: "a keyword's variants are made (a new or changed keyword, or a new prompt version), and again when a keyword comes back on the list; a tombstone (no value) when it leaves the list"
+    version_field: version   # also provenance.analysis_version
+    fields:
+      - {name: event_id, meaning: "a UUID per record", type: text, present: always}
+      - {name: keyword_id, meaning: "contracts.KeywordID(group, language, spelling)", type: text, example: "zain:ar:زین", present: always}
+      - {name: spelling, meaning: "the keyword as the owner's list has it", type: text, example: "زين", present: always}
+      - {name: group, meaning: "the list's third column or the keyword, through contracts.KeywordGroup", type: text, example: zain, present: always}
+      - {name: language, type: text, example: ar, present: always}
+      - {name: variants, meaning: "the whole current set, the most confident first", type: "list of KeywordVariant {keyword_id, spelling, language (ar, ar-Latn, ckb, kmr, en), kind (DIALECT, ARABIZI, NICKNAME, MISSPELLING, KURDISH, HASHTAG, OTHER), script (arabic, latin), confidence 0-1, ambiguous}", present: sometimes, notes: "empty when the model found none"}
+      - {name: input_hash, meaning: "hex SHA-256 of keyword, group, language and prompt version", type: text, present: always}
+      - {name: version, meaning: "grows by one per run of this keyword; keep the highest", type: uint32, example: 1, present: always}
+      - {name: generated_at, meaning: "when the variants were made", type: timestamp, present: always}
+      - {name: provenance, type: Provenance, present: always, notes: "route keywords, lane realtime, analysis_version = version"}
+    not_published: ["variants a later run dropped: kept in Postgres analysis.keyword_variants with their last version"]
+
   - name: TopicUpdate
     topic: analysis.topic.v1
     key: topic_id

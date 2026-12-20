@@ -25,4 +25,7 @@ const (
 	AnalysisMedia         = "analysis.media.v1"
 	AnalysisAuthor        = "analysis.author.v1"
 	AnalysisTopic         = "analysis.topic.v1"
+	// Compacted, keyed by keyword ID; a tombstone when a keyword leaves
+	// the list (contracts v1.3.0).
+	AnalysisKeywordVariants = "analysis.keyword_variants.v1"
 )
