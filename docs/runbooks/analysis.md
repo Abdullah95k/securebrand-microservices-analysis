@@ -162,7 +162,7 @@ Since 20 Dec 2026 (the owner's D-093, item 6; REQ-026), the comments people reac
 | `sample` | In the hash sample (`sample_share`, production 0.10), as before. | `sample_share` |
 | `post` | A post (posts are not sampled). | |
 
-A comment stored before (or by an older version) keeps its stored reason, or none.
+A comment stored before (or by an older version) keeps its stored reason, or none. The reason goes out with each result on `analysis.result.v1` as `read_reason` (contracts v1.6.0; empty for items stored before 20 Dec).
 
 - **Counts:** the counts come with each comment record (a record with counts and no text, a partial one, counts too) and, with `analysis.comments.metrics_topic: true`, from `content.metrics.v1` (the platform's count updates, keyed by post; `target_kind` comment, `parent_id` its post). Post metrics are not used. Each comment's latest counts are kept in `analysis.comment_ranks` (the latest observation wins), so a post ranks all its comments, read or not.
 - **Held comments:** a new comment outside every group above is held unread in `analysis.comment_holds` with its text (the latest version wins; a deletion marks it `deleted`, never removes it). Nothing is deleted outside erasure. Only with `always_top` above 0.

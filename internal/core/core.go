@@ -99,6 +99,11 @@ type Item struct {
 	// ReadAs is set by the ranking job on a held comment that climbed into
 	// its post's top comments (ReadTop); never decoded.
 	ReadAs string
+	// ReadReason is why a stored item was read (content_items.read_reason:
+	// ReadPost, ReadBrand, ReadHot, ReadTop, ReadSample; empty when read
+	// before D-093). Loaded with the item to be analysed, never decoded;
+	// published on analysis.result.v1 (contracts v1.6.0).
+	ReadReason string
 }
 
 // Account is an account as a record names it, at the time.

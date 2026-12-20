@@ -326,8 +326,8 @@ var ProducerVersion = "dev"
 
 // ItemEvent is the analysis.result.v1 record of a result, in the contract's
 // securebrand.analysis.v1: the item's contract IDs, the envelope.version
-// that was analysed, why it took its lane and the tracked entities that
-// matched (for the alert engine).
+// that was analysed, why it was read (contracts v1.6.0) and why it took its
+// lane, and the tracked entities that matched (for the alert engine).
 func ItemEvent(it *core.Item, x *core.Result, p *core.Provenance, route string, inputHash []byte, version int) *analysisv1.ItemAnalysis {
 	kind := "post"
 	if it.Kind != core.KindPost {
@@ -354,6 +354,7 @@ func ItemEvent(it *core.Item, x *core.Result, p *core.Provenance, route string, 
 		Legal:                 x.Legal,
 		Routing:               orDefault(p.Routing, "normal"),
 		MatchedEntityIds:      p.MatchedEntityIDs,
+		ReadReason:            it.ReadReason,
 		Provenance: &analysisv1.Provenance{Producer: Producer, ProducerVersion: ProducerVersion, Provider: p.Provider,
 			Model: p.Model, PromptVersion: p.PromptVersion, TaxonomyVersion: p.TaxonomyVersion, SchemaVersion: p.SchemaVersion,
 			Route: route, Lane: p.Lane, AnalyzedAt: timestamppb.New(p.AnalyzedAt), InputHash: hex.EncodeToString(inputHash),
@@ -437,11 +438,13 @@ func publishAdopted(ctx context.Context, tx pgx.Tx, it *core.Item) (bool, error)
 	var route string
 	var inputHash []byte
 	var version int
+	var reason string
 	err := tx.QueryRow(ctx, `SELECT result, route, lane, provider, model, prompt_version, taxonomy_version, schema_version,
-			input_hash, fallback, analyzed_at, version
+			input_hash, fallback, analyzed_at, version,
+			coalesce((SELECT read_reason FROM analysis.content_items c WHERE c.created_at = $1 AND c.content_id = $2), '')
 		FROM analysis.analyses WHERE created_at = $1 AND content_id = $2 AND is_current`, it.CreatedAt, it.ContentID).
 		Scan(&res, &route, &p.Lane, &p.Provider, &p.Model, &p.PromptVersion, &p.TaxonomyVersion, &p.SchemaVersion,
-			&inputHash, &p.Fallback, &p.AnalyzedAt, &version)
+			&inputHash, &p.Fallback, &p.AnalyzedAt, &version, &reason)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -452,7 +455,9 @@ func publishAdopted(ctx context.Context, tx pgx.Tx, it *core.Item) (bool, error)
 	if err := json.Unmarshal(res, &x); err != nil {
 		return false, fmt.Errorf("adopted %s: stored result: %w", it.ContentID, err)
 	}
-	ev := ItemEvent(it, &x, &p, route, inputHash, version)
+	stored := *it
+	stored.ReadReason = reason // the decoded item carries none
+	ev := ItemEvent(&stored, &x, &p, route, inputHash, version)
 	names, err := accountNames(ctx, tx, it.SourceID, it.AuthorID)
 	if err != nil {
 		return false, err

@@ -52,6 +52,7 @@ messages:
       - {name: account_name, meaning: "the account's display name (latest known; else the item's source name)", type: text, example: Asiacell, present: sometimes}
       - {name: author_handle, meaning: "the author's handle (latest known)", type: text, example: ali.k, present: sometimes, personal_data: true, notes: "empty when the platform hid the author"}
       - {name: author_name, meaning: "the author's display name (latest known)", type: text, example: Ali K, present: sometimes, personal_data: true, notes: "empty when the platform hid the author"}
+      - {name: read_reason, meaning: "why the item was read (owner D-093); since contracts v1.6.0", type: "enum text: post, brand, top, sample, hot, '' (read before D-093)", example: top, present: sometimes, notes: "brand: names a tracked entity or a keyword tied to one; top: among its post's 50 most reacted comments; sample: the 1-in-10 hash sample of the rest; hot: a hot-tier account's comment"}
 
   - name: MediaAnalysis
     topic: analysis.media.v1

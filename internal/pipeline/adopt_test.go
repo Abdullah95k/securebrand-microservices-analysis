@@ -125,6 +125,9 @@ func TestCutOverAdoptsWhatFbAnalysed(t *testing.T) {
 	if err := conformance.ItemAnalysis(m, conformance.Options{Production: true}); err != nil {
 		t.Fatalf("the adopted result fails the contract's conformance checks: %v", err)
 	}
+	if m.GetReadReason() != "post" {
+		t.Errorf("the adopted post's read_reason %q, want the stored post", m.GetReadReason())
+	}
 	if n := e.count(t, `SELECT content_version FROM analysis.content_items WHERE content_id = 'fb:post:7'`); n != 1 {
 		t.Fatalf("stored content_version %d, want the contract's 1", n)
 	}
