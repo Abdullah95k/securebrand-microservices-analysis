@@ -294,6 +294,11 @@ type Provenance struct {
 	// normal); MatchedEntityIDs: the tracked entities found in it.
 	Routing          string
 	MatchedEntityIDs []string
+	// KeywordEntityIDs are the registry entities whose aliases the entity
+	// finder found in the item's text, unambiguously, tracked or not: a
+	// mention of one of them was found by keyword (matched_by, contracts
+	// v1.4.0); the model's other mentions were found by the AI.
+	KeywordEntityIDs []string
 }
 
 // RouteFor picks the route of an item from its kind and length: short posts

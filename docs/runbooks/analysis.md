@@ -329,7 +329,13 @@ Since 20 Dec 2026 (the owner: "Show the names and all information of all account
 - Unchanged: tagged people's names are still hidden in text sent to the AI provider, and phones and emails are masked in `agent.texts`, until the owner decides otherwise (a legal point put to the owner).
 - With `analysis.erasure.mode: apply`, an author's or source's erasure deletes its row, and records naming it later don't add it back.
 
-## Keyword variants
+## How a match was found
+
+Since 20 Dec 2026 (contracts v1.4.0; the master confirmed the rules), the published records say how each mention and topic was found:
+- **Mentions** (`entities[].matched_by`, `match_score`): `keyword` with score 1 when the entity finder saw one of the entity's aliases in the text, unambiguously; this is the same finder that fills `matched_entity_ids`, but tracked or not. Otherwise `ai`, with the model's confidence (0 to 1). Image and video mentions are always `ai`, on `analysis.result.v1` and `analysis.media.v1`.
+- **Topics** (`topic_matches` on `analysis.result.v1`): one per topic in `topics`, `matched_by: ai`, score 0. The model gives no confidence per topic; asking for one would change the prompt and analyse everything again.
+- **Not yet:** `embedding` matches. They wait for embeddings to run on the new server (an anchor per topic, and a second record for the item, its shape to be decided then).
+
 
 Since 20 Dec 2026 (the owner), each keyword of the owner's list gets the other ways people write it: Iraqi dialect, Arabizi, nicknames, misspellings, Kurdish, hashtags. Claude Haiku finds them, on its own budget line.
 - **The list:** the Secret `keyword-list` (key `keywords.tsv`), written by the platform's bootstrap, never in git. One keyword per line: `keyword<TAB>language` or `keyword<TAB>language<TAB>group`, with `#` comments allowed. It is read with the shared reader, `contracts.ParseKeywordLine` (contracts v1.5.0), so every service derives the same IDs. The keyword's ID is `contracts.KeywordID(group, language, keyword)`. The group is the third column or, without one, the keyword, both through `contracts.KeywordGroup`: an ASCII term becomes a slug (`Zain Iraq` → `zain-iraq`), any other term a stable `k-` hash. To tie spellings together, give them the same group (`بغداد` and `Baghdad` both `baghdad`). A line without a keyword or a language, or whose language isn't an ISO 639 code, is left out; the log line `keyword lines left out` gives the count and the first line numbers (never the words), and `sb_analysis_keywords{state="skipped"}` counts them.
@@ -418,7 +424,7 @@ fbs moves from its own `fb.*` topics to the contract's `content.*` (REQ-018, fro
   - The item takes the contract's fields and envelope.version.
   - Its stored analysis is published on `analysis.result.v1` in the contract's format, with no AI call. Results of `fb.*` items stayed in Postgres until then (decision 17).
   - It counts as `sb_analysis_items_ingested_total{outcome="adopted"}`.
-  - Not stored with the old analysis, so the published record lacks them: why the item took its lane (`routing` reads `normal`) and the tracked entities matched (`matched_entity_ids` is empty). The entities the model found are there.
+  - Not stored with the old analysis, so the published record lacks them: why the item took its lane (`routing` reads `normal`) and the tracked entities matched (`matched_entity_ids` is empty). The entities the model found are there, each marked as found by the AI (no keyword finding is stored either).
   - The adopted item keeps its `fb.*` source and author keys in Postgres. The published record carries the contract's account and author IDs.
 - **Not adopted:**
   - later versions (edits), which are analysed as usual;

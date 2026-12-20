@@ -32,8 +32,9 @@ messages:
       - {name: script, meaning: "alphabet, computed by code", type: "enum text: arabic, latin, mixed, none", example: arabic, present: always}
       - {name: code_switch, meaning: "mixes languages", type: bool, example: false, present: always}
       - {name: sentiment, meaning: "overall sentiment", type: Sentiment, example: {label: negative, score: -0.6, confidence: 0.8, calibrated_confidence: 0.8}, present: always}
-      - {name: entities, meaning: "entities mentioned, with sentiment toward each", type: "list of EntityMention", example: [{entity_id: examplebrand, name: Example Brand, type: brand, sentiment: {label: negative, score: -0.7}, aspect: network, origin: text}], present: sometimes}
+      - {name: entities, meaning: "entities mentioned, with sentiment toward each", type: "list of EntityMention", example: [{entity_id: examplebrand, name: Example Brand, type: brand, sentiment: {label: negative, score: -0.7}, aspect: network, origin: text, matched_by: keyword, match_score: 1}], present: sometimes, notes: "matched_by (since contracts v1.4.0): keyword (score 1) when the entity finder saw an alias in the text, else ai (score: the model's confidence)"}
       - {name: topics, meaning: "topic ids (hierarchical, dot-separated) plus @<entity_id>", type: "list of text", example: ["services.electricity", "@examplebrand"], present: "almost always (can be empty)", notes: "up to 10 list topics"}
+      - {name: topic_matches, meaning: "the topics above, each with how it was found; since contracts v1.4.0", type: "list of TopicMatch {topic_id, score, matched_by}", example: [{topic_id: services.electricity, score: 0, matched_by: ai}], present: "with topics", notes: "matched_by ai and score 0 for now (the model gives no per-topic confidence); embedding matches later"}
       - {name: keywords, meaning: "content words (code for comments, model for posts)", type: "list of text", example: ["كهرباء", "قطع"], present: sometimes}
       - {name: intent, meaning: "what the author is doing", type: "enum text: complaint, praise, question, request, suggestion, purchase_intent, churn_threat, recommendation, information, giveaway_entry, greeting_religious, tagging, spam_ad, other", example: complaint, present: always}
       - {name: emotion, meaning: "dominant emotion", type: "enum text: anger, joy, sadness, fear, surprise, disgust, trust, anticipation, none", example: anger, present: always}
@@ -79,7 +80,7 @@ messages:
       - {name: author_name, meaning: "that author's display name (latest known)", type: text, example: Ali K, present: sometimes, personal_data: true}
       - {name: people_count, meaning: "people visible (never identified)", type: int32, example: 2, present: always}
       - {name: sentiment, meaning: "sentiment of the image's message (no calibrated confidence)", type: Sentiment, example: {label: positive, score: 0.5, confidence: 0.7}, present: always}
-      - {name: entities, meaning: "entities shown, written or spoken", type: "list of EntityMention (origin image or video)", present: sometimes}
+      - {name: entities, meaning: "entities shown, written or spoken", type: "list of EntityMention (origin image or video)", present: sometimes, notes: "matched_by always ai, match_score the model's confidence"}
       - {name: topics, type: "list of text", example: ["economy.prices"], present: "almost always"}
       - {name: transcript, meaning: "speech-to-text of a video", type: text, example: "example transcript", present: sometimes, notes: "only when speech-to-text is configured (off by default)"}
       - {name: transcript_lang, type: text, present: never, notes: "not filled today (gap)"}

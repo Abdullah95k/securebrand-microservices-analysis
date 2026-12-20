@@ -366,11 +366,40 @@ func ItemEvent(it *core.Item, x *core.Result, p *core.Provenance, route string, 
 			ev.ParentCommentId = it.ParentID
 		}
 	}
+	keyword := make(map[string]bool, len(p.KeywordEntityIDs))
+	for _, id := range p.KeywordEntityIDs {
+		keyword[id] = true
+	}
 	for _, e := range x.Entities {
-		ev.Entities = append(ev.Entities, &analysisv1.EntityMention{EntityId: e.ID, Name: e.Name, Type: e.Type, Aspect: e.Aspect,
-			Origin: orDefault(e.Origin, "text"), Sentiment: &analysisv1.Sentiment{Label: e.Sentiment, Score: float32(e.Score)}})
+		origin := orDefault(e.Origin, "text")
+		m := &analysisv1.EntityMention{EntityId: e.ID, Name: e.Name, Type: e.Type, Aspect: e.Aspect,
+			Origin: origin, Sentiment: &analysisv1.Sentiment{Label: e.Sentiment, Score: float32(e.Score)}}
+		matchedBy(m, origin == "text" && e.ID != "" && keyword[e.ID], e.Confidence)
+		ev.Entities = append(ev.Entities, m)
+	}
+	// The model gives no confidence per topic: an AI topic's score is 0.
+	for _, t := range x.Topics {
+		ev.TopicMatches = append(ev.TopicMatches, &analysisv1.TopicMatch{TopicId: t, MatchedBy: MatchedByAI})
 	}
 	return ev
+}
+
+// How a mention or topic was found (contracts v1.4.0).
+const (
+	MatchedByKeyword   = "keyword"
+	MatchedByAI        = "ai"
+	MatchedByEmbedding = "embedding"
+)
+
+// matchedBy says how a mention was found: by keyword (the entity finder
+// saw one of the entity's aliases in the text; score 1), else by the AI
+// (score: the model's confidence, 0 to 1).
+func matchedBy(m *analysisv1.EntityMention, byKeyword bool, confidence float64) {
+	if byKeyword {
+		m.MatchedBy, m.MatchScore = MatchedByKeyword, 1
+		return
+	}
+	m.MatchedBy, m.MatchScore = MatchedByAI, float32(min(1, max(0, confidence)))
 }
 
 func outbox(ctx context.Context, tx pgx.Tx, topic, key string, msg proto.Message) error {
