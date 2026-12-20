@@ -30,6 +30,11 @@ type Store struct {
 	// CommentShare is analysis.comments.sample_share: the share of new
 	// comments stored and analysed (0 = all).
 	CommentShare float64
+	// CommentTop is analysis.comments.always_top: each post's top comments
+	// by likes plus replies are read (RankComments); while it is set, a
+	// comment in none of the groups read is held, unread, with its counts
+	// (0 = off: not stored, as before).
+	CommentTop int
 	// EmbedEnabled is analysis.embed.enabled: analysed posts and comments
 	// are queued in analysis.embed_queue for the embed role.
 	EmbedEnabled bool

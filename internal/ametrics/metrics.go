@@ -43,6 +43,8 @@ var (
 	CandidatesRecv    = metrics.AnalysisCandidatesReceived
 	CandidateScores   = metrics.AnalysisCandidateScores
 	CandidatesPending = metrics.AnalysisCandidatesPending
+	CommentReads      = metrics.AnalysisCommentReads
+	CommentCounts     = metrics.AnalysisCommentCounts
 	Transcribed       = metrics.AnalysisTranscriptions
 	STTDeferred       = metrics.AnalysisSTTDeferred
 	OutboxBacklog     = metrics.AnalysisOutboxBacklog

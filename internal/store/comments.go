@@ -1,0 +1,244 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+)
+
+// Reading the loud comments (owner D-093, item 6). Every comment's latest
+// counts are kept (analysis.comment_ranks); a comment in none of the groups
+// read is held with its text (analysis.comment_holds). A post whose
+// comments' counts changed, or that got a held comment, is put on a work
+// list (analysis.comment_rank_todo); the ranking job (RankComments) reads
+// it and stores the held comments that are now among the post's top ones,
+// to be read with reason top.
+
+// rankSQL keeps a comment's latest counts and puts its post on the work
+// list when its score changed (or it is new). The old score is read first:
+// the update's RETURNING sees only the new one.
+const rankSQL = `WITH o AS (SELECT score FROM analysis.comment_ranks WHERE content_id = $1),
+	r AS (
+		INSERT INTO analysis.comment_ranks (content_id, post_id, platform, score, counted_at) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (content_id) DO UPDATE SET post_id = EXCLUDED.post_id, score = EXCLUDED.score,
+			counted_at = EXCLUDED.counted_at, updated_at = now()
+		WHERE EXCLUDED.counted_at > analysis.comment_ranks.counted_at
+		RETURNING post_id, score)
+	INSERT INTO analysis.comment_rank_todo (post_id)
+	SELECT r.post_id FROM r WHERE NOT EXISTS (SELECT 1 FROM o WHERE o.score = r.score)
+	ON CONFLICT (post_id) DO NOTHING`
+
+// queueRank queues a comment's counts.
+func queueRank(b *pgx.Batch, c core.CommentCounts) {
+	b.Queue(rankSQL, c.ContentID, c.PostID, c.Platform, c.Score, c.ObservedAt)
+}
+
+// queueHold queues a held comment: the latest observation (version, then
+// observed time) wins, and its post goes on the work list, in case its
+// counts already place it among the top.
+func queueHold(b *pgx.Batch, it *core.Item) error {
+	rec, err := json.Marshal(it)
+	if err != nil {
+		return fmt.Errorf("hold %s: %w", it.ContentID, err)
+	}
+	b.Queue(`WITH h AS (
+			INSERT INTO analysis.comment_holds (content_id, created_at, platform, post_id, source_id, author_key, version, observed_at, item)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			ON CONFLICT (content_id) DO UPDATE SET created_at = EXCLUDED.created_at, post_id = EXCLUDED.post_id,
+				source_id = EXCLUDED.source_id, author_key = EXCLUDED.author_key, version = EXCLUDED.version,
+				observed_at = EXCLUDED.observed_at, item = EXCLUDED.item, status = 'visible', updated_at = now()
+			WHERE (EXCLUDED.version, EXCLUDED.observed_at) > (analysis.comment_holds.version, analysis.comment_holds.observed_at)
+			RETURNING post_id)
+		INSERT INTO analysis.comment_rank_todo (post_id) SELECT post_id FROM h ON CONFLICT (post_id) DO NOTHING`,
+		it.ContentID, it.CreatedAt, it.Platform, it.ThreadID, it.SourceID, nilIfEmptyBytes(it.AuthorKey), it.Version, it.ObservedAt, rec)
+	return nil
+}
+
+// UpsertCommentCounts keeps comments' counts that came without their text
+// (a partial comment record, content.metrics.v1), the latest observation
+// winning per comment; it returns how many it received. A comment seen
+// only through its counts gets a row too, so its post ranks every comment.
+func (s *Store) UpsertCommentCounts(ctx context.Context, counts []core.CommentCounts) (int, error) {
+	if s.CommentTop <= 0 || len(counts) == 0 {
+		return 0, nil
+	}
+	latest := map[string]core.CommentCounts{}
+	var order []string
+	for _, c := range counts {
+		if c.ContentID == "" || c.PostID == "" || c.ObservedAt.IsZero() {
+			continue
+		}
+		old, ok := latest[c.ContentID]
+		if !ok {
+			order = append(order, c.ContentID)
+		}
+		if !ok || c.ObservedAt.After(old.ObservedAt) {
+			latest[c.ContentID] = c
+		}
+	}
+	if len(order) == 0 {
+		return 0, nil
+	}
+	b := &pgx.Batch{}
+	for _, id := range order {
+		queueRank(b, latest[id])
+	}
+	if err := s.DB.SendBatch(ctx, b).Close(); err != nil {
+		return 0, err
+	}
+	return len(order), nil
+}
+
+// RankRun counts one ranking pass.
+type RankRun struct {
+	// Posts ranked; held comments stored to be read (Read, by platform
+	// and reason: top, or brand or hot when that now applies too); sample
+	// comments still waiting that moved up to top (Raised).
+	Posts  int
+	Read   map[string]map[string]int
+	Raised int
+}
+
+// RankComments ranks the comments of up to posts posts on the work list:
+// each post's top comments by score (at least minScore; ties by content
+// ID). A held comment among them is stored and queued to be read with
+// reason top (through Ingest, with plan); a sample comment among them
+// still waiting in the queue moves up to normal priority and reason top.
+// The posts' work-list rows go once read; if storing fails they are put
+// back.
+func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts int, plan Planner) (RankRun, error) {
+	run := RankRun{Read: map[string]map[string]int{}}
+	if top <= 0 || posts <= 0 {
+		return run, nil
+	}
+	var ids []string
+	var held []*core.Item
+	var raise []string
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		ids, held, raise = nil, nil, nil
+		rows, err := tx.Query(ctx, `WITH t AS (
+				SELECT post_id FROM analysis.comment_rank_todo ORDER BY since LIMIT $1 FOR UPDATE SKIP LOCKED)
+			DELETE FROM analysis.comment_rank_todo d USING t WHERE d.post_id = t.post_id RETURNING d.post_id`, posts)
+		if err != nil {
+			return err
+		}
+		ids, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		rows, err = tx.Query(ctx, `SELECT r.content_id, h.item, i.content_id IS NOT NULL
+			FROM unnest($1::text[]) AS p(post_id)
+			CROSS JOIN LATERAL (
+				-- A deleted comment, held or stored, takes no place.
+				SELECT x.content_id FROM analysis.comment_ranks x
+				WHERE x.post_id = p.post_id AND x.score >= $3
+				  AND NOT EXISTS (SELECT 1 FROM analysis.comment_holds d WHERE d.content_id = x.content_id AND d.status = 'deleted')
+				  AND NOT EXISTS (SELECT 1 FROM analysis.content_index d WHERE d.content_id = x.content_id AND NOT d.visible)
+				ORDER BY x.score DESC, x.content_id LIMIT $2) r
+			LEFT JOIN analysis.content_index i ON i.content_id = r.content_id
+			LEFT JOIN analysis.comment_holds h ON h.content_id = r.content_id AND h.status = 'visible'
+			WHERE i.content_id IS NOT NULL OR h.content_id IS NOT NULL`, ids, top, minScore)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			var rec []byte
+			var stored bool
+			if err := rows.Scan(&id, &rec, &stored); err != nil {
+				return err
+			}
+			if stored {
+				raise = append(raise, id)
+				continue
+			}
+			var it core.Item
+			if err := json.Unmarshal(rec, &it); err != nil {
+				return fmt.Errorf("held comment %s: %w", id, err)
+			}
+			it.ReadAs = core.ReadTop
+			held = append(held, &it)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows.Close()
+		if len(raise) > 0 {
+			// Sample comments still waiting: read as top, ahead of the
+			// sample.
+			tag, err := tx.Exec(ctx, `WITH c AS (
+					UPDATE analysis.content_items c SET read_reason = 'top'
+					FROM analysis.content_index i
+					WHERE i.content_id = ANY($1) AND i.state = 'queued' AND c.created_at = i.created_at
+					  AND c.content_id = i.content_id AND c.read_reason = 'sample'
+					RETURNING c.content_id)
+				UPDATE analysis.analysis_queue q SET priority = $2 FROM c
+				WHERE q.content_id = c.content_id AND q.priority > $2`, raise, core.PriorityNormal)
+			if err != nil {
+				return err
+			}
+			run.Raised = int(tag.RowsAffected())
+		}
+		return nil
+	})
+	if err != nil || len(ids) == 0 {
+		return run, err
+	}
+	run.Posts = len(ids)
+	for _, group := range groupByPlatform(held) {
+		st, err := s.Ingest(ctx, group, plan)
+		if err != nil {
+			// Ranked again on the next pass.
+			if _, perr := s.DB.Exec(ctx, `INSERT INTO analysis.comment_rank_todo (post_id) SELECT unnest($1::text[])
+				ON CONFLICT (post_id) DO NOTHING`, ids); perr != nil {
+				err = errors.Join(err, fmt.Errorf("work list not restored: %w", perr))
+			}
+			return run, err
+		}
+		run.Read[group[0].Platform] = st.Reads
+	}
+	return run, nil
+}
+
+// groupByPlatform splits items by platform, in first-seen order.
+func groupByPlatform(items []*core.Item) [][]*core.Item {
+	var order []string
+	groups := map[string][]*core.Item{}
+	for _, it := range items {
+		if _, ok := groups[it.Platform]; !ok {
+			order = append(order, it.Platform)
+		}
+		groups[it.Platform] = append(groups[it.Platform], it)
+	}
+	out := make([][]*core.Item, 0, len(order))
+	for _, p := range order {
+		out = append(out, groups[p])
+	}
+	return out
+}
+
+// eraseHolds removes the held comments of an erased author (author_key)
+// or source (source_id), and their counts (erasure mode apply).
+func eraseHolds(ctx context.Context, tx pgx.Tx, col string, arg any) (int64, error) {
+	if col != "author_key" && col != "source_id" {
+		return 0, fmt.Errorf("erase holds by %q", col)
+	}
+	rows, err := tx.Query(ctx, `DELETE FROM analysis.comment_holds WHERE `+col+` = $1 RETURNING content_id`, arg)
+	if err != nil {
+		return 0, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(ids) == 0 {
+		return 0, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM analysis.comment_ranks WHERE content_id = ANY($1)`, ids); err != nil {
+		return 0, err
+	}
+	return int64(len(ids)), nil
+}

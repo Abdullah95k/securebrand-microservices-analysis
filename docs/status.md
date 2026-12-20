@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 13:05 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 14:10 (Iraq time).*
 
 ## Where it stands
 
@@ -581,3 +581,14 @@
   - **Merged:** #83 as `a991a7d` (13:03 Iraq time). Sent to the master with what to turn on (`config.analysis.candidates.enabled: true`); no ACL change needed. All four PRs from the owner's 20 Dec decisions are merged.
   - **Pinned and turned on:** the master pinned `a991a7d` in platform PR #239 (`cf82fb1`) with `config.analysis.candidates.enabled: true`. The AI budget stays paused at $0.01/day until the new server is live; the score itself costs nothing.
   - **Later (the master):** Haiku for the medium band, and embedding topic matches.
+- **20 Dec, 14:10 Iraq time: reading the loud comments (D-093 item 6, REQ-026; pull request open).**
+  - **What (the master's plan, approved):** the top 50 comments of each post by likes plus replies are always read, re-ranked as counts change, and so is every comment naming a tracked brand (own, competitor or watch list); 1 in 10 of the rest is read, as before. Each new comment stored records why it was read: `content_items.read_reason` (`brand`, `hot`, `top`, `sample`; `post` for posts), also in `agent.items`.
+  - **Brands:** tracked entities by the entity finder, plus the owner's keywords tied to one (the keyword's group is a tracked entity's ID, or its spelling finds one tracked entity), with their current variants. There is no platform keyword-to-brand map; the registry is the tie (the master). Counts only in the logs.
+  - **Counts:** from each comment record, and from `content.metrics.v1` once `comments.metrics_topic: true` (the master sets it in the pin; the analysis user reads `content.` already). A comment needs a score of at least 1 to count as top (`top_min_score`).
+  - **Held, not lost:** a comment outside every group is kept unread with its text in `analysis.comment_holds`, so it can be read when it climbs into the top 50. Nothing is deleted (a deleted comment is marked); erasure in apply mode deletes holds with the rest. Legal point for the owner (not decided here): more comment text is now stored, unread.
+  - **Budget:** the $60 cap and the route caps stay. From 80% of the day's cap, or of a route's own cap (`sample_budget_share`; the comment route's $40 makes it $32), only brand, hot, top comments and posts are read on that route; the sample waits for the next day.
+  - **Config (defaults):** `analysis.comments.always_top: 50`, `top_min_score: 1`, `always_brand: true`, `sample_budget_share: 0.8`, `rank_every: 2m`, `metrics_topic: false`.
+  - **Stored:** migration 00019, additions only: `content_items.read_reason`, `comment_holds`, `comment_ranks`, `comment_rank_todo`, read counts by reason in `comment_sample_daily`, and `read_reason` as the last column of `agent.items`.
+  - **Watch:** `sb_analysis_comment_reads_total{platform,reason}`, `sb_analysis_comment_counts_total`; `sb-analysis stats` prints reads by reason per day. Runbook: "Reading the loud comments".
+  - **Topic list:** `content.metrics.v1` is added to `configs/topics.yaml` (for local brokers only; the platform creates it in production).
+  - **Next:** publishing `ItemAnalysis.read_reason` on `analysis.result.v1` once the master tags contracts v1.6.0 (their securebrand-contracts PR #8).

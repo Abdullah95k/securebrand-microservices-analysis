@@ -34,4 +34,8 @@ const (
 	ContentAccount         = "content.account.v1"
 	DiscoveryCandidate     = "discovery.candidate.v1"
 	AnalysisCandidateScore = "analysis.candidate_score.v1"
+	// The posts' and comments' counts (key: the post ID); the comments'
+	// rank them among their post's comments, when
+	// analysis.comments.metrics_topic (owner D-093).
+	ContentMetrics = "content.metrics.v1"
 )

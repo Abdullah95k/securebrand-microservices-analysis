@@ -126,9 +126,10 @@ func TestStatsRequestsAndUrgentSetup(t *testing.T) {
 		`INSERT INTO analysis.client_entities (client_id, entity_id) VALUES ('client-1', 'brand-a'), ('client-2', 'brand-a')`,
 		// The comment sample (D-053): yesterday at 1, today at 0.10; a day
 		// before the window isn't counted.
-		`INSERT INTO analysis.comment_sample_daily (day, platform, received, sampled, urgent, share) VALUES
-			((now() AT TIME ZONE 'UTC')::date - 5, 'tiktok', 999, 999, 0, 1),
-			((now() AT TIME ZONE 'UTC')::date, 'tiktok', 1000, 98, 2, 0.10)`,
+		`INSERT INTO analysis.comment_sample_daily (day, platform, received, sampled, urgent, share, read_brand, read_hot,
+				read_top, read_sample, held) VALUES
+			((now() AT TIME ZONE 'UTC')::date - 5, 'tiktok', 999, 999, 0, 1, 0, 0, 0, 0, 0),
+			((now() AT TIME ZONE 'UTC')::date, 'tiktok', 1000, 98, 2, 0.10, 3, 1, 7, 90, 880)`,
 	} {
 		if _, err := db.Exec(ctx, q); err != nil {
 			t.Fatal(err)
@@ -192,6 +193,7 @@ func TestStatsRequestsAndUrgentSetup(t *testing.T) {
 		"queue now, comment route, by tries counted: 2 none, 2 one, 0 two, 1 three or more; 1 last failed on their own answer (sent alone)",
 		"  came back because: batch request errored: Overloaded (#) 1, invalid: not JSON 1, no result in batch 1",
 		"comments, tiktok (by Iraq day, since the window's first): 1000 received, 98 in the 10% sample (9.8%), 2 kept outside it for the real-time lane; the rest counted, not stored; scale the analysed comments by 10 for all",
+		"  new comments read (D-093): 3 naming a brand, 1 from a hot account, 7 among their post's top, 90 by the sample; 880 held outside the sample for the ranking (stored, not analysed). Only the sample scales: the others are chosen, not random",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("output lacks %q:\n%s", want, text)

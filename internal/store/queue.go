@@ -44,16 +44,35 @@ func ItemFault(lastError string) bool {
 const itemFaultSQL = `(coalesce(last_error, '') LIKE 'invalid%' OR coalesce(last_error, '') LIKE 'truncated%'
 	OR coalesce(last_error, '') LIKE 'refused%' OR coalesce(last_error, '') LIKE '%missing from the answer%')`
 
+type liveOnlyKey struct{}
+
+// LiveOnly marks a claim's context so it takes only live entries (urgent
+// or normal priority), never background ones: the comment sample and
+// backfill wait while the day's spend is past their share of the cap
+// (Budget.Reserved; owner D-093).
+func LiveOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, liveOnlyKey{}, true)
+}
+
+// maxPriority is the lowest priority (highest number) a claim takes.
+func maxPriority(ctx context.Context) int {
+	if live, _ := ctx.Value(liveOnlyKey{}).(bool); live {
+		return core.PriorityNormal
+	}
+	return core.PriorityBackground
+}
+
 // Claim leases up to limit queue entries of a lane and route, oldest first
 // within priority, enqueued at least minAge ago (so a thread's siblings can
-// arrive), and loads their items, returned in that order.
+// arrive), and loads their items, returned in that order. With LiveOnly
+// it takes no background entries.
 func (s *Store) Claim(ctx context.Context, lane, route string, limit int, lease, minAge time.Duration) ([]Claimed, error) {
 	rows, err := s.DB.Query(ctx, `
 		WITH c AS (
 			SELECT content_id, route FROM analysis.analysis_queue
 			WHERE lane = $1 AND route = $2 AND not_before <= now()
 			  AND (lease_until IS NULL OR lease_until < now())
-			  AND enqueued_at <= now() - make_interval(secs => $5)
+			  AND enqueued_at <= now() - make_interval(secs => $5) AND priority <= $6
 			ORDER BY priority, enqueued_at
 			LIMIT $3 FOR UPDATE SKIP LOCKED),
 		u AS (
@@ -63,7 +82,7 @@ func (s *Store) Claim(ctx context.Context, lane, route string, limit int, lease,
 		-- Oldest first, as claimed: groups and their requests follow this order.
 		SELECT content_id, created_at, route, lane, priority, reason, attempts, coalesce(last_error, '') FROM u
 		ORDER BY priority, enqueued_at, content_id`,
-		lane, route, limit, lease.Seconds(), minAge.Seconds())
+		lane, route, limit, lease.Seconds(), minAge.Seconds(), maxPriority(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -310,7 +329,7 @@ func (s *Store) claimBy(ctx context.Context, col, lane, route string, keys []str
 			CROSS JOIN LATERAL (
 				SELECT content_id, route FROM analysis.analysis_queue
 				WHERE `+col+` = t.key AND route = $2 AND lane = $1 AND NOT `+itemFaultSQL+`
-				  AND not_before <= now() AND (lease_until IS NULL OR lease_until < now())
+				  AND not_before <= now() AND (lease_until IS NULL OR lease_until < now()) AND priority <= $7
 				ORDER BY priority, enqueued_at
 				LIMIT t.room FOR UPDATE SKIP LOCKED) x
 			LIMIT $5),
@@ -320,7 +339,7 @@ func (s *Store) claimBy(ctx context.Context, col, lane, route string, keys []str
 			RETURNING q.content_id, q.created_at, q.route, q.lane, q.priority, q.reason, q.attempts, q.enqueued_at, q.last_error)
 		SELECT content_id, created_at, route, lane, priority, reason, attempts, coalesce(last_error, '') FROM u
 		ORDER BY priority, enqueued_at, content_id`,
-		lane, route, keys, room, limit, lease.Seconds())
+		lane, route, keys, room, limit, lease.Seconds(), maxPriority(ctx))
 	if err != nil {
 		return nil, err
 	}

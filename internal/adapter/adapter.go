@@ -30,6 +30,9 @@ type Event struct {
 	// the record's Kafka key, set by the consumer.
 	Account   *core.AccountProfile
 	Candidate *core.Candidate
+	// Counts: a comment's counts with no text (a partial comment record,
+	// or content.metrics.v1), to rank it among its post's comments.
+	Counts *core.CommentCounts
 }
 
 // Decoder maps topics (without prefix) to their adapter.
@@ -47,6 +50,9 @@ type Decoder struct {
 	// (discovery.candidate.v1) and the accounts' profiles
 	// (content.account.v1), for the candidate scores.
 	Candidates bool
+	// CommentMetrics (analysis.comments.metrics_topic, with always_top):
+	// the comments' counts on content.metrics.v1, to rank them.
+	CommentMetrics bool
 }
 
 // NewDecoder enables the adapters named in inputs: "fb" (fbs's own topics)
@@ -88,6 +94,15 @@ func (d Decoder) CandidateTopics() []string {
 		return nil
 	}
 	return []string{topics.ContentAccount, topics.DiscoveryCandidate}
+}
+
+// MetricsTopics are the topics of the comments' counts (content.metrics.v1),
+// when Content and CommentMetrics are on. Never paused: they only rank.
+func (d Decoder) MetricsTopics() []string {
+	if !d.Content || !d.CommentMetrics {
+		return nil
+	}
+	return []string{topics.ContentMetrics}
 }
 
 // ContentTopics are the item topics without the erasure topics: the ones
@@ -179,6 +194,8 @@ func (d Decoder) Decode(topic string, value []byte) ([]Event, error) {
 		return decodeContractMedia(topic, value)
 	case topics.ContentAccount, topics.DiscoveryCandidate:
 		return decodeCandidateInput(topic, value)
+	case topics.ContentMetrics:
+		return decodeMetrics(value)
 	}
 	return nil, nil
 }

@@ -134,18 +134,23 @@ func (s *Store) UrgentCounts(ctx context.Context) (UrgentSetup, error) {
 
 // CommentSample is one platform's comment records since a day (Iraq
 // days): received, in the sample, kept outside it as real-time items, and
-// the share in force on the last of those days.
+// the share in force on the last of those days. Since D-093 also the new
+// comments read by reason (brand, hot, top, sample) and those held
+// outside the sample for the ranking (stored, not analysed).
 type CommentSample struct {
 	Platform                  string
 	Received, Sampled, Urgent int64
 	Share                     float64
+	Brand, Hot, Top, Read     int64
+	Held                      int64
 }
 
 // CommentSampleCounts sums analysis.comment_sample_daily from the Iraq day
 // holding since. Read-only.
 func (s *Store) CommentSampleCounts(ctx context.Context, since time.Time) ([]CommentSample, error) {
 	rows, err := s.DB.Query(ctx, `SELECT platform, sum(received)::bigint, sum(sampled)::bigint, sum(urgent)::bigint,
-			(array_agg(share ORDER BY day DESC))[1]::float8
+			(array_agg(share ORDER BY day DESC))[1]::float8, sum(read_brand)::bigint, sum(read_hot)::bigint,
+			sum(read_top)::bigint, sum(read_sample)::bigint, sum(held)::bigint
 		FROM analysis.comment_sample_daily WHERE day >= $1::date GROUP BY 1 ORDER BY 1`, since.In(s.Loc).Format(time.DateOnly))
 	if err != nil {
 		return nil, err
@@ -154,7 +159,8 @@ func (s *Store) CommentSampleCounts(ctx context.Context, since time.Time) ([]Com
 	var out []CommentSample
 	for rows.Next() {
 		var c CommentSample
-		if err := rows.Scan(&c.Platform, &c.Received, &c.Sampled, &c.Urgent, &c.Share); err != nil {
+		if err := rows.Scan(&c.Platform, &c.Received, &c.Sampled, &c.Urgent, &c.Share, &c.Brand, &c.Hot, &c.Top, &c.Read,
+			&c.Held); err != nil {
 			return nil, err
 		}
 		out = append(out, c)

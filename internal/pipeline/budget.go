@@ -21,6 +21,11 @@ type Budget struct {
 	DailyUSD     float64
 	RouteUSD     map[string]float64
 	UrgentExempt bool
+	// SampleShare (analysis.comments.sample_budget_share, while the
+	// comment sample is below 1): the share of the daily cap the sample
+	// and backfill (background priority) may use; the rest is kept for
+	// the comments always read (owner D-093). 0 = no reserve.
+	SampleShare float64
 
 	mu        sync.Mutex
 	day       time.Time
@@ -144,6 +149,28 @@ func (b *Budget) Exhausted(ctx context.Context, route string) (bool, error) {
 		ametrics.BudgetPaused.Set(1)
 	}
 	return done, nil
+}
+
+// Reserved reports whether today's spend has reached the share of the
+// daily cap the sample may use (SampleShare), or the route's spend that
+// share of the route's cap: from then on only the route's live entries
+// (normal or urgent priority) are claimed, so the comments always read
+// keep the rest of the day's cap.
+func (b *Budget) Reserved(ctx context.Context, route string) (bool, error) {
+	if b == nil || b.SampleShare <= 0 || b.SampleShare >= 1 {
+		return false, nil
+	}
+	limit := b.RouteUSD[route]
+	if b.DailyUSD <= 0 && limit <= 0 {
+		return false, nil
+	}
+	if err := b.refresh(ctx); err != nil {
+		return false, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return (b.DailyUSD > 0 && b.spent >= b.SampleShare*b.DailyUSD) ||
+		(limit > 0 && b.route[route] >= b.SampleShare*limit), nil
 }
 
 // Add records spend this process just committed to (until the next

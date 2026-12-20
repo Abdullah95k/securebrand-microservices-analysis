@@ -202,12 +202,26 @@ analysis:
   # at most one ingest batch, plus the posts.
   # Posts wait too, but only at a much higher cap: a safety valve, so one
   # collector's backfill can't grow the queue without bound (0 = never).
-  # The share of comments analysed, in (0, 1] (1 = all): a comment is in
-  # or out by its content ID alone. One outside it is counted but neither
-  # stored nor analysed (its raw text stays with the platform). Real-time
-  # items and comments already stored are always kept; posts aren't sampled.
+  # Which comments are read (owner D-053, D-093). Always: those naming a
+  # tracked brand (always_brand), those on a hot-tier account's posts, and
+  # each post's top always_top comments by likes plus replies with a score
+  # of at least top_min_score, ranked again every rank_every as counts
+  # change (also from content.metrics.v1 with metrics_topic). Then the
+  # sample: a fixed share of the rest, in (0, 1] (1 = all), by content ID
+  # alone. A comment in none of these is held: its text kept, unread, so
+  # it can still be read if it climbs into its post's top comments. While
+  # the share is below 1, the sample waits behind the others and is sent
+  # only while today's spend is under sample_budget_share of the daily
+  # cap (and the route's spend under that share of the route's cap).
+  # Comments already stored are always kept; posts aren't sampled.
   comments:
     sample_share: 1
+    always_top: 50
+    top_min_score: 1
+    always_brand: true
+    sample_budget_share: 0.8
+    metrics_topic: false
+    rank_every: 2m
   backpressure:
     max_queue: 200000
     resume_queue: 150000

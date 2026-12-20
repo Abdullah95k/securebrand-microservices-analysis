@@ -92,6 +92,13 @@ type Item struct {
 	// co-authors (the owner, 20 Dec 2026: names, not only IDs). Kept in
 	// analysis.accounts, latest name first.
 	Accounts []Account
+	// Counted: the record carried the comment's counts, and Score is its
+	// likes (else the reactions' total) plus its replies (CommentCounts).
+	Counted bool
+	Score   int64
+	// ReadAs is set by the ranking job on a held comment that climbed into
+	// its post's top comments (ReadTop); never decoded.
+	ReadAs string
 }
 
 // Account is an account as a record names it, at the time.

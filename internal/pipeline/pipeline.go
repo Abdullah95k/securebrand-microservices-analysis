@@ -52,7 +52,10 @@ type Pipeline struct {
 	// from it; the dynamic topic list swaps in new versions.
 	tax atomic.Pointer[taxState]
 	hot *HotAccounts
-	now func() time.Time
+	// brand finds the owner's keywords tied to a tracked entity, and their
+	// variants (SetBrandKeywords), for the comments always read.
+	brand atomic.Pointer[brandKeywords]
+	now   func() time.Time
 }
 
 // New builds a pipeline.
@@ -74,6 +77,10 @@ func New(st *store.Store, providers *registry.Registry, tax *taxonomy.Taxonomy, 
 		routeCaps[core.RouteKeywords] = cfg.Keywords.Route.DailyUSD
 	}
 	p.Budget = &Budget{Store: st, DailyUSD: cfg.Budget.DailyUSD, RouteUSD: routeCaps, UrgentExempt: cfg.Budget.UrgentExempt}
+	if cfg.Comments.SampleShare < 1 {
+		// The sample waits behind the comments always read (owner D-093).
+		p.Budget.SampleShare = cfg.Comments.SampleBudgetShare
+	}
 	p.entities.Store(entities.New(nil, nil, nil))
 	return p
 }
@@ -134,6 +141,11 @@ func (p *Pipeline) Entities() *entities.Registry { return p.entities.Load() }
 // posts and comments. A collector's backfill (core.Item.Backfill) is never
 // urgent: it takes the batch lane at background priority, so a claim takes
 // every live item waiting before it (the master, 11 Nov: live first).
+//
+// It also says why a comment is always read (owner D-093), if it is: it
+// names a tracked entity, or a keyword tied to one (brand), or its post's
+// account is in the hot tier (hot). The store decides the rest: the top
+// comments, the sample, or held. A post is always read (post).
 func (p *Pipeline) Plan(it *core.Item) store.Plan {
 	route := core.RouteFor(it, p.Cfg.Grouping.PostShortChars)
 	lane := p.Cfg.Routes[route].Lane
@@ -141,11 +153,25 @@ func (p *Pipeline) Plan(it *core.Item) store.Plan {
 		lane = core.LaneBatch
 	}
 	pl := store.Plan{Route: route, Lane: lane, Priority: core.PriorityNormal}
+	comment := it.Kind != core.KindPost
+	hot := p.hot.Hot(it.SourceID)
+	tracked := (comment || p.Cfg.Urgent.TrackedEntities) && p.trackedHit(it.Text)
 	switch {
 	case it.Backfill:
 		pl.Lane, pl.Priority = core.LaneBatch, core.PriorityBackground
-	case p.hot.Hot(it.SourceID) || (p.Cfg.Urgent.TrackedEntities && p.trackedHit(it.Text)):
+	case hot || (p.Cfg.Urgent.TrackedEntities && tracked):
 		pl.Lane, pl.Priority = core.LaneRealtime, core.PriorityUrgent
+	}
+	c := p.Cfg.Comments
+	switch {
+	case !comment:
+		pl.Read = core.ReadPost
+	case tracked && (c.AlwaysBrand || p.Cfg.Urgent.TrackedEntities):
+		pl.Read = core.ReadBrand
+	case c.AlwaysBrand && p.brand.Load().hit(it.Text):
+		pl.Read = core.ReadBrand
+	case hot:
+		pl.Read = core.ReadHot
 	}
 	return pl
 }
