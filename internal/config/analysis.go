@@ -300,6 +300,21 @@ type AnalysisDiscover struct {
 	// (a record each; a tombstone when one stops being active). Off, the
 	// changes wait and go out once it is on (REQ-027 PR 3).
 	Publish bool `koanf:"publish"`
+	// Actions: the portal's keyword actions (portal.keyword_actions.v1,
+	// contracts v1.10.0).
+	Actions AnalysisKeywordActions `koanf:"actions"`
+}
+
+// AnalysisKeywordActions configures the portal's keyword actions: add,
+// pin, unpin, block, unblock and remove a discovered term. When Enabled,
+// the ingest role reads portal.keyword_actions.v1 in its own consumer
+// group, ConsumerGroup, from the start, and applies each action once
+// (with the discovery settings above: expire_after, ask_again_after, the
+// caps and publish), whether or not the daily discovery runs. Off until
+// the platform has made the topic and given analysis read access.
+type AnalysisKeywordActions struct {
+	Enabled       bool   `koanf:"enabled"`
+	ConsumerGroup string `koanf:"consumer_group"`
 }
 
 // AnalysisCandidates configures the candidate scores (the owner, 20 Dec
@@ -893,6 +908,10 @@ func (a *Analysis) Validate() error {
 		d.SnippetRunes < 50 || d.SnippetRunes > 500 || d.SnippetDays < 1 || d.SnippetDays > 7 || d.MinRelevance <= 0 || d.MinRelevance > 1 ||
 		d.AskAgainAfter <= 0 || d.RecheckAfter <= 0 || d.EvidenceFactor <= 1 || d.ExpireAfter <= 0 || d.MaxPerGroup < 0 || d.MaxActive < 0) {
 		errs = append(errs, errors.New("analysis.keywords.discover needs per_request 1 to 50, max_requests >= 1, snippets 0 to 5, snippet_runes 50 to 500, snippet_days 1 to 7, 0 < min_relevance <= 1, ask_again_after, recheck_after and expire_after > 0, evidence_factor > 1, max_per_group and max_active >= 0 (0: no cap) when enabled"))
+	}
+	if d := a.Keywords.Discover; d.Actions.Enabled && (d.Actions.ConsumerGroup == "" || d.ExpireAfter <= 0 || d.AskAgainAfter <= 0 ||
+		d.MaxPerGroup < 0 || d.MaxActive < 0) {
+		errs = append(errs, errors.New("analysis.keywords.discover.actions needs consumer_group, expire_after and ask_again_after > 0, and max_per_group and max_active >= 0 when enabled"))
 	}
 	if c := a.Candidates; c.Enabled && (c.Every <= 0 || c.Batch <= 0 || c.RescoreEvery <= 0 || c.PostsLimit < 0 ||
 		c.PostsLimit > 0 && c.PostsWindow <= 0 || c.Medium <= 0 || c.High <= c.Medium || c.High > 1) {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // The model check and the lifecycle of discovered terms (REQ-027, PR 2).
@@ -318,6 +319,9 @@ type Override struct {
 	// ActionID: the portal.keyword_actions.v1 action setting or lifting
 	// it ("" from the CLI).
 	ActionID string
+	// EntityID: for a pin the portal adds, the tracked entity the term is
+	// about (kept on a term that has none).
+	EntityID string
 }
 
 // Override errors.
@@ -333,49 +337,60 @@ var (
 func (s *Store) AddKeywordOverride(ctx context.Context, o Override) (bool, error) {
 	lifted := false
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		lifted = false
-		if o.Group != "" {
-			var ok bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.keywords WHERE grp = $1 AND listed)`, o.Group).Scan(&ok); err != nil {
-				return err
-			}
-			if !ok {
-				return ErrNoGroup
-			}
-		}
-		if o.Action == "block" {
-			tag, err := tx.Exec(ctx, `UPDATE analysis.keyword_overrides SET lifted_at = now(), lifted_by = $3,
-					lifted_by_action = nullif($4, ''), version = version + 1
-				WHERE grp = $1 AND term = $2 AND action = 'pin' AND lifted_at IS NULL`, o.Group, o.Term, o.By, o.ActionID)
-			if err != nil {
-				return err
-			}
-			lifted = tag.RowsAffected() > 0
-		}
-		tag, err := tx.Exec(ctx, `INSERT INTO analysis.keyword_overrides (grp, term, spelling, action, by_whom, note, language, set_by_action)
-			VALUES ($1, $2, $3, $4, $5, nullif($6, ''), nullif($7, ''), nullif($8, '')) ON CONFLICT DO NOTHING`,
-			o.Group, o.Term, o.Spelling, o.Action, o.By, o.Note, o.Language, o.ActionID)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return ErrOverrideExists
-		}
-		if o.Action != "pin" {
-			return nil
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO analysis.discovered_keywords (grp, term, kind, source, spelling, language, script, keyword_id)
-			VALUES ($1, $2, $3, 'pinned', $4, $5, $6,
-				CASE WHEN NOT EXISTS (SELECT 1 FROM analysis.discovered_keywords x WHERE x.keyword_id = $7) THEN $7 END)
-			ON CONFLICT (grp, term) DO UPDATE SET
-				language = CASE WHEN analysis.discovered_keywords.keyword_id IS NULL THEN EXCLUDED.language
-					ELSE analysis.discovered_keywords.language END,
-				script = CASE WHEN analysis.discovered_keywords.keyword_id IS NULL THEN EXCLUDED.script
-					ELSE analysis.discovered_keywords.script END,
-				keyword_id = coalesce(analysis.discovered_keywords.keyword_id, EXCLUDED.keyword_id), updated_at = now()`,
-			o.Group, o.Term, o.Kind, o.Spelling, o.Language, o.Script, o.KeywordID)
+		var err error
+		lifted, err = addOverride(ctx, tx, o)
 		return err
 	})
+	return lifted, err
+}
+
+// addOverride is AddKeywordOverride in the caller's transaction; on an
+// error the caller rolls back (a block may have lifted a pin first).
+func addOverride(ctx context.Context, tx pgx.Tx, o Override) (bool, error) {
+	if o.Group != "" {
+		var ok bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.keywords WHERE grp = $1 AND listed)`, o.Group).Scan(&ok); err != nil {
+			return false, err
+		}
+		if !ok {
+			return false, ErrNoGroup
+		}
+	}
+	lifted := false
+	if o.Action == "block" {
+		tag, err := tx.Exec(ctx, `UPDATE analysis.keyword_overrides SET lifted_at = now(), lifted_by = $3,
+				lifted_by_action = nullif($4, ''), version = version + 1
+			WHERE grp = $1 AND term = $2 AND action = 'pin' AND lifted_at IS NULL`, o.Group, o.Term, o.By, o.ActionID)
+		if err != nil {
+			return false, err
+		}
+		lifted = tag.RowsAffected() > 0
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO analysis.keyword_overrides (grp, term, spelling, action, by_whom, note, language, set_by_action)
+		VALUES ($1, $2, $3, $4, $5, nullif($6, ''), nullif($7, ''), nullif($8, '')) ON CONFLICT DO NOTHING`,
+		o.Group, o.Term, o.Spelling, o.Action, o.By, o.Note, o.Language, o.ActionID)
+	if err != nil {
+		return false, err
+	}
+	if tag.RowsAffected() == 0 {
+		return false, ErrOverrideExists
+	}
+	if o.Action != "pin" {
+		return lifted, nil
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO analysis.discovered_keywords (grp, term, kind, source, spelling, language, script, keyword_id, entity_id)
+		VALUES ($1, $2, $3, 'pinned', $4, $5, $6,
+			CASE WHEN NOT EXISTS (SELECT 1 FROM analysis.discovered_keywords x WHERE x.keyword_id = $7) THEN $7 END, $8)
+		ON CONFLICT (grp, term) DO UPDATE SET
+			language = CASE WHEN analysis.discovered_keywords.keyword_id IS NULL THEN EXCLUDED.language
+				ELSE analysis.discovered_keywords.language END,
+			script = CASE WHEN analysis.discovered_keywords.keyword_id IS NULL THEN EXCLUDED.script
+				ELSE analysis.discovered_keywords.script END,
+			keyword_id = coalesce(analysis.discovered_keywords.keyword_id, EXCLUDED.keyword_id),
+			entity_id = CASE WHEN analysis.discovered_keywords.entity_id = '' THEN EXCLUDED.entity_id
+				ELSE analysis.discovered_keywords.entity_id END,
+			updated_at = now()`,
+		o.Group, o.Term, o.Kind, o.Spelling, o.Language, o.Script, o.KeywordID, o.EntityID)
 	return lifted, err
 }
 
@@ -383,7 +398,14 @@ func (s *Store) AddKeywordOverride(ctx context.Context, o Override) (bool, error
 // action; the row stays, with who lifted it, when, and the portal's action
 // if any). It reports whether there was one.
 func (s *Store) LiftKeywordOverride(ctx context.Context, o Override) (bool, error) {
-	tag, err := s.DB.Exec(ctx, `UPDATE analysis.keyword_overrides SET lifted_at = now(), lifted_by = $4,
+	return liftOverride(ctx, s.DB, o)
+}
+
+// liftOverride is LiftKeywordOverride on q (the pool or a transaction).
+func liftOverride(ctx context.Context, q interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, o Override) (bool, error) {
+	tag, err := q.Exec(ctx, `UPDATE analysis.keyword_overrides SET lifted_at = now(), lifted_by = $4,
 			lifted_by_action = nullif($5, ''), version = version + 1
 		WHERE grp = $1 AND term = $2 AND action = $3 AND lifted_at IS NULL`, o.Group, o.Term, o.Action, o.By, o.ActionID)
 	return tag.RowsAffected() > 0, err

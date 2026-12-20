@@ -263,6 +263,9 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 			if cfg.Erasure.Lifecycle {
 				fns = append(fns, a.personalErasures()...)
 			}
+			if cfg.Keywords.Discover.Actions.Enabled {
+				fns = append(fns, a.keywordActions)
+			}
 			if cfg.Comments.AlwaysBrand {
 				// The keywords tied to a brand, resolved again every minute
 				// against the registry (owner D-093). Counts only: the
@@ -664,6 +667,19 @@ func countFaceMatches(st store.FaceMatchStats) {
 	}
 	ametrics.FaceProposals.WithLabelValues("merge").Add(float64(st.MergeProposals))
 	ametrics.FaceProposals.WithLabelValues("possible_match").Add(float64(st.Possible))
+}
+
+// keywordActions reads the portal's keyword actions
+// (portal.keyword_actions.v1, contracts v1.10.0) in their own consumer
+// group and applies each once (discover.Actions), publishing the changes.
+func (a *App) keywordActions(ctx context.Context) error {
+	d := a.Cfg.Analysis.Keywords.Discover
+	c, err := ingest.NewKeywordActions(ingest.KeywordActionsConfig{Kafka: a.Kafka, Group: d.Actions.ConsumerGroup,
+		Apply: &discover.Actions{Store: a.Store, Cfg: d}})
+	if err != nil {
+		return err
+	}
+	return c.Run(ctx)
 }
 
 // personalErasures reads lifecycle.erasure.v1 (the owner's D-098) in its
