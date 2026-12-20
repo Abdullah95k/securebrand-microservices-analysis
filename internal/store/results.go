@@ -81,6 +81,18 @@ func (s *Store) WriteResults(ctx context.Context, results []ItemResult, out Requ
 		// trip (on 12 Nov, a statement a round trip made a batch result of
 		// about 8 items take 1.3 s, about 100 round trips).
 		var w pendingWrites
+		// The account and author names of every published result, in one
+		// read.
+		ids := make([]string, 0, 2*len(results))
+		for i := range results {
+			if it := &results[i].Item; it.FromContract() {
+				ids = append(ids, it.SourceID, it.AuthorID)
+			}
+		}
+		var err error
+		if w.names, err = accountNames(ctx, tx, ids...); err != nil {
+			return err
+		}
 		for i := range results {
 			ok, dup, err := s.writeOne(ctx, tx, &results[i], out.ID, &w)
 			if err != nil {
@@ -214,6 +226,7 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 	// of items from fbs's own topics stay in Postgres.
 	if it.FromContract() {
 		ev := ItemEvent(it, &x, &p, r.Route, r.InputHash, version)
+		itemNames(ev, it, w.names)
 		if ev.AuthorBot, err = authorBot(ctx, tx, it.Platform, it.AuthorKey); err != nil {
 			return false, false, err
 		}
@@ -269,6 +282,8 @@ func dequeue(w *pendingWrites, id, route string, req uuid.UUID) error {
 type pendingWrites struct {
 	b      pgx.Batch
 	labels []string
+	// names are the published results' account and author names.
+	names map[string]accountName
 }
 
 func (w *pendingWrites) queue(label, sql string, args ...any) {
@@ -409,6 +424,11 @@ func publishAdopted(ctx context.Context, tx pgx.Tx, it *core.Item) (bool, error)
 		return false, fmt.Errorf("adopted %s: stored result: %w", it.ContentID, err)
 	}
 	ev := ItemEvent(it, &x, &p, route, inputHash, version)
+	names, err := accountNames(ctx, tx, it.SourceID, it.AuthorID)
+	if err != nil {
+		return false, err
+	}
+	itemNames(ev, it, names)
 	if ev.AuthorBot, err = authorBot(ctx, tx, it.Platform, it.AuthorKey); err != nil {
 		return false, err
 	}

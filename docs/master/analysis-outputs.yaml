@@ -47,6 +47,10 @@ messages:
       - {name: ad_type, meaning: "advertising type", type: "enum text: affiliate, own, paid, hidden, sale, '' (not an ad)", example: paid, present: sometimes}
       - {name: legal, meaning: "possible breaches for human review (allegations, not findings)", type: "list of text: hate_speech, threat, incitement, terrorism, child_safety, sexual_content, graphic_violence, self_harm, drugs, weapons, gambling, regulated_goods, fraud_scam, unlicensed_finance, counterfeit, privacy, defamation, misinformation, extortion, religious_offense, other_illegal", example: ["fraud_scam"], present: sometimes}
       - {name: author_bot, meaning: "author's bot level at analysis time; later changes on analysis.author.v1", type: "enum text: '', suspected, likely, confirmed", example: suspected, present: sometimes}
+      - {name: account_handle, meaning: "the account's handle (latest known, analysis.accounts); since contracts v1.3.0", type: text, example: asiacell, present: sometimes}
+      - {name: account_name, meaning: "the account's display name (latest known; else the item's source name)", type: text, example: Asiacell, present: sometimes}
+      - {name: author_handle, meaning: "the author's handle (latest known)", type: text, example: ali.k, present: sometimes, personal_data: true, notes: "empty when the platform hid the author"}
+      - {name: author_name, meaning: "the author's display name (latest known)", type: text, example: Ali K, present: sometimes, personal_data: true, notes: "empty when the platform hid the author"}
 
   - name: MediaAnalysis
     topic: analysis.media.v1
@@ -68,6 +72,11 @@ messages:
       - {name: text_in_image, meaning: "visible text (OCR by the model)", type: text, example: "عرض خاص", present: sometimes}
       - {name: description, meaning: "short description of what is shown", type: text, example: "A shop front with a sale banner", present: always}
       - {name: labels, meaning: "objects and scene labels", type: "list of text", example: ["shop", "banner"], present: sometimes}
+      - {name: account_handle, meaning: "the account's handle (latest known); since contracts v1.3.0", type: text, example: asiacell, present: sometimes}
+      - {name: account_name, meaning: "the account's display name (latest known; else the owner item's source name)", type: text, example: Asiacell, present: sometimes}
+      - {name: author_id, meaning: "the author of the item holding the file, when it isn't the account (a comment's photo); since contracts v1.4.0", type: text, example: "fb:account:300000000000001", present: sometimes}
+      - {name: author_handle, meaning: "that author's handle (latest known)", type: text, example: ali.k, present: sometimes, personal_data: true}
+      - {name: author_name, meaning: "that author's display name (latest known)", type: text, example: Ali K, present: sometimes, personal_data: true}
       - {name: people_count, meaning: "people visible (never identified)", type: int32, example: 2, present: always}
       - {name: sentiment, meaning: "sentiment of the image's message (no calibrated confidence)", type: Sentiment, example: {label: positive, score: 0.5, confidence: 0.7}, present: always}
       - {name: entities, meaning: "entities shown, written or spoken", type: "list of EntityMention (origin image or video)", present: sometimes}
@@ -93,6 +102,8 @@ messages:
       - {name: score, meaning: "behaviour score 0-100", type: int32, example: 72, present: always}
       - {name: reasons, type: "list of text: burst, volume, repetition, coordinated, network, fast_replies, spam, breadth, no_sleep", example: ["coordinated", "repetition"], present: sometimes}
       - {name: scored_at, type: timestamp, example: "2026-11-04T21:00:00Z", present: always}
+      - {name: author_handle, meaning: "the author's handle (latest known); since contracts v1.3.0", type: text, example: ali.k, present: sometimes, personal_data: true}
+      - {name: author_name, meaning: "the author's display name (latest known)", type: text, example: Ali K, present: sometimes, personal_data: true}
     not_published: ["the correction log (who, when, why): Postgres analysis.author_overrides"]
 
   - name: KeywordVariants

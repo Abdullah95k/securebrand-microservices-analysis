@@ -226,10 +226,15 @@ func (s *Store) authorChanged(ctx context.Context, tx pgx.Tx, platform string, k
 	if ownerKind(id) != "account" {
 		return nil
 	}
+	names, err := accountNames(ctx, tx, id)
+	if err != nil {
+		return err
+	}
 	now := time.Now()
 	return outbox(ctx, tx, topics.AnalysisAuthor, id, &analysisv1.AuthorFlag{
 		EventId: fmt.Sprintf("%s:%d", id, now.UnixMilli()), Platform: core.PlatformCode(id), AuthorId: id,
-		Bot: bot, Score: int32(score), Reasons: reasons, ScoredAt: timestamppb.New(now)})
+		Bot: bot, Score: int32(score), Reasons: reasons, ScoredAt: timestamppb.New(now),
+		AuthorHandle: names[id].handle, AuthorName: names[id].name})
 }
 
 // AuthorBot returns an author's bot level in effect ("" when not flagged).
