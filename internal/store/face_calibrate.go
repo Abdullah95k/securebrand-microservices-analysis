@@ -12,11 +12,12 @@ import (
 // Faces, F3b part 2 (REQ-028, design note section 4, D-097): the
 // calibration. The thresholds (possible, link, join, merge) are first
 // guesses; the calibration measures them on our own faces, labelled by
-// people's decisions rather than in a separate tool:
+// our team's decisions rather than in a separate tool (an entity's user's
+// link, until our team confirms it, is no label: the master, 20 Dec):
 //   - the same person: two faces linked to one known person (defined,
 //     linked, confirmed; the seed set of public figures first);
 //   - different people: two faces linked to different known people, and
-//     a face a person rejected as a known person's possible match (against
+//     a face our team rejected as a known person's possible match (against
 //     that person's nearest linked face): the hard cases.
 //
 // It reads; it changes nothing, settings included.
@@ -75,14 +76,15 @@ func (s *Store) CalibrateFaces(ctx context.Context, embedder string, maxPairs in
 			}
 		}
 		embedder := c.Embedder
-		if err := tx.QueryRow(ctx, `SELECT count(DISTINCT person_id) FROM analysis.faces WHERE match = 'linked' AND embedder = $1`, embedder).
+		if err := tx.QueryRow(ctx, `SELECT count(DISTINCT person_id) FROM analysis.faces
+			WHERE match = 'linked' AND link_entity IS NULL AND embedder = $1`, embedder).
 			Scan(&c.Persons); err != nil {
 			return err
 		}
 		const linked = `WITH f AS (
 			SELECT face_id, person_id, vector FROM (
 				SELECT face_id, person_id, vector, row_number() OVER (PARTITION BY person_id ORDER BY quality DESC, face_id) AS n
-				FROM analysis.faces WHERE match = 'linked' AND person_id IS NOT NULL AND embedder = $1) x
+				FROM analysis.faces WHERE match = 'linked' AND link_entity IS NULL AND person_id IS NOT NULL AND embedder = $1) x
 			WHERE n <= $2)`
 		var err error
 		if same, err = similarities(ctx, tx, linked+` SELECT 1 - (a.vector <=> b.vector) FROM f a JOIN f b
@@ -100,14 +102,16 @@ func (s *Store) CalibrateFaces(ctx context.Context, embedder string, maxPairs in
 			embedder, calibrationFacesPerPerson, maxPairs, sample); err != nil {
 			return err
 		}
-		// A rejected possible match (or seed face): the face against the
-		// person's nearest linked face; not if it was linked to that
-		// person after all.
+		// A possible match (or seed face) our team rejected: the face
+		// against the person's nearest confirmed face; not if it was
+		// linked to that person after all.
 		hard, err := similarities(ctx, tx, `SELECT (SELECT max(1 - (r.vector <=> f.vector)) FROM analysis.faces r
-				WHERE r.person_id = p.person_id AND r.match = 'linked' AND r.embedder = f.embedder)
+				WHERE r.person_id = p.person_id AND r.match = 'linked' AND r.link_entity IS NULL AND r.embedder = f.embedder)
 			FROM analysis.face_proposals p JOIN analysis.faces f ON f.face_id = p.face_id
 			WHERE p.state = 'rejected' AND p.kind IN ('possible_match', 'seed') AND f.embedder = $1
 				AND f.person_id IS DISTINCT FROM p.person_id
+				AND EXISTS (SELECT 1 FROM analysis.face_actions x WHERE x.kind = 'reject' AND x.actor_role <> 'entity'
+					AND x.undone_by IS NULL AND x.targets->>'proposal' = p.proposal_id::text)
 			ORDER BY p.decided_at DESC NULLS LAST, p.proposal_id DESC LIMIT $2`, embedder, maxPairs)
 		if err != nil {
 			return err

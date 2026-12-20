@@ -114,6 +114,11 @@ func (s *Store) EnsureFaces(ctx context.Context) error {
 				ADD COLUMN IF NOT EXISTS group_score real,    -- the similarity to its group's centre when it joined
 				ADD COLUMN IF NOT EXISTS searchable boolean NOT NULL DEFAULT true,
 				ADD COLUMN IF NOT EXISTS reference boolean NOT NULL DEFAULT false`,
+			// F3b part 3 (the master, 20 Dec): a link an entity's user made
+			// counts in that entity's own view only, until our team
+			// confirms it; NULL: made or confirmed by our team.
+			`ALTER TABLE analysis.faces ADD COLUMN IF NOT EXISTS link_entity text`,
+			`ALTER TABLE analysis.face_groups ADD COLUMN IF NOT EXISTS link_entity text`,
 			`CREATE INDEX IF NOT EXISTS faces_unmatched ON analysis.faces (face_id) WHERE match IS NULL`,
 			`CREATE INDEX IF NOT EXISTS faces_group ON analysis.faces (group_id)`,
 			`CREATE INDEX IF NOT EXISTS faces_reference ON analysis.faces (embedder) WHERE reference`,
