@@ -630,4 +630,4 @@
   - **Switch:** `analysis.keywords.discover.publish` (on by default); off, records wait and none is lost. The pin and block commands publish at once.
   - **Stored:** migration 00022 adds `discovered_keywords.live` (whether the topic holds the term). Additions only.
   - **Fix:** a term keeps the language its keyword ID was made with, so its record always matches its key.
-  - **Asked the master:** a comment-only patch for v1.7.0, whose `DiscoveredKeyword` comments still say "top 20" and "7 days"; under D-095 the evidence is the totals over every day counted.
+  - **Contract comments:** v1.7.0's `DiscoveredKeyword` comments said "top 20" and "7 days". The master agreed the evidence is the totals over every day counted and tagged contracts v1.7.1 (comments only, same wire format); PR 3 uses it.

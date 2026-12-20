@@ -31,7 +31,7 @@
 - A term's language stays the one its keyword ID was made with; a later decision in another language is kept in the decisions only, so a record always matches its key.
 - A pinned term the model never weighed has score 1, and its decision time is the pin's.
 - `analysis.keywords.discover.publish` (on) can hold the records back without losing any.
-- D-095 makes two comments of v1.7.0 out of date (the top 20, and 7-day evidence): the evidence carries the totals over every day counted. A comment-only patch was proposed to the master.
+- D-095 made two comments of v1.7.0 out of date (the top 20, and 7-day evidence). The master agreed: the evidence carries the totals over every day counted, and contracts v1.7.1 (comments only, same wire format) says so. PR 3 builds on v1.7.1.
 
 ## In one paragraph
 
