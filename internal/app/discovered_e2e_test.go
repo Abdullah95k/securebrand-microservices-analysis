@@ -1,0 +1,101 @@
+package app_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/twmb/franz-go/pkg/kgo"
+	"google.golang.org/protobuf/proto"
+
+	contracts "github.com/abdullah95k/securebrand-contracts"
+	"github.com/abdullah95k/securebrand-contracts/conformance"
+	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
+
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/discover"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/topics"
+)
+
+// TestDiscoveredKeywordEndToEnd runs the relay against real Postgres and
+// Redpanda (REQ-027 PR 3): a term a person pins goes out on
+// analysis.discovered_keywords.v1 keyed by its keyword ID, passing the
+// contract's conformance checks, and blocking it puts a tombstone there.
+func TestDiscoveredKeywordEndToEnd(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	e := newE2E(t, ctx, []string{"content"})
+	a := e.app
+	if _, err := a.Store.SyncKeywords(ctx, []store.Keyword{{ID: "zain-iraq:ar:زين", Keyword: "زين", Group: "zain-iraq", Language: "ar"}}); err != nil {
+		t.Fatal(err)
+	}
+	d := e.cfg.Analysis.Keywords.Discover
+	life := store.Lifecycle{ExpireAfter: d.ExpireAfter, Publish: d.Publish}
+	key := contracts.KeywordID("zain-iraq", "ar", "#زين_الجديد")
+	pin := store.Override{Group: "zain-iraq", Term: discover.HashtagKey("#زين_الجديد"), Spelling: "#زين_الجديد", Kind: "hashtag",
+		Action: "pin", By: "e2e", Language: "ar", Script: "arabic", KeywordID: key}
+	if _, err := a.Store.AddKeywordOverride(ctx, pin); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := a.Store.SettleDiscovered(ctx, time.Now(), life); err != nil || st.Activated != 1 || st.Published != 1 {
+		t.Fatalf("pin: %+v (%v)", st, err)
+	}
+
+	stop := e.run(t, ctx, "relay")
+	defer stop()
+	topic := e.cfg.Kafka.TopicPrefix + topics.AnalysisDiscoveredKeywords
+	cl, err := kgo.NewClient(kgo.SeedBrokers(e.brokers...), kgo.ConsumeTopics(topic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cl.Close()
+	next := func() *kgo.Record {
+		t.Helper()
+		for ctx.Err() == nil {
+			var r *kgo.Record
+			cl.PollRecords(ctx, 1).EachRecord(func(rec *kgo.Record) { r = rec })
+			if r != nil {
+				return r
+			}
+		}
+		t.Fatal("timed out")
+		return nil
+	}
+
+	r := next()
+	if string(r.Key) != key || r.Value == nil {
+		t.Fatalf("first record: key %q, value %d bytes", r.Key, len(r.Value))
+	}
+	var m analysisv1.DiscoveredKeyword
+	if err := proto.Unmarshal(r.Value, &m); err != nil {
+		t.Fatal(err)
+	}
+	if err := conformance.DiscoveredKeyword(&m, conformance.Options{Production: true}); err != nil {
+		t.Fatalf("conformance: %v", err)
+	}
+	if !m.GetPinned() || m.GetSource() != analysisv1.DiscoverySource_DISCOVERY_SOURCE_PINNED || m.GetVersion() != 1 ||
+		m.GetSpelling() != "#زين_الجديد" || m.GetGroup() != "zain-iraq" {
+		t.Errorf("record: %v", &m)
+	}
+	var typ string
+	for _, h := range r.Headers {
+		if h.Key == "sb-type" {
+			typ = string(h.Value)
+		}
+	}
+	if typ != string(proto.MessageName(&m)) {
+		t.Errorf("sb-type %q", typ)
+	}
+
+	// Blocked: withdrawn.
+	if _, err := a.Store.AddKeywordOverride(ctx, store.Override{Term: pin.Term, Spelling: pin.Spelling, Kind: "hashtag", Action: "block",
+		By: "e2e"}); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := a.Store.SettleDiscovered(ctx, time.Now(), life); err != nil || st.Deactivated != 1 || st.Withdrawn != 1 {
+		t.Fatalf("block: %+v (%v)", st, err)
+	}
+	if r := next(); string(r.Key) != key || r.Value != nil {
+		t.Fatalf("after the block: key %q, value %d bytes, want a tombstone", r.Key, len(r.Value))
+	}
+}

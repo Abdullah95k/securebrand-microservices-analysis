@@ -64,9 +64,18 @@ func TestTermTotals(t *testing.T) {
 	}
 
 	// The migration rebuilds the totals from the kept daily rows: terms
-	// seen once a day before it were not kept.
-	if err := MigrateDown(ctx, s.DB); err != nil {
-		t.Fatal(err)
+	// seen once a day before it were not kept. Down to 00020, then up.
+	var version int
+	for {
+		if err := s.DB.QueryRow(ctx, `SELECT max(version_id) FROM `+VersionTable+` WHERE is_applied`).Scan(&version); err != nil {
+			t.Fatal(err)
+		}
+		if version <= 20 {
+			break
+		}
+		if err := MigrateDown(ctx, s.DB); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := Migrate(ctx, s.DB); err != nil {
 		t.Fatal(err)

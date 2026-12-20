@@ -29,3 +29,6 @@ topics:
   # Compacted, keyed as the discovery candidate (contracts v1.4.0): the
   # latest score per account; a tombstone when the account is erased.
   - {name: analysis.candidate_score.v1, partitions: 3, cleanup: compact}
+  # Compacted, keyed by keyword ID (contracts v1.7.0): an active
+  # discovered term's latest record; a tombstone when it stops being active.
+  - {name: analysis.discovered_keywords.v1, partitions: 3, cleanup: compact}

@@ -91,7 +91,9 @@ type DecisionMeta struct {
 // RecordDiscoveryDecisions keeps every decision (append-only) and applies
 // it to its term: accepted (the lifecycle then makes it active, within the
 // caps) or rejected, when to ask again, its language, script, ambiguity,
-// score and keyword ID (set once, if no other term holds it). An accepted
+// score and keyword ID (set once, if no other term holds it; the language
+// and script it was set with then stay, since the ID holds the language,
+// while every decision keeps the model's answer). An accepted
 // term the model put in another group is accepted there (a new row, or
 // the existing one) and rejected where it was found. A blocked or active
 // term keeps its state: the lifecycle pass that follows decides it, so it
@@ -126,7 +128,8 @@ func (s *Store) RecordDiscoveryDecisions(ctx context.Context, meta DecisionMeta,
 				kid = d.KeywordID
 			}
 			if _, err := tx.Exec(ctx, `UPDATE analysis.discovered_keywords SET decision_id = $3, decided_at = $4, asked_items = items,
-					next_ask_at = $5, language = $6, script = $7, ambiguous = $8, score = $9,
+					next_ask_at = $5, language = CASE WHEN keyword_id IS NULL THEN $6 ELSE language END,
+					script = CASE WHEN keyword_id IS NULL THEN $7 ELSE script END, ambiguous = $8, score = $9,
 					keyword_id = coalesce(keyword_id, CASE WHEN $10 <> '' AND NOT EXISTS (SELECT 1 FROM analysis.discovered_keywords x
 						WHERE x.keyword_id = $10) THEN $10 END),
 					state = CASE WHEN state IN ('blocked', 'active') THEN state WHEN $11 THEN 'accepted' ELSE 'rejected' END,
@@ -147,8 +150,12 @@ func (s *Store) RecordDiscoveryDecisions(ctx context.Context, meta DecisionMeta,
 					CASE WHEN NOT EXISTS (SELECT 1 FROM analysis.discovered_keywords x WHERE x.keyword_id = $11) THEN $11 END, 'accepted'
 				FROM analysis.discovered_keywords WHERE grp = $1 AND term = $2
 				ON CONFLICT (grp, term) DO UPDATE SET decision_id = EXCLUDED.decision_id, decided_at = EXCLUDED.decided_at,
-					asked_items = EXCLUDED.asked_items, next_ask_at = EXCLUDED.next_ask_at, language = EXCLUDED.language,
-					script = EXCLUDED.script, ambiguous = EXCLUDED.ambiguous, score = EXCLUDED.score,
+					asked_items = EXCLUDED.asked_items, next_ask_at = EXCLUDED.next_ask_at,
+					language = CASE WHEN analysis.discovered_keywords.keyword_id IS NULL THEN EXCLUDED.language
+						ELSE analysis.discovered_keywords.language END,
+					script = CASE WHEN analysis.discovered_keywords.keyword_id IS NULL THEN EXCLUDED.script
+						ELSE analysis.discovered_keywords.script END,
+					ambiguous = EXCLUDED.ambiguous, score = EXCLUDED.score,
 					keyword_id = coalesce(analysis.discovered_keywords.keyword_id, EXCLUDED.keyword_id),
 					last_matched_at = GREATEST(analysis.discovered_keywords.last_matched_at, EXCLUDED.last_matched_at),
 					state = CASE WHEN analysis.discovered_keywords.state IN ('blocked', 'active') THEN analysis.discovered_keywords.state
@@ -170,6 +177,9 @@ type Lifecycle struct {
 	ExpireAfter time.Duration
 	MaxPerGroup int
 	MaxActive   int
+	// Publish: write the changes to analysis.discovered_keywords.v1 in the
+	// same transaction; off, they wait (nothing is lost).
+	Publish bool
 }
 
 // Settled counts what one lifecycle pass changed.
@@ -178,6 +188,9 @@ type Settled struct {
 	// stopped (expired, blocked, pushed out of the caps, rechecked and
 	// rejected); Expired and Blocked: terms newly in those states.
 	Activated, Deactivated, Expired, Blocked, Changed int
+	// Published: records written for analysis.discovered_keywords.v1;
+	// Withdrawn: tombstones for terms no longer active.
+	Published, Withdrawn int
 	// Skipped: another replica was settling.
 	Skipped bool
 }
@@ -198,7 +211,9 @@ type Settled struct {
 // The score is the decision's relevance times the term's latest evidence
 // (1 - e^(-items/20)). The version grows when a term becomes or stops
 // being active, and when an active term's score or expiry changes (it is
-// published again).
+// published again). With l.Publish, every change since the last
+// publication goes to analysis.discovered_keywords.v1 in the same
+// transaction (publishDiscovered).
 func (s *Store) SettleDiscovered(ctx context.Context, now time.Time, l Lifecycle) (Settled, error) {
 	var out Settled
 	perGroup, total := l.MaxPerGroup, l.MaxActive
@@ -217,7 +232,7 @@ func (s *Store) SettleDiscovered(ctx context.Context, now time.Time, l Lifecycle
 			out.Skipped = true
 			return nil
 		}
-		return tx.QueryRow(ctx, `WITH base AS (
+		if err := tx.QueryRow(ctx, `WITH base AS (
 				SELECT d.grp, d.term, d.state AS old_state, d.last_matched_at, d.keyword_id,
 					EXISTS (SELECT 1 FROM analysis.keyword_overrides o WHERE o.lifted_at IS NULL AND o.action = 'block' AND o.term = d.term
 						AND o.grp IN ('', d.grp)) AS blocked,
@@ -267,7 +282,15 @@ func (s *Store) SettleDiscovered(ctx context.Context, now time.Time, l Lifecycle
 				count(*) FILTER (WHERE new_state = 'blocked' AND old_state <> 'blocked'),
 				count(*) FILTER (WHERE new_state <> old_state)
 			FROM upd`, now, l.ExpireAfter.Seconds(), perGroup, total).
-			Scan(&out.Activated, &out.Deactivated, &out.Expired, &out.Blocked, &out.Changed)
+			Scan(&out.Activated, &out.Deactivated, &out.Expired, &out.Blocked, &out.Changed); err != nil {
+			return err
+		}
+		if !l.Publish {
+			return nil
+		}
+		var err error
+		out.Published, out.Withdrawn, err = publishDiscovered(ctx, tx)
+		return err
 	})
 	return out, err
 }
@@ -327,8 +350,11 @@ func (s *Store) AddKeywordOverride(ctx context.Context, o Override) (bool, error
 		_, err = tx.Exec(ctx, `INSERT INTO analysis.discovered_keywords (grp, term, kind, source, spelling, language, script, keyword_id)
 			VALUES ($1, $2, $3, 'pinned', $4, $5, $6,
 				CASE WHEN NOT EXISTS (SELECT 1 FROM analysis.discovered_keywords x WHERE x.keyword_id = $7) THEN $7 END)
-			ON CONFLICT (grp, term) DO UPDATE SET language = coalesce(analysis.discovered_keywords.language, EXCLUDED.language),
-				script = coalesce(analysis.discovered_keywords.script, EXCLUDED.script),
+			ON CONFLICT (grp, term) DO UPDATE SET
+				language = CASE WHEN analysis.discovered_keywords.keyword_id IS NULL THEN EXCLUDED.language
+					ELSE analysis.discovered_keywords.language END,
+				script = CASE WHEN analysis.discovered_keywords.keyword_id IS NULL THEN EXCLUDED.script
+					ELSE analysis.discovered_keywords.script END,
 				keyword_id = coalesce(analysis.discovered_keywords.keyword_id, EXCLUDED.keyword_id), updated_at = now()`,
 			o.Group, o.Term, o.Kind, o.Spelling, o.Language, o.Script, o.KeywordID)
 		return err

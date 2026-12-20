@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 15:55 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 16:05 (Iraq time).*
 
 ## Where it stands
 
@@ -624,3 +624,10 @@
   - **Stored:** migration 00021 adds `analysis.keyword_term_totals` (a running total per group and term, counts and public terms only), filled at once from the days already counted. Additions only; nothing is deleted.
   - **Entity curation** needed no change: its "5 times" (`min_seen: 5`) already counts over all time.
   - **Legal point for the owner, not decided here:** with no cap, collectors may search for many more terms nobody on the team chose; the block list stays the only limit besides the model check.
+- **20 Dec, 15:48 Iraq time: REQ-027 PR 2 merged with D-095 (#91, `9be73d5`) and sent to the master to pin.** It includes #90. The migrate hook runs migration 00021; no new settings are needed.
+- **20 Dec, 16:05 Iraq time: REQ-027 PR 3 built (publishing on `analysis.discovered_keywords.v1`, contracts v1.7.0; pull request open).**
+  - **What:** each lifecycle pass sends every changed term in the same transaction (the outbox): an active term's record, keyed by its keyword ID, and a tombstone when a published term stops being active (expired, blocked, rejected at its recheck, moved). Every record passes the contract's conformance checks.
+  - **Switch:** `analysis.keywords.discover.publish` (on by default); off, records wait and none is lost. The pin and block commands publish at once.
+  - **Stored:** migration 00022 adds `discovered_keywords.live` (whether the topic holds the term). Additions only.
+  - **Fix:** a term keeps the language its keyword ID was made with, so its record always matches its key.
+  - **Asked the master:** a comment-only patch for v1.7.0, whose `DiscoveredKeyword` comments still say "top 20" and "7 days"; under D-095 the evidence is the totals over every day counted.

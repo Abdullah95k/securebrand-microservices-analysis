@@ -129,11 +129,12 @@ func (j *Job) Run(ctx context.Context) (Run, error) {
 		}
 	}
 	if run.Settled, err = j.Store.SettleDiscovered(ctx, now, store.Lifecycle{ExpireAfter: j.Cfg.ExpireAfter,
-		MaxPerGroup: j.Cfg.MaxPerGroup, MaxActive: j.Cfg.MaxActive}); err != nil {
+		MaxPerGroup: j.Cfg.MaxPerGroup, MaxActive: j.Cfg.MaxActive, Publish: j.Cfg.Publish}); err != nil {
 		return run, err
 	}
 	st := run.Settled
-	for change, n := range map[string]int{"activated": st.Activated, "deactivated": st.Deactivated, "expired": st.Expired, "blocked": st.Blocked} {
+	for change, n := range map[string]int{"activated": st.Activated, "deactivated": st.Deactivated, "expired": st.Expired,
+		"blocked": st.Blocked, "published": st.Published, "withdrawn": st.Withdrawn} {
 		if n > 0 {
 			ametrics.DiscoveryChanges.WithLabelValues(change).Add(float64(n))
 		}

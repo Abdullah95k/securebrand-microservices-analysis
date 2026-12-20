@@ -206,6 +206,10 @@ type AnalysisDiscover struct {
 	ExpireAfter time.Duration `koanf:"expire_after"`
 	MaxPerGroup int           `koanf:"max_per_group"`
 	MaxActive   int           `koanf:"max_active"`
+	// Publish: active terms go out on analysis.discovered_keywords.v1
+	// (a record each; a tombstone when one stops being active). Off, the
+	// changes wait and go out once it is on (REQ-027 PR 3).
+	Publish bool `koanf:"publish"`
 }
 
 // AnalysisCandidates configures the candidate scores (the owner, 20 Dec
