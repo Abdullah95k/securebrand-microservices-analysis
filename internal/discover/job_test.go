@@ -17,13 +17,15 @@ import (
 
 // TestDiscoveryJob counts eight days of items and checks the candidates
 // of the last one:
-//   - a hashtag and a phrase with 7-day support (15 items, 5 authors, 2
-//     pages), the phrase much more common in the group's items;
+//   - a hashtag and a phrase with 5 items or more in all (D-095), the
+//     phrase much more common in the group's items;
+//   - a hashtag seen once a day on 5 days: 5 in all, no window (D-095);
 //   - a phrase new on the last day (rising), with a held D-093 comment
 //     among its items;
-//   - an entity approved this week, named in the group's items;
+//   - an entity approved this week, named in 5 of the group's items;
 //   - left out: the owner's keyword, a common word (no lift), a blocked
-//     term, and a tagged person's name (never counted);
+//     term, a tagged person's name (never counted), and a name in only 3
+//     items;
 //   - an item matched only by its analysis's mention of the group's
 //     tracked entity counts as matched.
 //
@@ -81,8 +83,19 @@ func TestDiscoveryJob(t *testing.T) {
 	for k := 0; k < 10; k++ {
 		post(day(7), "زين عرض الشتاء", []string{"fb:page:1", "fb:page:2", "fb:page:3"}[k%3], byte(20+k))
 	}
+	// More of the day's other news, so the group is not half the day (its
+	// share bounds a term's lift).
+	for k := 0; k < 20; k++ {
+		post(day(7), "مباراة كرة القدم في البصرة", "fb:page:8", byte(80+k))
+	}
 	for _, d := range []int{6, 7, 7} {
 		post(day(d), "زين مع فاست لينك و علي حسن", "fb:page:4", 30)
+	}
+	for _, d := range []int{4, 5} {
+		post(day(d), "زين مع فاست لينك", "fb:page:4", 31)
+	}
+	for d := 3; d <= 7; d++ {
+		post(day(d), "زين #كاش_باك", "fb:page:6", byte(60+d))
 	}
 	mention := post(day(7), "خبر بلا اسم", "fb:page:5", 40)
 	if _, err := s.Ingest(ctx, items, func(*core.Item) store.Plan {
@@ -115,9 +128,9 @@ func TestDiscoveryJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 15 + 100 + 10 + 3 + 1 posts and the held comment; matched: 15 + 10
-	// + 3 + the mention + the held comment.
-	if run.Days != 8 || run.Items != 130 || run.Matched != 30 {
+	// 15 + 100 + 10 + 20 + 5 + 5 + 1 posts and the held comment; matched:
+	// 15 + 10 + 5 + 5 + the mention + the held comment.
+	if run.Days != 8 || run.Items != 157 || run.Matched != 37 {
 		t.Fatalf("run %+v", run)
 	}
 	var matched7, held int
@@ -128,7 +141,7 @@ func TestDiscoveryJob(t *testing.T) {
 		Scan(&held); err != nil {
 		t.Fatal(err)
 	}
-	if matched7 != 3+10+2+1+1 || held != 11 {
+	if matched7 != 3+10+2+1+1+1 || held != 11 {
 		t.Fatalf("last day: %d matched, winter offer in %d items", matched7, held)
 	}
 	var names int
@@ -160,16 +173,26 @@ func TestDiscoveryJob(t *testing.T) {
 		}
 	}
 	rows.Close()
-	want := map[string]string{"#زين_كاش": "hashtag", "باقه": "phrase", "باقه الانترنت": "phrase", "عرض الشتاء": "rising", "fastlink": "entity"}
+	var total, totalDays int
+	if err := db.QueryRow(ctx, `SELECT items, days FROM analysis.keyword_term_totals WHERE grp = 'zain-iraq' AND term = '#كاش_باك'`).
+		Scan(&total, &totalDays); err != nil || total != 5 || totalDays != 5 {
+		t.Fatalf("running total of a hashtag seen once a day: %d items on %d days (%v)", total, totalDays, err)
+	}
+	want := map[string]string{"#زين_كاش": "hashtag", "#كاش_باك": "hashtag", "باقه": "phrase", "باقه الانترنت": "phrase",
+		"عرض الشتاء": "rising", "fastlink": "entity", "فاست لينك": "phrase", "فاست": "phrase", "لينك": "phrase"}
 	for term, source := range want {
 		if got[term] != source {
 			t.Errorf("candidate %q: source %q, want %q (all: %v)", term, got[term], source, got)
 		}
 	}
-	for _, term := range []string{"زين", "zain", "زين باقه", "زين عرض الشتاء", "اليوم", "الانترنت", "علي حسن", "علي", "sara ahmed"} {
+	for _, term := range []string{"زين", "zain", "زين باقه", "زين عرض الشتاء", "اليوم", "الانترنت", "علي حسن", "علي", "sara ahmed", "ali hassan"} {
 		if _, ok := got[term]; ok {
 			t.Errorf("%q should not be a candidate", term)
 		}
+	}
+	var private int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM analysis.discovered_keywords WHERE entity_id = 'someone'`).Scan(&private); err != nil || private != 0 {
+		t.Fatalf("a private person's entity is a candidate (%v)", err)
 	}
 	var other int
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM analysis.discovered_keywords WHERE grp <> 'zain-iraq'`).Scan(&other); err != nil || other != 0 {

@@ -110,7 +110,8 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
   batches        [--since 24h] the open and recent provider batches, with the provider's status and counts (read-only)
   stats          [--since 24h] per platform: items ingested, analysed, waiting, failed; media announced, analysed, skipped, acknowledged (read-only)
   media-retry    --reason TEXT [--platform P] [--since 120h] [--min-left 6h] [--apply] media files failed for a reason, put back to be tried again while their files last (counts only without --apply)
-  keywords       discovered [--days 8] the keyword list that grows (REQ-027): days counted, discovered terms per group and state (counts only, read-only)`
+  keywords       discovered [--days 8] the keyword list that grows (REQ-027): days counted, discovered terms per group and state (counts only, read-only)
+                 pin|block|unpin|unblock [--group G] [--language L] TERM: a person's override, which always wins over the model`
 
 // withApp loads the config (flags parsed into fs first), opens the
 // analysis database and runs fn.

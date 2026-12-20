@@ -211,6 +211,21 @@ func NewDay(maxWords, maxTerms int) *Day {
 	return &Day{Groups: map[string]int{}, terms: map[termKey]*tally{}, MaxWords: maxWords, MaxTerms: maxTerms}
 }
 
+// itemTerms returns a matched item's terms (Extract), and the names of
+// the recently approved entities it holds: an entity's term is its name's
+// key, mapped to its ID.
+func itemTerms(it Item, m *Matcher, maxWords int) ([]Term, map[string]string) {
+	terms := Extract(it.Text, it.Hashtags, it.Remove, maxWords)
+	entityOf := map[string]string{}
+	for _, e := range m.Recent(textnorm.MaskSpans(it.Text, it.Remove, " ", nil)) {
+		if key := PhraseKey(e.Name); key != "" && entityOf[key] == "" {
+			entityOf[key] = e.EntityID
+			terms = append(terms, Term{Kind: KindEntity, Key: key, Spelling: e.Name})
+		}
+	}
+	return terms, entityOf
+}
+
 // Add counts one item.
 func (d *Day) Add(it Item, m *Matcher) {
 	d.Items++
@@ -219,15 +234,7 @@ func (d *Day) Add(it Item, m *Matcher) {
 		return
 	}
 	d.Matched++
-	terms := Extract(it.Text, it.Hashtags, it.Remove, d.MaxWords)
-	// An approved entity's term is its name's key, with its ID.
-	entityOf := map[string]string{}
-	for _, e := range m.Recent(textnorm.MaskSpans(it.Text, it.Remove, " ", nil)) {
-		if key := PhraseKey(e.Name); key != "" && entityOf[key] == "" {
-			entityOf[key] = e.EntityID
-			terms = append(terms, Term{Kind: KindEntity, Key: key, Spelling: e.Name})
-		}
-	}
+	terms, entityOf := itemTerms(it, m, d.MaxWords)
 	var auth uint32
 	if len(it.Author) > 0 {
 		auth = hash32(it.Author)

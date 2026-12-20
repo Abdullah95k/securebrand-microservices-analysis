@@ -9,10 +9,22 @@
 4. Portal pins and blocks come later, on a compacted topic from the client service keyed by `keyword_id`; the CLI until then.
 5. No person approves each term: terms go live automatically (the master tells the owner). The model rejects private persons' names, and blocking stays possible.
 
-**Built:** PR 1 (counting and candidates), with these refinements:
+**Built:** PR 1 (counting and candidates, #90), with these refinements:
 - A phrase holding one of the owner's keywords as whole words is never a candidate (a search for the keyword already finds it).
 - Rising terms also need 2 sources, and a rising phrase needs the lift.
 - An approved entity is never a private person.
+
+**Built:** PR 2 (the model check and the lifecycle), with these refinements:
+- The extracts come only from items analysis reads, never from comments held unread (D-093), and contact details are masked.
+- The model may move a term to another group shown; it is then accepted there and rejected where it was found.
+- An expired term's last match is followed for 30 days, so it comes back without a model call when items match it again; once its decision is over 30 days old it is rechecked.
+- A term the model leaves out of its answer is asked again 6 hours later.
+- Blocking a pinned term lifts the pin; an unpinned term goes to the model like any other.
+
+**The owner's D-095 (20 Dec, relayed by the master at 15:30 Iraq time), built in PR 2.** It replaces the caps, the expiry and the 7-day thresholds of sections 2 and 4 (the rest stands):
+- "No limit for the terms per brand": no cap per group and no cap in all. `max_per_group` and `max_active` default to 0 (no cap) and stay as an emergency lever.
+- "Only drop after 45 days, not 14": `expire_after` is 45 days.
+- "5 times, without a timeframe": a hashtag or phrase qualifies once it has been in 5 matched items in all, over every day counted, with no window and no author or source rule; an approved entity's name at 5 too. A running total per group and term (`analysis.keyword_term_totals`, migration 00021) adds each counted day's terms, those seen once that day included. The lift, the generic filters and the model check stay. Rising stays, and is checked first.
 
 ## In one paragraph
 

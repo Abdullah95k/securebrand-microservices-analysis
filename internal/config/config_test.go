@@ -384,8 +384,10 @@ func TestDiscoverDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := c.Analysis.Keywords.Discover
-	if d.Enabled || d.MinItems != 15 || d.MinAuthors != 5 || d.MinSources != 2 || d.MinLift != 3 || d.RisingFactor != 3 ||
-		d.RisingMinItems != 10 || d.MaxWords != 3 || d.Settle != 3*time.Hour || d.BackfillDays != 7 {
+	if d.Enabled || d.MinItems != 5 || d.MinAuthors != 1 || d.MinSources != 1 || d.MinLift != 3 || d.RisingFactor != 3 ||
+		d.RisingMinItems != 10 || d.MaxWords != 3 || d.Settle != 3*time.Hour || d.BackfillDays != 7 || d.MinEntityItems != 5 ||
+		d.PerRequest != 25 || d.MinRelevance != 0.7 || d.MaxPerGroup != 0 || d.MaxActive != 0 || d.ExpireAfter != 45*24*time.Hour ||
+		d.AskAgainAfter != 30*24*time.Hour || d.RecheckAfter != 30*24*time.Hour || d.EvidenceFactor != 3 || d.Snippets != 3 {
 		t.Fatalf("defaults %+v", d)
 	}
 	c.Analysis.Keywords.Discover.Enabled = true
@@ -399,5 +401,10 @@ func TestDiscoverDefaults(t *testing.T) {
 	c.Analysis.Keywords.Discover.RisingFactor = 1
 	if c.Validate() == nil {
 		t.Error("rising_factor 1 accepted")
+	}
+	c.Analysis.Keywords.Discover.RisingFactor = 3
+	c.Analysis.Keywords.Discover.MinRelevance = 1.5
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "min_relevance") {
+		t.Errorf("min_relevance 1.5: %v", err)
 	}
 }

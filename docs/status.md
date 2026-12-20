@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 15:25 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 15:55 (Iraq time).*
 
 ## Where it stands
 
@@ -604,9 +604,23 @@
   - **Embeddings:** the master said yes to the whole proposal. The bge-m3 server never ran in production, and the new server starts empty. Built: the embed role can call OpenAI's `/embeddings` (`analysis.embed.provider: openai`, `model: text-embedding-3-large`, `dims: 1024`). The text sent follows `analysis.privacy`. Each request is logged on the route `embed` with its tokens and cost, inside its own line `analysis.embed.daily_usd: 3`. Over the line, batches wait in the queue (nothing lost). The role refuses a table holding another model's vectors, and with no key it stays idle while the pod's other roles go on. Chart: `providerSecrets` gives the key from Secret `openai-provider` (key `API_KEY`, optional), and the embed role is added to the pipeline's component. Additions only; nothing renamed or removed. Runbook: "Embeddings from OpenAI (D-094)". The platform's PR #244 writes the Secret from the Actions secret `OPENAI_API_KEY`.
   - **REQ-027:** the master's answers. A separate topic, `analysis.discovered_keywords.v1` (platform PR #244 creates it: compacted, 3 partitions). The proto goes into contracts v1.7.0 as written. Held D-093 comments count as evidence. The thresholds are the defaults in the note. Portal pins and blocks come later from the client service (the CLI until then). No person approves each term: terms go live automatically (the master tells the owner; the model rejects private persons' names, and blocking stays possible). PRs 1 and 2 next; PR 3 after the contracts tag.
 - **20 Dec, 15:10 Iraq time: embeddings from OpenAI merged (#89, `ec3a131`) and sent to the master to pin, with its settings.** The platform's pin needs `config.analysis.embed` (`enabled: true`, `provider: openai`, `model: text-embedding-3-large`, `dims: 1024`, `daily_usd: 3`) and `providerSecrets: [{provider: openai, secret: openai-provider, key: API_KEY}]`, with the chart's own-server `embed.enabled` left off. The vectors need pgvector in the analysis database.
-- **20 Dec, 15:25 Iraq time: REQ-027 PR 1 built (the keyword list that grows: counting and candidates; pull request open).** It is off by default (`analysis.keywords.discover.enabled`), calls no model and has no cost.
+- **20 Dec, 15:25 Iraq time: REQ-027 PR 1 built (the keyword list that grows: counting and candidates).** It is off by default (`analysis.keywords.discover.enabled`), calls no model and has no cost.
   - **What it does:** once a day, at 03:00 Iraq time for the day before, it counts the hashtags and short phrases in items matched to a keyword group. Matched means the owner's list or its variants are in the text, or the analysis mentions the group's tracked entity; held D-093 comments are included. The terms that pass the agreed thresholds become candidates, and so do entities approved this week found in those items.
   - **Kept:** day counts and candidates, in migration 00020's new tables (counts and public terms, no item text). `sb-analysis keywords discovered` shows the counts.
   - **Never candidates:** the owner's terms (and phrases holding them), blocked terms, tagged people's names, and private persons.
   - Additions only; runbook section "The keyword list that grows (REQ-027)".
   - **Next:** PR 2, the model check and the lifecycle. PR 3 follows the contracts v1.7.0 tag.
+- **20 Dec, 15:30 Iraq time: REQ-027 PR 1 merged (#90, `6dcbb66`) and sent to the master to pin.** Off by default; the master may turn the count on now (`analysis.keywords.discover.enabled: true`) to build the 7-day baseline before PR 2 lands.
+- **20 Dec, 15:45 Iraq time: REQ-027 PR 2 built (the model check and the lifecycle; pull request open).** Still off by default, under the same switch.
+  - **The model check:** every hour, the candidates (and rejected terms found again, and accepted terms due for their 30-day recheck) go to Claude Haiku on the keywords route, 25 at a time, within its $1 line, about $0.0012 a request. The model sees each group's keywords, the evidence and up to 3 short extracts. Extracts come only from items analysis reads, never from comments held unread, with contact details masked, and are not stored. Accepted: accept, relevance at least 0.7, and not generic, spam or unsafe (unsafe covers private persons' names). Every decision is kept.
+  - **Active terms:** the score is relevance × evidence; at most 20 per group and 500 in all, best first; 14 days without a matching item and a term expires, and it comes back without a new model call when items match it again.
+  - **Pins and blocks:** `sb-analysis keywords pin|block|unpin|unblock`, which always win over the model. Every override is kept.
+  - Additions only (no new migration; PR 1's tables). Runbook section "The keyword list that grows (REQ-027)" extended.
+  - **Legal point for the owner, not decided here:** terms go live with no person's approval (the master's answer), and collectors will search for terms nobody on the team chose, within the caps and the block list.
+- **20 Dec, 15:55 Iraq time: the owner's D-095 built into REQ-027 PR 2 (same pull request; its merge commit will differ from the one first reported).**
+  - **No cap:** "there is no limit for the terms per brand". Every accepted term that still matches is active: no cap per group and none in all (`max_per_group` and `max_active` are 0; they stay as an emergency lever).
+  - **45 days:** a term expires after 45 days without a matching item, not 14 (`expire_after: 1080h`).
+  - **5 times, no timeframe:** a hashtag or phrase becomes a candidate once it has been in 5 matched items in all, over every day counted, with no author or source rule; an approved entity's name at 5 too. The lift, the generic filters, rising terms and the model check stay.
+  - **Stored:** migration 00021 adds `analysis.keyword_term_totals` (a running total per group and term, counts and public terms only), filled at once from the days already counted. Additions only; nothing is deleted.
+  - **Entity curation** needed no change: its "5 times" (`min_seen: 5`) already counts over all time.
+  - **Legal point for the owner, not decided here:** with no cap, collectors may search for many more terms nobody on the team chose; the block list stays the only limit besides the model check.

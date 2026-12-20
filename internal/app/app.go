@@ -451,14 +451,22 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 			}
 			if cfg.Keywords.File != "" && cfg.Keywords.Discover.Enabled {
 				// The keyword list that grows (REQ-027): each day counted
-				// once (a database lock), then its candidates.
-				dj := &discover.Job{Store: a.Store, Cfg: cfg.Keywords.Discover, Entities: a.Pipeline.Entities}
+				// once (a database lock), then its candidates; every pass
+				// the model checks the terms due (keywords route and its
+				// budget line), and the lifecycle applies caps, expiry,
+				// pins and blocks.
+				dj := &discover.Job{Store: a.Store, Cfg: cfg.Keywords.Discover, Entities: a.Pipeline.Entities,
+					Providers: a.Pipeline.Providers, Pricing: provider.Pricing(cfg.Pricing), Route: cfg.Keywords.Route, Allow: a.budgetAllow}
 				fns = append(fns, func(ctx context.Context) error {
 					return Every(ctx, "keyword-discovery", cfg.Keywords.Discover.Every, func(ctx context.Context) error {
 						run, err := dj.Run(ctx)
-						if run.Days > 0 {
+						// Counts only: neither the groups nor the terms are logged.
+						if run.Days > 0 || run.Requests > 0 || run.Settled.Changed > 0 {
 							slog.Info("analysis: keyword discovery", "days", run.Days, "items", run.Items, "matched", run.Matched,
-								"candidates_added", run.Added, "candidates_refreshed", run.Refreshed)
+								"candidates_added", run.Added, "candidates_refreshed", run.Refreshed, "requests", run.Requests,
+								"accepted", run.Accepted, "rejected", run.Rejected, "skipped", run.Skipped, "failed", run.Failed,
+								"deferred", run.Deferred, "activated", run.Settled.Activated, "deactivated", run.Settled.Deactivated,
+								"expired", run.Settled.Expired, "blocked", run.Settled.Blocked)
 						}
 						return err
 					})
