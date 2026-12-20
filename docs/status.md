@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 16:05 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 16:15 (Iraq time).*
 
 ## Where it stands
 
@@ -631,3 +631,10 @@
   - **Stored:** migration 00022 adds `discovered_keywords.live` (whether the topic holds the term). Additions only.
   - **Fix:** a term keeps the language its keyword ID was made with, so its record always matches its key.
   - **Contract comments:** v1.7.0's `DiscoveredKeyword` comments said "top 20" and "7 days". The master agreed the evidence is the totals over every day counted and tagged contracts v1.7.1 (comments only, same wire format); PR 3 uses it.
+- **20 Dec, 16:10 Iraq time: REQ-027 PR 3 merged (#92, `146ca2e`) and sent to the master to pin.** The migrate hook runs migration 00022. The topic `analysis.discovered_keywords.v1` (compacted, 3 partitions) must exist before the first pass publishes. `analysis.keywords.discover.publish` is on by default.
+- **20 Dec, 16:15 Iraq time: REQ-028 (face recognition, the owner's D-095) design note written: [`face-recognition-plan.md`](master/face-recognition-plan.md). Nothing built.**
+  - **How:** a face server of its own (OpenCV's YuNet and SFace, MIT and Apache 2.0, on CPU) called by the media worker before it acknowledges each file, since analysis keeps no image bytes. Faces are stored with a 128-number vector and a small crop, linked to known people, or grouped as "Unknown person #N"; a person links, defines, merges or moves faces, and every action is kept.
+  - **Proposed contract:** `analysis.media_faces.v1`, `analysis.face_groups.v1` and `analysis.persons.v1`, all compacted; vectors never on Kafka.
+  - **Estimate:** at today's analysis rate, about 25k faces a day, 0.04 cores, about 9 GB a year in Postgres and 45 GB of crops; at all announced media, about 220k faces a day, 0.6 cores, 80 GB and 400 GB a year. No AI cost.
+  - **Waiting on the master:** the planned volume, a bucket analysis can write crops to, commenters' avatars, video frames, the contract shape, and a calibration before the first links count.
+  - **Legal points for the owner, not decided here:** face vectors and crops are biometric data; private people's faces are grouped; D-061's lawyer review; the models' training data; erasure in record mode keeps faces.
