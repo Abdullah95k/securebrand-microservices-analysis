@@ -4,7 +4,7 @@
 
 > "I want all faces to be checked and ones we know we connect them to the person, while the ones we dont know we keep all the photos of the same person groups as unknown person with id number which we can either connect to another defined person or define them as a new person." (the owner)
 
-**Nothing here is built yet.** This note proposes the design, the contract shape, a CPU and storage estimate and a PR plan. The questions for the master are in section 9.
+This note proposes the design, the contract shape, a CPU and storage estimate and a PR plan. The master's answers to section 9 are under it. **F1 is built** (section 11); F2 to F5 are not.
 
 ## In one paragraph
 
@@ -251,6 +251,14 @@ Off by default throughout: `analysis.faces.enabled` and the chart's `faces.enabl
 5. **Contract:** are the three topics and the shape above acceptable? Vectors stay off Kafka.
 6. **Calibration:** may the first links wait until a person has labelled about 500 pairs? Until then, matches would show only as possible matches.
 
+**The master's answers (20 Dec):**
+1. Size for B, all announced media (175k images and 90k videos a day). No ClickHouse is live yet, so the 0.8 faces per image stays an assumption, to be measured in F2.
+2. A new bucket, `securebrand-prod-faces`, on the cluster's Garage, with no expiry rule. Crops are kept forever, like results, and go in the nightly copy to B2. analysis's S3 key gets read and write on it, and the client service gets read. The name arrives as `S3_BUCKET_FACES` in `platform-credentials`.
+3. Commenters' avatars: not now (D-061 stands). It is the owner's call, put to them with the legal points.
+4. Video: the best face per person per video, with that face's frame time (`Face.frame_ms`).
+5. The three topics and section 6's shape are accepted. The master makes the contracts change (v1.8.0) before F4.
+6. Calibration first: only possible matches until about 500 pairs are labelled.
+
 ## 10. Legal points for the owner (flagged, not decided)
 
 - **Biometric data.** Face vectors and face crops are biometric data. In many countries this carries the highest legal risk of anything collected. The owner set this aside under D-092; this note only records it again.
@@ -258,3 +266,22 @@ Off by default throughout: `analysis.faces.enabled` and the chart's `faces.enabl
 - **D-061's review condition.** D-061 had a lawyer review the profile-picture results before any client sees them. Does that apply to face results?
 - **Model and training data.** The models' licences are MIT and Apache 2.0. The terms of the data they were trained on are worth a look by the lawyer before any commercial use. ArcFace needs a paid licence.
 - **Erasure.** In apply mode the erased subject's faces and crops are deleted (F2). Record mode, production's mode today, keeps them.
+
+## 11. Built: F1
+
+The face server, its client, the settings and a benchmark. Off by default; nothing calls it yet but the commands. Runbook: "Faces (REQ-028)".
+- **The server** (`deploy/faces/server.py`): Python's standard HTTP server with OpenCV 4.12.0.88 and numpy 2.2.6. It is the image `--target analysis-faces` (debian:12-slim). YuNet and SFace come from OpenCV's repositories on Hugging Face, each pinned to a commit and a SHA-256 (`ADD --checksum`).
+  - `POST /v1/faces` takes the settings as query parameters, so they change without a new image.
+  - Faces are checked in this order: too small, turned, over the limit, then blurred. Each check is made before the work it saves: a face over the limit is never cropped, and a blurred one is never embedded.
+  - Vectors are L2-normalised.
+- **The client** (`internal/faces`) refuses an answer it can't store as it is: another model, another vector length, a vector not normalised, a crop that isn't a JPEG, or an empty box. An image the server can't read, and a refused request, are final errors. Anything else may pass on a retry.
+- **Settings:** `analysis.faces` (the defaults of section 3; `min_sharpness` is 0 until F2 measures real faces).
+- **Chart:** `faces.enabled`, `faces.replicas`, `faces.workers`, `faces.threads`, `faces.resources` (1 CPU, 1 GiB).
+- **Benchmark:** `sb-analysis faces bench`. It prints timings and the kept faces' size, score, yaw, sharpness and quality, from which F2 sets the floors.
+- **Checked in CI** (the images job):
+  - the image builds, and its own tests pass inside it;
+  - with the real models, a public-domain portrait (NASA's, shipped with scikit-image) gives one face;
+  - the same face again (as a JPEG, three times as large, mirrored) gives similar vectors;
+  - a quarter-size copy's face is counted as too small, a plain picture has none, and a non-image is refused;
+  - the bench gives a first figure on one CPU.
+- **Section 6 is unchanged.**

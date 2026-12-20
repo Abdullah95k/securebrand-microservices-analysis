@@ -3,6 +3,8 @@
 #   default (or --target sb-analysis): sb-analysis and sb-eval, distroless
 #   --target analysis-media: the same binaries with ffmpeg, for the media
 #     workers (video key frames and audio for speech-to-text)
+#   --target analysis-faces: the face server (REQ-028), Python with OpenCV's
+#     YuNet and SFace on CPU (deploy/faces)
 FROM golang:1.27-alpine AS build
 WORKDIR /src
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath GOTOOLCHAIN=local
@@ -23,6 +25,32 @@ ENV HOME=/tmp
 USER 65532:65532
 EXPOSE 9090
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/sb-analysis"]
+
+# The face server. Both models come from OpenCV's model zoo on Hugging Face
+# (YuNet: MIT; SFace: Apache 2.0), each pinned to a commit and its SHA-256,
+# so the image needs no download at start. sb-analysis stays the default
+# (last) stage.
+FROM debian:12-slim AS analysis-faces
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends python3 python3-venv tini \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --uid 65532 --create-home --home-dir /home/nonroot nonroot
+COPY deploy/faces/requirements.txt /opt/faces/requirements.txt
+RUN python3 -m venv /opt/faces/venv \
+ && /opt/faces/venv/bin/pip install --no-cache-dir --disable-pip-version-check -r /opt/faces/requirements.txt
+ADD --checksum=sha256:8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4 \
+    https://huggingface.co/opencv/face_detection_yunet/resolve/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310/face_detection_yunet_2023mar.onnx \
+    /models/face_detection_yunet_2023mar.onnx
+ADD --checksum=sha256:0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79 \
+    https://huggingface.co/opencv/face_recognition_sface/resolve/3d7082438a6e4551e840c9b2bb60b71e8da4b524/face_recognition_sface_2021dec.onnx \
+    /models/face_recognition_sface_2021dec.onnx
+RUN chmod 0444 /models/*.onnx
+COPY deploy/faces/server.py deploy/faces/test_server.py /opt/faces/
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp
+WORKDIR /opt/faces
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["/usr/bin/tini", "--", "/opt/faces/venv/bin/python", "/opt/faces/server.py"]
 
 FROM gcr.io/distroless/static-debian12:nonroot AS sb-analysis
 COPY --from=build /out/ /usr/local/bin/

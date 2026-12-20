@@ -408,3 +408,45 @@ func TestDiscoverDefaults(t *testing.T) {
 		t.Errorf("min_relevance 1.5: %v", err)
 	}
 }
+
+// analysis.faces (REQ-028 F1): off by default with the design note's
+// settings; on, it needs the server's url and sane numbers.
+func TestFacesDefaults(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := c.Analysis.Faces
+	if f.Enabled || f.URL != "" || f.MinFacePx != 40 || f.MinScore != 0.8 || f.MaxYaw != 0.45 || f.MinSharpness != 0 ||
+		f.MaxFaces != 30 || f.DetectMaxSide != 1280 || f.CropQuality != 90 || f.Timeout != 30*time.Second {
+		t.Fatalf("defaults: %+v", f)
+	}
+	c.Analysis.Faces.Enabled = true
+	if c.Validate() == nil {
+		t.Error("faces on without a url accepted")
+	}
+	c.Analysis.Faces.URL = "http://sba-faces:80"
+	if err := c.Validate(); err != nil {
+		t.Errorf("faces on with the defaults and a url refused: %v", err)
+	}
+	for name, bad := range map[string]func(*AnalysisFaces){
+		"min_face_px":     func(f *AnalysisFaces) { f.MinFacePx = 0 },
+		"min_score":       func(f *AnalysisFaces) { f.MinScore = 1.5 },
+		"max_yaw":         func(f *AnalysisFaces) { f.MaxYaw = -1 },
+		"min_sharpness":   func(f *AnalysisFaces) { f.MinSharpness = -1 },
+		"max_faces":       func(f *AnalysisFaces) { f.MaxFaces = 0 },
+		"detect_max_side": func(f *AnalysisFaces) { f.DetectMaxSide = 100 },
+		"crop_quality":    func(f *AnalysisFaces) { f.CropQuality = 101 },
+		"timeout":         func(f *AnalysisFaces) { f.Timeout = 0 },
+	} {
+		c2 := *c
+		bad(&c2.Analysis.Faces)
+		if err := c2.Validate(); err == nil || !strings.Contains(err.Error(), "analysis.faces") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	t.Setenv("SB_ANALYSIS_ANALYSIS__FACES__MIN_FACE_PX", "60")
+	if c, err = Load(""); err != nil || c.Analysis.Faces.MinFacePx != 60 {
+		t.Errorf("from the environment: %v %v", c.Analysis.Faces.MinFacePx, err)
+	}
+}

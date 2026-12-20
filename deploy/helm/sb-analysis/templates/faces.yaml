@@ -1,0 +1,84 @@
+{{- /*
+The face server (REQ-028, the owner's D-095): OpenCV's YuNet and SFace on
+CPU, built from this repository (--target analysis-faces), with both models
+inside the image. POST /v1/faces takes an image's bytes and gives each
+face's box, vector and crop; nothing is stored or logged. Inside the
+cluster only. Off by default (faces.enabled).
+*/ -}}
+{{- if .Values.faces.enabled }}
+{{- $f := .Values.faces }}
+{{- $name := printf "%s-faces" (include "sba.fullname" .) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "sba.labels" . | nindent 4 }}
+    app.kubernetes.io/component: faces
+spec:
+  replicas: {{ $f.replicas }}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: {{- include "sba.selector" (dict "root" . "name" "faces") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "sba.selector" (dict "root" . "name" "faces") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: faces
+          image: "{{ $f.image.repository }}:{{ $f.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ $f.image.pullPolicy }}
+          env:
+            - {name: FACES_PORT, value: "8080"}
+            - {name: FACES_WORKERS, value: {{ $f.workers | quote }}}
+            - {name: FACES_THREADS, value: {{ $f.threads | quote }}}
+          ports:
+            - {name: http, containerPort: 8080}
+          # The models load in a second or two.
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 5
+          resources: {{- toYaml $f.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+---
+# Inside the cluster only.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "sba.labels" . | nindent 4 }}
+    app.kubernetes.io/component: faces
+spec:
+  type: ClusterIP
+  selector: {{- include "sba.selector" (dict "root" . "name" "faces") | nindent 4 }}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+{{- end }}

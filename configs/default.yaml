@@ -264,6 +264,22 @@ analysis:
     idle_poll: 30s
     lease: 5m
     timeout: 2m
+  # Faces (REQ-028, the owner's D-095): the face server finds faces in
+  # images and video frames and gives each a 128-number vector (SFace) and
+  # a 112x112 crop. F1 adds the server (the chart's faces.enabled sets
+  # enabled and url) and `sb-analysis faces bench`; the media worker uses
+  # it from F2. No AI cost.
+  faces:
+    enabled: false
+    url: ""
+    timeout: 30s
+    min_face_px: 40        # a face's short side at full size
+    min_score: 0.8         # the detector's confidence
+    max_yaw: 0.45          # 0 facing the camera, about 0.5 in profile
+    min_sharpness: 0       # off until F2 measures real faces
+    max_faces: 30          # per image, the largest first
+    detect_max_side: 1280  # faces are looked for on a copy this size
+    crop_quality: 90
   # Keyword variants (the owner, 20 Dec 2026): each keyword of the owner's
   # list goes to the model, which gives the other ways people write it
   # (Iraqi dialect, Arabizi, nicknames, misspellings, Kurdish, hashtags),

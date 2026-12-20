@@ -45,6 +45,15 @@ media worker transcribes as many at once as there are servers. */ -}}
 {{- $_ := set $analysis "embed" $embed -}}
 {{- $_ := set $cfg "analysis" $analysis -}}
 {{- end -}}
+{{- if .Values.faces.enabled -}}
+{{- /* The face server (REQ-028): analysis.faces turned on and pointed at it. */ -}}
+{{- $analysis := default (dict) $cfg.analysis -}}
+{{- $faces := default (dict) $analysis.faces -}}
+{{- $_ := set $faces "enabled" true -}}
+{{- $_ := set $faces "url" (printf "http://%s-faces:80" (include "sba.fullname" .)) -}}
+{{- $_ := set $analysis "faces" $faces -}}
+{{- $_ := set $cfg "analysis" $analysis -}}
+{{- end -}}
 {{- if .Values.keywords.enabled -}}
 {{- /* The owner's keyword list, mounted from its Secret. */ -}}
 {{- $analysis := default (dict) $cfg.analysis -}}
