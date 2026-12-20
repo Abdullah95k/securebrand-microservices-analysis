@@ -402,7 +402,16 @@ func (s *Store) loadClaimed(ctx context.Context, cs []Claimed) ([]Claimed, error
 
 // LoadItems loads items by primary key.
 func (s *Store) LoadItems(ctx context.Context, createdAt []time.Time, ids []string) (map[string]core.Item, error) {
-	rows, err := s.DB.Query(ctx, `
+	return loadItems(ctx, s.DB, createdAt, ids)
+}
+
+// querier runs a query on the pool or in a transaction.
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func loadItems(ctx context.Context, q querier, createdAt []time.Time, ids []string) (map[string]core.Item, error) {
+	rows, err := q.Query(ctx, `
 		SELECT c.content_id, c.created_at, c.platform, c.kind, c.source_id, coalesce(c.source_name, ''), coalesce(c.thread_id, ''),
 		       coalesce(c.parent_id, ''), c.author_key, c.author_is_source, coalesce(c.text, ''), coalesce(c.lang_hint, ''),
 		       coalesce(c.hashtags, '{}'), coalesce(c.media_ids, '{}'), c.status, coalesce(c.tag_spans, '{}'),

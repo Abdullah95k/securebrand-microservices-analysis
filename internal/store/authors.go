@@ -223,9 +223,10 @@ func (s *Store) authorChanged(ctx context.Context, tx pgx.Tx, platform string, k
 		return err
 	}
 	// Published only for authors known by their contract account ID (items
-	// read through the contract); fbs's pseudonymous keys stay in Postgres.
+	// read through the contract); fbs's pseudonymous keys stay in Postgres,
+	// and an erased account's replacement ID gets no flag (D-098).
 	id := string(key)
-	if ownerKind(id) != "account" {
+	if ownerKind(id) != "account" || core.IsReplacementID(id) {
 		return nil
 	}
 	names, err := accountNames(ctx, tx, id)

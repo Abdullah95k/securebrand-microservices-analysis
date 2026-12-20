@@ -441,6 +441,11 @@ func eraseCandidates(ctx context.Context, tx pgx.Tx, accountID string) (int64, e
 		return 0, err
 	}
 	for _, g := range keys {
+		// A score still waiting to be published (with the account's
+		// names) goes; one already published gets a tombstone.
+		if _, err := tx.Exec(ctx, `DELETE FROM analysis.outbox WHERE topic = $1 AND key = $2`, topics.AnalysisCandidateScore, g.key); err != nil {
+			return 0, err
+		}
 		if !g.published {
 			continue
 		}

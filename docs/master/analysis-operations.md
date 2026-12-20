@@ -138,7 +138,7 @@ All tables are empty today.
 | `analysis_queue`, `dead_letters` | Work queue; items that failed 5 times | Transient |
 | `provider_batches`, `provider_requests` | Every model request, its tokens and cost (the budget and the cost report read these) | ~1 per 40 items |
 | `outbox` | Records waiting to be published | Transient |
-| `media_jobs`, `media_analyses` | Media work and its latest result | 1 per media file |
+| `media_jobs`, `media_analyses` | Media work and its latest result, with its published version (migration 00028, D-098 E2) | 1 per media file |
 | `entities`, `entity_aliases`, `entity_candidates`, `clients`, `client_entities`, `client_sources`, `client_roles` | Entity registry and its growth, client tracking, read-only agent roles | Small |
 | `topics`, `topic_aliases`, `taxonomy_versions` | The growing topic list and its versions | Small |
 | `authors`, `author_overrides` | Bot scores, and the log of people's corrections | ~1 per active author |

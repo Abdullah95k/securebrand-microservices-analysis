@@ -160,7 +160,7 @@ Everything else is used by sb-analysis's own code:
 | **parent comment id** | Needed: duplicates and context. |
 | **published_at** | Needed: storage partition, rollup day, and timing for bot detection. |
 | **observed_at**, **version** | Needed: keeps the latest observation; edits are re-analysed. |
-| **status** | Needed: deleted items stay out of new analysis; redacted items are dropped. |
+| **status** | Needed: deleted items stay out of new analysis; redacted items keep their stored text and results (D-098, 20 Dec). |
 | **mentions with type and offsets** | Helpful: the "has content of its own" check. |
 | **hashtags** | Stored. |
 | **author_key** | Stored with the result. |
@@ -254,6 +254,7 @@ Every other field in the text-analysis table is not used by sb-analysis's own co
 | `apply` | Deletes, as before |
 
 - **Applying a recorded request later:** only on the owner's order, with `sb-analysis erasures apply --request <id> --yes-delete`.
+- **Since D-098 (20 Dec):** `fb.erasure.v1` is recorded only, never applied, in every mode; personal data is erased from `lifecycle.erasure.v1` instead (runbook, Erasure). A `redacted` comment keeps its stored text, media and results in every mode.
 - **Listing requests:** `sb-analysis erasures list`.
 
 ### 3. Tagged names and the AI provider

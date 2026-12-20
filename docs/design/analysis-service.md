@@ -142,7 +142,7 @@ Re-analysis publishes a higher `analysis_version` for the same content id. Consu
 
 `internal/adapter/fb` maps:
 - **`fb.post.v1`** → `POST`: `fb:post:<id>`, source `fb:page:<page_id>`, `author_is_source=true`;
-- **`fb.comment.v1`** → `COMMENT` or `REPLY` (depth > 0). Thread `fb:post:<post_id>`, parent the parent comment or the post. `author_key` comes as is; `is_op` becomes `author_is_source`. Text ranges of type `User` become mentions *without* ids or names (private persons), and `Page` mentions keep their name. `COMMENT_STATUS_DELETED` → `DELETED`, `redacted` → `REDACTED` (text dropped);
+- **`fb.comment.v1`** → `COMMENT` or `REPLY` (depth > 0). Thread `fb:post:<post_id>`, parent the parent comment or the post. `author_key` comes as is; `is_op` becomes `author_is_source`. Text ranges of type `User` become mentions *without* ids or names (private persons), and `Page` mentions keep their name. `COMMENT_STATUS_DELETED` → `DELETED`, `redacted` → `REDACTED` (the stored text, media and results are kept; D-098);
 - **`fb.media.ready.v1`** → a media job (`media_id`, owner content id, S3 object, `delete_after`); acks go to `fb.media.processed.v1` with consumer `analysis` (the value in `media.required_consumers`);
 - **`fb.erasure.v1`** → canonical erasure: author key, or source `fb:page:<id>`.
 
@@ -341,7 +341,7 @@ The batch lane submits every `batch.submit_every` (10 min), with at most `batch.
   - **same `text_hash`:** nothing is written;
   - **new `text_hash`:** text updated, `edit_count + 1`, re-queued with reason `edit`;
   - **`DELETED`:** status set; the text and analysis are kept, and dashboards may exclude the item;
-  - **`REDACTED` or erased subject:** text removed and analysis deleted (section 11).
+  - **`REDACTED`:** the stored text, media and results are kept, whatever the erasure mode (D-098; section 13). An erased account's later items are stored under its replacement.
 - **Skip rules:** after removing mentions, URLs, punctuation and whitespace, an item with no letters, digits or emoji is skipped (`skip_reason=no_text`). Emoji-only items *are* analysed: they are cheap and carry sentiment.
 
 ### 8.2 Queue
@@ -583,12 +583,13 @@ Example retrieval returns at most 20 texts per call, with phones and e-mails mas
 
 ## 13. Erasure and privacy
 
-- **Erasure mode** (`analysis.erasure.mode`, default **`record`**): the owner keeps all data. An erasure request is stored with its subject and **changes nothing**: no deletion, no replacement, no redaction of later redacted comments, no suppression. `off` ignores requests. `apply` applies `lifecycle.erasure.v1` requests as below, only with the hash key (`analysis.erasure.hash_key`); record-mode requests then apply within a minute. The owner can apply one waiting request (`sb-analysis erasures apply --request <id> --yes-delete`).
+- **Erasure mode** (`analysis.erasure.mode`, default **`record`**): the owner keeps all data. An erasure request is stored with its subject and **changes nothing**: no deletion, no replacement, no suppression. `off` ignores requests. `apply` applies `lifecycle.erasure.v1` requests as below, only with the hash key (`analysis.erasure.hash_key`); record-mode requests then apply within a minute. The owner can apply one waiting request (`sb-analysis erasures apply --request <id> --yes-delete`).
 - **Erasure of personal data** (owner D-098, 20 Dec: "not delete the posts and their data just delete the personal information"; `lifecycle.erasure.v1`, contracts v1.8.0, compacted, keyed by subject; own consumer group `analysis-erasure`). Idempotent and logged in `erasures`; replaying the topic applies the same requests again:
   - **account** (`<platform>:account:<id>`, with `replacement_id` `<platform>:account:erased:<random>`): delete its profile fields, author flags and their log, candidates and scores (tombstones on the compacted topic), and its profile pictures and banners (rows, analysis, mentions, faces and crops). Keep its content and the content's analysis, with the text as written, and replace the ID with the replacement everywhere (items, analyses, mentions, embeddings, queue, media, faces in content, held comments, client sources, rollups). Rollup days are marked dirty;
   - **person** (`person:<n>`, the "erase a person" action): delete the faces linked to the person, their person record and proposals; their groups open again. Media stay;
   - **suppression:** a keyed hash of an erased account's ID (HMAC-SHA256, `ANALYSIS_ERASURE_HASH_KEY`) maps to its replacement in `erasure_suppressions`. Later content is stored under the same replacement; a later profile, candidate, picture or banner is dropped. Writes take the erasure lock shared and an apply records its suppression under it exclusively first, so nothing written in between escapes. The request keeps the hash, not the ID, once applied;
-  - **republishing (E2):** the affected `analysis.result.v1` and `analysis.media.v1` records are published again with the replacement and a higher version; `analysis.author.v1` is no longer sent for the subject (not compacted, so no tombstone);
+  - **republishing (E2), in the erasure's transaction:** each contract item rewritten is published again on `analysis.result.v1` under the replacement, without names, with `analysis_version` + 1; its current analysis is copied to that new stored version (the earlier one stays, not current; mentions move), so stored and published numbers match. The account's files and those of its rewritten items are published again on `analysis.media.v1` with version + 1 (`media_analyses.version`, migration 00028; a re-analysis now increments it too). Waiting outbox records for those items and files, its pictures, author flags and candidate scores are dropped. `analysis.author.v1` is no longer sent for the subject or any replacement ID (not compacted, so no tombstone). A replay rewrites no row, so republishes nothing;
+  - **redactions** (the master, 20 Dec, under D-098 and "privacy check off"): a `redacted` comment keeps its stored text, media and results whatever the mode, and is counted as redacted. fbs's comments have no author names here (only a hashed key), so nothing else is cleared;
   - **`fb.erasure.v1`, `content.erasure.v1`:** recorded only, never applied (D-098). Subjects erased before D-098 in `erased_subjects` stay suppressed;
   - **ClickHouse:** the platform rewrites its copy from the same topic.
 - **Data minimisation:**
