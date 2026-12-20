@@ -522,8 +522,13 @@ func TestAudienceDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a := c.Analysis.Audience; a != (AnalysisAudience{KeepDays: 35, Every: time.Hour, Batch: 50000}) {
+	mix := AnalysisAudienceMix{WindowDays: 30, After: 30 * time.Minute, Every: 5 * time.Minute, Batch: 500}
+	if a := c.Analysis.Audience; a != (AnalysisAudience{KeepDays: 35, Every: time.Hour, Batch: 50000, Mix: mix}) {
 		t.Fatalf("defaults %+v", a)
+	}
+	c.Analysis.Audience.Mix.Enabled = true
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "analysis.audience.mix") {
+		t.Fatalf("the mix without the network: %v", err)
 	}
 	c.Analysis.Audience.Enabled = true
 	if err := c.Validate(); err != nil {
@@ -533,6 +538,10 @@ func TestAudienceDefaults(t *testing.T) {
 		"keep_days": func(a *AnalysisAudience) { a.KeepDays = 30 },
 		"every":     func(a *AnalysisAudience) { a.Every = 0 },
 		"batch":     func(a *AnalysisAudience) { a.Batch = 0 },
+		"window":    func(a *AnalysisAudience) { a.Mix.WindowDays = a.KeepDays },
+		"after":     func(a *AnalysisAudience) { a.Mix.After = 24 * time.Hour },
+		"mix every": func(a *AnalysisAudience) { a.Mix.Every = 0 },
+		"mix batch": func(a *AnalysisAudience) { a.Mix.Batch = 0 },
 	} {
 		cc := *c
 		bad(&cc.Analysis.Audience)

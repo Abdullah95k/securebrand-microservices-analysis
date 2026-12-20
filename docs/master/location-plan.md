@@ -95,6 +95,7 @@ Signal 8 must cover every item, not only those the AI reads, with no AI spend.
 - **A page (estimated):** its commenters with a stated location. At least 10, and one country with at least 60%.
 - **Follow network (L6):** a link means "was on the list when observed" (tks reads lists incrementally and never sees departures; the master, 21 Dec). Recent links weigh more. The same thresholds as comments.
 - **Built as (L5a, 21 Dec):** one row per comment rather than +1 per (day, page, commenter), so a comment read again counts once; its key is a 64-bit hash of the comment's ID. Rows are kept 35 days (`analysis.audience.keep_days`), then rolled into monthly totals per (month, page, commenter); a comment published before that isn't counted. About 118 bytes a comment with its indexes (measured): about 11 GB at today's 2.7 million a day, 35 GB at the worst day seen.
+- **Built as (L5b, 21 Dec):** from 30 minutes past each Iraq midnight, for each account whose posts had comments in the 30 days before; a run goes 500 accounts a transaction and carries on after a restart. A commenter's main language is the one most of their comments the AI read in the window are in, on any page (`ar` when too short to tell the dialect). Only changed records go out; an account with no comments in the window is withdrawn, an erased one at once.
 - **Order changed (the master, 21 Dec):** the audience mix comes before L2 to L4. Until L2, a commenter's language comes from the comments the AI read (the AI budget is $0.01 a day, so few at first; `commenters_with_language` says how many). L2 comes right after L5.
 - **AudienceMix (L5):** each day, for each account with comments in the last 30 days: comments and distinct commenters; commenters by country (from their `AccountLocation`, stated or estimated) and by their main language in the window. **A commenter counts in a page's mix only if their location holds without that page** (leave-one-out), or every page's audience would look like its own country.
 
@@ -115,8 +116,8 @@ Signal 8 must cover every item, not only those the AI reads, with no AI spend.
 | L2 | The local dialect detector: training command, model in the database, every item at ingest | |
 | L3 | Supporting signals: place tags, place mentions, dialect per account | |
 | L4 | Comment network and the estimated basis | |
-| L5a | The comment network (moved ahead of L4, the master, 21 Dec): one row per comment, monthly totals, erasure, size metrics; off by default. How it runs: the runbook's "Comment network (D-101 L5a)" | open |
-| L5b | `AudienceMix`, daily, from the network: countries from stated locations (estimated ones join with L4, and leave-one-out with them); languages from what the AI read until L2 | |
+| L5a | The comment network (moved ahead of L4, the master, 21 Dec): one row per comment, monthly totals, erasure, size metrics; off by default. How it runs: the runbook's "Comment network (D-101 L5a)" | merged (#117) |
+| L5b | `AudienceMix`, daily, from the network: countries from stated locations (estimated ones join with L4, and leave-one-out with them); languages from what the AI read until L2; off by default. How it runs: the runbook's "Audience mix (D-101 L5b)" | open |
 | L6 | Follow network, once tks publishes | |
 
 **Needs from the platform:** the two topics and `content.follow.v1` exist (platform #276; the `analysis.` prefix ACL gives Write, `content.` gives Read); still needed: the counts-only measurement of distinct commenters once collection resumes; yts filling `stated_country_code`; tks publishing `content.follow.v1`, with its cadence and list lengths.

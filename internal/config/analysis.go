@@ -400,6 +400,27 @@ type AnalysisAudience struct {
 	// Batch: rows moved in one transaction.
 	Every time.Duration `koanf:"every"`
 	Batch int           `koanf:"batch"`
+	// Mix: who comments on each account's posts, daily (L5b).
+	Mix AnalysisAudienceMix `koanf:"mix"`
+}
+
+// AnalysisAudienceMix configures the audience mix (owner D-101, L5b):
+// after each Iraq day, each account whose posts had comments in the
+// window gets its commenters by country and language on
+// analysis.audience_mix.v1, when it changed.
+type AnalysisAudienceMix struct {
+	// Enabled: the ingest role works the mixes out (with
+	// analysis.audience.enabled, whose rows they come from).
+	Enabled bool `koanf:"enabled"`
+	// WindowDays: the window, in Iraq days before today; less than
+	// keep_days, so the rows are all there.
+	WindowDays int `koanf:"window_days"`
+	// After: how long past midnight to wait, so the day's late comments
+	// are in; Every: how often to check whether a run is due.
+	After time.Duration `koanf:"after"`
+	Every time.Duration `koanf:"every"`
+	// Batch: accounts worked out in one transaction.
+	Batch int `koanf:"batch"`
 }
 
 // Location publish settings.
@@ -988,6 +1009,10 @@ func (a *Analysis) Validate() error {
 	}
 	if au := a.Audience; au.Enabled && (au.KeepDays < 31 || au.Every <= 0 || au.Batch <= 0) {
 		errs = append(errs, errors.New("analysis.audience needs keep_days >= 31, and every and batch > 0 when enabled"))
+	}
+	if m := a.Audience.Mix; m.Enabled && (!a.Audience.Enabled || m.WindowDays < 1 || m.WindowDays >= a.Audience.KeepDays ||
+		m.After < 0 || m.After >= 24*time.Hour || m.Every <= 0 || m.Batch <= 0) {
+		errs = append(errs, errors.New("analysis.audience.mix needs analysis.audience.enabled, window_days from 1 to keep_days - 1, after from 0 to 24h, and every and batch > 0 when enabled"))
 	}
 	if a.Media.RecentFirst < 0 || a.Media.DeadlineWithin < 0 || a.Media.DeadlineShare < 0 || a.Media.DeadlineShare > 1 {
 		errs = append(errs, errors.New("analysis.media.recent_first and deadline_within must be >= 0, deadline_share from 0 to 1"))

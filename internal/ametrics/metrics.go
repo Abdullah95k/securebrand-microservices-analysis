@@ -71,6 +71,8 @@ var (
 	AudienceRolled    = metrics.AnalysisAudienceRolled
 	AudienceRows      = metrics.AnalysisAudienceRows
 	AudienceBytes     = metrics.AnalysisAudienceBytes
+	AudienceMix       = metrics.AnalysisAudienceMix
+	AudienceMixWindow = metrics.AnalysisAudienceMixWindow
 	CommentReads      = metrics.AnalysisCommentReads
 	CommentCounts     = metrics.AnalysisCommentCounts
 	Transcribed       = metrics.AnalysisTranscriptions

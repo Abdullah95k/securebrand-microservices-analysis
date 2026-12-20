@@ -108,6 +108,9 @@ var (
 	AnalysisAudienceRolled   = analysisCounter("audience_rolled_total", "Comment network rows older than analysis.audience.keep_days moved into the monthly totals.")
 	AnalysisAudienceRows     = analysisGaugeVec("audience_rows", "Comment network rows, by table (comments: one per comment; monthly: per month, post's account and commenter; accounts: numbered accounts). Postgres's estimates.", "table")
 	AnalysisAudienceBytes    = analysisGauge("audience_bytes", "Disk used by the comment network's tables, indexes included.")
+	// Who comments on an account's posts, by country and language (L5b).
+	AnalysisAudienceMix       = analysisCounter("audience_mix_total", "Accounts' audience mixes worked out (analysis.audience_mix.v1), by outcome (record: written to the outbox; unchanged: the same as the last one, not sent again; tombstone: no comments in the window; skipped: not an account ID).", "outcome")
+	AnalysisAudienceMixWindow = analysisGauge("audience_mix_window_end_seconds", "The end of the last window whose audience mixes are all worked out (Unix seconds): the start of an Iraq day.")
 
 	// Reading the loud comments (owner D-093).
 	AnalysisCommentReads  = analysisCounter("comment_reads_total", "Comments stored to be read, by platform and reason (brand: names a tracked entity or a keyword tied to one; hot: on a hot-tier account's post; top: among its post's top comments by likes plus replies; sample: the fixed share of the rest).", "platform", "reason")

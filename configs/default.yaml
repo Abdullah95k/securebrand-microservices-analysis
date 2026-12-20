@@ -416,6 +416,16 @@ analysis:
     keep_days: 35
     every: 1h
     batch: 50000
+    # The audience mix (D-101 L5b), on analysis.audience_mix.v1: after each
+    # Iraq day (from after past midnight), each account whose posts had
+    # comments in the window_days before it, by country and language,
+    # when it changed. Needs enabled above; create the topic first.
+    mix:
+      enabled: false
+      window_days: 30
+      after: 30m
+      every: 5m
+      batch: 500
   media:
     enabled: true
     consumer: analysis     # fbs's acks (fb.media.processed.v1); the contract's carry "sb-analysis"
