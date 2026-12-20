@@ -43,6 +43,7 @@ var (
 	Faces             = metrics.AnalysisFaces
 	FaceFiles         = metrics.AnalysisFaceFiles
 	FaceCropDeletes   = metrics.AnalysisFaceCropDeletes
+	FaceAvatars       = metrics.AnalysisFaceAvatars
 	KeywordRuns       = metrics.AnalysisKeywordRuns
 	Keywords          = metrics.AnalysisKeywords
 	DiscoveryDays     = metrics.AnalysisDiscoveryDays

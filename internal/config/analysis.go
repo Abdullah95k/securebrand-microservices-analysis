@@ -153,6 +153,11 @@ type AnalysisFaces struct {
 	// (cosine similarity). Off: every frame's faces are kept.
 	VideoDedupe bool    `koanf:"video_dedupe"`
 	VideoSame   float64 `koanf:"video_same"`
+	// AvatarDailyCap: commenters' profile pictures (the owner's D-097) sent
+	// for their faces a day (the store's day), all media pods together; a
+	// safety valve for the first backlog. Over it, a picture waits for the
+	// next day. 0: commenters' pictures aren't checked.
+	AvatarDailyCap int `koanf:"avatar_daily_cap"`
 }
 
 // AnalysisKeywords configures the keyword variants (the owner, 20 Dec
@@ -801,8 +806,8 @@ func (a *Analysis) Validate() error {
 	if f := a.Faces; f.Enabled && (f.URL == "" || f.Timeout <= 0 || f.MinFacePx < 1 || f.MinFacePx > 10000 ||
 		f.MinScore < 0 || f.MinScore > 1 || f.MaxYaw < 0 || f.MaxYaw > 10 || f.MinSharpness < 0 || f.MaxFaces < 1 ||
 		f.MaxFaces > 1000 || f.DetectMaxSide < 160 || f.DetectMaxSide > 4096 || f.CropQuality < 10 || f.CropQuality > 100 ||
-		f.RetryAfter <= 0 || f.FrameSide < 160 || f.FrameSide > 4096 || f.VideoSame <= 0 || f.VideoSame > 1) {
-		errs = append(errs, errors.New("analysis.faces needs url, timeout > 0, min_face_px 1 to 10000, min_score 0 to 1, max_yaw 0 to 10, min_sharpness >= 0, max_faces 1 to 1000, detect_max_side 160 to 4096, crop_quality 10 to 100, retry_after > 0, frame_side 160 to 4096 and video_same above 0 up to 1 when enabled"))
+		f.RetryAfter <= 0 || f.FrameSide < 160 || f.FrameSide > 4096 || f.VideoSame <= 0 || f.VideoSame > 1 || f.AvatarDailyCap < 0) {
+		errs = append(errs, errors.New("analysis.faces needs url, timeout > 0, min_face_px 1 to 10000, min_score 0 to 1, max_yaw 0 to 10, min_sharpness >= 0, max_faces 1 to 1000, detect_max_side 160 to 4096, crop_quality 10 to 100, retry_after > 0, frame_side 160 to 4096, video_same above 0 up to 1 and avatar_daily_cap >= 0 when enabled"))
 	}
 	if k := a.Keywords; k.File != "" {
 		if _, ok := a.Providers[k.Route.Provider]; !ok {

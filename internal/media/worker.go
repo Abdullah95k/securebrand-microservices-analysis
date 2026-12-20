@@ -407,6 +407,22 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 			return
 		}
 		if !ok {
+			// A commenter's profile picture (the owner's D-097): its faces
+			// are looked for, but it gets no vision description (D-061
+			// stands for that), and it is acknowledged as before.
+			if j.Role == "profile_picture" && w.facesOn(j) {
+				var wait *avatarWait
+				switch err := w.avatarFaces(ctx, j); {
+				case errors.As(err, &wait):
+					if rerr := w.P.Store.ReleaseMedia(context.WithoutCancel(ctx), j.MediaID, wait.For); rerr != nil {
+						slog.Error("analysis: media job not released", "media", j.MediaID, "err", rerr)
+					}
+					return
+				case err != nil:
+					w.releaseForFaces(ctx, j, err)
+					return
+				}
+			}
 			w.finish(ctx, store.MediaResult{Job: j, Consumer: consumer, SkipReason: "policy:not_monitored"}, "skipped")
 			return
 		}
@@ -416,7 +432,7 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 	// unless its faces are still to be looked for).
 	res, reused, err := w.reuse(ctx, j)
 	if err == nil && reused {
-		if err = w.reusedFaces(ctx, j); err == nil {
+		if err = w.facesOnly(ctx, j); err == nil {
 			w.finish(ctx, *res, "reused")
 			return
 		}
@@ -446,14 +462,7 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 			return
 		}
 		if errors.Is(err, errFacesUnavailable) {
-			// Not this file's fault: the face server (or the crops' bucket)
-			// failed. It comes back without losing a try (the TTL still
-			// applies; near the deadline it goes on without its faces).
-			ametrics.FaceFiles.WithLabelValues("unavailable").Inc()
-			slog.Warn("analysis: faces not looked for; the file comes back later", "media", j.MediaID, "err", err)
-			if rerr := w.P.Store.ReleaseMedia(context.WithoutCancel(ctx), j.MediaID, w.P.Cfg.Faces.RetryAfter); rerr != nil {
-				slog.Error("analysis: media job not released", "media", j.MediaID, "err", rerr)
-			}
+			w.releaseForFaces(ctx, j, err)
 			return
 		}
 		if errors.Is(err, errBudget) {
@@ -832,10 +841,11 @@ func (w *Worker) readImage(ctx context.Context, j core.MediaJob, data []byte) (v
 	return vision, face, nil
 }
 
-// reusedFaces looks for the faces of a file whose vision result is reused.
+// facesOnly looks for the faces of a file that gets no vision call now:
+// its vision result is reused, or it is a commenter's profile picture.
 // errFacesUnavailable sends it back to the queue, unless its deadline is
-// near: then the result is reused without its faces.
-func (w *Worker) reusedFaces(ctx context.Context, j core.MediaJob) error {
+// near: then it goes on without its faces.
+func (w *Worker) facesOnly(ctx context.Context, j core.MediaJob) error {
 	if !w.facesOn(j) {
 		return nil
 	}
@@ -844,8 +854,20 @@ func (w *Worker) reusedFaces(ctx context.Context, j core.MediaJob) error {
 		return err
 	}
 	ametrics.FaceFiles.WithLabelValues("missed").Inc()
-	slog.Warn("analysis: faces not looked for, near the file's deadline; its result reused without them", "media", j.MediaID, "err", err)
+	slog.Warn("analysis: faces not looked for, near the file's deadline; it goes on without them", "media", j.MediaID, "err", err)
 	return nil
+}
+
+// releaseForFaces sends a file whose faces couldn't be looked for back to
+// the queue: not its fault (the face server or the crops' bucket failed),
+// so without losing a try, for analysis.faces.retry_after (the TTL still
+// applies; near the deadline it goes on without its faces).
+func (w *Worker) releaseForFaces(ctx context.Context, j core.MediaJob, err error) {
+	ametrics.FaceFiles.WithLabelValues("unavailable").Inc()
+	slog.Warn("analysis: faces not looked for; the file comes back later", "media", j.MediaID, "err", err)
+	if rerr := w.P.Store.ReleaseMedia(context.WithoutCancel(ctx), j.MediaID, w.P.Cfg.Faces.RetryAfter); rerr != nil {
+		slog.Error("analysis: media job not released", "media", j.MediaID, "err", rerr)
+	}
 }
 
 // pipelineTopics adds the "@<entity>" topics of the media's linked

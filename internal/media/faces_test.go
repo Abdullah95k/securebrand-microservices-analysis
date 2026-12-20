@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
@@ -517,5 +518,107 @@ func TestWorkerVideoFacesBeforeBudget(t *testing.T) {
 	}
 	if s, n := faceFile(t, st, j.Sha256); s != store.FacesChecked || n[2] != 1 || n[4] != 2 {
 		t.Fatalf("face_files %s %v: want 1 kept, 2 duplicates", s, n)
+	}
+}
+
+// TestWorkerFacesOfCommenterAvatar (the owner's D-097): a profile picture
+// of an account that isn't monitored has its faces looked for, gets no
+// vision call and is acknowledged SKIPPED, policy:not_monitored, as
+// before; its banner is skipped untouched. faces.avatar_daily_cap (2
+// here) counts the pictures sent: one the server can't take gives its
+// slot back and comes back later, one looked at before uses none, one
+// over the cap waits for the next day, and near its deadline goes on
+// without its faces.
+func TestWorkerFacesOfCommenterAvatar(t *testing.T) {
+	st, w, f, c, objs, calls := facesSetup(t, 1, func(c *config.Analysis) { c.Faces.AvatarDailyCap = 2 })
+	ctx := context.Background()
+	ids := []string{"av", "bn", "av2", "av3", "av4", "av5"}
+	jobs := map[string]*core.MediaJob{}
+	for i, id := range ids {
+		role := "profile_picture"
+		if id == "bn" {
+			role = "banner"
+		}
+		j := contractJob(id, role, "", 72*time.Hour)
+		j.OwnerContentID, j.SourceID = "tt:account:2", "tt:account:2"
+		objs["b/"+id] = pngBytes(t, 200+i, 200)
+		jobs[id] = j
+	}
+	objs["b/av3"] = objs["b/av"] // the same picture as av
+	jobs["av"].Sha256, jobs["av3"].Sha256 = sum(objs["b/av"]), sum(objs["b/av"])
+	run := func(id string) {
+		t.Helper()
+		if _, err := st.InsertMediaJobs(ctx, []*core.MediaJob{jobs[id]}, "analysis"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Once(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	skipped := func(id string) {
+		t.Helper()
+		var state, reason string
+		if err := st.DB.QueryRow(ctx, `SELECT state, coalesce(last_error, '') FROM analysis.media_jobs WHERE media_id = $1`, id).Scan(&state, &reason); err != nil {
+			t.Fatal(err)
+		}
+		if state != "skipped" || reason != "policy:not_monitored" {
+			t.Fatalf("%s: %s (%q), want skipped, policy:not_monitored", id, state, reason)
+		}
+	}
+	waiting := func(id string) {
+		t.Helper()
+		if s, tries, later := jobState(t, st, id); s != "pending" || tries != 0 || !later {
+			t.Fatalf("%s: %s, %d tries, later %v: want pending, no try, later", id, s, tries, later)
+		}
+	}
+	slots := func() int {
+		t.Helper()
+		var n int
+		_ = st.DB.QueryRow(ctx, `SELECT coalesce(sum(checked), 0) FROM analysis.face_avatar_days`).Scan(&n)
+		return n
+	}
+	run("av")
+	run("bn")
+	skipped("av")
+	skipped("bn")
+	if calls() != 0 || f.count() != 1 || len(c.put) != 1 || slots() != 1 {
+		t.Fatalf("%d vision calls, %d face calls, %d crops, %d slots: want 0, 1 (the avatar only), 1, 1", calls(), f.count(), len(c.put), slots())
+	}
+	var src string
+	if err := st.DB.QueryRow(ctx, `SELECT coalesce(source_id, '') FROM analysis.face_media WHERE media_id = 'av'`).Scan(&src); err != nil || src != "tt:account:2" {
+		t.Fatalf("avatar linked to %q (%v), want the commenter's account", src, err)
+	}
+	// The server down: back to the queue, its slot given back.
+	f.err = errors.New("connection refused")
+	run("av2")
+	waiting("av2")
+	f.err = nil
+	// The same picture as av: linked, no slot used, no call.
+	run("av3")
+	skipped("av3")
+	if f.count() != 2 || slots() != 1 {
+		t.Fatalf("%d face calls, %d slots: want 2 (av, av2 failed), 1", f.count(), slots())
+	}
+	// The second slot, then the cap.
+	run("av4")
+	skipped("av4")
+	run("av5")
+	waiting("av5")
+	if f.count() != 3 || slots() != 2 {
+		t.Fatalf("%d face calls, %d slots: want 3, 2", f.count(), slots())
+	}
+	if ok, _ := st.FacesChecked(ctx, sum(objs["b/av5"])); ok {
+		t.Fatal("a picture over the cap was looked at")
+	}
+	// Over the cap near its deadline: on without its faces.
+	if _, err := st.DB.Exec(ctx, `UPDATE analysis.media_jobs SET not_before = now(), delete_after = now() + interval '1 hour' WHERE media_id = 'av5'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Once(ctx); err != nil {
+		t.Fatal(err)
+	}
+	skipped("av5")
+	if f.count() != 3 {
+		t.Fatalf("%d face calls, want no more", f.count())
 	}
 }
