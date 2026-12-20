@@ -4,7 +4,7 @@
 
 > "I want all faces to be checked and ones we know we connect them to the person, while the ones we dont know we keep all the photos of the same person groups as unknown person with id number which we can either connect to another defined person or define them as a new person." (the owner)
 
-This note proposes the design, the contract shape, a CPU and storage estimate and a PR plan. The master's answers to section 9 are under it. **F1 is built** (section 11), and so are **F2a**, the faces of images (section 12), **F2b**, the faces of videos (section 13), **F2c**, commenters' avatars (section 14), **F3a**, the unknown groups and possible matches (section 15), and **F3b**, the actions (section 16), the calibration (section 17) and the entity links (section 18), and **F4 part 1**, publishing the people, groups and proposals (section 19); F4 part 2 (the faces of each media item) and F5 are not. The owner's **D-097** (20 Dec, through the master) answered the open points: the lawyer approved the plan, commenters' avatars are checked, and labelling, actions and calibration take the shape in section 14.
+This note proposes the design, the contract shape, a CPU and storage estimate and a PR plan. The master's answers to section 9 are under it. **F1 is built** (section 11), and so are **F2a**, the faces of images (section 12), **F2b**, the faces of videos (section 13), **F2c**, commenters' avatars (section 14), **F3a**, the unknown groups and possible matches (section 15), and **F3b**, the actions (section 16), the calibration (section 17) and the entity links (section 18), and **F4 part 1**, publishing the people, groups and proposals (section 19), **F4 part 2**, the faces of each media item (section 20), and **F5 part 1**, the portal's actions the engine already had (section 21); F5 part 2 is not. The owner's **D-097** (20 Dec, through the master) answered the open points: the lawyer approved the plan, commenters' avatars are checked, and labelling, actions and calibration take the shape in section 14.
 
 ## In one paragraph
 
@@ -423,3 +423,22 @@ The fourth topic, and the test through Kafka:
 - **Video frames:** `Face.frame` is the frame's 0-based index among the frames the server read (new column `analysis.faces.frame`, kept from now on; faces stored before it read 0, which is still below `frames`), and `frame_ms` its time.
 - **End to end:** the faces test now runs the relay too: the matched face's media item and its group come off Redpanda with the contract's headers and pass its checks in production mode.
 - **Next:** F5 reads `portal.face_actions.v1` (the portal's actions, with the portal's `person_ref` kept for each person).
+
+## 21. Building: F5 (the portal's face actions)
+
+`portal.face_actions.v1` (contracts v1.9.0) carries what a person does on faces in the portal or the staff console. sb-analysis applies each action through the same engine as the CLI's (section 16), so the rules are the same: who may touch what, the entity's media checked again, an entity user's links put to our team, every applied action kept for undo. The results go out on the face topics (sections 19 and 20). The plan went to the master on 20 Dec; points 1 to 6 of it wait for an answer.
+
+**Part 1 (built):**
+- **The consumer:** the media role, with faces on, reads the topic in its own consumer group (`analysis.faces.actions`, default `analysis-face-actions`), from the start, committing only what it has applied. Off by default until part 2 is in, so no action is refused just because it isn't built yet.
+- **Who:** `STAFF_ADMIN` and `STAFF_TEAM` act as our admin and team; `ORG_ADMIN` and `ORG_MEMBER` as their entity's user (`actor_entity_id`). The actor is kept as `portal:<user ID>`.
+- **Actions mapped:** LINK and UNLINK of one group (an unlink must name the group's person); DEFINE of one group, with the portal's `person_ref` kept on the person (new column `analysis.persons.person_ref`, unique, migration 00034); MERGE_GROUPS (the engine now takes several groups into one in a single action, which one undo takes back); MOVE of one face from the group it names (checked) to another group or a new one; NOT_A_FACE (several faces in one action); ACCEPT and REJECT (`prop:<n>`, the reason kept as the note); UNDO.
+- **Kept:** applied actions in `analysis.face_actions` under the portal's action ID, so a proposal's `decided_by_action_id` is set; refused ones in `analysis.face_action_refusals` (migration 00034) with who and a reason category (`refused`, `invalid_id`, `not_built`), never the engine's message, which may name a person or an account. Read again, an action kept either way changes nothing.
+- **Logs** carry the action ID, the action and the outcome only. Metric `sb_analysis_face_actions_total{action,outcome}`.
+
+**Part 2 (next):** LINK and UNLINK of one face, DEFINE of faces, MOVE from or to a person, MERGE_PERSONS, DEFINE with `seed_account_id`, then the consumer on. Proposed to the master (points for a decision):
+1. The portal can't learn which `person:<n>` its `person_ref` became: `analysis.v1.Person` has no `person_ref`. Proposed: add it (an addition, contracts v1.11.0), and we publish it.
+2. MERGE_PERSONS moves every group, face link and open proposal of the person to the target, then withdraws the person (kept; undo puts it back). Proposed: `Person.merged_into` in the same release, so readers can redirect.
+3. UNLINK of one face whose group is linked to that person moves the face out into a new unknown group (otherwise the next link of the group would put it back); a face linked apart from its group goes back to its group's person, or to none.
+4. MOVE to a person and DEFINE of faces link the faces one by one; they stay in their groups. An entity user's links become `confirm_link` proposals per face, as now.
+5. UNDO: the contract lets an entity's user undo any action of the same entity; the engine allows only their own. We would follow the contract.
+6. DEFINE with `seed_account_id`: define and seed in one action, which one undo takes back.

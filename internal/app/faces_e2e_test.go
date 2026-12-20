@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -12,12 +14,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/abdullah95k/securebrand-contracts/conformance"
 	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
 	contentv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/content/v1"
 	mediav1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/media/v1"
+	portalv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/portal/v1"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/faces"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
@@ -57,7 +61,11 @@ func (b *bucket) has(key string) bool {
 // then the image is analysed as before. The matcher puts the face in a new
 // unknown group, and the media item and the group come off Kafka (F4,
 // analysis.media_faces.v1 and analysis.face_groups.v1) with the contract's
-// headers, passing its checks in production mode.
+// headers, passing its checks in production mode. Then our admin defines
+// the group as a person in the staff console (portal.face_actions.v1, F5):
+// the person, with the portal's reference, comes off
+// analysis.persons.v1; an action on a group that isn't there is refused
+// and kept; a record that fails the contract is passed over.
 func TestFacesEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -86,6 +94,8 @@ func TestFacesEndToEnd(t *testing.T) {
 	defer srv.Close()
 	e.cfg.Analysis.Faces.Enabled, e.cfg.Analysis.Faces.URL = true, srv.URL
 	e.cfg.Analysis.Faces.Match.Every = 200 * time.Millisecond
+	e.cfg.Analysis.Faces.Actions.Enabled = true
+	e.cfg.Analysis.Faces.Actions.ConsumerGroup = fmt.Sprintf("analysis-face-actions-%d", rand.Int64N(1<<30))
 	crops := &bucket{objs: map[string][]byte{}}
 	a.Crops = crops
 	img := pngFile(t)
@@ -141,5 +151,46 @@ func TestFacesEndToEnd(t *testing.T) {
 	decode(t, consume(t, ctx, e.brokers, prefix+topics.AnalysisFaceGroups, 1)[f.GetGroupId()], &g)
 	if err := conformance.FaceGroup(&g, prod); err != nil || g.GetFaces() != 1 || g.GetMedia() != 1 || g.GetCoverFaceId() != f.GetFaceId() {
 		t.Errorf("face group %v: %v", &g, err)
+	}
+
+	// The staff console defines the group as a person.
+	at := timestamppb.New(time.Now().Add(-time.Minute))
+	ref := uuid.NewString()
+	action := func(t portalv1.FaceActionType, edit func(*portalv1.FaceAction)) *portalv1.FaceAction {
+		m := &portalv1.FaceAction{EventId: uuid.NewString(), ActionId: uuid.NewString(), Action: t, OccurredAt: at, ActorUserId: "u1",
+			ActorRole: portalv1.ActorRole_ACTOR_ROLE_STAFF_ADMIN, ActorEntityId: conformance.StaffEntity, Surface: "staff_console",
+			ClientBuild: "e2e"}
+		edit(m)
+		return m
+	}
+	define := action(portalv1.FaceActionType_FACE_ACTION_TYPE_DEFINE, func(m *portalv1.FaceAction) {
+		m.GroupIds, m.PersonRef, m.DisplayName = []string{f.GetGroupId()}, ref, "Person One"
+	})
+	missing := action(portalv1.FaceActionType_FACE_ACTION_TYPE_MERGE_GROUPS, func(m *portalv1.FaceAction) {
+		m.GroupIds, m.TargetGroupId = []string{"fg:987654321"}, f.GetGroupId()
+	})
+	bad := action(portalv1.FaceActionType_FACE_ACTION_TYPE_UNDO, func(m *portalv1.FaceAction) { m.UndoneActionId = "not-a-uuid" })
+	for _, m := range []*portalv1.FaceAction{define, missing, bad} {
+		pf.send(ctx, topics.PortalFaceActions, m.GetActionId(), m)
+	}
+	waitFor(t, ctx, func() bool {
+		return count(t, a, `SELECT count(*) FROM analysis.face_actions WHERE action_id = '`+define.GetActionId()+`'`) == 1 &&
+			count(t, a, `SELECT count(*) FROM analysis.face_action_refusals`) == 1
+	})
+	if n := count(t, a, `SELECT count(*) FROM analysis.face_action_refusals WHERE action_id = '`+missing.GetActionId()+`'
+		AND reason = 'refused' AND action = 'merge_groups' AND actor_role = 'staff_admin'`); n != 1 {
+		t.Fatal("the merge of a missing group isn't kept as refused")
+	}
+	var person string
+	for _, r := range consume(t, ctx, e.brokers, prefix+topics.AnalysisPersons, 1) {
+		var p analysisv1.Person
+		decode(t, r, &p)
+		if err := conformance.Person(&p, prod); err != nil || p.GetName() != "Person One" {
+			t.Fatalf("person %v: %v", &p, err)
+		}
+		person = p.GetPersonId()
+	}
+	if n := count(t, a, `SELECT count(*) FROM analysis.persons WHERE 'person:' || person_id = '`+person+`' AND person_ref = '`+ref+`'`); n != 1 {
+		t.Fatalf("the person %q doesn't keep the portal's reference", person)
 	}
 }

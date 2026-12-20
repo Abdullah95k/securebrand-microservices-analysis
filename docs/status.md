@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 21:16 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 21:44 (Iraq time).*
 
 ## Where it stands
 
@@ -778,3 +778,11 @@
   - Every action is kept, refused ones too, in a new table (migration 00033). The same action twice changes nothing. An action older than one already applied to the same term changes nothing either, since the topic's key (the action ID) doesn't keep one term's actions in order.
   - Refused and only logged, with the action ID: an organisation's user (until keyword groups are linked to client entities), the owner's own keywords and their variants, unknown keyword IDs, groups not in the list, and adding or pinning a blocked term.
   - No topic, field or schema others use changed. No AI cost.
+- **20 Dec, 21:26 Iraq time: the portal's keyword actions merged** (`2e21206`, pull request #109) and sent to the master to pin.
+- **20 Dec, 21:44 Iraq time: REQ-028 F5 part 1, the portal's face actions (`portal.face_actions.v1`, contracts v1.9.0), built; pull request open.** The F5 plan went to the master first; six points in it wait for an answer (design note section 21).
+  - The media role, with faces on, reads the topic in its own consumer group, `analysis-face-actions`. **Off by default** (`analysis.faces.actions.enabled`) until part 2 builds the other action shapes and the platform makes the topic.
+  - Built: link and unlink of a group, a group defined as a new person (the portal's `person_ref` kept with the person), several groups merged in one action, a face moved between groups or into a new one, several faces marked "not a face" in one action, accept, reject and undo. Same rules as the CLI: an organisation's user acts only on its own media, and its links wait for our team.
+  - Every applied action is kept under the portal's action ID, so a decided proposal names it. Refused ones are kept with a reason category only and logged with the action ID only. The same action twice changes nothing.
+  - Part 2: one face linked or unlinked, faces defined as a person, a move from or to a person, people merged, a definition seeded from an account.
+  - Asked of the master: add `person_ref` (and `merged_into`) to the published person, contracts v1.11.0, so the portal can tell which person its reference became.
+  - New: migration 00034 (`analysis.persons.person_ref`, `analysis.face_action_refusals`), the metric `sb_analysis_face_actions_total{action,outcome}`. No topic, field or schema others use changed. No AI cost.
