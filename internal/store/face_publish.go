@@ -249,6 +249,7 @@ func idStr(prefix string, id *int64) string {
 // confirmed by our team.
 func personRecords(ctx context.Context, tx pgx.Tx, ids []int64) (map[int64]proto.Message, error) {
 	rows, err := tx.Query(ctx, `SELECT p.person_id, p.name, coalesce(p.entity_id, ''), p.created_at, p.withdrawn_at,
+			coalesce(p.person_ref::text, ''), p.merged_into,
 			CASE WHEN EXISTS (SELECT 1 FROM analysis.faces f WHERE f.person_id = p.person_id AND f.link_entity IS NULL)
 				OR EXISTS (SELECT 1 FROM analysis.face_groups g WHERE g.person_id = p.person_id AND g.state = 'linked' AND g.link_entity IS NULL)
 				THEN '' ELSE coalesce(p.defined_entity, '') END,
@@ -264,13 +265,22 @@ func personRecords(ctx context.Context, tx pgx.Tx, ids []int64) (map[int64]proto
 		var name, entity, defined string
 		var created time.Time
 		var withdrawn *time.Time
-		if err := rows.Scan(&id, &name, &entity, &created, &withdrawn, &defined, &refs, &groups); err != nil {
+		var ref string
+		var merged *int64
+		if err := rows.Scan(&id, &name, &entity, &created, &withdrawn, &ref, &merged, &defined, &refs, &groups); err != nil {
 			rows.Close()
 			return nil, err
 		}
+		into := "" // a merged person is withdrawn; undone, both clear
+		if withdrawn != nil {
+			into = idStr("person:", merged)
+		}
 		out[id] = &analysisv1.Person{PersonId: idStr("person:", &id), Name: name, EntityId: entity,
 			ReferenceFaces: uint32(refs), Groups: uint32(groups), // #nosec G115 -- counts
-			CreatedAt: timestamppb.New(created), WithdrawnAt: ts(withdrawn), DefinedByEntityId: defined}
+			CreatedAt: timestamppb.New(created), WithdrawnAt: ts(withdrawn), DefinedByEntityId: defined,
+			// Contracts v1.11.0: the portal's reference for the person, and
+			// the person a merged one went into (with withdrawn_at).
+			PersonRef: ref, MergedInto: into}
 	}
 	rows.Close()
 	return out, rows.Err()

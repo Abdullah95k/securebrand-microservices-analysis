@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -111,6 +112,26 @@ func TestFaceActionsSeveral(t *testing.T) {
 	if ok, err := s.FaceActionRefused(ctx, "1f5b8e2a-3c4d-4e6f-8a9b-1c2d3e4f5a6b"); err != nil || ok {
 		t.Fatalf("never refused: %v %v", ok, err)
 	}
+
+	// One refused as not built (part 1) is tried again; refused now, it
+	// takes the new reason.
+	r.ActionID, r.Reason = "2f5b8e2a-3c4d-4e6f-8a9b-1c2d3e4f5a6b", "not_built"
+	if err := s.RefuseFaceAction(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.FaceActionRefused(ctx, r.ActionID); err != nil || ok {
+		t.Fatalf("not built counts as refused: %v %v", ok, err)
+	}
+	r.Reason = "refused"
+	if err := s.RefuseFaceAction(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.FaceActionRefused(ctx, r.ActionID); err != nil || !ok {
+		t.Fatalf("refused after not built: %v %v", ok, err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.face_action_refusals WHERE action_id = $1 AND reason = 'refused'`, r.ActionID); n != 1 {
+		t.Fatal("the refusal didn't take the new reason")
+	}
 }
 
 // TestFacesNotSetUp: before the media role makes the face tables, an
@@ -124,5 +145,165 @@ func TestFacesNotSetUp(t *testing.T) {
 	}
 	if FacesNotSetUp(refuse("no face 1")) {
 		t.Fatal("another refusal taken for faces not set up")
+	}
+}
+
+// faceAt reads a face's id by its file and place.
+func faceAt(t *testing.T, s *Store, sha string, idx int) int64 {
+	t.Helper()
+	var id int64
+	if err := s.DB.QueryRow(context.Background(), `SELECT face_id FROM analysis.faces WHERE sha256 = $1 AND idx = $2`, sha, idx).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// TestFaceActionsOneFace: the portal's actions on single faces and on
+// people (REQ-028 F5 part 2, the master's answers of 20 Dec). One face is
+// linked apart from its group, which stays as it is; unlinked, it goes
+// back to its group's person, or, when its group is that person's, out
+// into a new unknown group. Faces defined as a person are linked one by
+// one. A move from a person to another relinks the face. A person merged
+// into another hands over every link and open proposal and is withdrawn,
+// pointing to them; one undo puts it all back. A definition seeded from
+// an account does both in one action.
+func TestFaceActionsOneFace(t *testing.T) {
+	s := facesStore(t)
+	ctx := context.Background()
+	shas := storePeople(t, s, []int{1}, []int{1}, []int{3}, []int{4}, []int{5})
+	if _, err := s.MatchFaces(ctx, testMatch, 100); err != nil {
+		t.Fatal(err)
+	}
+	a, _, _ := groupOf(t, s, shas[0], 0)
+	if g, _, _ := groupOf(t, s, shas[1], 0); g != a {
+		t.Fatalf("person 1's faces in groups %d and %d, want one", a, g)
+	}
+	c, _, _ := groupOf(t, s, shas[2], 0)
+	fa, fa2, fc, fd, fe := faceAt(t, s, shas[0], 0), faceAt(t, s, shas[1], 0), faceAt(t, s, shas[2], 0), faceAt(t, s, shas[3], 0), faceAt(t, s, shas[4], 0)
+	p1 := mustAct(t, s, FaceAction{Kind: FaceActDefine, Group: a, Name: "Person One"}).Person
+
+	// One face linked apart from its group.
+	mustAct(t, s, FaceAction{Kind: FaceActLink, Face: fc, Person: p1})
+	if g, m, p := groupOf(t, s, shas[2], 0); g != c || m != FaceLinked || p == nil || *p != p1 {
+		t.Fatalf("linked face: group %d (want %d), %q, %v", g, c, m, p)
+	}
+	if _, st := groupCount(t, s, c); st != "open" {
+		t.Fatalf("its group is %s, want open", st)
+	}
+	_, err := act(t, s, FaceAction{Kind: FaceActLink, Face: fc, Person: p1})
+	refused(t, err, "link a linked face")
+	_, err = act(t, s, FaceAction{Kind: FaceActUnlink, Face: fd, Person: p1})
+	refused(t, err, "unlink a face from a person it isn't linked to")
+	// Unlinked, it goes back to its group's person: none.
+	mustAct(t, s, FaceAction{Kind: FaceActUnlink, Face: fc, Person: p1})
+	if g, m, p := groupOf(t, s, shas[2], 0); g != c || m != FaceUnknown || p != nil {
+		t.Fatalf("unlinked face: group %d, %q, %v", g, m, p)
+	}
+
+	// A face of a group linked to the person leaves the group; undo puts
+	// it back.
+	res := mustAct(t, s, FaceAction{Kind: FaceActUnlink, Face: fa2, Person: p1})
+	outID := lastActionID()
+	if g, m, p := groupOf(t, s, shas[1], 0); g != res.Group || g == a || m != FaceUnknown || p != nil {
+		t.Fatalf("face out of the person's group: group %d, %q, %v", g, m, p)
+	}
+	if n, _ := groupCount(t, s, a); n != 1 {
+		t.Fatalf("the person's group has %d faces, want 1", n)
+	}
+	mustAct(t, s, FaceAction{Kind: FaceActUndo, Undo: outID})
+	if g, m, p := groupOf(t, s, shas[1], 0); g != a || m != FaceLinked || p == nil || *p != p1 {
+		t.Fatalf("after the undo: group %d, %q, %v", g, m, p)
+	}
+
+	// Faces defined as a new person: linked one by one, their groups
+	// unchanged.
+	const ref = "3e2d1c0b-9a8f-4e7d-8c6b-5a4f3e2d1c0b"
+	p2 := mustAct(t, s, FaceAction{Kind: FaceActDefine, Faces: []int64{fc, fd}, Name: "Person Two", PersonRef: ref}).Person
+	for _, sha := range shas[2:4] {
+		if g, m, p := groupOf(t, s, sha, 0); g == 0 || m != FaceLinked || p == nil || *p != p2 {
+			t.Fatalf("defined face: group %d, %q, %v", g, m, p)
+		}
+	}
+	if _, st := groupCount(t, s, c); st != "open" {
+		t.Fatalf("a defined face's group is %s, want open", st)
+	}
+	_, err = act(t, s, FaceAction{Kind: FaceActDefine, Faces: []int64{fa}, Name: "Person Three"})
+	refused(t, err, "define a linked face")
+
+	// A move from one person to another.
+	_, err = act(t, s, FaceAction{Kind: FaceActMove, Face: fd, FromPerson: p1, IntoPerson: p2})
+	refused(t, err, "move a face from a person it isn't linked to")
+	mustAct(t, s, FaceAction{Kind: FaceActMove, Face: fd, FromPerson: p2, IntoPerson: p1})
+	if _, m, p := groupOf(t, s, shas[3], 0); m != FaceLinked || p == nil || *p != p1 {
+		t.Fatalf("moved face: %q %v", m, p)
+	}
+
+	// Person two merged into person one, with an open proposal.
+	e, _, _ := groupOf(t, s, shas[4], 0)
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.face_proposals (kind, group_id, person_id, score) VALUES ('possible_match', $1, $2, 0.45)`,
+		e, p2); err != nil {
+		t.Fatal(err)
+	}
+	_, err = act(t, s, FaceAction{Kind: FaceActMergePersons, Person: p2, IntoPerson: p1, Actor: FaceActor{ID: "u1", Role: FaceRoleEntity, Entity: "acme"}})
+	refused(t, err, "an entity's user merging people")
+	mustAct(t, s, FaceAction{Kind: FaceActMergePersons, Person: p2, IntoPerson: p1})
+	mergeID := lastActionID()
+	if _, _, p := groupOf(t, s, shas[2], 0); p == nil || *p != p1 {
+		t.Fatalf("person two's face after the merge: %v, want person one", p)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.persons WHERE person_id = $1 AND withdrawn_at IS NOT NULL AND merged_into = $2`, p2, p1); n != 1 {
+		t.Fatal("person two isn't withdrawn into person one")
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.face_proposals WHERE state = 'open' AND group_id = $1 AND person_id = $2`, e, p1); n != 1 {
+		t.Fatal("the open proposal isn't person one's")
+	}
+	_, err = act(t, s, FaceAction{Kind: FaceActLink, Face: fe, Person: p2})
+	refused(t, err, "link to a merged person")
+	mustAct(t, s, FaceAction{Kind: FaceActUndo, Undo: mergeID})
+	if _, _, p := groupOf(t, s, shas[2], 0); p == nil || *p != p2 {
+		t.Fatalf("person two's face after the undo: %v", p)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.persons WHERE person_id = $1 AND withdrawn_at IS NULL AND merged_into IS NULL`, p2); n != 1 {
+		t.Fatal("person two isn't back")
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.face_proposals WHERE state = 'open' AND group_id = $1 AND person_id = $2`, e, p2); n != 1 {
+		t.Fatal("person two's proposal isn't open again")
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.face_proposals WHERE state = 'open' AND group_id = $1 AND person_id = $2`, e, p1); n != 0 {
+		t.Fatal("person one's copy of the proposal is still open")
+	}
+
+	// A definition seeded from the person's own account, in one action.
+	testFileN++
+	sha := fmt.Sprintf("%064x", testFileN)
+	if _, err := s.StoreFaces(ctx, FaceFile{SHA256: sha, Status: FacesChecked, Detector: "yunet-2023mar", Embedder: "sface-2021dec", Width: 100,
+		Height: 100, Frames: 1, Found: 1, Kept: 1}, []StoredFace{{Box: [4]float32{1, 2, 3, 4}, Score: 0.9, Sharpness: 100, Quality: 0.7,
+		Embedder: "sface-2021dec", Vector: personFace(5, 9), CropKey: sha + "/0.jpg"}}, faceJob("pp8", "fb:page:8", "fb:page:8")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.MatchFaces(ctx, testMatch, 100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.clients (client_id, name) VALUES ('acme', 'Acme');
+		INSERT INTO analysis.client_sources (client_id, source_id) VALUES ('acme', 'fb:page:8')`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = act(t, s, FaceAction{Kind: FaceActDefine, Faces: []int64{fe}, Name: "Page Owner", Account: "fb:page:8",
+		Actor: FaceActor{ID: "u1", Role: FaceRoleEntity, Entity: "acme"}})
+	refused(t, err, "an entity's user seeding")
+	seeded := mustAct(t, s, FaceAction{Kind: FaceActDefine, Faces: []int64{fe}, Name: "Page Owner", Account: "fb:page:8"})
+	seedID := lastActionID()
+	if n := count(t, s, `SELECT count(*) FROM analysis.persons WHERE person_id = $1 AND account_id = 'fb:page:8'`, seeded.Person); n != 1 {
+		t.Fatal("the defined person isn't seeded from the account")
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.face_proposals WHERE kind = 'seed' AND state = 'open' AND person_id = $1`, seeded.Person); n != 1 {
+		t.Fatalf("%d seed proposals, want the account's one face", n)
+	}
+	mustAct(t, s, FaceAction{Kind: FaceActUndo, Undo: seedID})
+	if n := count(t, s, `SELECT count(*) FROM analysis.face_proposals WHERE kind = 'seed' AND state = 'open'`); n != 0 {
+		t.Fatalf("%d seed proposals open after the undo, want 0", n)
+	}
+	if _, m, p := groupOf(t, s, shas[4], 0); m == FaceLinked || p != nil {
+		t.Fatalf("the defined face after the undo: %q %v", m, p)
 	}
 }

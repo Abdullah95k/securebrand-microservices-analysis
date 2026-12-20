@@ -206,7 +206,7 @@ func TestFaceActions(t *testing.T) {
 }
 
 // TestFaceActionsEntity: an entity's user acts on faces in its entity's
-// media only, undoes only its own actions, and can't seed or erase.
+// media only, undoes its entity's actions only, and can't seed or erase.
 func TestFaceActionsEntity(t *testing.T) {
 	s := facesStore(t)
 	ctx := context.Background()
@@ -244,9 +244,10 @@ func TestFaceActionsEntity(t *testing.T) {
 	refused(t, err, "seed as an entity's user")
 	_, err = act(t, s, FaceAction{Kind: FaceActErasePerson, Person: res.Person, Actor: user})
 	refused(t, err, "erase as an entity's user")
-	_, err = act(t, s, FaceAction{Kind: FaceActUndo, Undo: defineID, Actor: FaceActor{ID: "u2", Role: FaceRoleEntity, Entity: "acme"}})
-	refused(t, err, "undo another user's action")
-	mustAct(t, s, FaceAction{Kind: FaceActUndo, Undo: defineID, Actor: user})
+	_, err = act(t, s, FaceAction{Kind: FaceActUndo, Undo: defineID, Actor: FaceActor{ID: "u3", Role: FaceRoleEntity, Entity: "beta"}})
+	refused(t, err, "undo another entity's action")
+	// Another user of the same entity may (portal.face_actions.v1).
+	mustAct(t, s, FaceAction{Kind: FaceActUndo, Undo: defineID, Actor: FaceActor{ID: "u2", Role: FaceRoleEntity, Entity: "acme"}})
 	var withdrawn bool
 	if err := s.DB.QueryRow(ctx, `SELECT withdrawn_at IS NOT NULL FROM analysis.persons WHERE person_id = $1`, res.Person).Scan(&withdrawn); err != nil || !withdrawn {
 		t.Fatalf("person after undoing its definition: withdrawn %v (%v), want kept and withdrawn", withdrawn, err)

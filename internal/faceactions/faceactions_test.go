@@ -27,10 +27,9 @@ func staff(t portalv1.FaceActionType, edit func(*portalv1.FaceAction)) *portalv1
 	return m
 }
 
-// TestMap: each action type the engine has becomes its action, with the
-// actor's role; the shapes part 2 builds are not_built; an ID the
-// contract doesn't check is invalid_id. Every mapped record passes the
-// contract.
+// TestMap: each action type becomes the engine's action, with the
+// actor's role; an ID the contract doesn't check is invalid_id. Every
+// mapped record passes the contract.
 func TestMap(t *testing.T) {
 	team := store.FaceActor{ID: "portal:u1", Role: store.FaceRoleTeam}
 	for _, c := range []struct {
@@ -76,23 +75,31 @@ func TestMap(t *testing.T) {
 		}), store.FaceAction{Kind: store.FaceActMerge, Groups: []int64{-1}, Into: 5}, InvalidID},
 		{"link a face", staff(portalv1.FaceActionType_FACE_ACTION_TYPE_LINK, func(m *portalv1.FaceAction) {
 			m.FaceIds, m.PersonId = []string{"face:8"}, "person:9"
-		}), store.FaceAction{}, NotBuilt},
-		{"define faces", staff(portalv1.FaceActionType_FACE_ACTION_TYPE_DEFINE, func(m *portalv1.FaceAction) {
-			m.FaceIds, m.PersonRef, m.DisplayName = []string{"face:8"}, "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d", "Person"
-		}), store.FaceAction{}, NotBuilt},
-		{"move to a person", staff(portalv1.FaceActionType_FACE_ACTION_TYPE_MOVE, func(m *portalv1.FaceAction) {
+		}), store.FaceAction{Kind: store.FaceActLink, Face: 8, Person: 9}, ""},
+		{"unlink a face", staff(portalv1.FaceActionType_FACE_ACTION_TYPE_UNLINK, func(m *portalv1.FaceAction) {
+			m.FaceIds, m.PersonId = []string{"face:8"}, "person:9"
+		}), store.FaceAction{Kind: store.FaceActUnlink, Face: 8, Person: 9}, ""},
+		{"define faces, seeded", staff(portalv1.FaceActionType_FACE_ACTION_TYPE_DEFINE, func(m *portalv1.FaceAction) {
+			m.FaceIds, m.PersonRef, m.DisplayName = []string{"face:8", "face:9"}, "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d", "Person"
+			m.SeedAccountId = "fb:account:4"
+		}), store.FaceAction{Kind: store.FaceActDefine, Faces: []int64{8, 9}, Name: "Person", PersonRef: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+			Account: "fb:account:4"}, ""},
+		{"move from a group to a person", staff(portalv1.FaceActionType_FACE_ACTION_TYPE_MOVE, func(m *portalv1.FaceAction) {
 			m.FaceIds, m.FromGroupId, m.TargetPersonId = []string{"face:8"}, "fg:3", "person:9"
-		}), store.FaceAction{}, NotBuilt},
+		}), store.FaceAction{Kind: store.FaceActMove, Face: 8, FromGroup: 3, IntoPerson: 9}, ""},
+		{"move from a person to a new group", staff(portalv1.FaceActionType_FACE_ACTION_TYPE_MOVE, func(m *portalv1.FaceAction) {
+			m.FaceIds, m.FromPersonId = []string{"face:8"}, "person:9"
+		}), store.FaceAction{Kind: store.FaceActMove, Face: 8, FromPerson: 9, NewGroup: true}, ""},
 		{"merge people", staff(portalv1.FaceActionType_FACE_ACTION_TYPE_MERGE_PERSONS, func(m *portalv1.FaceAction) {
 			m.PersonId, m.TargetPersonId = "person:9", "person:10"
-		}), store.FaceAction{}, NotBuilt},
+		}), store.FaceAction{Kind: store.FaceActMergePersons, Person: 9, IntoPerson: 10}, ""},
 	} {
 		if err := conformance.FaceAction(c.m, conformance.Options{Production: true}); err != nil {
 			t.Fatalf("%s: the record fails the contract: %v", c.name, err)
 		}
 		got, reason := Map(c.m)
 		c.want.ID, c.want.Actor = actionID, team
-		if reason != c.reason || c.reason != NotBuilt && !reflect.DeepEqual(got, c.want) {
+		if reason != c.reason || !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: got %+v %q, want %+v %q", c.name, got, reason, c.want, c.reason)
 		}
 	}
@@ -136,9 +143,9 @@ func (f *fakeStore) RefuseFaceAction(_ context.Context, r store.FaceRefusal) err
 }
 
 // TestApplyFaceActions: applied, replayed, refused by the engine (kept,
-// and passed over when read again), not built and invalid IDs are kept
-// as refused without trying; any other error stops the batch to be tried
-// again, nothing kept (as faces not set up do: TestFacesNotSetUp).
+// and passed over when read again); an invalid ID is kept as refused
+// without trying; any other error stops the batch to be tried again,
+// nothing kept (as faces not set up do: TestFacesNotSetUp).
 func TestApplyFaceActions(t *testing.T) {
 	ids := []string{"00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002",
 		"00000000-0000-4000-8000-000000000003", "00000000-0000-4000-8000-000000000004", "00000000-0000-4000-8000-000000000005"}
@@ -162,17 +169,17 @@ func TestApplyFaceActions(t *testing.T) {
 		return store.FaceActionResult{}, errors.New("database down")
 	}}
 	ap := &Applier{Store: f}
-	merge := staff(portalv1.FaceActionType_FACE_ACTION_TYPE_MERGE_PERSONS, func(m *portalv1.FaceAction) {
-		m.ActionId, m.PersonId, m.TargetPersonId = ids[3], "person:9", "person:10"
+	accept := staff(portalv1.FaceActionType_FACE_ACTION_TYPE_ACCEPT, func(m *portalv1.FaceAction) {
+		m.ActionId, m.ProposalId = ids[3], "proposal:21"
 	})
-	if err := ap.ApplyFaceActions(context.Background(), []*portalv1.FaceAction{link(0, "fg:1"), link(1, "fg:2"), link(2, "fg:3"), merge}); err != nil {
+	if err := ap.ApplyFaceActions(context.Background(), []*portalv1.FaceAction{link(0, "fg:1"), link(1, "fg:2"), link(2, "fg:3"), accept}); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.acted) != 3 || f.refused[ids[2]] != Refused || f.refused[ids[3]] != NotBuilt || len(f.refused) != 2 {
+	if len(f.acted) != 3 || f.refused[ids[2]] != Refused || f.refused[ids[3]] != InvalidID || len(f.refused) != 2 {
 		t.Fatalf("acted %d, refused %v", len(f.acted), f.refused)
 	}
 	// Read again: the refused ones aren't tried.
-	if err := ap.ApplyFaceActions(context.Background(), []*portalv1.FaceAction{link(2, "fg:3"), merge}); err != nil || len(f.acted) != 3 {
+	if err := ap.ApplyFaceActions(context.Background(), []*portalv1.FaceAction{link(2, "fg:3"), accept}); err != nil || len(f.acted) != 3 {
 		t.Fatalf("again: acted %d, %v", len(f.acted), err)
 	}
 	if err := ap.ApplyFaceActions(context.Background(), []*portalv1.FaceAction{link(4, "fg:4")}); err == nil || len(f.refused) != 2 {

@@ -7,13 +7,14 @@
 // analysis.face_groups.v1, analysis.face_proposals.v1 and
 // analysis.media_faces.v1 through the face publish job, as the CLI's do.
 //
-// Part 1 maps the actions the engine already has: a group linked,
-// unlinked or defined as a new person; groups merged; a face moved between
-// groups or into a new one; faces marked not faces; a proposal accepted or
-// rejected; an action undone. The other shapes (one face linked or
-// unlinked, faces defined as a person, a move from or to a person, people
-// merged, a definition seeded from an account) are refused as not_built
-// until part 2: the consumer stays off until then.
+// Every action type of the contract is mapped: a group or one face linked
+// or unlinked (one face apart from its group); a group or faces defined as
+// a new person, the portal's person_ref kept with it, seeded from an
+// account in the same action by our team; groups merged; people merged
+// (our team); a face moved from a group or a person to a group, a new
+// group or a person; faces marked not faces; a proposal accepted or
+// rejected; an action undone (an organisation's user: any action of its
+// organisation's users).
 package faceactions
 
 import (
@@ -38,8 +39,6 @@ const (
 	// InvalidID: an ID the contract doesn't check, such as a proposal ID
 	// that isn't prop:<n>, or a number too large.
 	InvalidID = "invalid_id"
-	// NotBuilt: an action shape part 2 builds.
-	NotBuilt = "not_built"
 )
 
 // Store is what the applier needs (store.Store).
@@ -142,7 +141,7 @@ func id(prefix, s string) int64 {
 }
 
 // Map turns a record that passed the contract into the engine's action,
-// or gives why it can't be taken (InvalidID, NotBuilt).
+// or gives why it can't be taken (InvalidID).
 func Map(m *portalv1.FaceAction) (store.FaceAction, string) {
 	a := store.FaceAction{ID: m.GetActionId(), Actor: Actor(m), Note: strings.TrimSpace(m.GetReason())}
 	bad := false
@@ -162,35 +161,31 @@ func Map(m *portalv1.FaceAction) (store.FaceAction, string) {
 	}
 	faces, groups := ids("face:", m.GetFaceIds()), ids("fg:", m.GetGroupIds())
 	person := one("person:", m.GetPersonId())
-	reason := ""
+	first := func(ids []int64) int64 {
+		if len(ids) == 0 {
+			return 0
+		}
+		return ids[0]
+	}
 	switch m.GetAction() {
 	case portalv1.FaceActionType_FACE_ACTION_TYPE_LINK, portalv1.FaceActionType_FACE_ACTION_TYPE_UNLINK:
 		a.Kind = store.FaceActLink
 		if m.GetAction() == portalv1.FaceActionType_FACE_ACTION_TYPE_UNLINK {
 			a.Kind = store.FaceActUnlink
 		}
-		if len(faces) > 0 {
-			reason = NotBuilt
-			break
-		}
-		a.Group, a.Person = groups[0], person
+		a.Group, a.Face, a.Person = first(groups), first(faces), person
 	case portalv1.FaceActionType_FACE_ACTION_TYPE_DEFINE:
 		a.Kind, a.Name, a.PersonRef = store.FaceActDefine, strings.TrimSpace(m.GetDisplayName()), m.GetPersonRef()
-		if len(faces) > 0 || m.GetSeedAccountId() != "" {
-			reason = NotBuilt
-			break
-		}
-		a.Group = groups[0]
+		a.Group, a.Faces, a.Account = first(groups), faces, m.GetSeedAccountId()
 	case portalv1.FaceActionType_FACE_ACTION_TYPE_MERGE_GROUPS:
 		a.Kind, a.Groups, a.Into = store.FaceActMerge, groups, one("fg:", m.GetTargetGroupId())
+	case portalv1.FaceActionType_FACE_ACTION_TYPE_MERGE_PERSONS:
+		a.Kind, a.Person, a.IntoPerson = store.FaceActMergePersons, person, one("person:", m.GetTargetPersonId())
 	case portalv1.FaceActionType_FACE_ACTION_TYPE_MOVE:
-		a.Kind = store.FaceActMove
-		if m.GetFromPersonId() != "" || m.GetTargetPersonId() != "" {
-			reason = NotBuilt
-			break
-		}
-		a.Face, a.FromGroup, a.Into = faces[0], one("fg:", m.GetFromGroupId()), one("fg:", m.GetTargetGroupId())
-		a.NewGroup = a.Into == 0
+		a.Kind, a.Face = store.FaceActMove, first(faces)
+		a.FromGroup, a.FromPerson = one("fg:", m.GetFromGroupId()), one("person:", m.GetFromPersonId())
+		a.Into, a.IntoPerson = one("fg:", m.GetTargetGroupId()), one("person:", m.GetTargetPersonId())
+		a.NewGroup = a.Into == 0 && a.IntoPerson == 0
 	case portalv1.FaceActionType_FACE_ACTION_TYPE_NOT_A_FACE:
 		a.Kind, a.Faces = store.FaceActNotFace, faces
 	case portalv1.FaceActionType_FACE_ACTION_TYPE_ACCEPT, portalv1.FaceActionType_FACE_ACTION_TYPE_REJECT:
@@ -201,11 +196,9 @@ func Map(m *portalv1.FaceAction) (store.FaceAction, string) {
 		a.Proposal = one("prop:", m.GetProposalId())
 	case portalv1.FaceActionType_FACE_ACTION_TYPE_UNDO:
 		a.Kind, a.Undo = store.FaceActUndo, m.GetUndoneActionId()
-	default: // MERGE_PERSONS
-		reason = NotBuilt
 	}
 	if bad {
 		return a, InvalidID
 	}
-	return a, reason
+	return a, ""
 }

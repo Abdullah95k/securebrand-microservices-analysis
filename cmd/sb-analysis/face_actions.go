@@ -21,21 +21,22 @@ import (
 // (role team) under the name given with --by. Each is kept with who took
 // it, and can be undone with `faces undo --action ID` (except erase-person).
 var faceActionKinds = map[string]string{
-	"person-add":   store.FaceActPersonAdd,
-	"link":         store.FaceActLink,
-	"define":       store.FaceActDefine,
-	"merge":        store.FaceActMerge,
-	"move":         store.FaceActMove,
-	"not-a-face":   store.FaceActNotFace,
-	"unlink":       store.FaceActUnlink,
-	"accept":       store.FaceActAccept,
-	"reject":       store.FaceActReject,
-	"seed":         store.FaceActSeed,
-	"erase-person": store.FaceActErasePerson,
-	"undo":         store.FaceActUndo,
+	"person-add":    store.FaceActPersonAdd,
+	"link":          store.FaceActLink,
+	"define":        store.FaceActDefine,
+	"merge":         store.FaceActMerge,
+	"merge-persons": store.FaceActMergePersons,
+	"move":          store.FaceActMove,
+	"not-a-face":    store.FaceActNotFace,
+	"unlink":        store.FaceActUnlink,
+	"accept":        store.FaceActAccept,
+	"reject":        store.FaceActReject,
+	"seed":          store.FaceActSeed,
+	"erase-person":  store.FaceActErasePerson,
+	"undo":          store.FaceActUndo,
 }
 
-const faceActionsUsage = "person-add, link, define, merge, move, not-a-face, unlink, accept, reject, seed, erase-person, undo, proposals, show, log or calibrate"
+const faceActionsUsage = "person-add, link, define, merge, merge-persons, move, not-a-face, unlink, accept, reject, seed, erase-person, undo, proposals, show, log or calibrate"
 
 // faceActionFlags reads an action's flags. The action's id is --id, or a
 // new random one.
@@ -51,11 +52,14 @@ func faceActionFlags(sub string, fs *flag.FlagSet, args []string) (func() (store
 	into := fs.Int64("into", 0, "the group it goes into")
 	face := fs.Int64("face", 0, "a face's id (faces show prints them)")
 	person := fs.Int64("person", 0, "a known person's id")
+	intoPerson := fs.Int64("into-person", 0, "move, merge-persons: the known person it goes to")
+	fromGroup := fs.Int64("from-group", 0, "move: the group the face is in (checked)")
+	fromPerson := fs.Int64("from-person", 0, "move: the person the face is linked to (checked)")
 	proposal := fs.Int64("proposal", 0, "a proposal's id (faces proposals prints them)")
 	newGroup := fs.Bool("new", false, "move: to a new group")
 	name := fs.String("name", "", "a new person's name")
 	entity := fs.String("entity", "", "a new person's tracked entity id, if any")
-	account := fs.String("account", "", "seed: a monitored account's id")
+	account := fs.String("account", "", "seed, define: a monitored account's id")
 	undo := fs.String("action", "", "undo: the action's id (faces log prints them)")
 	yes := fs.Bool("yes-delete", false, "erase-person: confirm the person's faces, crops and record are deleted for good")
 	return func() (store.FaceAction, error) {
@@ -67,6 +71,7 @@ func faceActionFlags(sub string, fs *flag.FlagSet, args []string) (func() (store
 		}
 		a := store.FaceAction{ID: *id, Kind: kind, Actor: store.FaceActor{ID: strings.TrimSpace(*by), Role: store.FaceRoleTeam},
 			Group: *group, Into: *into, Face: *face, Person: *person, Proposal: *proposal, NewGroup: *newGroup,
+			IntoPerson: *intoPerson, FromGroup: *fromGroup, FromPerson: *fromPerson,
 			Name: *name, Entity: *entity, Account: *account, Undo: *undo, Note: *note}
 		if a.ID == "" {
 			b := make([]byte, 8)

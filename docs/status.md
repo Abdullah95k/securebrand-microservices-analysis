@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 21:44 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 21:59 (Iraq time).*
 
 ## Where it stands
 
@@ -786,3 +786,13 @@
   - Part 2: one face linked or unlinked, faces defined as a person, a move from or to a person, people merged, a definition seeded from an account.
   - Asked of the master: add `person_ref` (and `merged_into`) to the published person, contracts v1.11.0, so the portal can tell which person its reference became.
   - New: migration 00034 (`analysis.persons.person_ref`, `analysis.face_action_refusals`), the metric `sb_analysis_face_actions_total{action,outcome}`. No topic, field or schema others use changed. No AI cost.
+- **20 Dec, 21:35 Iraq time: the master answered the six F5 points, all as proposed.** `person_ref` and `merged_into` are added to the published person (contracts v1.11.0, now tagged; no topic or access change for the platform). One face unlinked from its linked group goes to a new unknown group. Faces are linked one by one and stay in their groups. An organisation's user may undo any action of its own organisation. Define and seed are one action, undone together.
+- **20 Dec, 21:50 Iraq time: F5 part 1 merged** (`3e72a31`, pull request #110) and sent to the master to pin.
+- **20 Dec, 21:59 Iraq time: REQ-028 F5 part 2, the rest of the portal's face actions (contracts v1.11.0), built; pull request open.**
+  - New action shapes: link or unlink one face; define a person from faces; move a face from or to a person; merge two people (our team only); define and seed from an account in one action (our team only). The CLI takes the same shapes.
+  - Unlinking one face from a group linked to the same person moves it to a new unknown group, so the group's next link doesn't put it back. A face linked apart from its group goes back to its group's person, or to none.
+  - Merging people moves the groups, linked faces and open proposals to the target and withdraws the merged person, kept with `merged_into`. One undo takes it back.
+  - Undo: an organisation's user may now undo any action of its own organisation's users (the contract); our team, anything.
+  - The published person now carries `person_ref` and `merged_into`. New: migration 00035 (`analysis.persons.merged_into`).
+  - An action refused as "not built" by part 1 is tried again.
+  - The consumer stays **off by default** until the master turns it on (`analysis.faces.actions.enabled`, with faces on in the media role). The topic exists, with read access for analysis on it and on every group (platform #265, the master at 21:52). The platform's writer stores the two new person fields (platform #272). No topic, field or schema others use changed. No AI cost.
