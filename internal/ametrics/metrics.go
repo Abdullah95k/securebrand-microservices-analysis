@@ -38,6 +38,8 @@ var (
 	Embedded          = metrics.AnalysisEmbedded
 	EmbedPending      = metrics.AnalysisEmbedPending
 	EmbedSecs         = metrics.AnalysisEmbedSecs
+	KeywordRuns       = metrics.AnalysisKeywordRuns
+	Keywords          = metrics.AnalysisKeywords
 	Transcribed       = metrics.AnalysisTranscriptions
 	STTDeferred       = metrics.AnalysisSTTDeferred
 	OutboxBacklog     = metrics.AnalysisOutboxBacklog

@@ -7,6 +7,8 @@ also runs the embed role. */ -}}
 {{- if and $root.Values.embed.enabled (has "pipeline" $c.roles) (not (has "embed" $c.roles)) }}
 {{- $roles = append $c.roles "embed" }}
 {{- end }}
+{{- /* The keyword list goes to the component of the scheduled jobs. */ -}}
+{{- $keywords := and $root.Values.keywords.enabled (has "rollup" $c.roles) }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -24,7 +26,7 @@ spec:
     metadata:
       labels: {{- include "sba.selector" (dict "root" $root "name" $name) | nindent 8 }}
       annotations:
-        checksum/config: {{ toYaml (list $root.Values.config $root.Values.whisper.enabled $root.Values.whisper.model $root.Values.whisper.replicas $root.Values.embed.enabled $root.Values.embed.model) | sha256sum }}
+        checksum/config: {{ toYaml (list $root.Values.config $root.Values.whisper.enabled $root.Values.whisper.model $root.Values.whisper.replicas $root.Values.embed.enabled $root.Values.embed.model $root.Values.keywords) | sha256sum }}
         prometheus.io/scrape: "true"
         prometheus.io/port: "9090"
     spec:
@@ -59,7 +61,22 @@ spec:
           resources: {{- toYaml $c.resources | nindent 12 }}
           securityContext: {{- toYaml $root.Values.securityContext | nindent 12 }}
           volumeMounts: {{- include "sba.volumeMounts" $root | nindent 12 }}
+            {{- if $keywords }}
+            - name: keywords
+              mountPath: /etc/sb-analysis-keywords
+              readOnly: true
+            {{- end }}
       volumes: {{- include "sba.volumes" (dict "root" $root "c" $c) | nindent 8 }}
+        {{- if $keywords }}
+        # Optional: the pod starts before the bootstrap writes it.
+        - name: keywords
+          secret:
+            secretName: {{ $root.Values.keywords.secret }}
+            optional: true
+            defaultMode: 0440
+            items:
+              - {key: {{ $root.Values.keywords.key }}, path: {{ $root.Values.keywords.key }}}
+        {{- end }}
 {{- if $c.pdb }}
 ---
 apiVersion: policy/v1

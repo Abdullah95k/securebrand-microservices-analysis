@@ -183,6 +183,14 @@ jobs:
           grep -q "url: http://sba-embed:80" /tmp/embed.yaml
           test "$(grep -c 'pipeline,relay,rollup,embed' /tmp/embed.yaml)" = 1
           ! grep -q '"media,embed"' /tmp/embed.yaml
+          # The keyword list (keywords.enabled): its Secret mounted, optional,
+          # on the scheduled jobs' component only, and analysis.keywords.file
+          # pointed at it.
+          helm template sba $c -f $c/values-production.yaml --set keywords.enabled=true > /tmp/keywords.yaml
+          ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/keywords.yaml
+          test "$(grep -c 'secretName: keyword-list' /tmp/keywords.yaml)" = 1
+          grep -q "file: /etc/sb-analysis-keywords/keywords.tsv" /tmp/keywords.yaml
+          grep -A1 'secretName: keyword-list' /tmp/keywords.yaml | grep -q 'optional: true'
           grep -q -- "- http://sba-whisper-1:8000/v1" /tmp/whisper2.yaml && grep -q "stt_concurrency: 2" /tmp/whisper2.yaml
           # The whisper server: image by digest, Recreate (one volume), and
           # the analysis pointed at its Service.

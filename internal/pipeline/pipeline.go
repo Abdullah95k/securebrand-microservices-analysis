@@ -69,6 +69,10 @@ func New(st *store.Store, providers *registry.Registry, tax *taxonomy.Taxonomy, 
 	for name, r := range cfg.Routes {
 		routeCaps[name] = r.DailyUSD
 	}
+	// The keyword variants' own budget line (analysis.keywords.route).
+	if cfg.Keywords.File != "" {
+		routeCaps[core.RouteKeywords] = cfg.Keywords.Route.DailyUSD
+	}
 	p.Budget = &Budget{Store: st, DailyUSD: cfg.Budget.DailyUSD, RouteUSD: routeCaps, UrgentExempt: cfg.Budget.UrgentExempt}
 	p.entities.Store(entities.New(nil, nil, nil))
 	return p

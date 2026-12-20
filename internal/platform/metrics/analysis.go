@@ -60,9 +60,12 @@ var (
 	AnalysisMediaAtRisk  = analysisGauge("media_ttl_at_risk", "Pending media jobs within 6h of deletion.")
 	AnalysisMediaPending = analysisGaugeVec("media_pending", "Media jobs waiting to be analysed, by type (image, video).", "type")
 	// Embeddings (D-086).
-	AnalysisEmbedded       = analysisCounter("embeddings_total", "Analysed items through the embed role, by outcome (embedded; empty: no text left, dropped; failed: the embedding server's request failed, put back).", "outcome")
-	AnalysisEmbedPending   = analysisGauge("embed_pending", "Analysed items waiting to be embedded.")
-	AnalysisEmbedSecs      = analysisHist("embed_request_seconds", "Embedding server request latency, per batch.", prometheus.ExponentialBuckets(0.05, 2, 12))
+	AnalysisEmbedded     = analysisCounter("embeddings_total", "Analysed items through the embed role, by outcome (embedded; empty: no text left, dropped; failed: the embedding server's request failed, put back).", "outcome")
+	AnalysisEmbedPending = analysisGauge("embed_pending", "Analysed items waiting to be embedded.")
+	AnalysisEmbedSecs    = analysisHist("embed_request_seconds", "Embedding server request latency, per batch.", prometheus.ExponentialBuckets(0.05, 2, 12))
+	// Keyword variants (the owner, 20 Dec 2026).
+	AnalysisKeywordRuns    = analysisCounter("keyword_runs_total", "Keywords run through the variants model, by outcome (expanded; failed: request failed or keyword missing from the answer, tried again later).", "outcome")
+	AnalysisKeywords       = analysisGaugeVec("keywords", "Keywords of the owner's list, by state (listed; pending: listed and still to run).", "state")
 	AnalysisTranscriptions = analysisCounter("transcriptions_total", "Speech-to-text calls by provider and outcome (ok, error; unavailable: no server reachable, the video comes back later without losing a try; frames_only: no slot or server near the video's deadline, analysed from its frames alone).", "provider", "outcome")
 	AnalysisSTTDeferred    = analysisCounter("stt_deferred_total", "Videos put back for later because speech-to-text was busy (analysis.media.video.stt_concurrency) or no server could be reached.")
 

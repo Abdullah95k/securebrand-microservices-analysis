@@ -30,6 +30,9 @@ const (
 	RouteVideo      = "video"
 	RouteEscalation = "escalation"
 	RouteAudit      = "audit"
+	// RouteKeywords: the keyword variants (analysis.keywords), with their
+	// own budget line.
+	RouteKeywords = "keywords"
 )
 
 // Lanes.
