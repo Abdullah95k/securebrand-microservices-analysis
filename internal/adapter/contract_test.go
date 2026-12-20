@@ -155,7 +155,7 @@ func TestContractMediaSample(t *testing.T) {
 	var m mediav1.MediaReady
 	sample(t, "media_ready.tt.json", &m)
 	j := FromContractMediaReady(&m)
-	if j.MediaID != "tt:media:00000000-0000-5000-8000-000000000001" || j.OwnerContentID != "tt:post:7400000000000000001" ||
+	if j.MediaID != "tt:media:00000000-0000-5000-8000-000000000001" || j.OwnerContentID != "tt:post:7400000000000000001" || j.OwnerKind != "post" ||
 		j.SourceID != "tt:account:7000000000000000001" || j.Platform != "tiktok" || j.Kind != "image" || j.Role != "cover" ||
 		j.Bucket != "media" || j.Key != "tt/00/00/cover.jpeg" || j.Size != 430000 || j.Attempt != 1 || j.IsVideo() ||
 		j.Sha256 != "aa00000000000000000000000000000000000000000000000000000000000001" || j.AckFormat != core.AckContract ||

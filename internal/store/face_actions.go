@@ -45,7 +45,8 @@ const (
 )
 
 // Who acts: our admin and team act on everything; an entity's user only on
-// faces in its entity's media (owner D-097), whatever the client checked.
+// faces in its entity's media (owner D-097), whatever the client checked:
+// see entityMediaSQL.
 const (
 	FaceRoleAdmin  = "admin"
 	FaceRoleTeam   = "team"
@@ -64,6 +65,20 @@ const faceReferences = 50
 // ErrFaceAction is a refused action: its target is missing, or in a state
 // the action doesn't apply to, or not the actor's to change.
 var ErrFaceAction = errors.New("face action refused")
+
+// ErrFaceOutOfScope is an entity's user's action refused because it
+// touches faces outside its entity's media (an ErrFaceAction too).
+var ErrFaceOutOfScope = fmt.Errorf("%w: out of scope", ErrFaceAction)
+
+// entityMediaSQL holds when the face f is in the media of the entity $3:
+// one of the media carrying its file belongs to a post or a comment
+// (replies are comments) of one of the entity's sources
+// (MediaReady.account_id). A source's own profile picture or banner, a
+// sound's cover or a playlist's picture stays with our team, whatever its
+// role: a post video's cover is a cover too (the master, 21 Dec). A media
+// whose owner kind isn't known counts as our team's.
+const entityMediaSQL = `EXISTS (SELECT 1 FROM analysis.face_media m JOIN analysis.client_sources cs ON cs.source_id = m.source_id
+	WHERE m.sha256 = f.sha256 AND cs.client_id = $3 AND m.owner_kind IN ('post', 'comment'))`
 
 // errFacesNotSetUp: the face tables are made when the media role starts
 // with faces on (analysis.faces.enabled), not by the migrations.
@@ -1490,20 +1505,18 @@ func refreshReferences(ctx context.Context, tx pgx.Tx, persons []int64) error {
 }
 
 // checkEntityScope refuses an entity's user an action touching a face
-// outside its entity's media: a file is in its media when a monitored
-// account of the entity is the source of an item carrying it.
+// outside its entity's media (entityMediaSQL): ErrFaceOutOfScope.
 func (s *Store) checkEntityScope(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope) error {
 	if a.Actor.Role != FaceRoleEntity {
 		return nil
 	}
 	var outside int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM analysis.faces f WHERE (f.face_id = ANY($1) OR f.group_id = ANY($2))
-		AND NOT EXISTS (SELECT 1 FROM analysis.face_media m JOIN analysis.client_sources cs ON cs.source_id = m.source_id
-			WHERE m.sha256 = f.sha256 AND cs.client_id = $3)`, sc.faces, sc.groups, a.Actor.Entity).Scan(&outside); err != nil {
+		AND NOT `+entityMediaSQL, sc.faces, sc.groups, a.Actor.Entity).Scan(&outside); err != nil {
 		return err
 	}
 	if outside > 0 {
-		return refuse("%d of the faces it touches aren't in your entity's media", outside)
+		return fmt.Errorf("%w: %d of the faces it touches aren't in your entity's posts or comments", ErrFaceOutOfScope, outside)
 	}
 	return nil
 }
@@ -1740,8 +1753,8 @@ type FaceCrop struct {
 // ShowFaces shows a group, or a person (when group is 0), with up to
 // limit of its faces, the best first, as the viewer may see them (the
 // master, 20 Dec): our admin and team see everything; an entity's user
-// sees only faces in its entity's media, and a link another entity's user
-// made, not yet confirmed, as no link.
+// sees only faces in its entity's media (entityMediaSQL), and a link
+// another entity's user made, not yet confirmed, as no link.
 func (s *Store) ShowFaces(ctx context.Context, viewer FaceActor, group, person int64, limit int) (FaceShown, error) {
 	var x FaceShown
 	if err := facesReady(ctx, s.DB); err != nil {
@@ -1794,8 +1807,7 @@ func (s *Store) ShowFaces(ctx context.Context, viewer FaceActor, group, person i
 	// group's or the person's faces.
 	const counts = `(f.link_entity IS NULL OR $3 = '' OR f.link_entity = $3)`
 	const of = `CASE WHEN $1::bigint <> 0 THEN f.group_id = $1 ELSE f.person_id = $2 AND f.match = 'linked' AND ` + counts + ` END
-		AND ($3 = '' OR EXISTS (SELECT 1 FROM analysis.face_media m JOIN analysis.client_sources cs ON cs.source_id = m.source_id
-			WHERE m.sha256 = f.sha256 AND cs.client_id = $3))`
+		AND ($3 = '' OR ` + entityMediaSQL + `)`
 	if err := s.DB.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE f.match = 'linked' AND `+counts+`),
 			count(*) FILTER (WHERE f.match = 'linked' AND f.link_entity IS NOT NULL AND `+counts+`),
 			count(*) FILTER (WHERE f.match = 'linked' AND f.link_entity IS NOT NULL AND f.link_rejected AND `+counts+`), count(*) FILTER (WHERE f.reference)

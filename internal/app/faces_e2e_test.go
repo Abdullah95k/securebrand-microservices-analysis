@@ -123,8 +123,13 @@ func TestFacesEndToEnd(t *testing.T) {
 		t.Fatalf("face server asked %d times, want once", requests.Load())
 	}
 	if n := count(t, a, `SELECT count(*) FROM analysis.faces f JOIN analysis.face_media m USING (sha256)
-		WHERE m.media_id = 'fb:media:1' AND m.owner_content_id = 'fb:post:1' AND f.sha256 = '`+sha+`' AND f.crop_key = '`+sha+`/0.jpg'`); n != 1 {
+		WHERE m.media_id = 'fb:media:1' AND m.owner_content_id = 'fb:post:1' AND m.owner_kind = 'post'
+		  AND f.sha256 = '`+sha+`' AND f.crop_key = '`+sha+`/0.jpg'`); n != 1 {
 		t.Fatalf("faces kept and linked: %d, want 1", n)
+	}
+	// The owner kind as announced, carried through the media queue.
+	if n := count(t, a, `SELECT count(*) FROM analysis.media_jobs WHERE media_id = 'fb:media:1' AND owner_kind = 'post'`); n != 1 {
+		t.Fatal("the announced owner kind isn't kept with the media job")
 	}
 	if !crops.has(sha + "/0.jpg") {
 		t.Fatal("crop not in the bucket")
