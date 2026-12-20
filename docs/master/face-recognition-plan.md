@@ -1,0 +1,260 @@
+# REQ-028: face recognition, with unknown people grouped — design note
+
+*sb-analysis, 20 December 2026, for the master session. The owner's D-095 (this replaces D-061's "face identification off"). Platform request: `docs/requests/REQ-028-face-recognition.md` (platform commit `bfab315`).*
+
+> "I want all faces to be checked and ones we know we connect them to the person, while the ones we dont know we keep all the photos of the same person groups as unknown person with id number which we can either connect to another defined person or define them as a new person." (the owner)
+
+**Nothing here is built yet.** This note proposes the design, the contract shape, a CPU and storage estimate and a PR plan. The questions for the master are in section 9.
+
+## In one paragraph
+
+A small face server in the cluster runs OpenCV's YuNet (finds faces) and SFace (turns each face into 128 numbers) on CPU. The media worker already holds every image and video frame for a few seconds before it acknowledges the file. While it does, it sends the file to the face server. It stores each usable face with its box, quality, vector and a small crop, and counts the faces too small or blurred to compare. Each face is then compared with the known people's faces, giving a link, a "possible match" or nothing. A face with no link joins the closest unknown group, or starts "Unknown person #N". A job proposes merges every few hours. A person links, defines, merges, moves faces out or marks "not a face" with the CLI (the portal later), and every action is kept. Results go to the portal and ClickHouse on three topics; the vectors never leave Postgres. No AI cost. Off by default.
+
+## 1. Where faces are found
+
+**Only the media worker can do it, and only before it acknowledges the file.** analysis keeps no image bytes: the collector deletes each file after the acknowledgement, or at its `delete_after` (72 hours by default). So:
+- faces are found for files handled after the switch is turned on; files analysed before are gone;
+- the portal can never show the original photo later, only the crop stored here (unless collectors keep originals, which is their decision).
+
+**What is checked:** every image and video the media worker already handles (the request's list):
+
+| Media | Today | Faces |
+|---|---|---|
+| Post images (`image/content`, fbs `photo`) | analysed | checked |
+| Video frames (`video/content`, `video/attachment`, fbs `video`, `reel`, `comment_video`) | 8 frames at 512 px | checked on frames taken at 1024 px (below) |
+| Comment images (`image/attachment`, `comment_photo`) | analysed, even outside the comment sample | checked |
+| Covers (`image/cover`; about 80% of TikTok images) | analysed | checked |
+| Profile pictures and banners of monitored accounts (D-061) | analysed | checked |
+| YouTube thumbnails | analysed at 512 px | checked at full size |
+| Commenters' avatars | skipped (D-061) | **not checked unless the master says so** (question 3) |
+| GIFs, stickers, audio, documents | skipped | not checked |
+
+**Independent of the vision budget.** The image route's $21 daily line stops the paid vision call, and today the worker waits before even fetching the file. Faces cost nothing, so with faces on, a file waiting for the budget is fetched once for faces only. Its faces are stored, and the job stays pending for the vision call. When the budget allows, the file is fetched a second time. A file that expires before the vision call still has its faces.
+
+**Duplicates.** A file with the same SHA-256 as one already checked reuses its faces, as the vision result is reused today. Faces belong to the file, and the file is linked to every media item that carries it, such as a reposted TikTok.
+
+**Video.** The worker takes its 8 frames at 1024 px instead of 512 px, and shrinks them to 512 px for the vision call, so ffmpeg still runs once. The same person appears in many frames, so within one video only the best face per person is stored (faces of one video that match each other closely). The others are counted. A setting keeps every frame's faces instead (question 4).
+
+## 2. The face server
+
+- **Why a server:** analysis is pure Go, built with no C compiler. OpenCV's face models need OpenCV, a C++ library. Keeping them in a server of their own follows the speech-to-text and embedding servers: analysis calls them over HTTP, and the model can be swapped without touching analysis.
+- **What it is:** a small Python service on `opencv-python-headless` (4.10 or later), with YuNet (`face_detection_yunet_2023mar.onnx`, MIT) and SFace (`face_recognition_sface_2021dec.onnx`, Apache 2.0) from OpenCV's model zoo. They are pinned by SHA-256 and built into its image in CI. It is a chart workload, `faces.enabled` (off), with one replica requesting 1 CPU and 1 GiB.
+- **API:** `POST /v1/faces` with the image bytes. The answer has:
+  - the model names;
+  - the image size;
+  - per face: the box, the 5 landmarks, the detection score, a quality figure (sharpness and pose), the 128-number vector, and the aligned crop (112×112 JPEG).
+- **Detection:** on a copy whose long side is 1280 px. Crops and vectors come from the original pixels.
+- **Swapping the model later** (InsightFace's ArcFace, which needs a paid commercial licence): the same API with other model names.
+  - Every vector is stored with its model.
+  - The stored crop is aligned the way ArcFace expects (the same 5-point template, 112×112), so a re-embedding job can turn the crops into new vectors with no original image.
+  - Matching only ever compares vectors of the same model.
+
+## 3. What is kept on a face
+
+- **Kept:** a face whose box is at least `min_face_px` (40) pixels on its short side at the original size, with a detection score of at least 0.8 and a sharpness and pose above set floors.
+- **Skipped, but counted per file:** too small, too blurred, turned too far, and over `max_faces` (30 per image, the largest first).
+- **Per face:**
+  - the file's SHA-256, and for a video the frame and its time;
+  - the box in original pixels, the landmarks, the detection score and the quality;
+  - the vector (`halfvec(128)`, cosine);
+  - the crop's object-storage key;
+  - the model;
+  - its unknown group, its person and its match score.
+- **The crop** (about 5 KB) goes to a bucket analysis can write. Today analysis only reads from object storage (question 2).
+
+## 4. Known people and unknown groups
+
+**Known people.** A person has a name and an optional tracked entity (a politician, a brand's spokesperson). Their reference faces are faces a person confirmed: their best 50 by quality, kept in memory per model and compared directly, since known people are few.
+- **Linked:** the best similarity to a person's reference faces is at least `link` (0.50 to start). The face is linked to that person, with its score.
+- **Possible match:** the best similarity is between `possible` (0.40) and `link`. A "possible match" proposal goes to a person to confirm. The face still joins an unknown group.
+
+**Unknown groups.** A face that is not linked looks for its 10 nearest faces (HNSW index):
+- **Joins a group** when at least two of those neighbours in the same group are at `join` (0.45) or above, and the face is that close to the group's centre too. A group with one face needs only that face. Checking against the centre stops a chain of look-alikes from pulling two people together.
+- **Starts "Unknown person #N"** otherwise. N comes from a sequence and is never reused, so the number stays stable through merges: a merged group keeps its own number and points to the group it merged into.
+- **Two groups close by:** the face joins the closer, and a merge proposal is recorded.
+
+**The merge job** (every 6 hours) recomputes each changed group's centre. It proposes merges where two centres are at `merge` (0.55) or above, and possible matches between groups and known people. It never merges by itself.
+
+**Thresholds.** The figures above are a cautious start: OpenCV's own figure for "same person" with SFace is 0.363. On small, blurred faces from social media, look-alikes match more often, and a false merge joins two people. The thresholds are settings. I propose a calibration before the first link counts: a person labels about 500 pairs from our own faces (about an hour) with `sb-analysis faces calibrate`, which prints the error rates at each threshold.
+
+**Keeping search fast as faces pile up.** Most unknown people are seen once. The search index holds every face of groups with two or more faces, plus faces of single-face groups seen in the last `single_days` (90). Older single faces stay stored, and the merge job can still find them. This keeps the index at a size Postgres can hold in memory (section 7).
+
+## 5. Actions (CLI first, the portal later)
+
+| Command | Does |
+|---|---|
+| `sb-analysis faces person add --name N [--entity E]` | adds a known person |
+| `sb-analysis faces link --group G --person P` | links an unknown group to a known person; its best faces become reference faces |
+| `sb-analysis faces define --group G --name N [--entity E]` | defines an unknown group as a new person |
+| `sb-analysis faces merge --group G --into H` | merges two groups (G points to H) |
+| `sb-analysis faces move --face F (--group H \| --new)` | moves a wrong face out, to another group or a new one |
+| `sb-analysis faces not-a-face --face F` | marks a false detection: never matched or shown again |
+| `sb-analysis faces unlink --group G` | undoes a link |
+| `sb-analysis faces proposals [--accept\|--reject ID]` | lists and decides merge and possible-match proposals |
+| `sb-analysis faces show (--group G \| --person P)` | counts and crop keys, never a vector |
+
+- Every action is kept in `analysis.face_actions`, with who, when and a note. Nothing is deleted: a merged group stays and points to its target, and a face moved out stays with its history.
+- The portal later sends the same actions on a compacted topic from the client service, as planned for keyword pins.
+
+## 6. Contract shape (proposal)
+
+Three topics. **Vectors never go on Kafka**, and nor do the crops' bytes: records carry the crop's object key, and the portal reads crops through the client service.
+
+1. **`analysis.media_faces.v1`**, compacted, keyed by `media_id`. One record per media item: its faces at the latest version.
+   - Published when the media item is checked, and again only when a person moves a face out or marks one not a face. A merge or a link does not republish media, because records point to groups and the group topic carries those changes.
+2. **`analysis.face_groups.v1`**, compacted, keyed by group ID. Every unknown group, with its number, state, person and merge target. Never a tombstone, because nothing is deleted.
+3. **`analysis.persons.v1`**, compacted, keyed by person ID. Every known person.
+
+To find who a face is: take its group from `media_faces`, follow `merged_into` on `face_groups` to the live group, and read its `person_id`. The face's own `person_id`, from a direct link, wins.
+
+```proto
+// MediaFaces: the faces found in one media item (owner D-095, REQ-028).
+// Topic analysis.media_faces.v1, compacted, keyed by media_id.
+message MediaFaces {
+  string event_id = 1;
+  string media_id = 2;
+  string owner_id = 3;
+  OwnerKind owner_kind = 4;
+  string platform = 5;
+  string account_id = 6;
+  MediaType type = 7;
+  MediaRole role = 8;
+  // Frames checked: 1 for an image.
+  uint32 frames = 9;
+  // Faces found in all, and those skipped as too small, blurred, turned or
+  // over the limit (counted, not kept).
+  uint32 faces_found = 10;
+  FaceSkips skipped = 11;
+  repeated Face faces = 12;
+  // Detection and embedding models ("yunet-2023mar", "sface-2021dec").
+  string detector = 13;
+  string embedder = 14;
+  Provenance provenance = 15;
+  // Grows by one with each change; keep the highest.
+  uint32 version = 16;
+}
+
+message Face {
+  string face_id = 1;          // "face:<n>"
+  uint32 frame = 2;            // 0 for an image
+  uint32 frame_ms = 3;         // video time of the frame
+  // Box as fractions of the image (0 to 1): left, top, width, height.
+  float left = 4;
+  float top = 5;
+  float width = 6;
+  float height = 7;
+  float detection_score = 8;
+  float quality = 9;           // 0 to 1
+  string group_id = 10;        // "fg:<N>": "Unknown person #N"
+  string person_id = 11;       // "person:<n>", when linked
+  FaceMatch match = 12;        // LINKED, POSSIBLE, UNKNOWN
+  float match_score = 13;      // the similarity behind the match
+  string crop_key = 14;        // object key of the 112x112 crop
+}
+
+message FaceSkips {
+  uint32 small = 1;
+  uint32 blurred = 2;
+  uint32 turned = 3;
+  uint32 over_limit = 4;
+}
+
+enum FaceMatch {
+  FACE_MATCH_UNSPECIFIED = 0;
+  FACE_MATCH_LINKED = 1;       // to a known person, at the link threshold
+  FACE_MATCH_POSSIBLE = 2;     // grey zone: a person confirms
+  FACE_MATCH_UNKNOWN = 3;      // in an unknown group only
+}
+
+// FaceGroup: one group of faces of the same unknown person.
+// Topic analysis.face_groups.v1, compacted, keyed by group_id.
+message FaceGroup {
+  string event_id = 1;
+  string group_id = 2;         // "fg:<N>"
+  uint64 number = 3;           // N in "Unknown person #N"; never reused
+  FaceGroupState state = 4;    // OPEN, LINKED, MERGED, NOT_FACES
+  string person_id = 5;        // when linked or defined
+  string merged_into = 6;      // when merged
+  uint32 faces = 7;
+  uint32 media = 8;
+  string cover_face_id = 9;    // its best face, for a thumbnail
+  google.protobuf.Timestamp first_seen_at = 10;
+  google.protobuf.Timestamp last_seen_at = 11;
+  Provenance provenance = 12;
+  uint32 version = 13;
+}
+
+// Person: a known person faces are linked to.
+// Topic analysis.persons.v1, compacted, keyed by person_id.
+message Person {
+  string event_id = 1;
+  string person_id = 2;        // "person:<n>"
+  string name = 3;
+  string entity_id = 4;        // a tracked entity, if any
+  uint32 reference_faces = 5;
+  uint32 groups = 6;
+  google.protobuf.Timestamp created_at = 7;
+  Provenance provenance = 8;
+  uint32 version = 9;
+}
+```
+
+- **Not on Kafka:** vectors, proposals and actions. These stay in Postgres; the portal reaches proposals through the client service when it gets the Unknown people page.
+- **`MediaAnalysis.people_count`** (the vision model's count) stays as it is.
+- **The vision prompt keeps "never identify anyone from their face".** The model still names no one; identity comes only from this matching and from people's actions.
+
+## 7. CPU and storage estimate
+
+These are estimates to be measured in PR F1. They rest on an average of **0.8 detectable faces per image, 0.5 kept**, and **about 1.5 distinct people per video**. The master can check the first figure from ClickHouse: the average of `analysis.media.v1`'s `people_count` (question 1).
+
+**CPU per item** (one core, OpenCV DNN):
+- an image: about 35 ms (decoding, about 10 ms for detection, about 8 ms per face);
+- a video: about 0.5 s (8 frames at 1024 px, and ffmpeg's extra scale).
+
+Matching in Postgres takes about 2 to 5 ms per face.
+
+**Per kept face:**
+- in Postgres, about 1 KB: about 200 bytes of row, 264 bytes of `halfvec(128)`, and about 500 bytes of index;
+- in object storage, about 5 KB of crop.
+
+| Volume per day | Faces kept | Face server CPU | Postgres | Crops |
+|---|---|---|---|---|
+| **A.** Today's analysis rate: 35k images, 5k videos | about 25k | 0.04 cores on average | 25 MB a day, about 9 GB a year | 125 MB a day, about 45 GB a year |
+| **B.** All media announced in the TikTok catch-up, with YouTube thumbnails: 175k images, 90k videos | about 220k | 0.6 cores on average, about 2 at peak | 220 MB a day, about 80 GB a year | 1.1 GB a day, about 400 GB a year |
+| **B** with every frame's faces kept (no per-video dedupe) | about 430k | the same | about 160 GB a year | about 790 GB a year |
+
+- **Search index:** with section 4's rule (all faces of repeated people, plus single faces of the last 90 days), the index holds about 2 million faces at A (about 1 GB) and about 20 million at B (about 10 GB). For speed it should fit in Postgres's memory. At B this needs memory planned for Postgres, or a vector store of its own later.
+- **The face server:**
+  - one replica requesting 1 CPU and 1 GiB is enough at A;
+  - two replicas with 2 CPU each at B.
+- **The media worker:** the face call adds 50 to 500 ms to a file that takes about 5 s today.
+- **No AI cost:** the vision budget is unchanged. The extra cost is the server's CPU, Postgres storage, and the crops' bucket.
+
+## 8. PR plan
+
+| PR | What | Needs | Size |
+|---|---|---|---|
+| F1 | The face server (Python, OpenCV, pinned models, its image built in CI, a chart workload, off), the Go client, `analysis.faces` settings, and a benchmark that measures section 7's per-item figures. | — | About a day. |
+| F2 | Finding and keeping faces in the media worker: migration (files, faces, links to media), crops to the bucket, quality filter and counts, 1024 px frames, per-video dedupe, faces before the vision budget, reuse by SHA-256, metrics, runbook. Erasure in apply mode deletes an erased subject's faces and crops; in record mode nothing changes. | F1; the bucket (question 2) | About a day and a half. |
+| F3 | Known people and unknown groups: people, numbered groups, matching (link, possible, join, new), the merge job, the CLI actions, every action kept, `faces calibrate`. | F2 | About a day and a half. |
+| F4 | Publishing the three topics through the outbox, with conformance checks and an end-to-end test. | F3; the contracts change | About a day. |
+| F5 (later) | Actions from the portal (a topic from the client service), re-embedding for a new model. | The portal | — |
+
+Off by default throughout: `analysis.faces.enabled` and the chart's `faces.enabled`.
+
+## 9. Questions for the master
+
+1. **Planned volume:** which daily volume should the sizing assume (A, B, or another)? And the average `people_count` from ClickHouse, to firm up the 0.8 faces per image.
+2. **A bucket for crops:** analysis needs write access to one bucket (name, credentials). Is it kept forever, as the results are? Crops are biometric data too (below).
+3. **Commenters' avatars:** D-061 skips them. Are they checked for faces now?
+4. **Video frames:** keep only the best face per person per video (the default proposed), or every frame's faces?
+5. **Contract:** are the three topics and the shape above acceptable? Vectors stay off Kafka.
+6. **Calibration:** may the first links wait until a person has labelled about 500 pairs? Until then, matches would show only as possible matches.
+
+## 10. Legal points for the owner (flagged, not decided)
+
+- **Biometric data.** Face vectors and face crops are biometric data. In many countries this carries the highest legal risk of anything collected. The owner set this aside under D-092; this note only records it again.
+- **Private persons.** The groups will hold private people: commenters' photos, people in the background of posts. Today analysis drops private persons' names (`person_private`). Here it would keep their faces and group them, without a name.
+- **D-061's review condition.** D-061 had a lawyer review the profile-picture results before any client sees them. Does that apply to face results?
+- **Model and training data.** The models' licences are MIT and Apache 2.0. The terms of the data they were trained on are worth a look by the lawyer before any commercial use. ArcFace needs a paid licence.
+- **Erasure.** In apply mode the erased subject's faces and crops are deleted (F2). Record mode, production's mode today, keeps them.
