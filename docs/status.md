@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 18:28 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 18:27 (Iraq time).*
 
 ## Where it stands
 
@@ -696,7 +696,7 @@
   - **`fb.erasure.v1`:** recorded only, never applied. The old delete-everything path and its `erasures apply` go; `erasures list` stays.
   - **Data kept until the switch to apply:** fine; applying removes it.
   - **E2:** no tombstone on `analysis.author.v1` (not compacted); it is just no longer sent for the subject.
-- **20 Dec, 18:28 Iraq time: D-098 E1 built (erasing personal data; pull request open).** Production stays in record mode: requests are kept and nothing changes until the master switches to apply, after E2.
+- **20 Dec, 18:27 Iraq time: D-098 E1 built (erasing personal data; pull request open).** Production stays in record mode: requests are kept and nothing changes until the master switches to apply, after E2.
   - **`lifecycle.erasure.v1`** is read by the ingest role in its own consumer group `analysis-erasure` (`analysis.erasure.lifecycle`, `consumer_group`). A record that isn't a valid personal-data erasure is skipped and counted (`invalid`). Subject IDs are never logged.
   - **An account's erasure** deletes its profile, flags, candidates and scores (with tombstones), and its profile pictures and banners with their analysis, faces and crops. Its posts, comments, media, faces in its photos and all their analysis stay under the replacement ID. Later records naming it are stored under the same replacement; a later profile, candidate or picture is dropped.
   - **A person's erasure** deletes the faces linked to them and their person record; their groups open again.
