@@ -4,7 +4,7 @@
 
 > "I want all faces to be checked and ones we know we connect them to the person, while the ones we dont know we keep all the photos of the same person groups as unknown person with id number which we can either connect to another defined person or define them as a new person." (the owner)
 
-This note proposes the design, the contract shape, a CPU and storage estimate and a PR plan. The master's answers to section 9 are under it. **F1 is built** (section 11); F2 to F5 are not.
+This note proposes the design, the contract shape, a CPU and storage estimate and a PR plan. The master's answers to section 9 are under it. **F1 is built** (section 11), and so is **F2a**, the faces of images (section 12); F2b (video frames) to F5 are not.
 
 ## In one paragraph
 
@@ -285,3 +285,32 @@ The face server, its client, the settings and a benchmark. Off by default; nothi
   - a quarter-size copy's face is counted as too small, a plain picture has none, and a non-image is refused;
   - the bench gives a first figure on one CPU.
 - **Section 6 is unchanged.**
+
+**First measurement** (CI, the real models, 1 CPU, 1 worker, public-domain pictures):
+- per image: about 9 ms to decode, 21 ms to find faces at up to 1280 px (166 ms at the 95th percentile, from a 2048 px picture), and 26 ms to align and embed each face;
+- about 10 images a second for this mix;
+- the same face matched itself at 0.996 as a JPEG, 0.968 at three times the size and 0.947 mirrored.
+
+Section 7's estimate (about 35 ms an image) holds for images of 1280 px or less. Embedding is slower than estimated (26 ms a face, not 8).
+
+## 12. Built: F2a (faces of images)
+
+F2 is split in two: F2a (images) and F2b (video frames at 1024 px, the best face per person per video with `frame_ms`).
+- **Which files:** every image the media worker analyses (section 1's table, less videos). It sends the file's own bytes at full size, or its JPEG conversion for HEIC and AVIF, which OpenCV can't read.
+- **When:** after the file is read, before the paid vision call.
+  - With the vision budget spent, the worker fetches the file for its faces alone, then sends it back to wait for the budget. When the file comes back, its faces are known and it isn't sent again.
+  - A file whose vision result is reused (the same SHA-256) is only linked to the faces already kept, or fetched for them if faces were off when it was first analysed.
+- **Failures:**
+  - The server unreachable or failing, or a crop not written: the file goes back to the queue (`analysis.faces.retry_after`, 2 minutes) without losing a try and before its vision call. Within `media.video.frames_only_within` of its deadline (at least an hour), it goes on without its faces. The STT server follows the same rule.
+  - A file the server can't read is kept as `unreadable`, so it isn't sent again. One it refuses (too large) is analysed without faces.
+- **Stored:**
+  - `analysis.face_files` (per SHA-256: the models, the size, found, kept and skipped counts) and `analysis.face_media` (each media item carrying the file, with its source and owning item), from migration 00023.
+  - `analysis.faces` (section 3's fields, the vector as `halfvec(128)`), made by the media role at start, as the embed role makes `analysis.embeddings`. No index yet: F3 adds the HNSW index with the matching.
+  - The crops in the faces bucket as `<sha256>/<n>.jpg`. The same file always gives the same keys, so a retry writes over its own crops.
+- **Erasure:**
+  - Apply mode unlinks the subject's media.
+  - A file no other media carries goes, with its faces, and its crop keys wait in `analysis.face_crop_deletes`. The media role deletes those crops within a minute, since the bucket can't be part of the database transaction.
+  - A file another person's media still carries (a repost) stays.
+  - Record mode changes nothing.
+- **Off by default.** With `faces.enabled`, the pods still start without `S3_BUCKET_FACES` or pgvector: the media role logs `faces off` and analyses as before.
+- **Not yet:** video frames (F2b); the sharpness floor (`min_sharpness` stays 0 until the stored faces of a first day are measured); matching, groups and actions (F3); publishing (F4).

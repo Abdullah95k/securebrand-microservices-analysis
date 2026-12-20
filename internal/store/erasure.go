@@ -23,10 +23,11 @@ import (
 //   - "off" ignores it;
 //   - "apply" deletes everything the analysis service holds about the
 //     author or source: the text of their items, analyses, entity
-//     mentions, media analyses, queue entries and media jobs. The subject
-//     is remembered so their later items are dropped. Idempotent: an
-//     erasure already done is not repeated. Media files still pending are
-//     acknowledged so the collector deletes them.
+//     mentions, media analyses, faces found in their media (with the
+//     crops), queue entries and media jobs. The subject is remembered so
+//     their later items are dropped. Idempotent: an erasure already done is
+//     not repeated. Media files still pending are acknowledged so the
+//     collector deletes them.
 func (s *Store) Erase(ctx context.Context, e core.Erasure, consumer string) (map[string]int64, error) {
 	switch s.ErasureMode {
 	case config.ErasureApply:
@@ -211,6 +212,14 @@ func (s *Store) applyErasure(ctx context.Context, e core.Erasure, consumer strin
 			if err := s.ackPendingMedia(ctx, tx, `source_id = $1`, e.SourceID, consumer); err != nil {
 				return err
 			}
+			// Faces in the source's media (REQ-028), and their crops.
+			fs, err := eraseFaces(ctx, tx, `source_id = $1`, e.SourceID)
+			if err != nil {
+				return err
+			}
+			for k, v := range fs {
+				stats[k] = v
+			}
 			for _, t := range []string{"rollup_topic_daily", "rollup_source_daily", "rollup_entity_daily"} {
 				tag, err := tx.Exec(ctx, `DELETE FROM analysis.`+t+` WHERE source_id = $1`, e.SourceID)
 				if err != nil {
@@ -250,6 +259,14 @@ func (s *Store) applyErasure(ctx context.Context, e core.Erasure, consumer strin
 			stats["media_analyses"] = tag.RowsAffected()
 			if err := s.ackPendingMedia(ctx, tx, `owner_content_id = ANY($1)`, ids, consumer); err != nil {
 				return err
+			}
+			// Faces in the author's media (REQ-028), and their crops.
+			fs, err := eraseFaces(ctx, tx, `owner_content_id = ANY($1)`, ids)
+			if err != nil {
+				return err
+			}
+			for k, v := range fs {
+				stats[k] = v
 			}
 		}
 		sb, _ := json.Marshal(stats)

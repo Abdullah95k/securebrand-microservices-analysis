@@ -42,6 +42,13 @@ credential read from its secret, key by key. */}}
   valueFrom:
     secretKeyRef: {name: {{ $.Values.platformCredentials.secret }}, key: {{ $key }}}
 {{- end }}
+{{- if .Values.faces.enabled }}
+{{- /* The face crops' bucket (REQ-028). Optional: without it the pods
+still start, and the media worker says so and finds no faces. */}}
+- name: SB_ANALYSIS_ANALYSIS__FACES__BUCKET
+  valueFrom:
+    secretKeyRef: {name: {{ .Values.platformCredentials.secret }}, key: {{ .Values.faces.bucketKey | default "S3_BUCKET_FACES" }}, optional: true}
+{{- end }}
 {{- end }}
 {{- if .Values.aiProvider.enabled }}
 - name: SB_ANALYSIS_ANALYSIS__PROVIDERS__{{ .Values.aiProvider.provider | upper }}__API_KEY

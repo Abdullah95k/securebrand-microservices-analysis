@@ -106,8 +106,9 @@ type AnalysisEmbed struct {
 // AnalysisFaces configures faces in images and video frames (REQ-028, the
 // owner's D-095): the face server (OpenCV's YuNet and SFace on CPU, the
 // chart's faces.enabled) finds each face and gives its vector and crop. F1
-// adds the server and its client; the media worker sends files to it from
-// F2. The settings go with each request, so they change without a new
+// adds the server and its client; from F2 the media worker sends it every
+// image it analyses and stores the faces kept (analysis.faces, its crops in
+// Bucket). The settings go with each request, so they change without a new
 // image.
 type AnalysisFaces struct {
 	// Enabled turns faces on; the chart sets it, with URL, when
@@ -133,6 +134,15 @@ type AnalysisFaces struct {
 	DetectMaxSide int `koanf:"detect_max_side"`
 	// CropQuality: the JPEG quality of the 112x112 crops.
 	CropQuality int `koanf:"crop_quality"`
+	// Bucket holds the crops (the master: securebrand-prod-faces, kept
+	// forever; the chart reads S3_BUCKET_FACES from platform-credentials).
+	// Without it the media worker says so and finds no faces.
+	Bucket string `koanf:"bucket"`
+	// RetryAfter: a file whose faces couldn't be looked for (the server
+	// unreachable or failing, or the crops not written) goes back to the
+	// queue for this long without losing a try; near its deadline it is
+	// analysed without its faces.
+	RetryAfter time.Duration `koanf:"retry_after"`
 }
 
 // AnalysisKeywords configures the keyword variants (the owner, 20 Dec
@@ -780,8 +790,9 @@ func (a *Analysis) Validate() error {
 	}
 	if f := a.Faces; f.Enabled && (f.URL == "" || f.Timeout <= 0 || f.MinFacePx < 1 || f.MinFacePx > 10000 ||
 		f.MinScore < 0 || f.MinScore > 1 || f.MaxYaw < 0 || f.MaxYaw > 10 || f.MinSharpness < 0 || f.MaxFaces < 1 ||
-		f.MaxFaces > 1000 || f.DetectMaxSide < 160 || f.DetectMaxSide > 4096 || f.CropQuality < 10 || f.CropQuality > 100) {
-		errs = append(errs, errors.New("analysis.faces needs url, timeout > 0, min_face_px 1 to 10000, min_score 0 to 1, max_yaw 0 to 10, min_sharpness >= 0, max_faces 1 to 1000, detect_max_side 160 to 4096 and crop_quality 10 to 100 when enabled"))
+		f.MaxFaces > 1000 || f.DetectMaxSide < 160 || f.DetectMaxSide > 4096 || f.CropQuality < 10 || f.CropQuality > 100 ||
+		f.RetryAfter <= 0) {
+		errs = append(errs, errors.New("analysis.faces needs url, timeout > 0, min_face_px 1 to 10000, min_score 0 to 1, max_yaw 0 to 10, min_sharpness >= 0, max_faces 1 to 1000, detect_max_side 160 to 4096, crop_quality 10 to 100 and retry_after > 0 when enabled"))
 	}
 	if k := a.Keywords; k.File != "" {
 		if _, ok := a.Providers[k.Route.Provider]; !ok {

@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 17:00 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 17:15 (Iraq time).*
 
 ## Where it stands
 
@@ -649,3 +649,17 @@
   - **New:** `analysis.faces` settings, the `internal/faces` client, `sb-analysis faces health|bench`, and metrics `sb_analysis_face_requests_total`, `sb_analysis_face_request_seconds` and `sb_analysis_faces_total`.
   - Nothing calls the server yet (the media worker does from F2), and nothing is stored. No migration, topic or AI cost.
   - **Checked in CI** with the real models on a public-domain portrait.
+- **20 Dec, 17:05 Iraq time: F1 merged (#95, `1690e90`) and sent to the master to pin.** First measurement, with the real models in CI (1 CPU, 1 worker, public-domain pictures):
+  - one face found in NASA's portrait (score 0.93), none in a picture of a coffee cup;
+  - the same face matched itself at 0.996 as a JPEG, 0.968 three times as large, and 0.947 mirrored (SFace's usual same-person line is 0.363);
+  - per image: about 9 ms to decode and 21 ms to find faces (166 ms at the 95th percentile, from the 2048-pixel picture), and 26 ms to align and embed each face;
+  - about 10 images a second on one CPU for this mix.
+- **20 Dec, 17:15 Iraq time: REQ-028 F2a built (faces of images kept; pull request open).** Off until `faces.enabled`.
+  - **The media worker** sends the face server every image it analyses (post and comment images, covers, monitored accounts' profile pictures, thumbnails at full size) and keeps the faces. Video frames come in F2b.
+  - **New tables:** `analysis.face_files`, `analysis.face_media` and `analysis.face_crop_deletes` (migration 00023), and `analysis.faces`, made at start by the media role because its vectors need pgvector. Crops go to the bucket from `S3_BUCKET_FACES` in `platform-credentials` (optional in the chart).
+  - **Faces belong to the file:** one with the same SHA-256 as a file looked at before is only linked. While the vision budget is spent, a file is fetched once for its faces alone.
+  - **If the server or the bucket fails,** the file comes back after `analysis.faces.retry_after` (2 minutes) without losing a try. Near its deadline it is analysed without its faces.
+  - **Erasure in apply mode** removes the subject's faces and their crops; record mode changes nothing.
+  - **New settings:** `analysis.faces.bucket` and `retry_after`.
+  - **New metrics:** `sb_analysis_face_files_total` and `sb_analysis_face_crop_deletes_total`.
+  - Nothing is published and no agent view shows faces (F4). No topic, field or schema changed, and no AI cost.

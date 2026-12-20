@@ -174,8 +174,9 @@ embed:
 # and SFace turns each into a 128-number vector, on CPU; built from this
 # repository (deploy/docker/Dockerfile --target analysis-faces, the models
 # inside, pinned by SHA-256; the platform builds it and sets faces.image).
-# On, analysis.faces is turned on and pointed at it; the media worker sends
-# it files from REQ-028 F2. It keeps nothing. Off by default.
+# On, analysis.faces is turned on and pointed at it, and the media worker
+# sends it every image it analyses and keeps the faces (their crops in the
+# bucket named by bucketKey). The server keeps nothing. Off by default.
 faces:
   enabled: false
   replicas: 1
@@ -190,6 +191,11 @@ faces:
   resources:
     requests: {cpu: "1", memory: 1Gi}
     limits: {memory: 1536Mi}
+  # The crops' bucket name, a key of platformCredentials.secret (the master:
+  # securebrand-prod-faces, analysis's S3 key reads and writes it). Read only
+  # with platformCredentials.enabled; optional, so the pods start without it
+  # (the media worker then finds no faces and says so).
+  bucketKey: S3_BUCKET_FACES
 
 # The owner's keyword list for the keyword variants (the owner, 20 Dec
 # 2026): a Secret the platform's bootstrap writes (never in git), one
