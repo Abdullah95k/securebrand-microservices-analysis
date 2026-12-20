@@ -164,6 +164,15 @@ func TestContractToAnalysisEndToEnd(t *testing.T) {
 	if h := res("fb:comment:13"); h.GetAuthorId() != "" {
 		t.Errorf("hidden author's comment carries author_id %q", h.GetAuthorId())
 	}
+	// Why each was read (contracts v1.6.0, owner D-093): the post, the
+	// comment naming a tracked brand, and the others by the sample (the
+	// default share reads every comment).
+	for id, want := range map[string]string{"fb:post:1": "post", "fb:comment:11": "brand", "fb:comment:12": "sample",
+		"fb:comment:13": "sample"} {
+		if r := res(id).GetReadReason(); r != want {
+			t.Errorf("%s read_reason %q, want %q", id, r, want)
+		}
+	}
 	if n := count(t, a, `SELECT count(*) FROM analysis.content_items WHERE content_id = 'fb:comment:13' AND author_key IS NULL`); n != 1 {
 		t.Error("a hidden author got an author key")
 	}
