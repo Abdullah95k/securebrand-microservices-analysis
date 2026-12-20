@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 14:25 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 14:40 (Iraq time).*
 
 ## Where it stands
 
@@ -34,7 +34,7 @@
 - Don't register `securebrand.content.*` or `securebrand.common.*` in any shared Schema Registry. In production the platform registers every subject and creates every topic.
 - Don't create or change topics on a Kafka shared with another service.
 - Nothing on the shared server (201.79.36.209) without the owner's approval.
-- What goes to an AI provider doesn't change: phone numbers, e-mails and author names never leave (D-010).
+- ~~What goes to an AI provider doesn't change: phone numbers, e-mails and author names never leave (D-010).~~ Replaced by the owner's D-094 (20 Dec): names, phone numbers and e-mails may go to the AI providers; the platform turns `privacy.mask_pii` and `privacy.mask_tagged_users` off in production (config only).
 - Erasure stays as it is (it records, deletes nothing); don't remove it, and don't apply it without the owner's written order.
 - Every analysis result is kept, every version.
 - Keep this document current.
@@ -596,3 +596,7 @@
   - **What:** every result on `analysis.result.v1` carries `read_reason` (`post`, `brand`, `top`, `sample`, `hot`; empty for items stored before 20 Dec), from `content_items.read_reason`. The master tagged contracts v1.6.0 (securebrand-contracts PR #8); the platform's ClickHouse writer adds the column next.
   - **Checked:** every result passes the v1.6.0 conformance checks (production mode) in the end-to-end test, which now checks each item's reason; an adopted item publishes its stored reason.
   - **Merged:** #86 as `7976f84` (14:24 Iraq time); it includes #85, so pinning it covers both. Sent to the master; the only setting asked is `config.analysis.comments.metrics_topic: "true"`. D-093 item 6 is done on this side.
+- **20 Dec, 14:40 Iraq time: the owner's D-094 (via the master); proposals sent, nothing built yet.**
+  - **1. Masking off:** "No its fine to send the Names, phone numbers and e-mails to the AI". The platform sets `config.analysis.privacy.mask_pii` and `mask_tagged_users` to `false` (PR #243). No code change is needed: the analysis prompts, entity curation and media all follow these two settings (the embed role will too once it sends text to OpenAI). Unchanged unless the owner says otherwise: `agent.texts` still masks phones and e-mails for the clients' agents (that view is not the AI), and author names are still not put in prompts (only the page's name is, as before). Legal point put to the owner, not decided here: personal data now goes to the AI providers (Anthropic; OpenAI for embeddings).
+  - **2. Embeddings through OpenAI:** proposed `text-embedding-3-large` at 1024 dimensions (OpenAI's multilingual retrieval benchmark favours it clearly over `-small`; Kurdish is in no public benchmark), $0.13 per million tokens, about $2 a day at today's caps, on its own budget line `analysis.embed.daily_usd: 3` inside the $60. The key: Secret `openai-provider`, key `API_KEY`. The local bge-m3 server stays as an option and is simply not turned on. Waiting for the master's yes.
+  - **3. REQ-027, a keyword list that grows:** design note, contract shape and PR plan in [`keyword-discovery-plan.md`](master/keyword-discovery-plan.md): daily candidates from matched items (hashtags, phrases, rising terms, newly approved entities), a Haiku check on the keywords route (about $0.01 a day, so no raise to $2), at most 20 active per group, 14-day expiry, pins and blocks win, a separate compacted topic `analysis.discovered_keywords.v1` proposed. Three PRs, about a day and a half in all. Waiting for the master's answers.
