@@ -428,11 +428,13 @@ func orDefault(s, d string) string {
 	return s
 }
 
-// publishAdopted publishes an adopted item's current analysis on
+// publishCurrent publishes an item's current analysis on
 // analysis.result.v1, in the contract's format with the contract's IDs and
-// envelope.version, as if it had just been analysed: no AI call. It reports
-// false when the item has no current analysis.
-func publishAdopted(ctx context.Context, tx pgx.Tx, it *core.Item) (bool, error) {
+// envelope.version, as if it had just been analysed: no AI call. It serves
+// adopted items, and items republished under an erased account's
+// replacement ID (D-098). It reports false when the item has no current
+// analysis.
+func publishCurrent(ctx context.Context, tx pgx.Tx, it *core.Item) (bool, error) {
 	var res []byte
 	var p core.Provenance
 	var route string

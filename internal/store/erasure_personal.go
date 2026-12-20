@@ -15,6 +15,7 @@ import (
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/topics"
 )
 
 // Erasure of personal data (lifecycle.erasure.v1, contracts v1.8.0, the
@@ -365,6 +366,12 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 		if err := exec("pictures", `DELETE FROM analysis.media_jobs WHERE media_id = ANY($1)`, pics); err != nil {
 			return nil, err
 		}
+		// E2: their records still waiting to be published (with its
+		// names) go too; analysis.media.v1 isn't compacted, so nothing
+		// more is sent for them.
+		if err := exec("", `DELETE FROM analysis.outbox WHERE topic = $1 AND key = ANY($2)`, topics.AnalysisMedia, pics); err != nil {
+			return nil, err
+		}
 	}
 	// The content stays, under rep. The items first: their keys find their
 	// analyses (every version) and their rollup days.
@@ -421,12 +428,21 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 	if err := exec("mentions", `UPDATE analysis.entity_mentions SET author_key = $2 WHERE author_key = $1`, key, rkey); err != nil {
 		return nil, err
 	}
+	// The media analyses of its files, kept to be published again.
+	rows, err = tx.Query(ctx, `UPDATE analysis.media_analyses SET source_id = $2 WHERE source_id = $1 RETURNING media_id`, id, rep)
+	if err != nil {
+		return nil, fmt.Errorf("erase media_analyses: %w", err)
+	}
+	media, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("erase media_analyses: %w", err)
+	}
+	stats["media_analyses"] += int64(len(media))
 	for _, q := range []struct{ name, sql string }{
 		{"mentions", `UPDATE analysis.entity_mentions SET source_id = $2 WHERE source_id = $1`},
 		{"", `UPDATE analysis.analysis_queue SET source_id = $2 WHERE source_id = $1`},
 		{"media", `UPDATE analysis.media_jobs SET source_id = $2 WHERE source_id = $1`},
 		{"media", `UPDATE analysis.media_jobs SET owner_content_id = $2 WHERE owner_content_id = $1`},
-		{"media_analyses", `UPDATE analysis.media_analyses SET source_id = $2 WHERE source_id = $1`},
 		{"media_analyses", `UPDATE analysis.media_analyses SET owner_content_id = $2 WHERE owner_content_id = $1`},
 		{"face_links", `UPDATE analysis.face_media SET source_id = $2 WHERE source_id = $1`},
 		{"face_links", `UPDATE analysis.face_media SET owner_content_id = $2 WHERE owner_content_id = $1`},
@@ -458,6 +474,18 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 		UNION SELECT day FROM analysis.rollup_entity_daily WHERE source_id = $1
 		UNION SELECT day FROM analysis.rollup_flag_daily WHERE source_id = $1
 		ON CONFLICT (day) DO UPDATE SET marked_at = now()`, id); err != nil {
+		return nil, err
+	}
+	// E2: its flag waiting to be published goes (analysis.author.v1 isn't
+	// compacted: nothing more is sent for it), and the records that named
+	// it are published again under rep.
+	if err := exec("", `DELETE FROM analysis.outbox WHERE topic = $1 AND key = $2`, topics.AnalysisAuthor, id); err != nil {
+		return nil, err
+	}
+	if stats["republished_results"], err = republishItems(ctx, tx, keys); err != nil {
+		return nil, err
+	}
+	if stats["republished_media"], err = s.republishMedia(ctx, tx, media, ids); err != nil {
 		return nil, err
 	}
 	return stats, nil

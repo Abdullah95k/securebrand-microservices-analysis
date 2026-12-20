@@ -85,8 +85,19 @@ func TestPublishedRecordsCarryNames(t *testing.T) {
 		m.GetAuthorId() != user || m.GetAuthorHandle() != "ali.k" || m.GetAuthorName() != "Ali K" {
 		t.Fatalf("comment's photo: %+v", m)
 	}
-	if m := media["tt:media:p1"]; m == nil || m.GetAccountName() != "Asiacell" || m.GetAuthorId() != "" || m.GetAuthorName() != "" {
+	if m := media["tt:media:p1"]; m == nil || m.GetAccountName() != "Asiacell" || m.GetAuthorId() != "" || m.GetAuthorName() != "" ||
+		m.GetProvenance().GetAnalysisVersion() != 1 {
 		t.Fatalf("post's photo: %+v", m)
+	}
+	// Analysed again, the file's record has the next version (consumers
+	// keep the highest) and an event id of its own.
+	if err := s.FinishMedia(ctx, MediaResult{Job: *jobs[1], Result: core.MediaResult{Description: "صورة ثانية"}, OwnerTime: at,
+		Consumer: ContractConsumer, Prov: core.Provenance{Provider: "p", Model: "m", Route: core.RouteImage, AnalyzedAt: time.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	again := outboxOf(t, s, topics.AnalysisMedia, func() *analysisv1.MediaAnalysis { return &analysisv1.MediaAnalysis{} })
+	if m := again[len(again)-1]; m.GetMediaId() != "tt:media:p1" || m.GetProvenance().GetAnalysisVersion() != 2 || m.GetEventId() != "tt:media:p1:2" {
+		t.Fatalf("analysed again: %+v", m)
 	}
 
 	// The author's bot level changes: the flag names the author.

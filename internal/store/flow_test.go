@@ -453,7 +453,7 @@ func TestErasureModes(t *testing.T) {
 	red := comment("fb:comment:1", "", at, "author-x")
 	red.Status = core.StatusRedacted
 	st, err := s.Ingest(ctx, []*core.Item{comment("fb:comment:2", "نص جديد", at, "author-x"), red}, plan)
-	if err != nil || st.Suppressed != 0 || st.New != 1 || st.RedactedKept != 1 || st.Redacted != 0 {
+	if err != nil || st.Suppressed != 0 || st.New != 1 || st.Redacted != 1 {
 		t.Fatalf("ingest in record mode: %+v %v", st, err)
 	}
 	if n := count(t, s, `SELECT count(*) FROM analysis.content_items WHERE content_id = 'fb:comment:1' AND text IS NOT NULL`); n != 1 {
@@ -499,5 +499,40 @@ func TestUnchangedRescrapeKeepsTagSpans(t *testing.T) {
 	}
 	if n := count(t, s, `SELECT count(*) FROM analysis.content_items WHERE tag_spans = '{0,10}'`); n != 1 {
 		t.Fatal("unchanged re-scrape did not fill the tag spans")
+	}
+}
+
+// TestRedactionKeepsText: owner D-098 (the master, 20 Dec). A comment fbs
+// publishes as redacted keeps its stored text, media and results, in
+// apply mode too; it is counted as redacted.
+func TestRedactionKeepsText(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Add(-2 * time.Hour)
+	a := comment("fb:comment:1", "اسياسيل زين", at, "author-x")
+	a.MediaIDs = []string{"fb:media:1"}
+	if _, err := s.Ingest(ctx, []*core.Item{a}, plan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.WriteResults(ctx, []ItemResult{{Item: *a, Route: core.RouteComment, InputHash: a.InputHash(),
+		Result: core.Result{Sentiment: "neutral"}, Prov: core.Provenance{Provider: "p", Model: "m", AnalyzedAt: time.Now()}}},
+		RequestOutcome{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{config.ErasureApply, config.ErasureRecord} {
+		s.ErasureMode = mode
+		red := comment("fb:comment:1", "", at, "author-x")
+		red.Status = core.StatusRedacted
+		st, err := s.Ingest(ctx, []*core.Item{red}, plan)
+		if err != nil || st.Redacted != 1 {
+			t.Fatalf("%s: %+v %v", mode, st, err)
+		}
+		if n := count(t, s, `SELECT count(*) FROM analysis.content_items WHERE content_id = 'fb:comment:1' AND text = 'اسياسيل زين'
+			AND media_ids = '{fb:media:1}' AND status = 'visible'`); n != 1 {
+			t.Fatalf("%s: a redaction changed the stored comment", mode)
+		}
+		if n := count(t, s, `SELECT count(*) FROM analysis.analyses WHERE content_id = 'fb:comment:1' AND is_current`); n != 1 {
+			t.Fatalf("%s: a redaction deleted the result", mode)
+		}
 	}
 }

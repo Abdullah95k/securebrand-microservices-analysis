@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 18:27 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 18:48 (Iraq time).*
 
 ## Where it stands
 
@@ -702,5 +702,14 @@
   - **A person's erasure** deletes the faces linked to them and their person record; their groups open again.
   - **`fb.erasure.v1`** (and the switched-off `content.erasure.v1`) are now recorded only, in apply mode too. `erasures apply` takes only `lifecycle.erasure.v1` requests and needs the hash key.
   - **New:** migration 00027 (`analysis.erasure_suppressions`, columns on `analysis.erasures`), setting `analysis.erasure.hash_key` (hex; from `platform-credentials` key `ANALYSIS_ERASURE_HASH_KEY`, optional in the chart), metrics `sb_analysis_erasures_pending` and `sb_analysis_erasure_replaced_total`. Contracts v1.8.0.
-  - **Question for the master:** in apply mode, a collector's redaction (an item published as `redacted`) still blanks the item's stored text, as before D-098. Should redactions keep the text too, now that apply mode is for D-098?
+  - **Question for the master:** in apply mode, a collector's redaction (an item published as `redacted`) still blanks the item's stored text, as before D-098. Should redactions keep the text too, now that apply mode is for D-098? *(Answered at 18:32: yes, in E2; below.)*
   - No topic, field or schema changed. No AI cost. Republishing (E2) is next.
+- **20 Dec, 18:32 Iraq time: the master answered the redaction question.** "Redactions: yes, keep the text whatever the mode, in E2." Two owner decisions already cover it: D-098 and the earlier "privacy check off, don't check anything". A `redacted` item keeps its stored text, media IDs and results; only the author's personal fields would be cleared, as for an erased account. It is still counted as redacted. fbs will republish under a replacement ID instead, so redactions will be rare.
+- **20 Dec, 18:34 Iraq time: D-098 E1 merged (#100, `76219cd`) and sent to the master to pin.** Production stays in record mode until E2 is pinned.
+- **20 Dec, 18:48 Iraq time: D-098 E2 built (republishing under the replacement ID; redactions keep their text; pull request open).**
+  - **Republished, in the erasure's own transaction:** each contract item an account's erasure rewrites goes out again on `analysis.result.v1` under the replacement ID, without the account's names, with the next `analysis_version` (consumers keep the highest). The current analysis is copied to that new stored version, so the stored and published numbers match; the earlier version stays. The account's files, and the files of those items, go out again on `analysis.media.v1` with their version + 1.
+  - **Dropped from the outbox:** records still waiting for those items and files, for the account's pictures and banners, its author flags and its candidate scores (a published score still gets a tombstone).
+  - **`analysis.author.v1`:** nothing more is sent for the account or for any replacement ID; no tombstone (the topic isn't compacted), as the master said.
+  - **Redactions:** a `redacted` comment keeps its stored text, media and results in every mode, and is still counted as redacted. fbs's comments carry no author name, handle or picture here (only a hashed key), so nothing else is cleared.
+  - **One change to note for consumers:** a file's `analysis.media.v1` record now carries a growing `analysis_version` (migration 00028 adds `media_analyses.version`). Before, it was always 1, even when a file was analysed again. A re-analysis's record now gets its own event ID (`<media id>:<version>`). No topic, field or schema changed.
+  - In the tests, the republished records pass the contract's conformance checks. No AI cost. After this is pinned, and with the hash key set, the master can switch `analysis.erasure.mode` to `apply`. F3b (face actions) is next.

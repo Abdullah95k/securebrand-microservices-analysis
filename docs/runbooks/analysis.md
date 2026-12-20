@@ -336,7 +336,7 @@ Results (`analysis.result.v1`, `analysis.media.v1`) and media acks (`fb.media.pr
 Since 20 Dec 2026 (D-086): analysed posts and comments become vectors made by a local model on the cluster's CPUs. The model is BAAI/bge-m3, served by Hugging Face's text-embeddings-inference, the chart's `embed` component. There is no outside vendor and no bill.
 - **On:** `embed.enabled: true` in the chart starts the server (one pod, a 10 GiB volume for the model). It turns on `analysis.embed`, sets its url, and adds the `embed` role to the component that runs the pipeline.
 - **Database:** the vectors need **pgvector** in the analysis database: a superuser runs `CREATE EXTENSION vector` once (pgvector 0.7 or later, for `halfvec`). The role makes `analysis.embeddings` (`halfvec(1024)` keyed by `content_id`, with an HNSW index for cosine distance) and the agent view `agent.item_embeddings` at start. Without pgvector it logs `analysis: embeddings not set up; the embed role waits` every 10 minutes, and the pod's other roles carry on.
-- **Flow:** storing an item's analysis queues it in `analysis.embed_queue`; an edit, analysed again, queues it again. The role takes `analysis.embed.batch` items at a time and stores their vectors. An item with no text left (redacted, gone) is dropped with its vector. A failed request puts the batch back for a minute.
+- **Flow:** storing an item's analysis queues it in `analysis.embed_queue`; an edit, analysed again, queues it again. The role takes `analysis.embed.batch` items at a time and stores their vectors. An item with no text left is dropped with its vector. A failed request puts the batch back for a minute.
 - **Watch:**
   - `sb_analysis_embed_pending` should stay small. It grows if the server can't keep up: give it more CPU, or a second server.
   - `sb_analysis_embeddings_total{outcome}`: embedded, empty, failed.
@@ -360,7 +360,7 @@ Since the owner's D-094 (20 Dec 2026), the vectors can come from OpenAI's embedd
 - **Budget:** its own line, `analysis.embed.daily_usd` (3), inside `analysis.budget.daily_usd`. When the line or the day's total is reached, batches wait in the queue: the role logs `analysis: embeddings wait, budget reached` at most every 10 minutes and checks again after 10 minutes. Nothing is lost; the queue (`sb_analysis_embed_pending`) grows until the next day.
 - **Watch:** `sb_analysis_embeddings_total{outcome="deferred"}` (waiting for budget) and `{outcome="failed"}` (an error from the API, logged as `analysis: embed` with OpenAI's message; the batch goes back for a minute). Tokens and cost also show in `sb_analysis_tokens_total{route="embed"}` and `sb_analysis_cost_usd_total{route="embed"}`.
 - **Off:** `config.analysis.embed.enabled: false`. The queue and the vectors stay.
-- **Erasure (D-098):** an erased account's items keep their vectors (their text stays), under its replacement ID. A collector's redaction in apply mode deletes the item's vector and queue place.
+- **Erasure (D-098):** an erased account's items keep their vectors (their text stays), under its replacement ID. A collector's redaction keeps the item's vector too (its text stays).
 
 ## Faces (REQ-028)
 
@@ -451,7 +451,7 @@ The owner's D-095: every face is checked, linked to a known person or grouped as
 Since 20 Dec 2026 (the owner: "Show the names and all information of all accounts/pages not just codes"), every account a contract record names is kept in `analysis.accounts` by its latest handle, display name and link. That covers a post's account and author, a comment's author, and the accounts a post mentions, tags or has as co-authors; fbs's posts give their page's name. An unchanged name writes nothing. A comment whose author the platform hides has no name: the platform never sends it.
 - The agent views `agent.items`, `agent.texts` and `agent.mentions` show `source_handle`, `source_name`, `author_id`, `author_handle` and `author_name` next to the IDs.
 - **On the published records** (contracts v1.3.0/v1.4.0): `analysis.result.v1` carries `account_handle`, `account_name`, `author_handle` and `author_name`; `analysis.media.v1` carries the account's and, for a file whose item has another author (a comment's photo), `author_id`, `author_handle` and `author_name`; `analysis.author.v1` carries `author_handle` and `author_name`. They are the latest known names from `analysis.accounts`, read when the record is written (one read for a whole batch of results); an account with no stored name falls back to the item's source name. A hidden author has none.
-  - **Erasure:** a record already published keeps the name until the topic's retention ends (the platform sets it; `configs/topics.yaml` has 7 days for `analysis.result.v1` and `analysis.media.v1`, 30 for `analysis.author.v1`); records written after the erasure have none (its `analysis.accounts` row is gone). Republishing them under the replacement ID is D-098 E2.
+  - **Erasure:** a record already published keeps the name until the topic's retention ends (the platform sets it; `configs/topics.yaml` has 7 days for `analysis.result.v1` and `analysis.media.v1`, 30 for `analysis.author.v1`); records written after the erasure have none (its `analysis.accounts` row is gone). Applying the erasure publishes them again under the replacement ID, without names (D-098 E2; see [Erasure](#erasure)).
 - Unchanged: tagged people's names are still hidden in text sent to the AI provider, and phones and emails are masked in `agent.texts`, until the owner decides otherwise (a legal point put to the owner).
 - With `analysis.erasure.mode: apply`, an account's personal-data erasure (D-098) deletes its row, and records naming it later don't add it back.
 
@@ -590,9 +590,9 @@ Personal data is erased from **`lifecycle.erasure.v1`** requests (contracts v1.8
 
 | Mode | Effect |
 |---|---|
-| **`record`** (default; production today) | The request is stored in `analysis.erasures` (`mode = record`) and **nothing is deleted, replaced or suppressed**. A `lifecycle.erasure.v1` request waits, with its subject, until apply mode applies it. A comment the collector later publishes as `redacted` keeps its text and results here (counted as `RedactedKept`). |
+| **`record`** (default; production today) | The request is stored in `analysis.erasures` (`mode = record`) and **nothing is deleted, replaced or suppressed**. A `lifecycle.erasure.v1` request waits, with its subject, until apply mode applies it. A comment the collector later publishes as `redacted` keeps its text and results (as in every mode, below). |
 | `off` | The event is counted and logged, nothing else. |
-| `apply` | `lifecycle.erasure.v1` requests are applied as they arrive, and those record mode kept within a minute (oldest first, 20 at a time). **Only with the hash key** (below); without it they wait. The master switches to apply after D-098 E2 is merged and pinned. A collector's redaction then deletes the item's text, as before. |
+| `apply` | `lifecycle.erasure.v1` requests are applied as they arrive, and those record mode kept within a minute (oldest first, 20 at a time). **Only with the hash key** (below); without it they wait. The master switches to apply once D-098 E2 is pinned and the key is set. |
 
 **What applying an account's erasure does** (`<platform>:account:<id>`, with its `replacement_id` `<platform>:account:erased:<random>`):
 - **Deleted:** its profile (handle, name, bio in `analysis.accounts`), its author flags and their correction log (`analysis.authors`, `analysis.author_overrides`), its candidates and scores (with a tombstone on the compacted topic), its profile pictures and banners (jobs, analysis, logo mentions, faces and crops; pending files are acknowledged so the collector deletes them). A person seeded from it loses the link.
@@ -612,7 +612,14 @@ Personal data is erased from **`lifecycle.erasure.v1`** requests (contracts v1.8
 - `sb-analysis erasures list`: the requests received, their mode and whether they were applied (no subject IDs).
 - `sb-analysis erasures apply --request <id> --yes-delete`: applies one waiting `lifecycle.erasure.v1` request, **on the owner's written order only**, whatever the mode. It needs the hash key and can't be undone. `fb.erasure.v1` requests are refused. On the pilot: `make analysis-cmd ARGS='erasures apply --request <id> --yes-delete'`.
 
-**Not yet (D-098 E2):** republishing the affected `analysis.result.v1` and `analysis.media.v1` records with the replacement ID and a higher version, and stopping `analysis.author.v1` for the subject.
+**Published again (D-098 E2), in the same transaction as the erasure:**
+- **`analysis.result.v1`:** each contract item the erasure rewrote is published again under the replacement, without the account's names, with the next `analysis_version` (consumers keep the highest). Its current analysis is kept as a new stored version, a copy, so the stored and published numbers stay the same; the earlier one stays, no longer current, and the entity mentions move to the new one. fbs's own items aren't published, as before.
+- **`analysis.media.v1`:** the analyses of the account's files, and of files in the items it rewrote, are published again with their version + 1. (Since E2 a file analysed again also gets the next version; it was always 1.)
+- **Dropped from the outbox:** records still waiting for those items and files, for its pictures and banners, its author flags and its candidate scores (a published score gets a tombstone, above).
+- **`analysis.author.v1`:** nothing more is sent for the account (not compacted, so no tombstone; a record already published leaves with the topic's retention). Flags of a replacement ID are never sent.
+- A replay changes no row, so publishes nothing again. Counts are in the apply log: `republished_results`, `republished_media`.
+
+**Redactions (owner D-098, the master 20 Dec):** a comment the collector publishes as `redacted` keeps its stored text, media and results, held or not, **whatever the mode**; a blank text never replaces the stored one. It is still counted as `redacted` (`sb_analysis_items_ingested_total{outcome="redacted"}`). fbs's comments carry no author name, handle or picture here (only a hashed key), so there is nothing else to clear. fbs will republish under a replacement ID instead, so redactions should be rare.
 
 ## Entities: brand list and review
 

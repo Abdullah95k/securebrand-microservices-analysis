@@ -48,7 +48,7 @@ func TestMatchedBy(t *testing.T) {
 
 	m := mediaEvent(&MediaResult{Job: core.MediaJob{MediaID: "fb:media:1", OwnerContentID: "fb:post:1", SourceID: "fb:account:9", Kind: "photo"},
 		Result: core.MediaResult{Description: "x", Entities: []core.Entity{{ID: "asiacell", Name: "Asiacell", Type: "brand", Origin: "image", Confidence: 0.8}}},
-		Prov:   core.Provenance{Provider: "p", Model: "m", Route: core.RouteImage, AnalyzedAt: at}})
+		Prov:   core.Provenance{Provider: "p", Model: "m", Route: core.RouteImage, AnalyzedAt: at}}, 1)
 	if e := m.GetEntities()[0]; e.GetMatchedBy() != "ai" || e.GetMatchScore() != 0.8 {
 		t.Fatalf("media mention %q %v", e.GetMatchedBy(), e.GetMatchScore())
 	}

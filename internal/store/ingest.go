@@ -28,13 +28,14 @@ type Planner func(it *core.Item) Plan
 
 // IngestStats counts what an ingest batch did.
 type IngestStats struct {
-	New, Edited, Unchanged, Skipped, Deleted, Redacted, Suppressed int
+	New, Edited, Unchanged, Skipped, Deleted, Suppressed int
+	// Redacted counts items fbs published as redacted. Their stored text,
+	// media and results are kept, whatever analysis.erasure.mode (owner
+	// D-098, the master, 20 Dec).
+	Redacted int
 	// Replaced counts items naming an erased account (D-098), stored with
 	// its replacement ID in its place.
 	Replaced int
-	// RedactedKept counts redactions not applied: analysis.erasure.mode is
-	// not "apply", so the stored text and results are kept.
-	RedactedKept int
 	// Adopted counts items analysed from fbs's own topics arriving for the
 	// first time through the contract: their stored analysis is published,
 	// with no new AI call (the cut-over, decision 17).
@@ -75,8 +76,9 @@ type indexRow struct {
 // Ingest stores a batch of items: new items are inserted and queued (or
 // marked skipped when they have no text), edits update the text and are
 // queued again, unchanged re-scrapes write nothing, deletions are marked
-// and redactions remove the text and everything derived from it. Items of
-// erased subjects are dropped.
+// and redactions are counted, keeping what is stored (owner D-098). Items
+// of subjects erased before D-098 are dropped; items naming an account
+// erased under D-098 are stored under its replacement ID.
 func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (IngestStats, error) {
 	var st IngestStats
 	items = latest(items)
@@ -129,7 +131,6 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 			return err
 		}
 		b := &pgx.Batch{}
-		var redact []itemKey
 		var adopt []*core.Item
 		now := time.Now().UTC()
 		share := s.CommentShare
@@ -150,16 +151,13 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 			ex, seen := existing[it.ContentID]
 			switch it.Status {
 			case core.StatusRedacted:
-				switch {
-				case seen && s.DeletesOnErasure():
-					redact = append(redact, itemKey{ex.createdAt, it.ContentID})
+				// Owner D-098 (the master, 20 Dec): a redaction keeps the
+				// stored text, media and results, held or not, whatever
+				// the mode, and never overwrites them with the blank.
+				// fbs's comments carry no author name, handle or picture
+				// here (only a hashed key), so nothing else goes.
+				if seen {
 					st.Redacted++
-				case seen:
-					st.RedactedKept++
-				case s.DeletesOnErasure() && s.CommentTop > 0 && it.Kind != core.KindPost:
-					// A held comment redacted: its text and counts go.
-					b.Queue(`DELETE FROM analysis.comment_holds WHERE content_id = $1`, it.ContentID)
-					b.Queue(`DELETE FROM analysis.comment_ranks WHERE content_id = $1`, it.ContentID)
 				}
 				continue
 			case core.StatusDeleted:
@@ -426,13 +424,8 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 				return err
 			}
 		}
-		if len(redact) > 0 {
-			if _, err := eraseItems(ctx, tx, s, redact, true); err != nil {
-				return err
-			}
-		}
 		for _, it := range adopt {
-			published, err := publishAdopted(ctx, tx, it)
+			published, err := publishCurrent(ctx, tx, it)
 			if err != nil {
 				return err
 			}

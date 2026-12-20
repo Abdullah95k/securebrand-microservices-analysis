@@ -195,7 +195,8 @@ func (s *Store) FinishMedia(ctx context.Context, r MediaResult) error {
 			return err
 		}
 		logos, _ := json.Marshal(r.Result.Logos)
-		if _, err := tx.Exec(ctx, `INSERT INTO analysis.media_analyses (media_id, owner_content_id, platform, source_id, kind, analyzed_at,
+		var version int
+		if err := tx.QueryRow(ctx, `INSERT INTO analysis.media_analyses (media_id, owner_content_id, platform, source_id, kind, analyzed_at,
 			provider, model, prompt_version, taxonomy_version, description, text_in_image, transcript, logos, result, ad_type, legal,
 			sha256, reused_from)
 			VALUES ($1, NULLIF($2,''), $3, NULLIF($4,''), $5, $6, $7, $8, $9, $10, NULLIF($11,''), NULLIF($12,''), NULLIF($13,''), $14, $15,
@@ -203,10 +204,12 @@ func (s *Store) FinishMedia(ctx context.Context, r MediaResult) error {
 			ON CONFLICT (media_id) DO UPDATE SET analyzed_at = EXCLUDED.analyzed_at, provider = EXCLUDED.provider, model = EXCLUDED.model,
 				prompt_version = EXCLUDED.prompt_version, taxonomy_version = EXCLUDED.taxonomy_version, description = EXCLUDED.description,
 				text_in_image = EXCLUDED.text_in_image, transcript = EXCLUDED.transcript, logos = EXCLUDED.logos, result = EXCLUDED.result,
-				ad_type = EXCLUDED.ad_type, legal = EXCLUDED.legal, sha256 = EXCLUDED.sha256, reused_from = EXCLUDED.reused_from`,
+				ad_type = EXCLUDED.ad_type, legal = EXCLUDED.legal, sha256 = EXCLUDED.sha256, reused_from = EXCLUDED.reused_from,
+				version = analysis.media_analyses.version + 1
+			RETURNING version`,
 			j.MediaID, j.OwnerContentID, j.Platform, j.SourceID, j.Kind, r.Prov.AnalyzedAt, r.Prov.Provider, r.Prov.Model,
 			r.Prov.PromptVersion, r.Prov.TaxonomyVersion, r.Result.Description, r.Result.TextInImage, r.Result.Transcript, logos, res,
-			r.Result.AdType, nilIfNone(r.Result.Legal), j.Sha256, r.ReusedFrom); err != nil {
+			r.Result.AdType, nilIfNone(r.Result.Legal), j.Sha256, r.ReusedFrom).Scan(&version); err != nil {
 			return err
 		}
 		// Logos and entities become mentions of the media item itself, so
@@ -246,7 +249,7 @@ func (s *Store) FinishMedia(ctx context.Context, r MediaResult) error {
 		// Published only for media announced through the contract; results
 		// of fbs's own media stay in Postgres.
 		if j.AckFormat == core.AckContract {
-			ev := mediaEvent(&r)
+			ev := mediaEvent(&r, version)
 			if err := mediaNames(ctx, tx, ev, r.OwnerTime); err != nil {
 				return err
 			}
@@ -293,10 +296,17 @@ func mediaEntities(m *core.MediaResult, origin string) []core.Entity {
 // required_consumers.
 const ContractConsumer = "sb-analysis"
 
-func mediaEvent(r *MediaResult) *analysisv1.MediaAnalysis {
+func mediaEvent(r *MediaResult, version int) *analysisv1.MediaAnalysis {
 	m := &r.Result
+	// The first version keeps the ID it always had; later ones (a
+	// re-analysis, or a republish under a replacement ID with the same
+	// analysis time) are told apart by their version.
+	eventID := r.Job.MediaID + ":" + r.Prov.AnalyzedAt.UTC().Format(time.RFC3339Nano)
+	if version > 1 {
+		eventID = fmt.Sprintf("%s:%d", r.Job.MediaID, version)
+	}
 	ev := &analysisv1.MediaAnalysis{
-		EventId: r.Job.MediaID + ":" + r.Prov.AnalyzedAt.UTC().Format(time.RFC3339Nano), MediaId: r.Job.MediaID,
+		EventId: eventID, MediaId: r.Job.MediaID,
 		OwnerId: r.Job.OwnerContentID, OwnerKind: ownerKind(r.Job.OwnerContentID), Platform: core.PlatformCode(r.Job.MediaID),
 		AccountId: r.Job.SourceID, Type: mediaType(r.Job.Kind),
 		TextInImage: m.TextInImage, Description: m.Description, Labels: m.Labels,
@@ -306,7 +316,8 @@ func mediaEvent(r *MediaResult) *analysisv1.MediaAnalysis {
 		Provenance: &analysisv1.Provenance{Producer: Producer, ProducerVersion: ProducerVersion, Provider: r.Prov.Provider,
 			Model: r.Prov.Model, PromptVersion: r.Prov.PromptVersion, TaxonomyVersion: r.Prov.TaxonomyVersion,
 			SchemaVersion: r.Prov.SchemaVersion, Route: r.Prov.Route, Lane: r.Prov.Lane,
-			AnalyzedAt: timestamppb.New(r.Prov.AnalyzedAt), Purpose: "current", Fallback: r.Prov.Fallback, AnalysisVersion: 1},
+			AnalyzedAt: timestamppb.New(r.Prov.AnalyzedAt), Purpose: "current", Fallback: r.Prov.Fallback,
+			AnalysisVersion: uint32(max(version, 1))}, // #nosec G115 -- a re-analysis count
 	}
 	for _, l := range m.Logos {
 		ev.Logos = append(ev.Logos, &analysisv1.Logo{EntityId: l.ID, Name: l.Name, Confidence: float32(l.Confidence)})

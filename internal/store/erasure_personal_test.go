@@ -9,8 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abdullah95k/securebrand-contracts/conformance"
+	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
+
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/topics"
 )
 
 const (
@@ -93,6 +97,12 @@ func TestErasePersonalAccount(t *testing.T) {
 	if _, err := s.UpsertCandidates(ctx, []core.Candidate{{Key: "tt|" + erSubject, TargetPlatform: "tt", AccountID: erSubject, Handle: "subject",
 		EventID: "e1", Record: []byte("r")}}); err != nil {
 		t.Fatal(err)
+	}
+	// Its flag and its score, waiting to be published.
+	for topic, key := range map[string]string{topics.AnalysisAuthor: erSubject, topics.AnalysisCandidateScore: "tt|" + erSubject} {
+		if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.outbox (topic, key, type, payload) VALUES ($1, $2, 'x', '\x01')`, topic, key); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := s.UpsertAccountProfiles(ctx, []core.AccountProfile{{Account: subj, Bio: "my phone 0770", Version: 2}}); err != nil {
 		t.Fatal(err)
@@ -188,8 +198,51 @@ func TestErasePersonalAccount(t *testing.T) {
 	if source != erPage || author != erRep || name != byS.SourceName {
 		t.Fatalf("its comment: %q %q %q", source, author, name)
 	}
-	if n := count(t, s, `SELECT count(*) FROM analysis.analyses WHERE source_id = $1 OR author_key = convert_to($1, 'UTF8')`, erRep); n != 3 {
-		t.Fatalf("%d analyses under rep, want 3", n)
+	// Each item's analysis is under rep, the one it was published from and
+	// its current copy (E2).
+	if n := count(t, s, `SELECT count(*) FROM analysis.analyses WHERE source_id = $1 OR author_key = convert_to($1, 'UTF8')`, erRep); n != 6 {
+		t.Fatalf("%d analyses under rep, want 6", n)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.analyses WHERE (source_id = $1 OR author_key = convert_to($1, 'UTF8'))
+		AND is_current AND version = 2`, erRep); n != 3 {
+		t.Fatalf("%d current analyses under rep at version 2, want 3", n)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.entity_mentions WHERE version = 2`); n != 3 {
+		t.Fatalf("%d mentions moved to version 2, want 3", n)
+	}
+	// Published again (E2): every record that named it, under rep, with a
+	// higher version and without its names; what waited is gone, and
+	// nothing more is said about its author flags.
+	prod := conformance.Options{}
+	res := outboxOf(t, s, topics.AnalysisResult, func() *analysisv1.ItemAnalysis { return &analysisv1.ItemAnalysis{} })
+	if len(res) != 3 {
+		t.Fatalf("%d results in the outbox, want the 3 republished", len(res))
+	}
+	for _, m := range res {
+		if m.GetProvenance().GetAnalysisVersion() != 2 || m.GetAccountId() == erSubject || m.GetAuthorId() == erSubject {
+			t.Fatalf("republished %s: %+v", m.GetContentId(), m)
+		}
+		if (m.GetAccountId() == erRep && m.GetAccountName()+m.GetAccountHandle() != "") ||
+			(m.GetAuthorId() == erRep && m.GetAuthorName()+m.GetAuthorHandle() != "") {
+			t.Fatalf("republished %s keeps its names: %+v", m.GetContentId(), m)
+		}
+		if err := conformance.ItemAnalysis(m, prod); err != nil {
+			t.Fatalf("republished %s: %v", m.GetContentId(), err)
+		}
+	}
+	media := outboxOf(t, s, topics.AnalysisMedia, func() *analysisv1.MediaAnalysis { return &analysisv1.MediaAnalysis{} })
+	if len(media) != 1 || media[0].GetMediaId() != photo.MediaID || media[0].GetProvenance().GetAnalysisVersion() != 2 ||
+		media[0].GetAccountId() != erRep || media[0].GetAccountName() != "" {
+		t.Fatalf("media in the outbox: %+v", media)
+	}
+	if err := conformance.MediaAnalysis(media[0], prod); err != nil {
+		t.Fatalf("republished media: %v", err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.outbox WHERE topic = $1`, topics.AnalysisAuthor); n != 0 {
+		t.Fatalf("%d author flags in the outbox, want none", n)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.outbox WHERE topic = $1 AND payload IS NOT NULL`, topics.AnalysisCandidateScore); n != 0 {
+		t.Fatalf("%d candidate scores still waiting, want none", n)
 	}
 	var item []byte
 	if err := s.DB.QueryRow(ctx, `SELECT item FROM analysis.comment_holds WHERE content_id = $1`, held.ContentID).Scan(&item); err != nil {
