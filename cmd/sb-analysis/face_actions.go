@@ -13,6 +13,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/app"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
 
@@ -34,7 +35,7 @@ var faceActionKinds = map[string]string{
 	"undo":         store.FaceActUndo,
 }
 
-const faceActionsUsage = "person-add, link, define, merge, move, not-a-face, unlink, accept, reject, seed, erase-person, undo, proposals, show or log"
+const faceActionsUsage = "person-add, link, define, merge, move, not-a-face, unlink, accept, reject, seed, erase-person, undo, proposals, show, log or calibrate"
 
 // faceActionFlags reads an action's flags. The action's id is --id, or a
 // new random one.
@@ -130,6 +131,17 @@ func faceActionsCmd(sub string, args []string) error {
 			}
 			return w.Flush()
 		})
+	case "calibrate":
+		embedder := fs.String("embedder", "", "the embedder whose faces are measured (default the one with the most faces)")
+		pairs := fs.Int("pairs", 5000, "at most this many pairs of each kind")
+		return withApp("faces", args, fs, func(ctx context.Context, a *app.App) error {
+			c, err := a.Store.CalibrateFaces(ctx, *embedder, *pairs)
+			if err != nil {
+				return err
+			}
+			fmt.Print(calibrationReport(c, a.Cfg.Analysis.Faces))
+			return nil
+		})
 	case "log":
 		limit := fs.Int("limit", 50, "at most this many, the newest first")
 		return withApp("faces", args, fs, func(ctx context.Context, a *app.App) error {
@@ -218,4 +230,61 @@ func targetsLabel(t map[string]any) string {
 		parts = append(parts, fmt.Sprintf("%s=%v", k, t[k]))
 	}
 	return strings.Join(parts, " ")
+}
+
+// calibrationReport is the calibration's error rates, marking the
+// thresholds set now (analysis.faces.match, and video_same), and its
+// recommendation. It changes nothing: the thresholds are settings,
+// changed by a release.
+func calibrationReport(c store.FaceCalibration, f config.AnalysisFaces) string {
+	m := f.Match
+	var b strings.Builder
+	if c.Embedder == "" {
+		return "No faces yet: nothing to measure.\n"
+	}
+	fmt.Fprintf(&b, "Faces of embedder %s: %d known people with linked faces.\n", c.Embedder, c.Persons)
+	fmt.Fprintf(&b, "Pairs: %d of the same person; %d of different people (%d of them rejected possible matches).\n", c.Same, c.Different, c.Hard)
+	if c.Same == 0 || c.Different == 0 {
+		b.WriteString("Not enough to measure: link faces to at least two known people first (faces link, define, or seed and accept).\n")
+		return b.String()
+	}
+	fmt.Fprintf(&b, "Similarity, the middle pair: same person %.3f; different people %.3f.\n\n", c.SameMedian, c.DiffMedian)
+	// Each setting is shown at the step it falls in: the highest
+	// threshold not above it.
+	set := make([][]string, len(c.Rates))
+	for _, n := range []struct {
+		name string
+		v    float64
+	}{{"possible", m.Possible}, {"link", m.Link}, {"join", m.Join}, {"merge", m.Merge}, {"video_same", f.VideoSame}} {
+		i := 0
+		for j, r := range c.Rates {
+			if float64(r.Threshold) <= n.v+1e-6 {
+				i = j
+			}
+		}
+		set[i] = append(set[i], fmt.Sprintf("%s %.3f", n.name, n.v))
+	}
+	w := tabwriter.NewWriter(&b, 2, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, "THRESHOLD\tDIFFERENT PEOPLE MATCHED\tSAME PERSON MISSED\tSET NOW")
+	for i, r := range c.Rates {
+		_, _ = fmt.Fprintf(w, "%.3f\t%.2f%%\t%.2f%%\t%s\n", r.Threshold, 100*r.FalseMatch, 100*r.FalseNonMatch, strings.Join(set[i], ", "))
+	}
+	_ = w.Flush()
+	b.WriteString("\n")
+	if !c.Enough {
+		fmt.Fprintf(&b, "Not enough pairs for a recommendation: %d of each kind are needed (about 500 in all). Label more faces first.\n", store.FaceCalibrationMin)
+		return b.String()
+	}
+	if c.Possible > 0 {
+		fmt.Fprintf(&b, "Recommended possible: %.3f (the highest that misses at most 5%% of the same person's pairs).\n", c.Possible)
+	} else {
+		b.WriteString("Recommended possible: none of these misses at most 5% of the same person's pairs.\n")
+	}
+	if c.Link > 0 {
+		fmt.Fprintf(&b, "Recommended link: %.3f (the lowest that matches at most 0.1%% of different people's pairs).\n", c.Link)
+	} else {
+		b.WriteString("Recommended link: none of these matches at most 0.1% of different people's pairs.\n")
+	}
+	b.WriteString("Nothing was changed. The thresholds are settings (analysis.faces.match); auto_link stays off until the master decides.\n")
+	return b.String()
 }

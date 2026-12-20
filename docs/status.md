@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 19:13 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 19:29 (Iraq time).*
 
 ## Where it stands
 
@@ -722,3 +722,9 @@
   - **Who:** our admin and team act on everything. An entity's user (the portal, later) acts only on faces in its entity's media, undoes only its own actions, and can't seed or erase.
   - **Reference faces:** a known person's best 50 linked faces, worked out again after every action. A new face joining a group linked to a person is that person's possible match (linked only with `auto_link`, off until the calibration).
   - The choices I made within the plan are listed in section 16 of the face plan, for the master to confirm. No topic, field or schema changed. No AI cost. Next: F3b part 2 (`faces calibrate`).
+- **20 Dec, 19:20 Iraq time: REQ-028 F3b part 1 merged (#102, `c5a0ff6`) and sent to the master to pin**, with the seven choices of section 16 of the face plan to confirm or change.
+- **20 Dec, 19:29 Iraq time: REQ-028 F3b part 2 built (`faces calibrate`; pull request open).**
+  - `sb-analysis faces calibrate` prints the error rates at each threshold from 0.20 to 0.80: different people matched, the same person missed, with today's settings marked. It only reads: no face and no setting changes.
+  - **Labels come from our team's actions:** two faces linked to one known person are the same person; faces of two people, and faces rejected as a person's possible match (the hard cases), are different people.
+  - **A recommendation** for `possible` and `link` only with 250 pairs of each kind (about 500 in all). The targets (find 95% of the same person; match at most 0.1% of different people) are my proposal, for the master to confirm. `auto_link` stays off.
+  - No topic, field or schema changed. No AI cost. Next: label the seed set of public figures once faces are on, then run the calibration and send the master the figures. F4 (publishing) waits for contracts v1.9.0.

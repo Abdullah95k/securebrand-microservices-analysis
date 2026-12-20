@@ -4,7 +4,7 @@
 
 > "I want all faces to be checked and ones we know we connect them to the person, while the ones we dont know we keep all the photos of the same person groups as unknown person with id number which we can either connect to another defined person or define them as a new person." (the owner)
 
-This note proposes the design, the contract shape, a CPU and storage estimate and a PR plan. The master's answers to section 9 are under it. **F1 is built** (section 11), and so are **F2a**, the faces of images (section 12), **F2b**, the faces of videos (section 13), and **F2c**, commenters' avatars (section 14); F3 to F5 are not. The owner's **D-097** (20 Dec, through the master) answered the open points: the lawyer approved the plan, commenters' avatars are checked, and labelling, actions and calibration take the shape in section 14.
+This note proposes the design, the contract shape, a CPU and storage estimate and a PR plan. The master's answers to section 9 are under it. **F1 is built** (section 11), and so are **F2a**, the faces of images (section 12), **F2b**, the faces of videos (section 13), **F2c**, commenters' avatars (section 14), **F3a**, the unknown groups and possible matches (section 15), and **F3b**, the actions (section 16) and the calibration (section 17); F4 and F5 are not. The owner's **D-097** (20 Dec, through the master) answered the open points: the lawyer approved the plan, commenters' avatars are checked, and labelling, actions and calibration take the shape in section 14.
 
 ## In one paragraph
 
@@ -375,3 +375,13 @@ The actions of section 14, with the CLI of section 5. The portal's actions on a 
   - **Who:** our admin and team act on everything. An entity's user acts only when every face the action touches is in its entity's media (a file carried by an item whose source the entity monitors, from `client_sources`). They undo only their own actions and can't seed or erase. Linking still sets reference faces used for every entity's media, since known people are shared.
   - **Reference faces:** a person's best 50 linked faces by quality, per model, worked out again after every action.
 - **With faces off** (production today), the face tables don't exist yet, so the actions refuse and say so.
+
+## 17. Built: F3b part 2 (the calibration)
+
+`sb-analysis faces calibrate` measures the thresholds (possible, link, join, merge, and video_same) on our own faces. It only reads, and changes no setting.
+- **Labels come from our team's decisions,** not from a separate labelling tool. Two faces linked to one known person (defined, linked, seeded and confirmed) are the same person. Faces linked to two different people are different people, and a face rejected as a person's possible match is a hard case: it is measured against that person's nearest linked face.
+- **Limits:** at most 40 faces per person (the best by quality), so one person with many faces doesn't make most pairs, and at most 5,000 pairs of each kind, picked at random (different people's from a random sample of faces, so a large set stays quick). One model (embedder) at a time.
+- **It prints** the error rates at each threshold from 0.20 to 0.80, in steps of 0.025: different people matched (at or above it) and the same person missed (below it), with today's settings marked.
+- **It recommends** values only with at least 250 pairs of each kind (the ~500 labelled pairs of section 4): `possible` as the highest threshold that still finds 95% of the same person's pairs, and `link` as the lowest that matches at most 0.1% of different people's pairs. Those targets are my proposal, for the master to confirm or change. Changing the thresholds is a settings change in a release, and `auto_link` stays off until the master decides.
+- **Next:** label the seed set of public figures through the actions, run the calibration, and send the master the figures.
+

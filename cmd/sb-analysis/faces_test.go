@@ -118,3 +118,30 @@ func TestFaceActionFlags(t *testing.T) {
 		t.Fatal("an unknown action was taken")
 	}
 }
+
+// TestCalibrationReport: the rates, each setting at its step, and a
+// recommendation only with enough pairs.
+func TestCalibrationReport(t *testing.T) {
+	m := config.AnalysisFaces{VideoSame: 0.6, Match: config.FaceMatch{Possible: 0.40, Link: 0.50, Join: 0.45, Merge: 0.55}}
+	if out := calibrationReport(store.FaceCalibration{}, m); !strings.Contains(out, "No faces yet") {
+		t.Fatal(out)
+	}
+	c := store.FaceCalibration{Embedder: "sface-2021dec", Persons: 2, Same: 4, Different: 7, Hard: 1, SameMedian: 0.99}
+	for i := 0; i <= 24; i++ {
+		c.Rates = append(c.Rates, store.FaceThresholdRate{Threshold: float32(0.2 + 0.025*float64(i))})
+	}
+	out := calibrationReport(c, m)
+	for _, want := range []string{"Faces of embedder sface-2021dec: 2 known people", "4 of the same person; 7 of different people (1 of them",
+		"same person 0.990", "possible 0.400\n", "0.450  ", "join 0.450\n", "link 0.500\n", "merge 0.550\n", "video_same 0.600\n", "Not enough pairs"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	c.Enough, c.Possible, c.Link = true, 0.375, 0
+	out = calibrationReport(c, m)
+	for _, want := range []string{"Recommended possible: 0.375", "Recommended link: none", "Nothing was changed"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}
