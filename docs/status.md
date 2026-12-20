@@ -795,4 +795,4 @@
   - Undo: an organisation's user may now undo any action of its own organisation's users (the contract); our team, anything.
   - The published person now carries `person_ref` and `merged_into`. New: migration 00035 (`analysis.persons.merged_into`).
   - An action refused as "not built" by part 1 is tried again.
-  - The consumer stays **off by default** until the platform confirms the topic exists with read access for analysis (asked of the master). No topic, field or schema others use changed. No AI cost.
+  - The consumer stays **off by default** until the master turns it on (`analysis.faces.actions.enabled`, with faces on in the media role). The topic exists, with read access for analysis on it and on every group (platform #265, the master at 21:52). The platform's writer stores the two new person fields (platform #272). No topic, field or schema others use changed. No AI cost.
