@@ -14,6 +14,8 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/abdullah95k/securebrand-contracts/conformance"
+	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
 	contentv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/content/v1"
 	mediav1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/media/v1"
 
@@ -52,7 +54,10 @@ func (b *bucket) has(key string) bool {
 // TestFacesEndToEnd: with faces on (a stand-in face server over HTTP, a
 // stand-in bucket), the media role sends a post's image to the server with
 // the settings, keeps the face found with its crop and links the media;
-// then the image is analysed as before.
+// then the image is analysed as before. The matcher puts the face in a new
+// unknown group, and the media item and the group come off Kafka (F4,
+// analysis.media_faces.v1 and analysis.face_groups.v1) with the contract's
+// headers, passing its checks in production mode.
 func TestFacesEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -80,6 +85,7 @@ func TestFacesEndToEnd(t *testing.T) {
 	}))
 	defer srv.Close()
 	e.cfg.Analysis.Faces.Enabled, e.cfg.Analysis.Faces.URL = true, srv.URL
+	e.cfg.Analysis.Faces.Match.Every = 200 * time.Millisecond
 	crops := &bucket{objs: map[string][]byte{}}
 	a.Crops = crops
 	img := pngFile(t)
@@ -98,7 +104,7 @@ func TestFacesEndToEnd(t *testing.T) {
 		StoredAt: timestamppb.New(now), DeleteAfter: timestamppb.New(now.Add(72 * time.Hour)),
 		RequiredConsumers: []string{store.ContractConsumer}, Attempt: 1})
 
-	stop := e.run(t, ctx, "ingest", "pipeline", "media")
+	stop := e.run(t, ctx, "ingest", "pipeline", "media", "relay")
 	defer stop()
 	waitFor(t, ctx, func() bool {
 		return count(t, a, `SELECT count(*) FROM analysis.media_jobs WHERE media_id = 'fb:media:1' AND state = 'done'`) == 1
@@ -115,5 +121,25 @@ func TestFacesEndToEnd(t *testing.T) {
 	}
 	if n := count(t, a, `SELECT count(*) FROM analysis.media_analyses WHERE media_id = 'fb:media:1'`); n != 1 {
 		t.Fatal("image not analysed after its faces")
+	}
+
+	prefix, prod := e.cfg.Kafka.TopicPrefix, conformance.Options{Production: true}
+	var mf analysisv1.MediaFaces
+	decode(t, consume(t, ctx, e.brokers, prefix+topics.AnalysisMediaFaces, 1)["fb:media:1"], &mf)
+	if err := conformance.MediaFaces(&mf, prod); err != nil {
+		t.Errorf("media_faces: %v", err)
+	}
+	if len(mf.GetFaces()) != 1 {
+		t.Fatalf("media_faces: %v, want the face found", &mf)
+	}
+	f := mf.GetFaces()[0]
+	if f.GetMatch() != analysisv1.FaceMatch_FACE_MATCH_UNKNOWN || f.GetCropKey() != sha+"/0.jpg" || mf.GetAccountId() != "fb:account:9" ||
+		f.GetLeft() != 0.125 || f.GetWidth() != 30.0/64 {
+		t.Errorf("media_faces: %v", &mf)
+	}
+	var g analysisv1.FaceGroup
+	decode(t, consume(t, ctx, e.brokers, prefix+topics.AnalysisFaceGroups, 1)[f.GetGroupId()], &g)
+	if err := conformance.FaceGroup(&g, prod); err != nil || g.GetFaces() != 1 || g.GetMedia() != 1 || g.GetCoverFaceId() != f.GetFaceId() {
+		t.Errorf("face group %v: %v", &g, err)
 	}
 }

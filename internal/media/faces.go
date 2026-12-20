@@ -214,8 +214,10 @@ func (w *Worker) findFaces(ctx context.Context, j core.MediaJob, img []byte) err
 
 // frameFace is a face found in one of a video's frames.
 type frameFace struct {
-	frame, idx int
-	face       faces.Face
+	// frame: its place among the frames taken; checked: among the frames
+	// the server read (Face.frame).
+	frame, checked, idx int
+	face                faces.Face
 }
 
 // bestFaces keeps a video's best face of each person: by quality, best
@@ -288,7 +290,7 @@ func (w *Worker) findVideoFaces(ctx context.Context, j core.MediaJob, sha string
 		file.OverLimit += r.Skipped.OverLimit
 		file.Blurred += r.Skipped.Blurred
 		for k, face := range r.Faces {
-			all = append(all, frameFace{frame: i, idx: k, face: face})
+			all = append(all, frameFace{frame: i, checked: file.Frames - 1, idx: k, face: face})
 		}
 	}
 	if file.Frames == 0 {
@@ -320,7 +322,7 @@ func (w *Worker) findVideoFaces(ctx context.Context, j core.MediaJob, sha string
 			ms = f.TimesMS[c.frame]
 		}
 		fc := c.face
-		stored = append(stored, store.StoredFace{FrameMS: &ms, Index: c.idx, Box: fc.Box, Landmarks: fc.Landmarks, Score: fc.Score,
+		stored = append(stored, store.StoredFace{FrameMS: &ms, Frame: c.checked, Index: c.idx, Box: fc.Box, Landmarks: fc.Landmarks, Score: fc.Score,
 			Yaw: fc.Yaw, Roll: fc.Roll, Sharpness: fc.Sharpness, Quality: fc.Quality(), Embedder: file.Embedder, Vector: fc.Vector, CropKey: key})
 	}
 	file.Kept = len(stored)

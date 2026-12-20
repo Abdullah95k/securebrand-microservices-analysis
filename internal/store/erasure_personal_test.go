@@ -117,6 +117,16 @@ func TestErasePersonalAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Their faces matched, both media items go out on
+	// analysis.media_faces.v1 (F4).
+	if _, err := s.MatchFaces(ctx, testMatch, 100); err != nil {
+		t.Fatal(err)
+	}
+	ps := takeMediaPubs(t, s)
+	if lastPub(ps, topics.AnalysisMediaFaces, "tt:media:pp") == nil || lastPub(ps, topics.AnalysisMediaFaces, "tt:media:ph") == nil {
+		t.Fatalf("media faces before the erasure: %+v", ps)
+	}
+
 	// Record mode keeps the request and changes nothing.
 	e := core.PersonalErasure{EventID: "ev1", RequestID: "req1", Subject: core.ErasureAccount, Platform: "tt", SubjectID: erSubject,
 		ReplacementID: erRep, OrderRef: "D-098/1"}
@@ -180,6 +190,16 @@ func TestErasePersonalAccount(t *testing.T) {
 		if n := count(t, s, q); n != want {
 			t.Fatalf("%s: %d, want %d", q, n, want)
 		}
+	}
+	// On analysis.media_faces.v1: a tombstone for the picture, the photo
+	// again under rep.
+	ps = takeMediaPubs(t, s)
+	if tb := lastPub(ps, topics.AnalysisMediaFaces, "tt:media:pp"); tb == nil || tb.msg != nil {
+		t.Fatalf("the erased picture's media faces: %+v, want a tombstone", tb)
+	}
+	if ph := lastPub(ps, topics.AnalysisMediaFaces, "tt:media:ph"); ph == nil || ph.msg == nil ||
+		ph.msg.(*analysisv1.MediaFaces).GetAccountId() != erRep || len(ph.msg.(*analysisv1.MediaFaces).GetFaces()) != 1 {
+		t.Fatalf("the photo's media faces after the erasure: %+v", ph)
 	}
 	// The content stays, with its text, under rep; the account's name beside
 	// its own items goes, other names stay.

@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 20:20 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 20:45 (Iraq time).*
 
 ## Where it stands
 
@@ -757,3 +757,11 @@
   - The master's answer (20:10): a proposal waits off the topic until its face, or every face of its groups, is in a media item announced through the contract; a new media item of the file sends it then (added to the pull request).
   - New: migration 00030 (`analysis.face_publish_queue`, `analysis.face_published`, `persons.defined_entity`, `face_proposals.link_entity` and `account_id`), the metrics `sb_analysis_faces_published_total{topic}` and `sb_analysis_face_publish_queue`. Faces are off in production, so nothing goes out there until they're switched on. No topic, field or schema others use changed. No AI cost.
   - Next: part 2, `analysis.media_faces.v1` and the end-to-end test.
+- **20 Dec, 20:30 Iraq time: REQ-028 F4 part 1 merged** (`90105b9`, pull request #106) and sent to the master to pin.
+- **20 Dec, 20:43 Iraq time: contracts v1.10.0 (contracts #14, `d30d2ca`) reviewed; no objection, sent to the master.** It takes our answers on the portal's keyword actions (`portal.keyword_actions.v1`: add, pin, unpin, block, unblock, remove; organisation users refused until keyword groups are linked to client entities; refusals logged with the action ID only) and adds `analysis.keyword_overrides.v1` (compacted, `kwo:<n>`) for us to publish. Our notes: a new migration will add the overrides' language and action IDs; overrides set before it take their term's language; a block lifts a pin; pinning a blocked term is refused.
+- **20 Dec, 20:45 Iraq time: REQ-028 F4 part 2 built (the faces of each media item published; pull request open).** On contracts v1.9.0.
+  - New topic we produce (the platform creates it): `analysis.media_faces.v1`, compacted, key the media ID, through the outbox, for media items announced through the contract only. Every record passes the contract's checks in the tests.
+  - A file without faces goes at once; one with faces once the matcher has placed them all (seconds). It goes again, at its next version, when a face is matched, moved, marked not a face or linked; when its group is linked, merged or unlinked (the contract asks only for a face's own changes; the extra records are harmless); and when an erasure replaces its account. An erased account's profile pictures and banners get tombstones.
+  - Each face: its box as fractions of the picture, group, match, crop key, and its own person only when linked apart from its group. A video's face carries its frame among the frames checked (new column `analysis.faces.frame`). Faces marked "not a face" are counted in `skipped.not_face`.
+  - New: a trigger on `analysis.media_jobs`, made at start with the face tables (migration 00031 removes it on the way down). The faces end-to-end test now runs the relay: the media item and its group come off Redpanda with the contract's headers and pass its checks. Faces are off in production, so nothing goes out there until they're switched on. No topic, field or schema others use changed. No AI cost.
+  - Next: the v1.10.0 keyword actions and `analysis.keyword_overrides.v1` (once the master tags it), then F5 (`portal.face_actions.v1`).

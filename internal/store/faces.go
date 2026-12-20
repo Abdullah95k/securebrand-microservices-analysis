@@ -41,6 +41,9 @@ type FaceFile struct {
 type StoredFace struct {
 	// FrameMS: a video frame's time; nil for an image.
 	FrameMS *int64
+	// Frame: its frame's 0-based index among the frames checked (0 for an
+	// image), as Face.frame on analysis.media_faces.v1.
+	Frame int
 	// Index: its place in its picture, the largest first.
 	Index     int
 	Box       [4]float32
@@ -132,6 +135,9 @@ func (s *Store) EnsureFaces(ctx context.Context) error {
 			`CREATE INDEX IF NOT EXISTS face_groups_changed ON analysis.face_groups (changed_at)`,
 			// F4: a person's faces (their reference faces and links).
 			`CREATE INDEX IF NOT EXISTS faces_person ON analysis.faces (person_id) WHERE person_id IS NOT NULL`,
+			// F4 part 2: a video face's frame, as the 0-based index among
+			// the frames checked (Face.frame); 0 for an image.
+			`ALTER TABLE analysis.faces ADD COLUMN IF NOT EXISTS frame integer NOT NULL DEFAULT 0`,
 		} {
 			if _, err := tx.Exec(ctx, q); err != nil {
 				return err
@@ -152,7 +158,9 @@ func (s *Store) EnsureFaces(ctx context.Context) error {
 // an erasure) is covered. A person is queued too when what its record
 // counts changes: a group's link, a face's reference or link. A file's new
 // media item queues its faces' groups and open proposals (they may have
-// just become visible to readers).
+// just become visible to readers). A media item is queued when it is
+// linked to its file or unlinked, when one of its faces changes (matched,
+// moved, marked, linked), and when its job comes, changes or goes.
 func facePublishTriggers() []string {
 	fns := map[string]string{
 		"persons": `IF TG_OP = 'DELETE' THEN
@@ -185,8 +193,13 @@ func facePublishTriggers() []string {
 		// A file's new media item: when it is announced through the
 		// contract, its faces become visible to readers, so their groups'
 		// counts and the open proposals waiting for them go again.
-		"face_media": `INSERT INTO analysis.face_publish_queue (topic, key)
-				SELECT 'group', f.group_id::text FROM analysis.faces f
+		"face_media": `IF TG_OP = 'DELETE' THEN
+				INSERT INTO analysis.face_publish_queue (topic, key) SELECT DISTINCT 'media', media_id FROM old_rows;
+				RETURN NULL;
+			END IF;
+			INSERT INTO analysis.face_publish_queue (topic, key)
+				SELECT 'media', media_id FROM new_rows
+				UNION SELECT 'group', f.group_id::text FROM analysis.faces f
 				WHERE f.sha256 IN (SELECT sha256 FROM new_rows) AND f.group_id IS NOT NULL
 				UNION SELECT 'proposal', p.proposal_id::text FROM analysis.face_proposals p JOIN analysis.faces f ON f.face_id = p.face_id
 				WHERE p.state = 'open' AND f.sha256 IN (SELECT sha256 FROM new_rows)
@@ -197,18 +210,38 @@ func facePublishTriggers() []string {
 		"faces": `IF TG_OP = 'DELETE' THEN
 				INSERT INTO analysis.face_publish_queue (topic, key)
 					SELECT 'person', person_id::text FROM old_rows WHERE person_id IS NOT NULL
-					UNION SELECT 'group', group_id::text FROM old_rows WHERE group_id IS NOT NULL;
+					UNION SELECT 'group', group_id::text FROM old_rows WHERE group_id IS NOT NULL
+					UNION SELECT 'media', m.media_id FROM old_rows o JOIN analysis.face_media m ON m.sha256 = o.sha256;
 			ELSIF TG_OP = 'UPDATE' THEN
 				INSERT INTO analysis.face_publish_queue (topic, key)
 					SELECT 'person', v.p::text FROM new_rows n JOIN old_rows o USING (face_id), LATERAL (VALUES (n.person_id), (o.person_id)) v(p)
 					WHERE v.p IS NOT NULL AND (n.reference, n.person_id, n.link_entity) IS DISTINCT FROM (o.reference, o.person_id, o.link_entity)
 					UNION
 					SELECT 'group', v.g::text FROM new_rows n JOIN old_rows o USING (face_id), LATERAL (VALUES (n.group_id), (o.group_id)) v(g)
-					WHERE v.g IS NOT NULL AND n.group_id IS DISTINCT FROM o.group_id;
+					WHERE v.g IS NOT NULL AND n.group_id IS DISTINCT FROM o.group_id
+					UNION
+					SELECT 'media', m.media_id FROM new_rows n JOIN old_rows o USING (face_id) JOIN analysis.face_media m ON m.sha256 = n.sha256
+					WHERE (n.group_id, n.person_id, n.match, n.match_score, n.link_entity, n.link_rejected, n.frame)
+						IS DISTINCT FROM (o.group_id, o.person_id, o.match, o.match_score, o.link_entity, o.link_rejected, o.frame);
+			END IF;`,
+		// A media item's job: new for a file already checked, its own
+		// details changed (an erasure's replacement account or owner), or
+		// gone (an erased account's pictures).
+		"media_jobs": `IF TG_OP = 'DELETE' THEN
+				INSERT INTO analysis.face_publish_queue (topic, key)
+					SELECT DISTINCT 'media', o.media_id FROM old_rows o WHERE EXISTS (SELECT 1 FROM analysis.face_media m WHERE m.media_id = o.media_id);
+			ELSIF TG_OP = 'INSERT' THEN
+				INSERT INTO analysis.face_publish_queue (topic, key)
+					SELECT DISTINCT 'media', n.media_id FROM new_rows n WHERE EXISTS (SELECT 1 FROM analysis.face_media m WHERE m.media_id = n.media_id);
+			ELSE
+				INSERT INTO analysis.face_publish_queue (topic, key)
+					SELECT DISTINCT 'media', n.media_id FROM new_rows n JOIN old_rows o USING (media_id)
+					WHERE (n.source_id, n.owner_content_id, n.kind, n.role, n.ack_format) IS DISTINCT FROM (o.source_id, o.owner_content_id, o.kind, o.role, o.ack_format)
+					  AND EXISTS (SELECT 1 FROM analysis.face_media m WHERE m.media_id = n.media_id);
 			END IF;`,
 	}
 	var qs []string
-	for _, table := range []string{"persons", "face_proposals", "face_groups", "faces", "face_media"} {
+	for _, table := range []string{"persons", "face_proposals", "face_groups", "faces", "face_media", "media_jobs"} {
 		fn := "analysis.face_publish_" + table
 		qs = append(qs, `CREATE OR REPLACE FUNCTION `+fn+`() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
@@ -221,7 +254,7 @@ func facePublishTriggers() []string {
 			// A new face has no person or group yet.
 			events = events[1:]
 		case "face_media":
-			events = events[:1]
+			events = []string{"INSERT", "DELETE"}
 		}
 		for _, ev := range events {
 			ref := map[string]string{"INSERT": "NEW TABLE AS new_rows", "UPDATE": "OLD TABLE AS old_rows NEW TABLE AS new_rows",
@@ -276,9 +309,9 @@ func (s *Store) StoreFaces(ctx context.Context, f FaceFile, faces []StoredFace, 
 					marks = append(marks, p[0], p[1])
 				}
 				b.Queue(`INSERT INTO analysis.faces (sha256, frame_ms, idx, box, landmarks, score, yaw, roll, sharpness, quality,
-					embedder, vector, crop_key) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::halfvec, $13)`,
+					embedder, vector, crop_key, frame) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::halfvec, $13, $14)`,
 					f.SHA256, x.FrameMS, x.Index, x.Box[:], marks, x.Score, x.Yaw, x.Roll, x.Sharpness, x.Quality,
-					x.Embedder, VectorLiteral(x.Vector), x.CropKey)
+					x.Embedder, VectorLiteral(x.Vector), x.CropKey, x.Frame)
 			}
 			if err := tx.SendBatch(ctx, b).Close(); err != nil {
 				return err
