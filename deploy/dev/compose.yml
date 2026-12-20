@@ -9,7 +9,7 @@ name: sb-analysis-dev
 
 services:
   postgres:
-    image: postgres:18-alpine
+    image: pgvector/pgvector:pg18   # PostgreSQL 18 with pgvector (embeddings, D-086)
     environment: {POSTGRES_USER: analysis, POSTGRES_PASSWORD: analysis, POSTGRES_DB: analysis}
     ports: ["127.0.0.1:5432:5432"]
     healthcheck: {test: ["CMD", "pg_isready", "-U", "analysis"], interval: 2s, retries: 30}

@@ -1,0 +1,238 @@
+package embed_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/embed"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/testenv"
+)
+
+// TestClientCallsEmbed: the client asks text-embeddings-inference's /embed
+// for normalised, truncated vectors, one per text in order, and refuses an
+// answer of the wrong count or an error status.
+func TestClientCallsEmbed(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/embed" || r.Method != http.MethodPost {
+			http.Error(w, "no", http.StatusNotFound)
+			return
+		}
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		inputs := got["inputs"].([]any)
+		if len(inputs) == 3 {
+			http.Error(w, `{"error":"overloaded"}`, http.StatusTooManyRequests)
+			return
+		}
+		out := make([][]float32, len(inputs))
+		for i := range inputs {
+			out[i] = []float32{float32(i), 1}
+		}
+		if len(inputs) == 2 {
+			out = out[:1]
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	}))
+	defer srv.Close()
+	c := &embed.Client{URL: srv.URL + "/"}
+	v, err := c.Embed(context.Background(), []string{"بغداد"})
+	if err != nil || len(v) != 1 || v[0][1] != 1 {
+		t.Fatalf("one text: %v %v", v, err)
+	}
+	if got["normalize"] != true || got["truncate"] != true {
+		t.Fatalf("request %v, want normalize and truncate", got)
+	}
+	if _, err := c.Embed(context.Background(), []string{"a", "b"}); err == nil || !strings.Contains(err.Error(), "1 vectors for 2 texts") {
+		t.Fatalf("short answer: %v", err)
+	}
+	if _, err := c.Embed(context.Background(), []string{"a", "b", "c"}); err == nil || !strings.Contains(err.Error(), "status 429") {
+		t.Fatalf("error status: %v", err)
+	}
+}
+
+// fake gives a text a 4-value vector from its first letter, and can fail.
+type fake struct {
+	fail  error
+	dims  int
+	texts []string
+}
+
+func (f *fake) Embed(_ context.Context, texts []string) ([][]float32, error) {
+	f.texts = append(f.texts, texts...)
+	if f.fail != nil {
+		return nil, f.fail
+	}
+	out := make([][]float32, len(texts))
+	for i, t := range texts {
+		v := make([]float32, f.dims)
+		v[int([]rune(t)[0])%f.dims] = 1
+		out[i] = v
+	}
+	return out, nil
+}
+
+func setup(t *testing.T) *store.Store {
+	t.Helper()
+	db := testenv.Postgres(t)
+	ctx := context.Background()
+	if err := store.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	loc, _ := time.LoadLocation("Asia/Baghdad")
+	s := store.New(db, loc)
+	s.EmbedEnabled = true
+	if err := s.EnsureEmbeddings(ctx, 4); errors.Is(err, store.ErrNoVector) {
+		t.Skipf("no pgvector in the test database: %v", err)
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func analyse(t *testing.T, s *store.Store, it *core.Item) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := s.Ingest(ctx, []*core.Item{it}, func(*core.Item) store.Plan {
+		return store.Plan{Route: core.RouteComment, Lane: core.LaneBatch, Priority: core.PriorityNormal}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.WriteResults(ctx, []store.ItemResult{{Item: *it, Route: core.RouteComment, InputHash: it.InputHash(),
+		Result: core.Result{Sentiment: "neutral"}, Prov: core.Provenance{Provider: "p", Model: "m", AnalyzedAt: time.Now()}}}, store.RequestOutcome{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func cfg() config.AnalysisEmbed {
+	return config.AnalysisEmbed{Enabled: true, URL: "x", Model: "test-model", Dims: 4, Batch: 10, MaxChars: 100, Lease: time.Minute, Timeout: time.Minute}
+}
+
+// TestWorkerEmbedsAnalysedItems: an analysed comment is queued, embedded
+// and stored by its model; the nearest stored item to a vector is found
+// through the index's operator; an edit queues it again; an item with no
+// text left is taken off the queue with its vector; a failed request or a
+// vector of the wrong length puts the batch back, nothing stored.
+func TestWorkerEmbedsAnalysedItems(t *testing.T) {
+	s := setup(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	mk := func(id, text string) *core.Item {
+		return &core.Item{ContentID: id, Platform: "facebook", Kind: core.KindComment, SourceID: "fb:page:1", ThreadID: "fb:post:1",
+			ParentID: "fb:post:1", CreatedAt: at, ObservedAt: at, Text: text, Status: core.StatusVisible}
+	}
+	analyse(t, s, mk("fb:comment:1", "بغداد اليوم"))
+	analyse(t, s, mk("fb:comment:2", "اربيل"))
+	if n, _ := s.EmbedQueueDepth(ctx); n != 2 {
+		t.Fatalf("%d queued, want 2", n)
+	}
+	f := &fake{dims: 4}
+	w := &embed.Worker{Store: s, Embedder: f, Cfg: cfg()}
+	if n, err := w.Once(ctx); err != nil || n != 2 {
+		t.Fatalf("embedded %d (%v)", n, err)
+	}
+	if n, _ := s.EmbedQueueDepth(ctx); n != 0 {
+		t.Fatalf("%d left in the queue", n)
+	}
+	var model string
+	if err := s.DB.QueryRow(ctx, `SELECT model FROM analysis.embeddings WHERE content_id = 'fb:comment:1'`).Scan(&model); err != nil || model != "test-model" {
+		t.Fatalf("stored model %q (%v)", model, err)
+	}
+	// The nearest item to comment 2's vector is comment 2.
+	var nearest string
+	if err := s.DB.QueryRow(ctx, `SELECT content_id FROM analysis.embeddings
+		ORDER BY embedding <=> (SELECT embedding FROM analysis.embeddings WHERE content_id = 'fb:comment:2') LIMIT 1`).Scan(&nearest); err != nil || nearest != "fb:comment:2" {
+		t.Fatalf("nearest %q (%v)", nearest, err)
+	}
+	// An edit, analysed again, is embedded again.
+	edit := mk("fb:comment:1", "موصل")
+	edit.Version = 2
+	analyse(t, s, edit)
+	if n, err := w.Once(ctx); err != nil || n != 1 {
+		t.Fatalf("re-embedded %d (%v)", n, err)
+	}
+	if f.texts[len(f.texts)-1] != "موصل" {
+		t.Fatalf("embedded %q, want the edited text", f.texts[len(f.texts)-1])
+	}
+	// No text left (redacted): off the queue, vector removed.
+	if _, err := s.DB.Exec(ctx, `UPDATE analysis.content_items SET text = NULL, status = 'redacted' WHERE content_id = 'fb:comment:2'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.embed_queue (content_id, created_at) VALUES ('fb:comment:2', $1)`, at); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := w.Once(ctx); err != nil || n != 1 {
+		t.Fatalf("dropped %d (%v)", n, err)
+	}
+	var left int
+	if err := s.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.embeddings WHERE content_id = 'fb:comment:2'`).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("a redacted item's vector kept (%d, %v)", left, err)
+	}
+	// A failed request, then the wrong length: put back, nothing stored.
+	analyse(t, s, mk("fb:comment:3", "كربلاء"))
+	for _, bad := range []*fake{{dims: 4, fail: errors.New("server down")}, {dims: 3}} {
+		bw := &embed.Worker{Store: s, Embedder: bad, Cfg: cfg()}
+		if _, err := bw.Once(ctx); err == nil {
+			t.Fatalf("%+v: no error", bad)
+		}
+		var queued int
+		var leased bool
+		if err := s.DB.QueryRow(ctx, `SELECT count(*), bool_and(lease_until > now()) FROM analysis.embed_queue WHERE content_id = 'fb:comment:3'`).
+			Scan(&queued, &leased); err != nil || queued != 1 || !leased {
+			t.Fatalf("%+v: queued %d, held %v (%v); want it back in the queue for a while", bad, queued, leased, err)
+		}
+		if _, err := s.DB.Exec(ctx, `UPDATE analysis.embed_queue SET lease_until = NULL`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.embeddings WHERE content_id = 'fb:comment:3'`).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("a failed batch stored a vector (%d, %v)", left, err)
+	}
+	// An erased source's items lose their vectors and queue places.
+	s.ErasureMode = config.ErasureApply
+	if _, err := s.Erase(ctx, core.Erasure{RequestID: "r1", Subject: "source", SourceID: "fb:page:1"}, "analysis"); err != nil {
+		t.Fatal(err)
+	}
+	var vecs, queued int
+	if err := s.DB.QueryRow(ctx, `SELECT (SELECT count(*) FROM analysis.embeddings), (SELECT count(*) FROM analysis.embed_queue)`).Scan(&vecs, &queued); err != nil ||
+		vecs != 0 || queued != 0 {
+		t.Fatalf("after the source's erasure: %d vectors, %d queued (%v)", vecs, queued, err)
+	}
+}
+
+// TestEnsureEmbeddings: setting up again changes nothing; a model of
+// another length is refused rather than mixed in.
+func TestEnsureEmbeddings(t *testing.T) {
+	s := setup(t)
+	ctx := context.Background()
+	if err := s.EnsureEmbeddings(ctx, 4); err != nil {
+		t.Fatalf("again: %v", err)
+	}
+	if err := s.EnsureEmbeddings(ctx, 1024); err == nil || !strings.Contains(err.Error(), "holds vectors of 4 values") {
+		t.Fatalf("another length: %v", err)
+	}
+	var view bool
+	if err := s.DB.QueryRow(ctx, `SELECT to_regclass('agent.item_embeddings') IS NOT NULL`).Scan(&view); err != nil || !view {
+		t.Fatalf("agent view: %v %v", view, err)
+	}
+}
+
+// TestNotQueuedWhenOff: with embeddings off, analysed items aren't queued.
+func TestNotQueuedWhenOff(t *testing.T) {
+	s := setup(t)
+	s.EmbedEnabled = false
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	analyse(t, s, &core.Item{ContentID: "fb:comment:9", Platform: "facebook", Kind: core.KindComment, SourceID: "fb:page:1",
+		ThreadID: "fb:post:1", ParentID: "fb:post:1", CreatedAt: at, ObservedAt: at, Text: "نص", Status: core.StatusVisible})
+	if n, _ := s.EmbedQueueDepth(context.Background()); n != 0 {
+		t.Fatalf("%d queued with embeddings off", n)
+	}
+}

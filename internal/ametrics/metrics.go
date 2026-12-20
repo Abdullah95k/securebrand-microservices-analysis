@@ -35,6 +35,9 @@ var (
 	Media             = metrics.AnalysisMedia
 	MediaAtRisk       = metrics.AnalysisMediaAtRisk
 	MediaPending      = metrics.AnalysisMediaPending
+	Embedded          = metrics.AnalysisEmbedded
+	EmbedPending      = metrics.AnalysisEmbedPending
+	EmbedSecs         = metrics.AnalysisEmbedSecs
 	Transcribed       = metrics.AnalysisTranscriptions
 	STTDeferred       = metrics.AnalysisSTTDeferred
 	OutboxBacklog     = metrics.AnalysisOutboxBacklog

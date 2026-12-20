@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/curate"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/embed"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ingest"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/media"
@@ -35,7 +37,7 @@ import (
 )
 
 // Roles a process can run.
-var Roles = []string{"ingest", "pipeline", "media", "relay", "rollup"}
+var Roles = []string{"ingest", "pipeline", "media", "relay", "rollup", "embed"}
 
 // App holds the wired components.
 type App struct {
@@ -65,6 +67,7 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	st := store.New(db, loc)
 	st.ErasureMode = cfg.Analysis.Erasure.Mode
 	st.CommentShare = cfg.Analysis.Comments.SampleShare
+	st.EmbedEnabled = cfg.Analysis.Embed.Enabled
 	tax, err := taxonomy.Load(a.TaxonomyFile)
 	if err != nil {
 		return nil, err
@@ -241,6 +244,37 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 						ametrics.MediaPending.WithLabelValues(t).Set(n)
 					}
 					return nil
+				})
+			})
+		case "embed":
+			if !cfg.Embed.Enabled {
+				continue
+			}
+			ec := cfg.Embed
+			w := &embed.Worker{Store: a.Store, Cfg: ec, Embedder: &embed.Client{URL: ec.URL, HTTP: &http.Client{Timeout: ec.Timeout}}}
+			fns = append(fns, func(ctx context.Context) error {
+				// The vectors' table needs pgvector: until it is there the
+				// role waits, saying so, and the pod's other roles go on.
+				for {
+					err := a.Store.EnsureEmbeddings(ctx, ec.Dims)
+					if err == nil {
+						break
+					}
+					slog.Error("analysis: embeddings not set up; the embed role waits", "err", err)
+					select {
+					case <-ctx.Done():
+						return nil
+					case <-time.After(10 * time.Minute):
+					}
+				}
+				return w.Run(ctx)
+			}, func(ctx context.Context) error {
+				return Every(ctx, "embed-queue", time.Minute, func(ctx context.Context) error {
+					n, err := a.Store.EmbedQueueDepth(ctx)
+					if err == nil {
+						ametrics.EmbedPending.Set(float64(n))
+					}
+					return err
 				})
 			})
 		case "relay":

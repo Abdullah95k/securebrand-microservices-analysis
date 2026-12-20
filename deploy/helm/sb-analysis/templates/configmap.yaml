@@ -28,6 +28,20 @@ media worker transcribes as many at once as there are servers. */ -}}
 {{- $_ := set $analysis "providers" $providers -}}
 {{- $_ := set $cfg "analysis" $analysis -}}
 {{- end -}}
+{{- if .Values.embed.enabled -}}
+{{- /* The embedding server: the embed role turned on and pointed at it. */ -}}
+{{- $analysis := default (dict) $cfg.analysis -}}
+{{- $embed := default (dict) $analysis.embed -}}
+{{- $_ := set $embed "enabled" true -}}
+{{- $_ := set $embed "url" (printf "http://%s-embed:80" (include "sba.fullname" .)) -}}
+{{- $_ := set $embed "model" .Values.embed.model.id -}}
+{{- $_ := set $embed "dims" .Values.embed.model.dims -}}
+{{- if gt (int (default 32 $embed.batch)) (int .Values.embed.maxClientBatchSize) -}}
+{{- $_ := set $embed "batch" .Values.embed.maxClientBatchSize -}}
+{{- end -}}
+{{- $_ := set $analysis "embed" $embed -}}
+{{- $_ := set $cfg "analysis" $analysis -}}
+{{- end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:

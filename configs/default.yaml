@@ -224,6 +224,22 @@ analysis:
     daily_usd: 0
     allow_unlimited: false
     urgent_exempt: true
+  # Embeddings (D-086): analysed posts and comments as vectors, made by a
+  # local model on the cluster's CPUs (the chart's embed server:
+  # text-embeddings-inference with BAAI/bge-m3), kept with pgvector in
+  # analysis.embeddings. Off by default; the chart turns it on with
+  # embed.enabled and sets the url.
+  embed:
+    enabled: false
+    url: ""
+    model: BAAI/bge-m3
+    dims: 1024
+    batch: 32
+    max_chars: 4000
+    poll: 2s
+    idle_poll: 30s
+    lease: 5m
+    timeout: 2m
   media:
     enabled: true
     consumer: analysis     # fbs's acks (fb.media.processed.v1); the contract's carry "sb-analysis"

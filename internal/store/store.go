@@ -30,6 +30,9 @@ type Store struct {
 	// CommentShare is analysis.comments.sample_share: the share of new
 	// comments stored and analysed (0 = all).
 	CommentShare float64
+	// EmbedEnabled is analysis.embed.enabled: analysed posts and comments
+	// are queued in analysis.embed_queue for the embed role.
+	EmbedEnabled bool
 
 	mu     sync.Mutex
 	months map[string]bool // partitions known to exist

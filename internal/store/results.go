@@ -203,6 +203,12 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 	w.queue(it.ContentID, `UPDATE analysis.content_index SET analysis_version = $2, analyzed_hash = $3, analyzed_route = $4,
 		state = 'analyzed', updated_at = now() WHERE content_id = $1`, it.ContentID, version, r.InputHash, r.Route)
 	w.queue(it.ContentID, `INSERT INTO analysis.rollup_dirty (day) VALUES ($1) ON CONFLICT (day) DO UPDATE SET marked_at = now()`, day)
+	if s.EmbedEnabled && (it.Kind == core.KindPost || it.Kind == core.KindComment || it.Kind == core.KindReply) {
+		// Its text, now analysed, is embedded (again, after an edit).
+		w.queue(it.ContentID, `INSERT INTO analysis.embed_queue (content_id, created_at) VALUES ($1, $2)
+			ON CONFLICT (content_id) DO UPDATE SET created_at = EXCLUDED.created_at, enqueued_at = now(), lease_until = NULL, tries = 0`,
+			it.ContentID, it.CreatedAt)
+	}
 	// Only items read through the platform's contract are published: their
 	// results carry contract IDs and the analysed envelope.version. Results
 	// of items from fbs's own topics stay in Postgres.

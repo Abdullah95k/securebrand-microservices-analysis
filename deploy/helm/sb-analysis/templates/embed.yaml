@@ -1,0 +1,115 @@
+{{- /*
+An own embedding server for the embed role (D-086): Hugging Face's
+text-embeddings-inference on CPU (https://github.com/huggingface/text-embeddings-inference),
+with one pinned model. POST /embed takes texts and gives normalised vectors.
+The texts never leave the cluster. Off by default (embed.enabled).
+*/ -}}
+{{- if .Values.embed.enabled }}
+{{- $e := .Values.embed }}
+{{- $name := printf "%s-embed" (include "sba.fullname" .) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "sba.labels" . | nindent 4 }}
+    app.kubernetes.io/component: embed
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with $e.storage.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $e.storage.size }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "sba.labels" . | nindent 4 }}
+    app.kubernetes.io/component: embed
+spec:
+  replicas: 1
+  # The model's volume is ReadWriteOnce: a new pod starts only after the
+  # old one has gone.
+  strategy: {type: Recreate}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: {{- include "sba.selector" (dict "root" . "name" "embed") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "sba.selector" (dict "root" . "name" "embed") | nindent 8 }}
+      annotations:
+        checksum/model: {{ printf "%s@%s" $e.model.id $e.model.revision | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: embed
+          image: "{{ $e.image.repository }}@{{ $e.image.digest }}"
+          args:
+            - --model-id={{ $e.model.id }}
+            - --revision={{ $e.model.revision }}
+            - --port=8080
+            # Texts longer than the model's limit are cut, not refused.
+            - --auto-truncate
+            - --max-client-batch-size={{ $e.maxClientBatchSize }}
+          env:
+            # The model is fetched once onto the volume; later starts find it.
+            - {name: HUGGINGFACE_HUB_CACHE, value: /data}
+            - {name: HF_HUB_DISABLE_TELEMETRY, value: "1"}
+          ports:
+            - {name: http, containerPort: 8080}
+          # The first start downloads the model (about 2.3 GB): /health
+          # answers once it is loaded.
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: {{ $e.startupFailureThreshold }}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 10
+          resources: {{- toYaml $e.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: {{ $name }}}
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}
+---
+# Inside the cluster only.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "sba.labels" . | nindent 4 }}
+    app.kubernetes.io/component: embed
+spec:
+  type: ClusterIP
+  selector: {{- include "sba.selector" (dict "root" . "name" "embed") | nindent 4 }}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+{{- end }}

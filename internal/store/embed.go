@@ -1,0 +1,219 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// ErrNoVector means the database lacks the pgvector extension (or the
+// right to create it): a superuser runs CREATE EXTENSION vector once.
+var ErrNoVector = errors.New("store: the pgvector extension is missing; a superuser runs CREATE EXTENSION vector in the analysis database once")
+
+// EnsureEmbeddings makes analysis.embeddings, its nearest-neighbour index
+// and the agent view agent.item_embeddings, with vectors of dims values
+// (pgvector's halfvec: 2 bytes a value). It is idempotent, and kept out of
+// the migrations so a database without pgvector still migrates. An
+// existing table of another length is an error: a new model needs its
+// vectors made again.
+func (s *Store) EnsureEmbeddings(ctx context.Context, dims int) error {
+	if dims <= 0 || dims > 4000 {
+		return fmt.Errorf("store: embedding length %d, want 1 to 4000", dims)
+	}
+	var have bool
+	if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')`).Scan(&have); err != nil {
+		return err
+	}
+	if !have {
+		if _, err := s.DB.Exec(ctx, `CREATE EXTENSION IF NOT EXISTS vector`); err != nil {
+			var pg *pgconn.PgError
+			if errors.As(err, &pg) && (pg.Code == "42501" || pg.Code == "0A000" || pg.Code == "58P01") {
+				// No right to create it, or not installed on the server.
+				return fmt.Errorf("%w (%s)", ErrNoVector, pg.Message)
+			}
+			return err
+		}
+	}
+	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		// One process at a time, so two starting roles don't race.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('analysis.embeddings'))`); err != nil {
+			return err
+		}
+		var typmod *int
+		if err := tx.QueryRow(ctx, `SELECT a.atttypmod FROM pg_attribute a
+			WHERE a.attrelid = to_regclass('analysis.embeddings') AND a.attname = 'embedding' AND NOT a.attisdropped`).Scan(&typmod); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if typmod != nil {
+			if *typmod != dims {
+				return fmt.Errorf("store: analysis.embeddings holds vectors of %d values, the model gives %d: make them again under a new table", *typmod, dims)
+			}
+			return nil
+		}
+		d := strconv.Itoa(dims)
+		for _, q := range []string{
+			`CREATE TABLE analysis.embeddings (
+				content_id  text PRIMARY KEY,
+				created_at  timestamptz NOT NULL,
+				platform    text NOT NULL,
+				source_id   text,
+				kind        text NOT NULL,
+				model       text NOT NULL,
+				embedding   halfvec(` + d + `) NOT NULL,
+				embedded_at timestamptz NOT NULL DEFAULT now()
+			)`,
+			// Nearest neighbours by cosine distance (vectors are normalised).
+			`CREATE INDEX embeddings_hnsw_idx ON analysis.embeddings USING hnsw (embedding halfvec_cosine_ops)`,
+			// A client's agent sees the vectors of the items it may read
+			// (as agent.items): nearest items with
+			//   ORDER BY embedding <=> (SELECT embedding FROM agent.item_embeddings WHERE content_id = $1)
+			`CREATE VIEW agent.item_embeddings WITH (security_barrier) AS
+			SELECT e.content_id, e.created_at, e.platform, e.source_id, e.kind, e.model, e.embedding
+			FROM analysis.embeddings e
+			WHERE EXISTS (SELECT 1 FROM analysis.client_roles r JOIN analysis.client_sources cs ON cs.client_id = r.client_id
+			                 WHERE r.role_name = current_user AND cs.source_id = e.source_id) OR EXISTS (
+			      SELECT 1 FROM analysis.entity_mentions m
+			      WHERE m.content_id = e.content_id AND m.created_at = e.created_at
+			        AND EXISTS (SELECT 1 FROM analysis.client_roles r JOIN analysis.client_entities ce ON ce.client_id = r.client_id
+			                 WHERE r.role_name = current_user AND ce.entity_id = m.entity_id))`,
+			// Agent roles made before the view.
+			`DO $$
+			DECLARE r text;
+			BEGIN
+			  FOR r IN SELECT role_name FROM analysis.client_roles JOIN pg_roles ON rolname = role_name LOOP
+			    EXECUTE format('GRANT SELECT ON agent.item_embeddings TO %I', r);
+			  END LOOP;
+			END $$`,
+		} {
+			if _, err := tx.Exec(ctx, q); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// EmbedJob is a queued item and the text to embed.
+type EmbedJob struct {
+	ContentID string
+	CreatedAt time.Time
+	Platform  string
+	SourceID  string
+	Kind      string
+	Text      string
+}
+
+// ClaimEmbeds leases up to limit queued items, the longest waiting first,
+// with their stored text. An item without text any more (redacted, or
+// gone) comes back with an empty Text: DropEmbeds removes it.
+func (s *Store) ClaimEmbeds(ctx context.Context, limit int, lease time.Duration) ([]EmbedJob, error) {
+	rows, err := s.DB.Query(ctx, `
+		WITH c AS (
+			SELECT content_id FROM analysis.embed_queue
+			WHERE lease_until IS NULL OR lease_until < now()
+			ORDER BY enqueued_at LIMIT $1 FOR UPDATE SKIP LOCKED),
+		q AS (
+			UPDATE analysis.embed_queue e SET lease_until = now() + make_interval(secs => $2), tries = e.tries + 1
+			FROM c WHERE e.content_id = c.content_id
+			RETURNING e.content_id, e.created_at)
+		SELECT q.content_id, q.created_at, coalesce(i.platform, ''), coalesce(i.source_id, ''), coalesce(i.kind, ''),
+		       CASE WHEN i.status = 'redacted' THEN '' ELSE coalesce(i.text, '') END
+		FROM q LEFT JOIN analysis.content_items i ON i.created_at = q.created_at AND i.content_id = q.content_id`,
+		limit, lease.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []EmbedJob
+	for rows.Next() {
+		var j EmbedJob
+		if err := rows.Scan(&j.ContentID, &j.CreatedAt, &j.Platform, &j.SourceID, &j.Kind, &j.Text); err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return out, rows.Err()
+}
+
+// Embedding is an item's vector, by the model that made it.
+type Embedding struct {
+	Job    EmbedJob
+	Model  string
+	Vector []float32
+}
+
+// WriteEmbeddings stores vectors (replacing an item's earlier one) and
+// takes their items off the queue, in one transaction.
+func (s *Store) WriteEmbeddings(ctx context.Context, es []Embedding) error {
+	if len(es) == 0 {
+		return nil
+	}
+	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		b := &pgx.Batch{}
+		for _, e := range es {
+			j := e.Job
+			b.Queue(`INSERT INTO analysis.embeddings (content_id, created_at, platform, source_id, kind, model, embedding)
+				VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6, $7::halfvec)
+				ON CONFLICT (content_id) DO UPDATE SET created_at = EXCLUDED.created_at, platform = EXCLUDED.platform,
+					source_id = EXCLUDED.source_id, kind = EXCLUDED.kind, model = EXCLUDED.model,
+					embedding = EXCLUDED.embedding, embedded_at = now()`,
+				j.ContentID, j.CreatedAt, j.Platform, j.SourceID, j.Kind, e.Model, VectorLiteral(e.Vector))
+			b.Queue(`DELETE FROM analysis.embed_queue WHERE content_id = $1`, j.ContentID)
+		}
+		return tx.SendBatch(ctx, b).Close()
+	})
+}
+
+// DropEmbeds takes items off the queue without a vector (no text to
+// embed), and removes any vector they had.
+func (s *Store) DropEmbeds(ctx context.Context, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM analysis.embed_queue WHERE content_id = ANY($1)`, ids); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM analysis.embeddings WHERE content_id = ANY($1)`, ids)
+		return err
+	})
+}
+
+// ReleaseEmbeds puts claimed items back after a failed request, due again
+// after delay.
+func (s *Store) ReleaseEmbeds(ctx context.Context, ids []string, delay time.Duration) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	_, err := s.DB.Exec(ctx, `UPDATE analysis.embed_queue SET lease_until = now() + make_interval(secs => $2) WHERE content_id = ANY($1)`,
+		ids, delay.Seconds())
+	return err
+}
+
+// EmbedQueueDepth counts the items waiting to be embedded.
+func (s *Store) EmbedQueueDepth(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.embed_queue`).Scan(&n)
+	return n, err
+}
+
+// VectorLiteral writes a vector as pgvector's text form, "[0.1,-0.2,...]".
+func VectorLiteral(v []float32) string {
+	var b strings.Builder
+	b.Grow(len(v) * 10)
+	b.WriteByte('[')
+	for i, x := range v {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(strconv.FormatFloat(float64(x), 'g', 7, 32))
+	}
+	b.WriteByte(']')
+	return b.String()
+}
