@@ -78,6 +78,8 @@ func main() {
 		err = mediaRetryCmd(args)
 	case "keywords":
 		err = keywordsCmd(args)
+	case "faces":
+		err = facesCmd(args)
 	case "help", "-h", "--help":
 		fmt.Println(usage)
 		return
@@ -90,7 +92,7 @@ func main() {
 	}
 }
 
-const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords] [flags]
+const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces] [flags]
   run            run the service (--roles ingest,pipeline,media,relay,rollup; default all)
   migrate        apply the analysis migrations
   entities       import [--file f] | review [--min-seen n] | resolve --norm n --type t --action accept|merge|reject [--entity-id id] [--name n]
@@ -111,7 +113,9 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
   stats          [--since 24h] per platform: items ingested, analysed, waiting, failed; media announced, analysed, skipped, acknowledged (read-only)
   media-retry    --reason TEXT [--platform P] [--since 120h] [--min-left 6h] [--apply] media files failed for a reason, put back to be tried again while their files last (counts only without --apply)
   keywords       discovered [--days 8] the keyword list that grows (REQ-027): days counted, discovered terms per group and state (counts only, read-only)
-                 pin|block|unpin|unblock [--group G] [--language L] TERM: a person's override, which always wins over the model`
+                 pin|block|unpin|unblock [--group G] [--language L] TERM: a person's override, which always wins over the model
+  faces          health [--url U] | bench --dir D [--url U] [--repeat 3] [--concurrency 1]: the face server (REQ-028); timings and
+                 counts only (images read, never changed; nothing stored)`
 
 // withApp loads the config (flags parsed into fs first), opens the
 // analysis database and runs fn.

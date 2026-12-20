@@ -63,6 +63,11 @@ var (
 	AnalysisEmbedded     = analysisCounter("embeddings_total", "Analysed items through the embed role, by outcome (embedded; empty: no text left, dropped; failed: the embedding request failed, put back; deferred: the budget is reached, put back).", "outcome")
 	AnalysisEmbedPending = analysisGauge("embed_pending", "Analysed items waiting to be embedded.")
 	AnalysisEmbedSecs    = analysisHist("embed_request_seconds", "Embedding server request latency, per batch.", prometheus.ExponentialBuckets(0.05, 2, 12))
+
+	// Faces (REQ-028).
+	AnalysisFacesRequests    = analysisCounter("face_requests_total", "Requests to the face server by outcome (ok; unreadable: an image it can't read; refused: too large or a setting out of range; error: failed, may pass on a retry).", "outcome")
+	AnalysisFacesRequestSecs = analysisHist("face_request_seconds", "Face server request latency, per image.", prometheus.ExponentialBuckets(0.01, 2, 12))
+	AnalysisFaces            = analysisCounter("faces_total", "Faces the face server found, by outcome (kept; small, turned, over_limit, blurred: found but not kept).", "outcome")
 	// Keyword variants (the owner, 20 Dec 2026).
 	AnalysisKeywordRuns = analysisCounter("keyword_runs_total", "Keywords run through the variants model, by outcome (expanded; failed: request failed or keyword missing from the answer, tried again later).", "outcome")
 	AnalysisKeywords    = analysisGaugeVec("keywords", "Keywords of the owner's list, by state (listed; pending: listed and still to run).", "state")

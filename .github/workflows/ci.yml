@@ -151,6 +151,32 @@ jobs:
           docker run --rm --entrypoint sh sb-analysis-media:ci -c \
             'ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=size=64x64 -frames:v 1 /tmp/t.png &&
              heif-enc /tmp/t.png -o /tmp/t.heic && heif-convert /tmp/t.heic /tmp/t.jpg && test -s /tmp/t.jpg'
+      - name: The face server (REQ-028; its image, its tests, the real models)
+        timeout-minutes: 20
+        run: |
+          docker build -f deploy/docker/Dockerfile --target analysis-faces -t sb-analysis-faces:ci .
+          # Its own tests, with stand-in models, inside the image.
+          docker run --rm --entrypoint /opt/faces/venv/bin/python sb-analysis-faces:ci -m unittest -v test_server
+          # The real models, as in production (read-only root, /tmp only).
+          docker run -d --name faces -p 8080:8080 --read-only --tmpfs /tmp --cpus 1 --memory 1536m sb-analysis-faces:ci
+          # Public-domain test pictures shipped with scikit-image: NASA's
+          # portrait of Eileen Collins (one face), a coffee cup (none).
+          python3 -m venv /tmp/sk && /tmp/sk/bin/pip install --quiet scikit-image==0.25.2
+          mkdir -p /tmp/bench
+          /tmp/sk/bin/python -c "from skimage import data, io, transform; import numpy as np; \
+            io.imsave('/tmp/bench/astronaut.png', data.astronaut()); io.imsave('/tmp/bench/coffee.png', data.coffee()); \
+            big = transform.resize(data.astronaut(), (2048, 2048), order=3); \
+            io.imsave('/tmp/bench/astronaut-2048.jpg', (big * 255).astype(np.uint8))"
+          for i in $(seq 1 30); do curl -sf localhost:8080/healthz && break; sleep 1; done
+          echo
+          SB_TEST_FACES_URL=http://localhost:8080 SB_TEST_FACES_IMAGE=/tmp/bench/astronaut.png \
+            go test -count=1 -run TestServer -v ./internal/faces/
+          # A first measurement on one CPU (the design note's section 7):
+          # per-image time, faces found and kept.
+          go run ./cmd/sb-analysis faces bench --url http://localhost:8080 --dir /tmp/bench --repeat 20
+          go run ./cmd/sb-analysis faces bench --url http://localhost:8080 --dir /tmp/bench --repeat 20 --concurrency 4
+          docker logs faces
+          docker rm -f faces
       - uses: azure/setup-helm@v4
       - name: Helm chart (lint, render, Kubernetes schemas)
         run: |
@@ -213,6 +239,15 @@ jobs:
           grep -q 'base_url: http://sba-whisper:8000/v1' /tmp/production.yaml
           # Off by default.
           ! helm template sba $c | grep -q whisper
+          # The face server (faces.enabled, REQ-028): its Deployment and
+          # Service, and analysis.faces turned on and pointed at it; off by
+          # default.
+          helm template sba $c -f $c/values-production.yaml --set faces.enabled=true > /tmp/faces.yaml
+          ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/faces.yaml
+          grep -q 'image: "ghcr.io/abdullah95k/sb-analysis-faces:' /tmp/faces.yaml
+          grep -q "url: http://sba-faces:80" /tmp/faces.yaml
+          test "$(grep -cE '^  replicas: [1-9]' /tmp/faces.yaml)" = 4
+          ! helm template sba $c | grep -q sba-faces
       - name: Compose files are valid (test stack and the pilot deployment)
         run: |
           docker compose -f deploy/dev/compose.yml config -q

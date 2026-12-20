@@ -170,6 +170,27 @@ embed:
   # Up to an hour for the first start's download (startup probe every 20 s).
   startupFailureThreshold: 180
 
+# The face server (REQ-028, the owner's D-095): OpenCV's YuNet finds faces
+# and SFace turns each into a 128-number vector, on CPU; built from this
+# repository (deploy/docker/Dockerfile --target analysis-faces, the models
+# inside, pinned by SHA-256; the platform builds it and sets faces.image).
+# On, analysis.faces is turned on and pointed at it; the media worker sends
+# it files from REQ-028 F2. It keeps nothing. Off by default.
+faces:
+  enabled: false
+  replicas: 1
+  image:
+    repository: ghcr.io/abdullah95k/sb-analysis-faces
+    tag: ""                # "" = the chart's appVersion
+    pullPolicy: IfNotPresent
+  # Requests analysed at once per replica (each with its own models, about
+  # 100 MiB), and OpenCV's threads per request.
+  workers: 1
+  threads: 1
+  resources:
+    requests: {cpu: "1", memory: 1Gi}
+    limits: {memory: 1536Mi}
+
 # The owner's keyword list for the keyword variants (the owner, 20 Dec
 # 2026): a Secret the platform's bootstrap writes (never in git), one
 # "keyword<TAB>language[<TAB>group]" per line. On: it is mounted on the

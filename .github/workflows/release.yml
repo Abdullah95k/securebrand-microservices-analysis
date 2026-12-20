@@ -3,6 +3,7 @@ name: release
 # Pushing a tag vX.Y.Z publishes sb-analysis's images and Helm chart to GHCR:
 #   ghcr.io/<owner>/sb-analysis:X.Y.Z         sb-analysis and sb-eval (distroless)
 #   ghcr.io/<owner>/sb-analysis-media:X.Y.Z   the same with ffmpeg (media workers)
+#   ghcr.io/<owner>/sb-analysis-faces:X.Y.Z   the face server (REQ-028)
 #   oci://ghcr.io/<owner>/charts/sb-analysis  chart X.Y.Z, appVersion X.Y.Z
 # Production does not pull these: the platform builds its own images from a
 # commit of this repository (deploy/helm/sb-analysis/values-production.yaml).
@@ -66,6 +67,14 @@ jobs:
           target: analysis-media
           build-args: VERSION=${{ steps.names.outputs.version }}
           tags: ${{ steps.names.outputs.registry }}/sb-analysis-media:${{ steps.names.outputs.version }}
+          push: true
+      - name: Face server image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          target: analysis-faces
+          tags: ${{ steps.names.outputs.registry }}/sb-analysis-faces:${{ steps.names.outputs.version }}
           push: true
       - uses: azure/setup-helm@v4
       - name: Chart

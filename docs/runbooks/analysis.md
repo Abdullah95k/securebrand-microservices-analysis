@@ -362,6 +362,46 @@ Since the owner's D-094 (20 Dec 2026), the vectors can come from OpenAI's embedd
 - **Off:** `config.analysis.embed.enabled: false`. The queue and the vectors stay.
 - **Erasure (apply mode):** an erased item's vector and queue place are deleted.
 
+## Faces (REQ-028)
+
+The owner's D-095: every face is checked, linked to a known person or grouped as "Unknown person #N". Design: [`face-recognition-plan.md`](../master/face-recognition-plan.md). **F1 (built):** the face server, its client, the settings and a benchmark. The media worker sends it files from F2; people and groups come in F3. Nothing is stored yet.
+- **The server:** the chart's `faces` component, built from this repository (`deploy/docker/Dockerfile --target analysis-faces`; the platform builds it and sets `faces.image`). Python with OpenCV 4.12:
+  - YuNet (`face_detection_yunet_2023mar`, MIT) finds the faces;
+  - SFace (`face_recognition_sface_2021dec`, Apache 2.0) turns each into 128 numbers.
+  
+  Both models are inside the image, pinned to a commit and a SHA-256, so it needs no volume and no download at start. It runs on CPU: one replica requests 1 CPU and 1 GiB. It keeps nothing and logs nothing about an image.
+- **On:** `faces.enabled: true` starts the server and turns `analysis.faces` on with its url (`http://<release>-faces:80`). In F1 nothing calls it but the commands below. More throughput: `faces.replicas`, or `faces.workers` with more CPU.
+- **API:** `POST /v1/faces` with an image's bytes (JPEG, PNG, WebP, BMP or TIFF; up to 32 MiB and 40 million pixels). `GET /healthz` gives the models.
+  - Faces are looked for on a copy whose long side is `detect_max_side` (1280) pixels. Boxes, crops and vectors use the full image.
+  - For each kept face: its box and 5 landmarks in the image's pixels, the detector's score, yaw and roll, sharpness, its vector (L2-normalised, so cosine similarity is a dot product), and its crop (112×112 JPEG, aligned as ArcFace expects, so a later model can re-embed the crops).
+  - The answer also counts the faces found but not kept.
+- **What is kept** (`analysis.faces`, sent with every request, so changes need no new image):
+  - `min_face_px` (40): a face's short side at full size;
+  - `min_score` (0.8): the detector's confidence;
+  - `max_yaw` (0.45): 0 facing the camera, about 0.5 in profile;
+  - `min_sharpness` (0, off until F2 measures real faces): the variance of the Laplacian of the crop;
+  - `max_faces` (30): per image, the largest first.
+  
+  The others are counted as `small`, `turned`, `over_limit` or `blurred`.
+- **Commands:** they need only the server, not the database or Kafka.
+  - `sb-analysis faces health [--url U]` checks the server.
+  - `sb-analysis faces bench --dir D [--url U] [--repeat 3] [--concurrency 1]` sends a directory's images and prints, for the whole run:
+    - images per second, and milliseconds per image (p50, p95, max);
+    - the server's own decode, detect, and align-and-embed times;
+    - faces found and kept per image, and the skipped counts;
+    - the kept faces' size, score, yaw, sharpness and quality (p10, p50, p90).
+    
+    It prints no file names and nothing about a face. To time it on the cluster:
+    1. Forward the server's port (`kubectl port-forward svc/<release>-faces 8080:80`).
+    2. Run the bench against a folder of sample images on your own machine: `sb-analysis faces bench --url http://localhost:8080 --dir ./sample --repeat 5`.
+    
+    Keep the images off the repository.
+- **Watch** (from F2, when the media worker calls it):
+  - `sb_analysis_face_requests_total{outcome}`: ok; unreadable (an image OpenCV can't read); refused (too large, or a setting out of range); error (may pass on a retry).
+  - `sb_analysis_face_request_seconds`, per image.
+  - `sb_analysis_faces_total{outcome}`: kept, small, turned, over_limit, blurred.
+- **Legal points for the owner (not decided here):** face vectors and crops are biometric data, and private people's faces will be grouped. See section 10 of the design note.
+
 ## Accounts by name
 
 Since 20 Dec 2026 (the owner: "Show the names and all information of all accounts/pages not just codes"), every account a contract record names is kept in `analysis.accounts` by its latest handle, display name and link. That covers a post's account and author, a comment's author, and the accounts a post mentions, tags or has as co-authors; fbs's posts give their page's name. An unchanged name writes nothing. A comment whose author the platform hides has no name: the platform never sends it.

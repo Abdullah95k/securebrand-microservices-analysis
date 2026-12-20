@@ -50,6 +50,7 @@ type Analysis struct {
 	Comments     AnalysisComments     `koanf:"comments"`
 	Media        AnalysisMedia        `koanf:"media"`
 	Embed        AnalysisEmbed        `koanf:"embed"`
+	Faces        AnalysisFaces        `koanf:"faces"`
 	Keywords     AnalysisKeywords     `koanf:"keywords"`
 	Candidates   AnalysisCandidates   `koanf:"candidates"`
 	Privacy      AnalysisPrivacy      `koanf:"privacy"`
@@ -100,6 +101,38 @@ type AnalysisEmbed struct {
 	IdlePoll time.Duration `koanf:"idle_poll"`
 	Lease    time.Duration `koanf:"lease"`
 	Timeout  time.Duration `koanf:"timeout"`
+}
+
+// AnalysisFaces configures faces in images and video frames (REQ-028, the
+// owner's D-095): the face server (OpenCV's YuNet and SFace on CPU, the
+// chart's faces.enabled) finds each face and gives its vector and crop. F1
+// adds the server and its client; the media worker sends files to it from
+// F2. The settings go with each request, so they change without a new
+// image.
+type AnalysisFaces struct {
+	// Enabled turns faces on; the chart sets it, with URL, when
+	// faces.enabled.
+	Enabled bool   `koanf:"enabled"`
+	URL     string `koanf:"url"`
+	// Timeout: one request to the server.
+	Timeout time.Duration `koanf:"timeout"`
+	// What is kept: a face whose short side at full size is at least
+	// MinFacePx pixels, at the detector's MinScore or above, turned no
+	// further than MaxYaw (the nose's distance from the middle of the eyes,
+	// in eye distances: 0 facing the camera, about 0.5 in profile), at
+	// least MinSharpness (the variance of the Laplacian of its 112x112
+	// crop; 0 = off until F2 measures real faces), and at most MaxFaces per
+	// image, the largest first. The others are counted.
+	MinFacePx    int     `koanf:"min_face_px"`
+	MinScore     float64 `koanf:"min_score"`
+	MaxYaw       float64 `koanf:"max_yaw"`
+	MinSharpness float64 `koanf:"min_sharpness"`
+	MaxFaces     int     `koanf:"max_faces"`
+	// DetectMaxSide: faces are looked for on a copy whose long side is at
+	// most this many pixels; boxes, crops and vectors use the full image.
+	DetectMaxSide int `koanf:"detect_max_side"`
+	// CropQuality: the JPEG quality of the 112x112 crops.
+	CropQuality int `koanf:"crop_quality"`
 }
 
 // AnalysisKeywords configures the keyword variants (the owner, 20 Dec
@@ -744,6 +777,11 @@ func (a *Analysis) Validate() error {
 		if e.DailyUSD < 0 {
 			errs = append(errs, fmt.Errorf("analysis.embed.daily_usd %v must be >= 0", e.DailyUSD))
 		}
+	}
+	if f := a.Faces; f.Enabled && (f.URL == "" || f.Timeout <= 0 || f.MinFacePx < 1 || f.MinFacePx > 10000 ||
+		f.MinScore < 0 || f.MinScore > 1 || f.MaxYaw < 0 || f.MaxYaw > 10 || f.MinSharpness < 0 || f.MaxFaces < 1 ||
+		f.MaxFaces > 1000 || f.DetectMaxSide < 160 || f.DetectMaxSide > 4096 || f.CropQuality < 10 || f.CropQuality > 100) {
+		errs = append(errs, errors.New("analysis.faces needs url, timeout > 0, min_face_px 1 to 10000, min_score 0 to 1, max_yaw 0 to 10, min_sharpness >= 0, max_faces 1 to 1000, detect_max_side 160 to 4096 and crop_quality 10 to 100 when enabled"))
 	}
 	if k := a.Keywords; k.File != "" {
 		if _, ok := a.Providers[k.Route.Provider]; !ok {

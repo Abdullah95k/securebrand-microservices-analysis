@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 16:40 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 17:00 (Iraq time).*
 
 ## Where it stands
 
@@ -643,3 +643,9 @@
   - **What:** before each tombstone, the term goes out one last time at its new version, not pinned, with `expires_at` and `decided_at` both the time it was withdrawn. A term is live while `expires_at` is empty (pinned) or later than now. Collectors behave the same.
   - **Fix found on the way:** a term a pin added, once unpinned and accepted by the model, went out as `PINNED` with `pinned` false, which the contract's checks reject. It now goes out by its own form (entity, hashtag or phrase).
   - No new setting, migration or topic.
+- **20 Dec, 16:30 Iraq time: the follow-up merged (#94, `cd59488`) and sent to the master to pin.**
+- **20 Dec, 17:00 Iraq time: REQ-028 F1 built (the face server; pull request open).** The master answered section 9 and said go (answers in the design note).
+  - **Server:** OpenCV's YuNet and SFace on CPU, in a new image (`--target analysis-faces`; the platform builds it and sets `faces.image`), with the models inside, pinned by SHA-256. The chart's `faces.enabled` (off) runs it and points `analysis.faces` at it.
+  - **New:** `analysis.faces` settings, the `internal/faces` client, `sb-analysis faces health|bench`, and metrics `sb_analysis_face_requests_total`, `sb_analysis_face_request_seconds` and `sb_analysis_faces_total`.
+  - Nothing calls the server yet (the media worker does from F2), and nothing is stored. No migration, topic or AI cost.
+  - **Checked in CI** with the real models on a public-domain portrait.

@@ -38,6 +38,9 @@ var (
 	Embedded          = metrics.AnalysisEmbedded
 	EmbedPending      = metrics.AnalysisEmbedPending
 	EmbedSecs         = metrics.AnalysisEmbedSecs
+	FacesRequests     = metrics.AnalysisFacesRequests
+	FacesRequestSecs  = metrics.AnalysisFacesRequestSecs
+	Faces             = metrics.AnalysisFaces
 	KeywordRuns       = metrics.AnalysisKeywordRuns
 	Keywords          = metrics.AnalysisKeywords
 	DiscoveryDays     = metrics.AnalysisDiscoveryDays
