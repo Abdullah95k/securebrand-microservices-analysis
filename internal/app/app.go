@@ -81,6 +81,8 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	st.CommentShare = cfg.Analysis.Comments.SampleShare
 	st.CommentTop = cfg.Analysis.Comments.AlwaysTop
 	st.EmbedEnabled = cfg.Analysis.Embed.Enabled
+	st.AudienceEdges = cfg.Analysis.Audience.Enabled
+	st.AudienceKeepDays = cfg.Analysis.Audience.KeepDays
 	tax, err := taxonomy.Load(a.TaxonomyFile)
 	if err != nil {
 		return nil, err
@@ -273,6 +275,9 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 			fns = append(fns, c.Run)
 			if lists != nil {
 				fns = append(fns, a.accountLocations(lists)...)
+			}
+			if cfg.Audience.Enabled {
+				fns = append(fns, a.audienceRollup)
 			}
 			if cfg.Erasure.Lifecycle {
 				fns = append(fns, a.personalErasures()...)
@@ -761,6 +766,39 @@ func (a *App) accountLocations(lists *location.Lists) []func(context.Context) er
 		})
 	}
 	return []func(context.Context) error{records, decide, publish}
+}
+
+// audienceRollup rolls the comment network's rows older than
+// analysis.audience.keep_days into the monthly totals, and measures the
+// network's size (D-101 L5a; the master asked to watch it, 21 Dec).
+func (a *App) audienceRollup(ctx context.Context) error {
+	ac := a.Cfg.Analysis.Audience
+	return Every(ctx, "audience-rollup", ac.Every, func(ctx context.Context) error {
+		moved := 0
+		for ctx.Err() == nil {
+			n, err := a.Store.RollupAudience(ctx, ac.KeepDays, ac.Batch)
+			if err != nil {
+				return err
+			}
+			moved += n
+			ametrics.AudienceRolled.WithLabelValues().Add(float64(n))
+			if n < ac.Batch {
+				break
+			}
+		}
+		if moved > 0 {
+			slog.Info("analysis: comment network rows rolled into monthly totals", "rows", moved)
+		}
+		z, err := a.Store.AudienceSizes(ctx)
+		if err != nil {
+			return err
+		}
+		ametrics.AudienceRows.WithLabelValues("comments").Set(float64(z.CommentRows))
+		ametrics.AudienceRows.WithLabelValues("monthly").Set(float64(z.MonthlyRows))
+		ametrics.AudienceRows.WithLabelValues("accounts").Set(float64(z.Accounts))
+		ametrics.AudienceBytes.Set(float64(z.Bytes))
+		return nil
+	})
 }
 
 // keywordActions reads the portal's keyword actions

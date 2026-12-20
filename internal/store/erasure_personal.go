@@ -335,6 +335,12 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 		return nil, err
 	}
 	stats["locations"] = n
+	// Who it commented on and who commented on it (D-101 L5a): its rows
+	// and number go.
+	if n, err = eraseAudience(ctx, tx, id); err != nil {
+		return nil, err
+	}
+	stats["comment_network"] = n
 	// Its profile pictures and banners: the files' jobs (pending ones are
 	// acknowledged, so the collector deletes them), their analysis and
 	// their faces. Only these media are owned by an account (a content

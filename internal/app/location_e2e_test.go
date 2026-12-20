@@ -5,12 +5,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/abdullah95k/securebrand-contracts/conformance"
 	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
 	contentv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/content/v1"
 
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ametrics"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/topics"
 )
 
@@ -26,6 +28,10 @@ func TestAccountLocationEndToEnd(t *testing.T) {
 	e := newE2E(t, ctx, []string{"content"})
 	e.cfg.Analysis.Location.Enabled = true
 	e.cfg.Analysis.Location.Every = 200 * time.Millisecond
+	// The comment network too (D-101 L5a), its roll-up and sizes.
+	e.cfg.Analysis.Audience.Enabled = true
+	e.cfg.Analysis.Audience.Every = 200 * time.Millisecond
+	e.app.Store.AudienceEdges, e.app.Store.AudienceKeepDays = true, e.cfg.Analysis.Audience.KeepDays // set by app.New
 	pf := fakePlatform{t: t, prod: e.prod}
 
 	now := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
@@ -72,4 +78,10 @@ func TestAccountLocationEndToEnd(t *testing.T) {
 		m.GetSignals()[0].GetKind() != analysisv1.LocationSignalKind_LOCATION_SIGNAL_KIND_NAME {
 		t.Errorf("person: %v", m)
 	}
+	// The comment's row in the network: the page and its commenter.
+	if n := count(t, e.app, `SELECT count(*) FROM analysis.audience_comments c JOIN analysis.account_numbers o ON o.num = c.owner
+		JOIN analysis.account_numbers p ON p.num = c.commenter WHERE o.account_id = '`+page+`' AND p.account_id = '`+person+`'`); n != 1 {
+		t.Errorf("%d rows in the comment network for the comment, want 1", n)
+	}
+	waitFor(t, ctx, func() bool { return testutil.ToFloat64(ametrics.AudienceBytes) > 0 })
 }

@@ -287,6 +287,11 @@ func (c *Consumer) Flush(ctx context.Context, recs []*kgo.Record) error {
 				ametrics.CommentReads.WithLabelValues(platform, reason).Add(float64(v))
 			}
 		}
+		for outcome, v := range map[string]int{"counted": st.Audience.Counted, "repeated": st.Audience.Repeated, "old": st.Audience.Old} {
+			if v > 0 {
+				ametrics.AudienceComments.WithLabelValues(outcome).Add(float64(v))
+			}
+		}
 	}
 	// Comments' counts without their text: they rank the comments
 	// (analysis.comments.always_top; ignored when it is 0).

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"fmt"
 	"sort"
 	"time"
 
@@ -54,6 +55,9 @@ type IngestStats struct {
 	// version is the reading's time and only rises per item). Nothing is
 	// written for them.
 	Stale int
+	// Audience counts the comment records for the comment network (D-101
+	// L5a, analysis.audience.enabled).
+	Audience AudienceStats
 }
 
 // sampleCount is one Iraq day and platform's comment records: received,
@@ -147,6 +151,9 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 		// What the authors' display names state about where they are
 		// (D-101), every visible item's, before the comment sample.
 		names := map[string][]location.Observation{}
+		// Who comments on whose posts (D-101 L5a): every visible comment
+		// record's row, before the comment sample.
+		var edges []audienceEdge
 		for _, it := range items {
 			if erased["author:"+hex.EncodeToString(it.AuthorKey)] && len(it.AuthorKey) > 0 || erased["source:"+it.SourceID] {
 				st.Suppressed++
@@ -184,6 +191,13 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 			if it.AuthorNameRead && it.AuthorID != "" && !core.IsReplacementID(it.AuthorID) && !erased["source:"+it.AuthorID] &&
 				!erased["author:"+hex.EncodeToString([]byte(it.AuthorID))] {
 				names[it.AuthorID] = it.AuthorLocation
+			}
+			if s.AudienceEdges && !erased["source:"+it.AuthorID] && !erased["author:"+hex.EncodeToString([]byte(it.AuthorID))] {
+				if e, old, ok := s.audienceEdgeOf(it, now); old {
+					st.Audience.Old++
+				} else if ok {
+					edges = append(edges, e)
+				}
 			}
 			if seen && it.FromContract() && ex.version > 0 && it.Version <= ex.version {
 				// The same reading again, or an older one (a redelivery, or a
@@ -432,6 +446,13 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 			if err := tx.SendBatch(ctx, b).Close(); err != nil {
 				return err
 			}
+		}
+		if len(edges) > 0 {
+			n, err := insertAudienceEdges(ctx, tx, edges)
+			if err != nil {
+				return fmt.Errorf("comment network: %w", err)
+			}
+			st.Audience.Counted, st.Audience.Repeated = n, len(edges)-n
 		}
 		for _, it := range adopt {
 			published, err := publishCurrent(ctx, tx, it)
