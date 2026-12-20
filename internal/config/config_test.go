@@ -481,3 +481,36 @@ func TestErasureHashKey(t *testing.T) {
 		}
 	}
 }
+
+// analysis.location (owner D-101): off by default, every record when on
+// (the owner, 21 Dec), in a consumer group of its own; on, it needs a
+// publish setting it knows, the group, and an interval and batch.
+func TestLocationDefaults(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := c.Analysis.Location; l != (AnalysisLocation{Publish: LocationPublishAll, ConsumerGroup: "analysis-location", Every: time.Minute, Batch: 500}) {
+		t.Fatalf("defaults %+v", l)
+	}
+	c.Analysis.Location.Enabled = true
+	if err := c.Validate(); err != nil {
+		t.Fatalf("on with the defaults: %v", err)
+	}
+	for name, bad := range map[string]func(*AnalysisLocation){
+		"publish":        func(l *AnalysisLocation) { l.Publish = "some" },
+		"consumer_group": func(l *AnalysisLocation) { l.ConsumerGroup = "" },
+		"every":          func(l *AnalysisLocation) { l.Every = 0 },
+		"batch":          func(l *AnalysisLocation) { l.Batch = 0 },
+	} {
+		cc := *c
+		bad(&cc.Analysis.Location)
+		if err := cc.Validate(); err == nil || !strings.Contains(err.Error(), "analysis.location") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	c.Analysis.Location.Publish = LocationPublishPublic
+	if err := c.Validate(); err != nil {
+		t.Errorf("public: %v", err)
+	}
+}

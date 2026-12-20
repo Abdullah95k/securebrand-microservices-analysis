@@ -181,6 +181,29 @@ messages:
       - {name: provenance, type: Provenance, present: always, notes: "route keywords, lane batch, provider, model and prompt_version (dk1) of the decision (empty for a pin), analyzed_at = decided_at, analysis_version = version"}
     not_published: ["candidates, rejected, accepted-but-inactive and blocked terms, every decision (Postgres analysis.discovered_keywords and analysis.discovered_keyword_decisions)", "the owner's list and its variants (analysis.keyword_variants.v1)"]
 
+  - name: AccountLocation
+    topic: analysis.account_location.v1
+    key: account_id
+    partitions: 3
+    cleanup: compact
+    published_when: "analysis.location.enabled (owner D-101, contracts v1.12.0; docs/master/location-plan.md): an account's decided location changes, from what it states in its own record (content.account.v1) or in its display name on any post or comment (read at ingest, before the comment sample), or its handle or name changes; publish all (the owner's choice, 21 Dec: every account with a known location, private people included) or public (only accounts with a record of their own; another that went out is withdrawn by a tombstone); UNKNOWN only after a known location went out; a tombstone (no value) when the account is erased (D-098)"
+    version_field: provenance.analysis_version   # grows by one per record sent for the account; keep the highest
+    fields:
+      - {name: event_id, meaning: "<account_id>:<version>", type: text, example: "fb:account:42:1", present: always}
+      - {name: platform, type: text, example: fb, present: always}
+      - {name: account_id, type: text, example: "fb:account:42", present: always, personal_data: true}
+      - {name: basis, type: "enum LocationBasis: STATED (L1), ESTIMATED (from L3 on), UNKNOWN", present: always}
+      - {name: country_code, meaning: "ISO 3166-1 alpha-2 (XK for Kosovo)", type: text, example: IQ, present: sometimes, notes: "empty for UNKNOWN"}
+      - {name: subdivision_code, meaning: "ISO 3166-2 (Iraq's governorates)", type: text, example: IQ-BA, present: sometimes}
+      - {name: city, meaning: "a city from the places list, only from a stated signal", type: text, example: Basra, present: sometimes}
+      - {name: confidence, meaning: "0.95 x min(1, w) x w / total, w the winning country's weight", type: "float 0..1", present: always}
+      - {name: signals, meaning: "each kind and country seen: count and share of the total weight; never the text it came from", type: "list of LocationSignal", present: sometimes}
+      - {name: computed_at, type: timestamp, present: always}
+      - {name: account_handle, meaning: "from analysis.accounts (D-092)", type: text, present: sometimes, personal_data: true}
+      - {name: account_name, meaning: "from analysis.accounts (D-092)", type: text, present: sometimes, personal_data: true}
+      - {name: provenance, type: Provenance, present: always, notes: "purpose current, analysis_version as above; no provider or model (the parser calls none)"}
+    not_published: ["accounts with nothing stated (no record)", "IDs that are not accounts (such as fbs's fb:page:<id>)", "the observations per account (Postgres analysis.location_inputs) and the text they came from (never kept)"]
+
   - name: TopicUpdate
     topic: analysis.topic.v1
     key: topic_id

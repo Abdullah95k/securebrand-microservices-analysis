@@ -29,6 +29,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/faces"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ingest"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/keywords"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/location"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/media"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/kafka"
@@ -255,12 +256,24 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 			dec := adapter.NewDecoder(cfg.Inputs)
 			dec.Candidates = cfg.Candidates.Enabled
 			dec.CommentMetrics = cfg.Comments.MetricsTopic && cfg.Comments.AlwaysTop > 0
+			var lists *location.Lists
+			if cfg.Location.Enabled {
+				l, err := location.Default()
+				if err != nil {
+					return nil, err
+				}
+				lists = l
+			}
 			c, err := ingest.New(ingest.Config{Kafka: a.Kafka, Group: cfg.ConsumerGroup, Decoder: dec,
-				Store: a.Store, Plan: a.Pipeline.Plan, Media: cfg.Media.Enabled, Consumer: cfg.Media.Consumer, Gate: gate, PostGate: postGate})
+				Store: a.Store, Plan: a.Pipeline.Plan, Media: cfg.Media.Enabled, Consumer: cfg.Media.Consumer, Gate: gate, PostGate: postGate,
+				Location: lists})
 			if err != nil {
 				return nil, err
 			}
 			fns = append(fns, c.Run)
+			if lists != nil {
+				fns = append(fns, a.accountLocations(lists)...)
+			}
 			if cfg.Erasure.Lifecycle {
 				fns = append(fns, a.personalErasures()...)
 			}
@@ -671,6 +684,83 @@ func countFaceMatches(st store.FaceMatchStats) {
 	}
 	ametrics.FaceProposals.WithLabelValues("merge").Add(float64(st.MergeProposals))
 	ametrics.FaceProposals.WithLabelValues("possible_match").Add(float64(st.Possible))
+}
+
+// accountLocations reads the accounts' own records (content.account.v1)
+// in their own consumer group, decides where waiting accounts are from and
+// publishes the changed locations on analysis.account_location.v1 (owner
+// D-101), in the ingest role with analysis.location on. Deciding takes row
+// locks (SKIP LOCKED), so replicas share it; publishing runs on one pod at
+// a time (an advisory lock). Logs carry counts only.
+func (a *App) accountLocations(lists *location.Lists) []func(context.Context) error {
+	lc := a.Cfg.Analysis.Location
+	records := func(ctx context.Context) error {
+		c, err := ingest.NewLocationRecords(ingest.LocationRecordsConfig{Kafka: a.Kafka, Group: lc.ConsumerGroup,
+			Lists: lists, Store: a.Store})
+		if err != nil {
+			return err
+		}
+		return c.Run(ctx)
+	}
+	decide := func(ctx context.Context) error {
+		return Every(ctx, "location-decide", lc.Every, func(ctx context.Context) error {
+			var sum store.LocationDecideStats
+			for ctx.Err() == nil {
+				st, err := a.Store.DecideLocations(ctx, lc.Batch)
+				if err != nil {
+					return err
+				}
+				sum.Decided += st.Decided
+				sum.Known += st.Known
+				sum.Changed += st.Changed
+				if st.Decided < lc.Batch {
+					break
+				}
+			}
+			ametrics.LocationDecided.WithLabelValues("known").Add(float64(sum.Known))
+			ametrics.LocationDecided.WithLabelValues("unknown").Add(float64(sum.Decided - sum.Known))
+			ametrics.LocationDecided.WithLabelValues("changed").Add(float64(sum.Changed))
+			if sum.Changed > 0 {
+				slog.Info("analysis: account locations decided", "decided", sum.Decided, "known", sum.Known, "changed", sum.Changed)
+			}
+			n, err := a.Store.LocationDecideBacklog(ctx)
+			if err == nil {
+				ametrics.LocationPending.Set(float64(n))
+			}
+			return err
+		})
+	}
+	public := lc.Publish == config.LocationPublishPublic
+	publish := func(ctx context.Context) error {
+		return Every(ctx, "location-publish", lc.Every, func(ctx context.Context) error {
+			var sum store.LocationPublishStats
+			for ctx.Err() == nil {
+				st, err := a.Store.PublishLocations(ctx, lc.Batch, public)
+				if err != nil {
+					return err
+				}
+				sum.Records += st.Records
+				sum.Tombstones += st.Tombstones
+				sum.Unchanged += st.Unchanged
+				if st.Read < lc.Batch {
+					break
+				}
+			}
+			ametrics.LocationPublished.WithLabelValues("record").Add(float64(sum.Records))
+			ametrics.LocationPublished.WithLabelValues("tombstone").Add(float64(sum.Tombstones))
+			ametrics.LocationPublished.WithLabelValues("unchanged").Add(float64(sum.Unchanged))
+			if sum.Records > 0 || sum.Tombstones > 0 {
+				slog.Info("analysis: account locations published", "records", sum.Records, "tombstones", sum.Tombstones,
+					"unchanged", sum.Unchanged)
+			}
+			n, err := a.Store.LocationPublishBacklog(ctx)
+			if err == nil {
+				ametrics.LocationQueue.Set(float64(n))
+			}
+			return err
+		})
+	}
+	return []func(context.Context) error{records, decide, publish}
 }
 
 // keywordActions reads the portal's keyword actions

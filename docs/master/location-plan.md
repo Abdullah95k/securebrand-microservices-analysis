@@ -69,7 +69,7 @@ Each stated signal points to a country, and sometimes a subdivision and a city. 
 - **Every commenter and poster**, whatever the comment sample (D-093): their display name, as the content record carries it, is checked for flags and place names at ingest, before the sample. Most comments are not stored (D-093), so the signal is taken there, and only the signal is kept.
 - **The legal point: decided, every record** (the owner, 21 Dec; D-101 point 8 in platform #276). Estimating where private people are from is profiling of personal data. The lawyer approved both options, and the owner chose that every account with a known location, private people included, gets its own `AccountLocation`, and also counts in the `AudienceMix` of the pages it comments on. A setting keeps the narrower option ready:
   - `all` (the default, the owner's choice): an `AccountLocation` for every account with a known location.
-  - `public`: an `AccountLocation` only for pages, channels, organisations, verified accounts and monitored accounts. Private people's locations are then used only inside `AudienceMix`, in groups of 5 or more.
+  - `public`: an `AccountLocation` only for pages, channels, organisations, verified accounts and monitored accounts. Private people's locations are then used only inside `AudienceMix`, in groups of 5 or more. As built (L1b), this means accounts with a record of their own on `content.account.v1`: the profiles the collectors read.
 - **Erasure (D-098):** an erased account's rows go: its location, its signals, its follow links. Both topics get a tombstone. Its comments still count in pages' `AudienceMix` under the replacement ID, with no location kept for it.
 
 ## 4. The local dialect and language detector (L2)
@@ -100,7 +100,7 @@ Signal 8 must cover every item, not only those the AI reads, with no AI spend.
 
 - **The worst day seen:** 8.5 million comments (CLIENT-REQ-081, November). The ingest-time work is string checks and the small classifier: well under a CPU core at that rate.
 - **Comment edges at that rate, kept for 30 days:** about 255 million rows of 4 numbers, roughly 20 GB with the index; about a third of that at today's usual 2.7 million a day. The monthly totals add about a third of that a month. To be checked when the master's counts-only measurement of distinct commenters exists.
-- **Locations:** one row per account with a signal, a small share of all accounts.
+- **Locations:** one row per account with a signal or a record of its own, a small share of all accounts.
 - **Outbox:** only changes are published, as for the face topics.
 
 ## 7. The PRs
@@ -108,8 +108,8 @@ Signal 8 must cover every item, not only those the AI reads, with no AI spend.
 | PR | What | State |
 |---|---|---|
 | L0 | This note | merged (#113) |
-| L1a | The stated parser and decision (`internal/location`): the places and country lists, flags, phone codes, web domains, addresses; unit tests, nothing wired | open |
-| L1b | `AccountLocation` (stated or unknown): the account records, names at ingest, tables, the publish job, erasure, the `all`/`public` setting (default `all`) | next |
+| L1a | The stated parser and decision (`internal/location`): the places and country lists, flags, phone codes, web domains, addresses; unit tests, nothing wired | merged (#114) |
+| L1b | `AccountLocation` (stated or unknown): the account records, names at ingest, tables, the publish job, erasure, the `all`/`public` setting (default `all`); off by default. How it runs: the runbook's "Account location (D-101)" | open |
 | L2 | The local dialect detector: training command, model in the database, every item at ingest | |
 | L3 | Supporting signals: place tags, place mentions, dialect per account | |
 | L4 | Comment network and the estimated basis | |

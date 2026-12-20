@@ -18,6 +18,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/adapter"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ametrics"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/location"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/kafka"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
@@ -41,6 +42,9 @@ type Consumer struct {
 	postGate    *Gate
 	posts       []string
 	postsPaused bool
+	// location, when set (analysis.location.enabled), reads every item's
+	// author's display name for where they are from (D-101).
+	location *location.Lists
 }
 
 // Config configures the consumer.
@@ -59,6 +63,9 @@ type Config struct {
 	// set, pauses the post topics at its own, much higher cap.
 	Gate     *Gate
 	PostGate *Gate
+	// Location, when set, reads every item's author's display name for
+	// where they are from (analysis.location, D-101), before the sample.
+	Location *location.Lists
 }
 
 // New creates the consumer over the decoder's topics.
@@ -110,7 +117,7 @@ func New(cfg Config) (*Consumer, error) {
 	}
 	return &Consumer{cl: cl, prefix: cfg.Kafka.TopicPrefix, dec: cfg.Decoder, store: cfg.Store, plan: cfg.Plan,
 		consumer: cfg.Consumer, media: cfg.Media, maxBatch: cfg.MaxBatch, linger: cfg.Linger,
-		gate: cfg.Gate, content: content, postGate: cfg.PostGate, posts: posts}, nil
+		gate: cfg.Gate, content: content, postGate: cfg.PostGate, posts: posts, location: cfg.Location}, nil
 }
 
 // Run consumes until ctx ends.
@@ -257,6 +264,9 @@ func (c *Consumer) Flush(ctx context.Context, recs []*kgo.Record) error {
 			}
 		}
 	}
+	if c.location != nil {
+		readAuthorNames(c.location, items)
+	}
 	// One store call per platform, so items_ingested_total counts each
 	// item under its own platform (a batch can mix collectors).
 	for _, group := range byPlatform(items) {
@@ -373,4 +383,21 @@ func byPlatform(items []*core.Item) [][]*core.Item {
 		out[i] = groups[p]
 	}
 	return out
+}
+
+// readAuthorNames reads each item's author's display name, as the record
+// carries it, for where they are from (D-101). Only the observations are
+// kept; an item without its author's name changes nothing.
+func readAuthorNames(l *location.Lists, items []*core.Item) {
+	for _, it := range items {
+		if it.AuthorID == "" {
+			continue
+		}
+		for _, a := range it.Accounts {
+			if a.ID == it.AuthorID && a.DisplayName != "" {
+				it.AuthorNameRead, it.AuthorLocation = true, l.Name(a.DisplayName)
+				break
+			}
+		}
+	}
 }

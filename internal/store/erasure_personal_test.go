@@ -127,6 +127,13 @@ func TestErasePersonalAccount(t *testing.T) {
 		t.Fatalf("media faces before the erasure: %+v", ps)
 	}
 
+	// Where it is from (D-101): stated, decided and published.
+	upsertRecords(t, s, core.LocationRecord{AccountID: erSubject, Version: 1, Observations: basra})
+	decide(t, s)
+	if st, _ := takeLocations(t, s, false); st.Records != 1 {
+		t.Fatalf("location before the erasure: %+v", st)
+	}
+
 	// Record mode keeps the request and changes nothing.
 	e := core.PersonalErasure{EventID: "ev1", RequestID: "req1", Subject: core.ErasureAccount, Platform: "tt", SubjectID: erSubject,
 		ReplacementID: erRep, OrderRef: "D-098/1"}
@@ -163,6 +170,8 @@ func TestErasePersonalAccount(t *testing.T) {
 		`SELECT count(*) FROM analysis.media_analyses WHERE source_id = $1 OR owner_content_id = $1`:                0,
 		`SELECT count(*) FROM analysis.face_media WHERE source_id = $1 OR owner_content_id = $1`:                    0,
 		`SELECT count(*) FROM analysis.comment_holds WHERE item::text LIKE '%' || $1 || '%'`:                        0,
+		`SELECT count(*) FROM analysis.location_inputs WHERE account_id = $1`:                                       0,
+		`SELECT count(*) FROM analysis.account_locations WHERE account_id = $1`:                                     0,
 	} {
 		if n := count(t, s, q, erSubject); n != want {
 			t.Fatalf("%s: %d, want %d", q, n, want)
@@ -190,6 +199,13 @@ func TestErasePersonalAccount(t *testing.T) {
 		if n := count(t, s, q); n != want {
 			t.Fatalf("%s: %d, want %d", q, n, want)
 		}
+	}
+	// On analysis.account_location.v1: a tombstone, and nothing kept of it.
+	if st, pubs := takeLocations(t, s, false); st.Tombstones != 1 || len(pubs) != 1 || pubs[0].key != erSubject || pubs[0].msg != nil {
+		t.Fatalf("location after the erasure: %+v %v", st, pubs)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.location_published WHERE account_id = $1`, erSubject); n != 0 {
+		t.Fatal("what went out of its location is kept")
 	}
 	// On analysis.media_faces.v1: a tombstone for the picture, the photo
 	// again under rep.

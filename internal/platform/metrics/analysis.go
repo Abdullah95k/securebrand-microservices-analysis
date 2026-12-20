@@ -96,6 +96,13 @@ var (
 	AnalysisCandidateScores    = analysisCounter("candidate_scores_total", "Candidates scored, by outcome (published: a new score on analysis.candidate_score.v1; unchanged: the same as the last one, not sent again; undecodable: a stored record that could not be read).", "outcome")
 	AnalysisCandidatesPending  = analysisGauge("candidates_pending", "Candidates waiting to be scored (a new record or profile).")
 
+	// Account location (owner D-101).
+	AnalysisLocationRecords      = analysisCounter("location_records_total", "Accounts' own records (content.account.v1) read for where they say they are, by outcome (read; stored: written, the same record again included; undecodable: passed over).", "outcome")
+	AnalysisLocationDecided      = analysisCounter("location_decided_total", "Accounts whose location was decided, by outcome (known: a country; unknown: none; changed: different from the last decision, queued to publish).", "outcome")
+	AnalysisLocationPublished    = analysisCounter("location_published_total", "Account locations written to the outbox (analysis.account_location.v1), by outcome (record; tombstone: an erased account, an ID that isn't an account, or one withdrawn in public mode; unchanged: the same as the last one, not sent again).", "outcome")
+	AnalysisLocationPending      = analysisGauge("location_decide_pending", "Accounts with a new or changed record or name waiting for the decision job.")
+	AnalysisLocationPublishQueue = analysisGauge("location_publish_queue", "Decided accounts waiting for the publish job (counted once per change).")
+
 	// Reading the loud comments (owner D-093).
 	AnalysisCommentReads  = analysisCounter("comment_reads_total", "Comments stored to be read, by platform and reason (brand: names a tracked entity or a keyword tied to one; hot: on a hot-tier account's post; top: among its post's top comments by likes plus replies; sample: the fixed share of the rest).", "platform", "reason")
 	AnalysisCommentCounts = analysisCounter("comment_counts_total", "Comments' counts received without their text (a partial comment record or content.metrics.v1), to rank them.")
@@ -107,6 +114,6 @@ var (
 	AnalysisOutboxHeld    = analysisGauge("outbox_held", "Outbox records waiting to be tried again after a failed publish.")
 	AnalysisErasures      = analysisCounter("erasures_total", "Erasure requests processed by subject (author, source: fbs's fb.erasure.v1; account, person: lifecycle.erasure.v1, D-098; invalid: a lifecycle record passed over).", "subject")
 	AnalysisErasuresWait  = analysisGauge("erasures_pending", "Personal-data erasure requests (lifecycle.erasure.v1) kept and not applied yet: all of them in record mode; in apply mode, those waiting for analysis.erasure.hash_key.")
-	AnalysisErasureRepl   = analysisCounter("erasure_replaced_total", "Records naming an erased account (D-098) when they arrived, by kind (items: stored under its replacement ID; pictures: its profile pictures and banners, not kept; profiles and candidates: not stored).", "kind")
+	AnalysisErasureRepl   = analysisCounter("erasure_replaced_total", "Records naming an erased account (D-098) when they arrived, by kind (items: stored under its replacement ID; pictures: its profile pictures and banners, not kept; profiles, candidates and locations: not stored).", "kind")
 	AnalysisRollupDays    = analysisCounter("rollup_days_total", "Rollup days recomputed.")
 )

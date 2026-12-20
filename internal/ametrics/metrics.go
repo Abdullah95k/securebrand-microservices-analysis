@@ -62,6 +62,11 @@ var (
 	CandidatesRecv    = metrics.AnalysisCandidatesReceived
 	CandidateScores   = metrics.AnalysisCandidateScores
 	CandidatesPending = metrics.AnalysisCandidatesPending
+	LocationRecords   = metrics.AnalysisLocationRecords
+	LocationDecided   = metrics.AnalysisLocationDecided
+	LocationPublished = metrics.AnalysisLocationPublished
+	LocationPending   = metrics.AnalysisLocationPending
+	LocationQueue     = metrics.AnalysisLocationPublishQueue
 	CommentReads      = metrics.AnalysisCommentReads
 	CommentCounts     = metrics.AnalysisCommentCounts
 	Transcribed       = metrics.AnalysisTranscriptions

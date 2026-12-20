@@ -329,6 +329,12 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 		return nil, err
 	}
 	stats["candidates"] = n
+	// Where it is from (D-101): its observations and location go, and a
+	// tombstone follows if a record went out.
+	if n, err = eraseLocation(ctx, tx, id); err != nil {
+		return nil, err
+	}
+	stats["locations"] = n
 	// Its profile pictures and banners: the files' jobs (pending ones are
 	// acknowledged, so the collector deletes them), their analysis and
 	// their faces. Only these media are owned by an account (a content

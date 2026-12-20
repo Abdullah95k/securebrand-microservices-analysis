@@ -54,6 +54,7 @@ type Analysis struct {
 	Faces        AnalysisFaces        `koanf:"faces"`
 	Keywords     AnalysisKeywords     `koanf:"keywords"`
 	Candidates   AnalysisCandidates   `koanf:"candidates"`
+	Location     AnalysisLocation     `koanf:"location"`
 	Privacy      AnalysisPrivacy      `koanf:"privacy"`
 	Erasure      AnalysisErasure      `koanf:"erasure"`
 	Rollups      Rollups              `koanf:"rollups"`
@@ -361,6 +362,33 @@ type AnalysisCandidates struct {
 	PostsWindow time.Duration `koanf:"posts_window"`
 	PostsLimit  int           `koanf:"posts_limit"`
 }
+
+// AnalysisLocation configures where accounts are from (owner D-101,
+// docs/master/location-plan.md), from what they state: their own records
+// (content.account.v1, read in a consumer group of their own from the
+// topic's start) and every commenter's and poster's display name at
+// ingest, decided into analysis.account_location.v1.
+type AnalysisLocation struct {
+	// Enabled: the ingest role reads the accounts' records and names,
+	// decides and publishes.
+	Enabled bool `koanf:"enabled"`
+	// Publish: "all" (the owner's choice, 21 Dec, D-101 point 8): every
+	// account with a known location gets its own record; "public": only
+	// accounts with a record of their own (pages, channels, monitored
+	// profiles), private people counting only in audience shares.
+	Publish       string `koanf:"publish"`
+	ConsumerGroup string `koanf:"consumer_group"`
+	// Every: how often waiting accounts are decided and changed locations
+	// published; Batch: how many in one transaction.
+	Every time.Duration `koanf:"every"`
+	Batch int           `koanf:"batch"`
+}
+
+// Location publish settings.
+const (
+	LocationPublishAll    = "all"
+	LocationPublishPublic = "public"
+)
 
 // AnalysisTopics configures the dynamic topic list: the model proposes
 // topics missing from the list; they are deduplicated, kept as candidates
@@ -935,6 +963,10 @@ func (a *Analysis) Validate() error {
 	if c := a.Candidates; c.Enabled && (c.Every <= 0 || c.Batch <= 0 || c.RescoreEvery <= 0 || c.PostsLimit < 0 ||
 		c.PostsLimit > 0 && c.PostsWindow <= 0 || c.Medium <= 0 || c.High <= c.Medium || c.High > 1) {
 		errs = append(errs, errors.New("analysis.candidates needs every, batch and rescore_every > 0, 0 < medium < high <= 1, posts_limit >= 0 and posts_window > 0 with posts when enabled"))
+	}
+	if l := a.Location; l.Enabled && (l.Publish != LocationPublishAll && l.Publish != LocationPublishPublic ||
+		l.ConsumerGroup == "" || l.Every <= 0 || l.Batch <= 0) {
+		errs = append(errs, errors.New("analysis.location needs publish all or public, consumer_group, and every and batch > 0 when enabled"))
 	}
 	if a.Media.RecentFirst < 0 || a.Media.DeadlineWithin < 0 || a.Media.DeadlineShare < 0 || a.Media.DeadlineShare > 1 {
 		errs = append(errs, errors.New("analysis.media.recent_first and deadline_within must be >= 0, deadline_share from 0 to 1"))

@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 21 December 2026, 01:21 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 21 December 2026, 01:49 (Iraq time).*
 
 ## Where it stands
 
@@ -816,3 +816,17 @@
   - Precision rules added to the note: in a bio, a country named without a cue counts like a flag; names that are common words, given names, religious references, or more often solidarity or politics than a home need a cue; streets, hotels and products' origins don't count.
   - Contracts v1.12.0; new libraries `nyaruka/phonenumbers` (MIT) and `golang.org/x/text`. Checking a commenter's name takes about 1.6 µs.
   - Next: L1b, the tables, the account records, names at ingest, the publish job and erasure.
+- **21 Dec, 01:28 Iraq time: L1a merged** (pull request #114, `687f9c8`). Nothing wired yet, so no pin needed; the master was told.
+- **21 Dec, 01:46 Iraq time: D-101 L1b, account locations published; pull request open. Off by default** (`analysis.location.enabled`). With it on, the ingest role:
+  - reads every account's own record (`content.account.v1`) in a consumer group of its own, `analysis-location`, from the topic's start;
+  - reads every post's and comment's author's display name before the comment sample, keeping only what it states (never the text);
+  - decides each waiting account every minute, and publishes on `analysis.account_location.v1` only what changed: a known location, and `UNKNOWN` only after a known one went out. The account's handle and name go with it, and a change to them sends it again.
+  - `analysis.location.publish`: `all` (the default, every record) or `public` (only accounts with a record of their own on `content.account.v1`).
+  - Erasure: the account's rows go, and a tombstone follows a record that went out.
+  - New: migration 00036 (four tables and a trigger on `analysis.accounts`), metrics `sb_analysis_location_*`, and the topic in the outputs list (`docs/master/analysis-outputs.yaml`). No topic, field or schema others use changed. No AI cost.
+  - The consumer group needs no platform change: the analysis user's group ACL is on `*` (the master, 01:28). The master approved the L1b plan and switches it on through GitOps after pinning.
+  - Also in this pull request, docs only (the master, 01:28): a client's ID here must be the portal's organisation ID, since the portal compares it directly with the faces' `defined_by_entity_id` and `link_entity_id` (runbook, Entities).
+- **21 Dec, 01:49 Iraq time: answered the master's three faces questions for contracts v1.13.0.**
+  - Scope: yes. Profile pictures and banners (commenters' avatars included) stay out of an organisation's scope. Comment photos are in scope already when the collector follows the contract: a media file's account is its item's account, and a comment's account is its post's. I suggested the contract say so in plain words, and that the collectors confirm what they send.
+  - Organisations from the portal (`portal.client_sources.v1`): it fits, adding a role per account, and a marker of who manages each client. I asked whether the portal also manages the brands an organisation tracks. On removal I proposed keeping everything: the client is marked removed, its accounts stop counting and its agent logins are switched off, and the persons and links it made stay. Deleting them instead is the owner's call.
+  - Outcomes (`analysis.face_action_outcomes.v1`): yes, one record per action (applied or refused), with a reason class (not found, out of scope, not permitted, conflict, invalid), no names or text. One small PR after the contract.

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/location"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
 )
 
@@ -143,6 +144,9 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 		}
 		counts := map[dayPlatform]*sampleCount{}
 		accounts := map[string]core.Account{}
+		// What the authors' display names state about where they are
+		// (D-101), every visible item's, before the comment sample.
+		names := map[string][]location.Observation{}
 		for _, it := range items {
 			if erased["author:"+hex.EncodeToString(it.AuthorKey)] && len(it.AuthorKey) > 0 || erased["source:"+it.SourceID] {
 				st.Suppressed++
@@ -176,6 +180,10 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 					b.Queue(`INSERT INTO analysis.comment_rank_todo (post_id) VALUES ($1) ON CONFLICT (post_id) DO NOTHING`, it.ThreadID)
 				}
 				continue
+			}
+			if it.AuthorNameRead && it.AuthorID != "" && !core.IsReplacementID(it.AuthorID) && !erased["source:"+it.AuthorID] &&
+				!erased["author:"+hex.EncodeToString([]byte(it.AuthorID))] {
+				names[it.AuthorID] = it.AuthorLocation
 			}
 			if seen && it.FromContract() && ex.version > 0 && it.Version <= ex.version {
 				// The same reading again, or an older one (a redelivery, or a
@@ -405,6 +413,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 				   OR EXCLUDED.url IS DISTINCT FROM analysis.accounts.url AND EXCLUDED.url IS NOT NULL`,
 				a.ID, a.Platform, nilIfEmpty(a.Handle), nilIfEmpty(a.DisplayName), nilIfEmpty(a.URL))
 		}
+		queueLocationNames(b, names)
 		for k, c := range counts {
 			b.Queue(`INSERT INTO analysis.comment_sample_daily (day, platform, received, sampled, urgent, share,
 				read_brand, read_hot, read_top, read_sample, held)
