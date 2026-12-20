@@ -192,6 +192,9 @@ analysis:
     gemini-3.5-flash:      {input: 1.50, output: 9.00, cache_read: 0.15,  batch_discount: 0.5}
     gpt-5.4-nano:          {input: 0.20, output: 1.25, cache_read: 0.02,  batch_discount: 0.5}
     gpt-5.4-mini:          {input: 0.75, output: 4.50, cache_read: 0.075, batch_discount: 0.5}
+    # Embeddings: input only (OpenAI's model pages, checked 2026-12-20).
+    text-embedding-3-large: {input: 0.13, batch_discount: 0.5}
+    text-embedding-3-small: {input: 0.02, batch_discount: 0.5}
     gpt-4o-mini-transcribe: {per_minute: 0.003}
     deepdml/faster-whisper-large-v3-turbo-ct2: {per_minute: 0} # own server: a fixed cost
     fake:                  {input: 0, output: 0}
@@ -243,11 +246,18 @@ analysis:
   # text-embeddings-inference with BAAI/bge-m3), kept with pgvector in
   # analysis.embeddings. Off by default; the chart turns it on with
   # embed.enabled and sets the url.
+  # Or, since the owner's D-094, OpenAI's embeddings API: provider: openai
+  # (analysis.providers.openai and its key), model: text-embedding-3-large,
+  # dims: 1024 (asked of the API, so the table stays halfvec(1024)), with
+  # its own budget line daily_usd inside the daily total. Text sent out
+  # follows analysis.privacy.
   embed:
     enabled: false
+    provider: ""           # "" = the own server at url
     url: ""
     model: BAAI/bge-m3
     dims: 1024
+    daily_usd: 3           # an outside provider's line (route embed)
     batch: 32
     max_chars: 4000
     poll: 2s

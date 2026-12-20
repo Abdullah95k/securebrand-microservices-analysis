@@ -13,8 +13,10 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/embed"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/testenv"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
 )
 
 // TestClientCallsEmbed: the client asks text-embeddings-inference's /embed
@@ -44,32 +46,33 @@ func TestClientCallsEmbed(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := &embed.Client{URL: srv.URL + "/"}
-	v, err := c.Embed(context.Background(), []string{"بغداد"})
-	if err != nil || len(v) != 1 || v[0][1] != 1 {
+	v, tokens, err := c.Embed(context.Background(), []string{"بغداد"})
+	if err != nil || len(v) != 1 || v[0][1] != 1 || tokens != 0 {
 		t.Fatalf("one text: %v %v", v, err)
 	}
 	if got["normalize"] != true || got["truncate"] != true {
 		t.Fatalf("request %v, want normalize and truncate", got)
 	}
-	if _, err := c.Embed(context.Background(), []string{"a", "b"}); err == nil || !strings.Contains(err.Error(), "1 vectors for 2 texts") {
+	if _, _, err := c.Embed(context.Background(), []string{"a", "b"}); err == nil || !strings.Contains(err.Error(), "1 vectors for 2 texts") {
 		t.Fatalf("short answer: %v", err)
 	}
-	if _, err := c.Embed(context.Background(), []string{"a", "b", "c"}); err == nil || !strings.Contains(err.Error(), "status 429") {
+	if _, _, err := c.Embed(context.Background(), []string{"a", "b", "c"}); err == nil || !strings.Contains(err.Error(), "status 429") {
 		t.Fatalf("error status: %v", err)
 	}
 }
 
-// fake gives a text a 4-value vector from its first letter, and can fail.
+// fake gives a text a 4-value vector from its first letter, and can fail;
+// it bills 10 tokens a text.
 type fake struct {
 	fail  error
 	dims  int
 	texts []string
 }
 
-func (f *fake) Embed(_ context.Context, texts []string) ([][]float32, error) {
+func (f *fake) Embed(_ context.Context, texts []string) ([][]float32, int, error) {
 	f.texts = append(f.texts, texts...)
 	if f.fail != nil {
-		return nil, f.fail
+		return nil, 0, f.fail
 	}
 	out := make([][]float32, len(texts))
 	for i, t := range texts {
@@ -77,7 +80,7 @@ func (f *fake) Embed(_ context.Context, texts []string) ([][]float32, error) {
 		v[int([]rune(t)[0])%f.dims] = 1
 		out[i] = v
 	}
-	return out, nil
+	return out, 10 * len(texts), nil
 }
 
 func setup(t *testing.T) *store.Store {
@@ -90,7 +93,7 @@ func setup(t *testing.T) *store.Store {
 	loc, _ := time.LoadLocation("Asia/Baghdad")
 	s := store.New(db, loc)
 	s.EmbedEnabled = true
-	if err := s.EnsureEmbeddings(ctx, 4); errors.Is(err, store.ErrNoVector) {
+	if err := s.EnsureEmbeddings(ctx, 4, ""); errors.Is(err, store.ErrNoVector) {
 		t.Skipf("no pgvector in the test database: %v", err)
 	} else if err != nil {
 		t.Fatal(err)
@@ -209,15 +212,28 @@ func TestWorkerEmbedsAnalysedItems(t *testing.T) {
 }
 
 // TestEnsureEmbeddings: setting up again changes nothing; a model of
-// another length is refused rather than mixed in.
+// another length, or another model's vectors already stored, is refused
+// rather than mixed in (nothing is overwritten).
 func TestEnsureEmbeddings(t *testing.T) {
 	s := setup(t)
 	ctx := context.Background()
-	if err := s.EnsureEmbeddings(ctx, 4); err != nil {
+	if err := s.EnsureEmbeddings(ctx, 4, "test-model"); err != nil {
 		t.Fatalf("again: %v", err)
 	}
-	if err := s.EnsureEmbeddings(ctx, 1024); err == nil || !strings.Contains(err.Error(), "holds vectors of 4 values") {
+	if err := s.EnsureEmbeddings(ctx, 1024, ""); err == nil || !strings.Contains(err.Error(), "holds vectors of 4 values") {
 		t.Fatalf("another length: %v", err)
+	}
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	analyse(t, s, &core.Item{ContentID: "fb:comment:7", Platform: "facebook", Kind: core.KindComment, SourceID: "fb:page:1",
+		ThreadID: "fb:post:1", ParentID: "fb:post:1", CreatedAt: at, ObservedAt: at, Text: "نص", Status: core.StatusVisible})
+	if _, err := (&embed.Worker{Store: s, Embedder: &fake{dims: 4}, Cfg: cfg()}).Once(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnsureEmbeddings(ctx, 4, "test-model"); err != nil {
+		t.Fatalf("the same model: %v", err)
+	}
+	if err := s.EnsureEmbeddings(ctx, 4, "text-embedding-3-large"); !errors.Is(err, store.ErrOtherModel) {
+		t.Fatalf("another model's vectors stored: %v", err)
 	}
 	var view bool
 	if err := s.DB.QueryRow(ctx, `SELECT to_regclass('agent.item_embeddings') IS NOT NULL`).Scan(&view); err != nil || !view {
@@ -234,5 +250,105 @@ func TestNotQueuedWhenOff(t *testing.T) {
 		ThreadID: "fb:post:1", ParentID: "fb:post:1", CreatedAt: at, ObservedAt: at, Text: "نص", Status: core.StatusVisible})
 	if n, _ := s.EmbedQueueDepth(context.Background()); n != 0 {
 		t.Fatalf("%d queued with embeddings off", n)
+	}
+}
+
+// TestOpenAIClient: the OpenAI client posts to /embeddings with the model,
+// the dimensions asked and the key as a bearer token, places the vectors
+// by their index, returns the tokens billed, and reports an error status
+// with OpenAI's message (never the key).
+func TestOpenAIClient(t *testing.T) {
+	var got map[string]any
+	var auth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/embeddings" || r.Method != http.MethodPost {
+			http.Error(w, "no", http.StatusNotFound)
+			return
+		}
+		auth = r.Header.Get("Authorization")
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		inputs := got["input"].([]any)
+		if len(inputs) == 3 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"message":"Rate limit reached","type":"requests"}}`))
+			return
+		}
+		// Out of order, as the API may answer.
+		_, _ = w.Write([]byte(`{"data":[{"index":1,"embedding":[0,1]},{"index":0,"embedding":[1,0]}],"usage":{"prompt_tokens":7,"total_tokens":7}}`))
+	}))
+	defer srv.Close()
+	c := &embed.OpenAI{BaseURL: srv.URL + "/v1/", APIKey: "sk-test", Model: "text-embedding-3-large", Dims: 2}
+	v, tokens, err := c.Embed(context.Background(), []string{"بغداد", "Erbil"})
+	if err != nil || len(v) != 2 || v[0][0] != 1 || v[1][1] != 1 || tokens != 7 {
+		t.Fatalf("two texts: %v, %d tokens (%v)", v, tokens, err)
+	}
+	if auth != "Bearer sk-test" || got["model"] != "text-embedding-3-large" || got["dimensions"] != float64(2) || got["encoding_format"] != "float" {
+		t.Fatalf("request %v, auth %q", got, auth)
+	}
+	_, _, err = c.Embed(context.Background(), []string{"a", "b", "c"})
+	if err == nil || !strings.Contains(err.Error(), "status 429") || !strings.Contains(err.Error(), "Rate limit reached") || strings.Contains(err.Error(), "sk-test") {
+		t.Fatalf("error status: %v", err)
+	}
+}
+
+// TestWorkerOutsideProvider: with an outside provider, text goes out as
+// Outbound prepares it, each answered request is logged on the embed
+// route with its cost, and when the budget refuses, the batch waits in the
+// queue and nothing is sent.
+func TestWorkerOutsideProvider(t *testing.T) {
+	s := setup(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	analyse(t, s, &core.Item{ContentID: "fb:comment:5", Platform: "facebook", Kind: core.KindComment, SourceID: "fb:page:1",
+		ThreadID: "fb:post:1", ParentID: "fb:post:1", CreatedAt: at, ObservedAt: at, Text: "اتصل 07701234567", Status: core.StatusVisible})
+	c := cfg()
+	c.Provider, c.Model = "openai", "text-embedding-3-large"
+	f := &fake{dims: 4}
+	allow := false
+	var asked float64
+	w := &embed.Worker{Store: s, Embedder: f, Cfg: c,
+		Outbound: func(text string, _ []textnorm.Span) string { return textnorm.MaskPII(text) },
+		Allow: func(_ context.Context, route string, est float64) (bool, error) {
+			if route != core.RouteEmbed {
+				t.Errorf("budget asked for route %q", route)
+			}
+			asked = est
+			return allow, nil
+		},
+		Pricing: provider.Pricing{"text-embedding-3-large": {Input: 0.13}}}
+	if _, err := w.Once(ctx); err == nil || len(f.texts) != 0 {
+		t.Fatalf("budget refused: sent %v (%v)", f.texts, err)
+	}
+	if asked <= 0 {
+		t.Fatalf("estimate %v", asked)
+	}
+	var leased bool
+	if err := s.DB.QueryRow(ctx, `SELECT lease_until > now() + interval '5 minutes' FROM analysis.embed_queue WHERE content_id = 'fb:comment:5'`).
+		Scan(&leased); err != nil || !leased {
+		t.Fatalf("not held back after the refusal (%v, %v)", leased, err)
+	}
+	if _, err := s.DB.Exec(ctx, `UPDATE analysis.embed_queue SET lease_until = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	allow = true
+	if n, err := w.Once(ctx); err != nil || n != 1 {
+		t.Fatalf("embedded %d (%v)", n, err)
+	}
+	if len(f.texts) != 1 || strings.Contains(f.texts[0], "07701234567") {
+		t.Fatalf("sent %q, want it as Outbound made it", f.texts)
+	}
+	var route, prov, model, status string
+	var tokens int
+	var cost float64
+	if err := s.DB.QueryRow(ctx, `SELECT route, provider, model, status, input_tokens, cost_usd::float8 FROM analysis.provider_requests`).
+		Scan(&route, &prov, &model, &status, &tokens, &cost); err != nil {
+		t.Fatal(err)
+	}
+	if route != core.RouteEmbed || prov != "openai" || model != "text-embedding-3-large" || status != "done" || tokens != 10 || cost != 10*0.13/1e6 {
+		t.Fatalf("logged %s %s %s %s %d tokens $%v", route, prov, model, status, tokens, cost)
+	}
+	spend, err := s.SpendByRoute(ctx, at.Add(-time.Hour))
+	if err != nil || len(spend) != 1 || spend[0].Route != core.RouteEmbed || spend[0].Done != cost {
+		t.Fatalf("the day's spend: %+v (%v)", spend, err)
 	}
 }

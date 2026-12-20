@@ -33,6 +33,9 @@ const (
 	// RouteKeywords: the keyword variants (analysis.keywords), with their
 	// own budget line.
 	RouteKeywords = "keywords"
+	// RouteEmbed: the embed role when it calls an outside provider
+	// (analysis.embed.provider, owner D-094), with its own budget line.
+	RouteEmbed = "embed"
 )
 
 // Lanes.

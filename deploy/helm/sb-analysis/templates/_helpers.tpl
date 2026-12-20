@@ -48,6 +48,11 @@ credential read from its secret, key by key. */}}
   valueFrom:
     secretKeyRef: {name: {{ .Values.aiProvider.secret }}, key: {{ .Values.aiProvider.key }}}
 {{- end }}
+{{- range .Values.providerSecrets }}
+- name: SB_ANALYSIS_ANALYSIS__PROVIDERS__{{ required "providerSecrets: each needs a provider" .provider | upper }}__API_KEY
+  valueFrom:
+    secretKeyRef: {name: {{ required "providerSecrets: each needs a secret" .secret }}, key: {{ .key | default "API_KEY" }}, optional: true}
+{{- end }}
 {{- end -}}
 
 {{- define "sba.envFrom" -}}

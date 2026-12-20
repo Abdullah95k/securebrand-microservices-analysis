@@ -32,6 +32,9 @@ media worker transcribes as many at once as there are servers. */ -}}
 {{- /* The embedding server: the embed role turned on and pointed at it. */ -}}
 {{- $analysis := default (dict) $cfg.analysis -}}
 {{- $embed := default (dict) $analysis.embed -}}
+{{- if $embed.provider -}}
+{{- fail "embed.enabled (the own embedding server) and config.analysis.embed.provider (an outside provider) are both set: choose one" -}}
+{{- end -}}
 {{- $_ := set $embed "enabled" true -}}
 {{- $_ := set $embed "url" (printf "http://%s-embed:80" (include "sba.fullname" .)) -}}
 {{- $_ := set $embed "model" .Values.embed.model.id -}}

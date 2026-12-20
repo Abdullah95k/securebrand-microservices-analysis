@@ -1,10 +1,12 @@
 {{- $root := . -}}
 {{- range $name, $c := .Values.components }}
 {{- if $c.enabled }}
-{{- /* With the embedding server, the component that runs the pipeline
-also runs the embed role. */ -}}
+{{- /* With the embedding server, or embeddings from an outside provider
+(config.analysis.embed enabled with a provider, D-094), the component that
+runs the pipeline also runs the embed role. */ -}}
 {{- $roles := $c.roles }}
-{{- if and $root.Values.embed.enabled (has "pipeline" $c.roles) (not (has "embed" $c.roles)) }}
+{{- $outsideEmbed := and (dig "analysis" "embed" "enabled" false $root.Values.config) (dig "analysis" "embed" "provider" "" $root.Values.config) }}
+{{- if and (or $root.Values.embed.enabled $outsideEmbed) (has "pipeline" $c.roles) (not (has "embed" $c.roles)) }}
 {{- $roles = append $c.roles "embed" }}
 {{- end }}
 {{- /* The keyword list goes to the component of the scheduled jobs. */ -}}

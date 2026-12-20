@@ -345,6 +345,21 @@ Since 20 Dec 2026 (D-086): analysed posts and comments become vectors made by a 
   - Forward the server's port (`kubectl port-forward svc/<release>-embed 8080:80`), then time one batch of 32 short texts: `python3 -c 'import json;print(json.dumps({"inputs":["نص قصير من منشور في بغداد"]*32}))' > batch.json && time curl -s -o /dev/null -H 'content-type: application/json' --data @batch.json localhost:8080/embed`.
 - **For an agent:** `SELECT content_id FROM agent.item_embeddings ORDER BY embedding <=> (SELECT embedding FROM agent.item_embeddings WHERE content_id = $1) LIMIT 10` gives the items closest to one item, among those the client may read.
 - **Another model:** a model of another vector length needs a new table (the role refuses to mix lengths). `analysis.embed.dims` must match the model.
+
+### Embeddings from OpenAI (D-094)
+
+Since the owner's D-094 (20 Dec 2026), the vectors can come from OpenAI's embeddings API instead of the own server: `text-embedding-3-large`, asked for 1024 values so the table stays `halfvec(1024)`. The bge-m3 server never ran in production, so the table starts empty.
+- **On:** in the chart, leave `embed.enabled` off (both at once is refused) and set:
+  - `config.analysis.embed`: `enabled: true`, `provider: openai`, `model: text-embedding-3-large`, `dims: 1024`, `daily_usd: 3`;
+  - `providerSecrets: [{provider: openai, secret: openai-provider, key: API_KEY}]`. The key reaches the pods as `SB_ANALYSIS_ANALYSIS__PROVIDERS__OPENAI__API_KEY`, from the Secret the platform's bootstrap writes. It is never in git or in a log.
+  - The chart adds the `embed` role to the component that runs the pipeline. The pods reach `api.openai.com` (`analysis.providers.openai.base_url`).
+- **Without the key** (the Secret not written yet): the pods start, and the embed role logs `analysis: embeddings off, the provider has no key` once and stays idle. Restart the pipeline's Deployment after the Secret is written.
+- **Another model's vectors:** the role refuses a table that already holds vectors from another model (`analysis: embeddings not set up; the embed role waits ... another model`), rather than mix two models' vectors. Nothing is deleted; the owner decides what happens to the old vectors.
+- **What is sent:** the item's text, as `analysis.privacy` allows (D-094: names, phone numbers and e-mails are not masked, as for the analysis prompts). Cut to `analysis.embed.max_chars`, `analysis.embed.batch` texts a request.
+- **Cost:** $0.13 per million tokens (OpenAI's model page, checked 20 Dec 2026). About 16M tokens a day is about $2 a day. Each request is logged in `analysis.provider_requests` on the route `embed`, with its tokens and cost, so it counts in the day's total and in `sb-analysis stats`.
+- **Budget:** its own line, `analysis.embed.daily_usd` (3), inside `analysis.budget.daily_usd`. When the line or the day's total is reached, batches wait in the queue: the role logs `analysis: embeddings wait, budget reached` at most every 10 minutes and checks again after 10 minutes. Nothing is lost; the queue (`sb_analysis_embed_pending`) grows until the next day.
+- **Watch:** `sb_analysis_embeddings_total{outcome="deferred"}` (waiting for budget) and `{outcome="failed"}` (an error from the API, logged as `analysis: embed` with OpenAI's message; the batch goes back for a minute). Tokens and cost also show in `sb_analysis_tokens_total{route="embed"}` and `sb_analysis_cost_usd_total{route="embed"}`.
+- **Off:** `config.analysis.embed.enabled: false`. The queue and the vectors stay.
 - **Erasure (apply mode):** an erased item's vector and queue place are deleted.
 
 ## Accounts by name

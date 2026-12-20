@@ -60,7 +60,7 @@ var (
 	AnalysisMediaAtRisk  = analysisGauge("media_ttl_at_risk", "Pending media jobs within 6h of deletion.")
 	AnalysisMediaPending = analysisGaugeVec("media_pending", "Media jobs waiting to be analysed, by type (image, video).", "type")
 	// Embeddings (D-086).
-	AnalysisEmbedded     = analysisCounter("embeddings_total", "Analysed items through the embed role, by outcome (embedded; empty: no text left, dropped; failed: the embedding server's request failed, put back).", "outcome")
+	AnalysisEmbedded     = analysisCounter("embeddings_total", "Analysed items through the embed role, by outcome (embedded; empty: no text left, dropped; failed: the embedding request failed, put back; deferred: the budget is reached, put back).", "outcome")
 	AnalysisEmbedPending = analysisGauge("embed_pending", "Analysed items waiting to be embedded.")
 	AnalysisEmbedSecs    = analysisHist("embed_request_seconds", "Embedding server request latency, per batch.", prometheus.ExponentialBuckets(0.05, 2, 12))
 	// Keyword variants (the owner, 20 Dec 2026).
