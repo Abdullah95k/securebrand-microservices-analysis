@@ -1,0 +1,64 @@
+# Additions to the country names that Go's golang.org/x/text gives in
+# English and Arabic, for where an account is from (owner D-101;
+# docs/master/location-plan.md). Matched after textnorm.Normalize, as whole
+# words, with or without an attached و, ب, ل, ف or ال.
+#
+#   names: common names x/text doesn't give;
+#   nationality: nationality words, treated like flags (they count only when
+#     no other stated signal disagrees);
+#   cue: names that are also common words or personal names, or that are
+#     named in solidarity or politics; they count only after a cue (من, في,
+#     an attached ب, 📍, "from", "in", ...) or in an address. In a bio, any
+#     other country name without a cue counts like a flag;
+#   never: names never matched (Oman's Arabic name is also Amman's);
+#   not_countries: codes x/text calls countries that ISO 3166-1 doesn't
+#     (or no longer does);
+#   generic_domains: country web domains used worldwide, so they say nothing;
+#   link_services: link domains that are services, not the account's site.
+
+countries:
+  IQ: {names: [عراق, iraq, irak, عێراق], nationality: [عراقي, عراقيه, عراقية, iraqi, عێراقی]}
+  SA: {names: [السعودية, السعوديه, saudi, saudi arabia, ksa], nationality: [سعودي, سعودية, saudi]}
+  KW: {names: [الكويت, kuwait], nationality: [كويتي, كويتية, kuwaiti]}
+  AE: {names: [الامارات, الإمارات, emirates, uae, دبي, dubai, ابوظبي, ابو ظبي, abu dhabi], nationality: [اماراتي, اماراتية, emirati]}
+  QA: {names: [قطر, qatar], nationality: [قطري, قطرية, qatari]}
+  BH: {names: [البحرين, bahrain], nationality: [بحريني, بحرينية, bahraini]}
+  OM: {names: [oman, sultanate of oman, سلطنة عمان], nationality: [omani]}
+  YE: {names: [اليمن, yemen], nationality: [يمني, يمنية, yemeni]}
+  SY: {names: [سوريا, سورية, syria], nationality: [سوري, syrian]}
+  LB: {names: [لبنان, lebanon], nationality: [لبناني, لبنانية, lebanese]}
+  JO: {names: [الاردن, الأردن, jordan], nationality: [اردني, أردني, اردنية, jordanian]}
+  PS: {names: [فلسطين, palestine], nationality: [فلسطيني, فلسطينية, palestinian]}
+  EG: {names: [مصر, egypt], nationality: [مصري, مصرية, egyptian]}
+  LY: {names: [ليبيا, libya], nationality: [ليبي, ليبية, libyan]}
+  TN: {names: [تونس, tunisia], nationality: [تونسي, تونسية, tunisian]}
+  DZ: {names: [الجزائر, algeria], nationality: [جزائري, جزائرية, algerian]}
+  MA: {names: [المغرب, morocco], nationality: [مغربي, مغربية, moroccan]}
+  SD: {names: [السودان, sudan], nationality: [سوداني, سودانية, sudanese]}
+  TR: {names: [تركيا, turkey, türkiye, turkiye, istanbul, اسطنبول, إسطنبول], nationality: [تركي, turkish]}
+  IR: {names: [ايران, إيران, iran], nationality: [ايراني, إيراني, iranian]}
+  US: {names: [امريكا, أمريكا, america, usa, united states of america], nationality: [امريكي, أمريكي, american]}
+  GB: {names: [بريطانيا, انكلترا, انجلترا, england, britain, great britain, uk, scotland, wales, london, لندن], nationality: [بريطاني, british]}
+  DE: {names: [المانيا, ألمانيا, germany, deutschland], nationality: [الماني, ألماني, german]}
+  SE: {names: [السويد, sweden, sverige], nationality: [سويدي, swedish]}
+  NL: {names: [هولندا, netherlands, holland], nationality: [هولندي, dutch]}
+  FI: {names: [فنلندا, finland], nationality: [finnish]}
+  DK: {names: [الدنمارك, denmark], nationality: [danish]}
+  NO: {names: [النرويج, norway], nationality: [norwegian]}
+  AT: {names: [النمسا, austria], nationality: [austrian]}
+  CA: {names: [كندا, canada], nationality: [كندي, canadian]}
+  AU: {names: [استراليا, أستراليا, australia], nationality: [استرالي, australian]}
+
+cue: [jordan, turkey, turkish, تركي, مصر, قطر, المغرب, مالي, بنين, german, swedish, dutch, danish, finnish, chad, georgia, china, niger, mali,
+  togo, guinea, jersey, جيرسي, بليز, american, british, chile, india, dominica,
+  # Named in solidarity or politics far more often than as a home.
+  فلسطين, palestine, امريكا, أمريكا, اسرائيل, إسرائيل, israel]
+
+never: [عمان, عماني, عمانية]
+
+not_countries: [AC, AN, CP, CQ, CS, DG, EA, EZ, FQ, IC, NT, PC, SU, TA, UN, XA, XB, YU, ZZ]
+
+generic_domains: [tv, io, co, me, ly, fm, ai, gg, to, cc, ws, la, sh, ac, vc, gl, so, am, im, nu, ms, cd, mu, tk, ml, ga, cf, gq, bz, sx, st, gd, lc, eu, su, cx]
+
+link_services: [linktr.ee, bit.ly, t.co, t.me, wa.me, youtu.be, goo.gl, fb.me, instagr.am, shorturl.at, cutt.ly, bio.link, linkin.bio,
+  taplink.cc, msha.ke, campsite.bio, solo.to, beacons.ai, lnk.to, linkr.ee, snipfeed.co, tap.bio, direct.me, hoo.be, flow.page]
