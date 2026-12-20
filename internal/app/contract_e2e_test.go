@@ -133,7 +133,8 @@ func TestContractToAnalysisEndToEnd(t *testing.T) {
 		}
 		return &m
 	}
-	if p := res("fb:post:1"); p.GetKind() != "post" || p.GetAccountId() != "fb:account:9" || p.GetAuthorId() != "fb:account:9" {
+	if p := res("fb:post:1"); p.GetKind() != "post" || p.GetAccountId() != "fb:account:9" || p.GetAuthorId() != "fb:account:9" ||
+		p.GetAccountHandle() != "asiacell" || p.GetAccountName() != "Asiacell" || p.GetAuthorName() != "Asiacell" {
 		t.Errorf("post: %v", p)
 	}
 	c := res("fb:comment:11")
@@ -143,6 +144,19 @@ func TestContractToAnalysisEndToEnd(t *testing.T) {
 	}
 	if c.GetRouting() != "tracked_entity" || len(c.GetMatchedEntityIds()) != 1 || c.GetMatchedEntityIds()[0] != "asiacell" {
 		t.Errorf("comment 11 routing %q, matched %v", c.GetRouting(), c.GetMatchedEntityIds())
+	}
+	// Its text names Asiacell: the mention was found by keyword (contracts
+	// v1.4.0); its topics are AI topic matches.
+	if e := c.GetEntities(); len(e) == 1 && (e[0].GetMatchedBy() != "keyword" || e[0].GetMatchScore() != 1) {
+		t.Errorf("comment 11 mention found by %q, score %v", e[0].GetMatchedBy(), e[0].GetMatchScore())
+	}
+	if len(c.GetTopicMatches()) != len(c.GetTopics()) {
+		t.Errorf("comment 11: %d topic matches for %d topics", len(c.GetTopicMatches()), len(c.GetTopics()))
+	}
+	for _, tm := range c.GetTopicMatches() {
+		if tm.GetMatchedBy() != "ai" {
+			t.Errorf("comment 11 topic %q found by %q", tm.GetTopicId(), tm.GetMatchedBy())
+		}
 	}
 	if r := res("fb:comment:12"); r.GetDepth() != 1 || r.GetParentCommentId() != "fb:comment:11" || r.GetAuthorId() != "fb:account:502" {
 		t.Errorf("reply 12: %v", r)

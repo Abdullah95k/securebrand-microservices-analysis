@@ -289,9 +289,12 @@ func mediaEvent(r *MediaResult) *analysisv1.MediaAnalysis {
 	for _, l := range m.Logos {
 		ev.Logos = append(ev.Logos, &analysisv1.Logo{EntityId: l.ID, Name: l.Name, Confidence: float32(l.Confidence)})
 	}
+	// Image and video mentions are always the AI's.
 	for _, e := range m.Entities {
-		ev.Entities = append(ev.Entities, &analysisv1.EntityMention{EntityId: e.ID, Name: e.Name, Type: e.Type, Aspect: e.Aspect,
-			Origin: e.Origin, Sentiment: &analysisv1.Sentiment{Label: e.Sentiment, Score: float32(e.Score)}})
+		em := &analysisv1.EntityMention{EntityId: e.ID, Name: e.Name, Type: e.Type, Aspect: e.Aspect,
+			Origin: e.Origin, Sentiment: &analysisv1.Sentiment{Label: e.Sentiment, Score: float32(e.Score)}}
+		matchedBy(em, false, e.Confidence)
+		ev.Entities = append(ev.Entities, em)
 	}
 	return ev
 }

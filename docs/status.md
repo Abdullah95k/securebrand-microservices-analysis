@@ -560,8 +560,13 @@
   - **Checked:** the records pass the contract's conformance check (`conformance.KeywordVariants`).
   - **Local brokers:** `configs/topics.yaml` lists the topic, and `kafka-topics` can now create a compacted topic. The platform creates it on the shared Kafka.
   - **Merged:** #80 as `f8dbb8b` (sent to the master to pin; asked them to check the topic exists, compacted, on the new server).
-- **20 Dec, 12:40 Iraq time: names on the published records (in review).**
+- **20 Dec, 12:40 Iraq time: names on the published records (merged as `55afc16`, sent to the master to pin).**
   - **What:** `analysis.result.v1` gets the account's and the author's handle and display name; `analysis.media.v1` the account's and, for a comment's file, the comment's author (`author_id`, handle, name; contracts v1.4.0); `analysis.author.v1` the author's. From `analysis.accounts` (#77), the latest known names; one read per batch of results. No schema change; additions to the records only.
   - **Legal point for the owner (not decided here):** commenters' handles and names now travel on `analysis.*` to every consumer of those topics (the owner's decision D-092 asks for names). A record already published keeps a name until the topic's retention ends (set by the platform), even after an erasure.
-  - **Next:** how each item was found (`matched_by`: keyword, AI tag, embedding; `topic_matches`), then candidate scores.
+  - **The master (09:26Z):** names everywhere stays the owner's standing word (D-092); the legal point goes to the owner; erasure stays as it is (lifecycle erasure events; ClickHouse views and consumers drop erased authors).
+- **20 Dec, 12:50 Iraq time: how a match was found (in review).**
+  - **Mentions:** `matched_by: keyword` with score 1 when the entity finder saw the entity's alias in the text (tracked or not), else `ai` with the model's confidence. Image and video mentions are always `ai`.
+  - **Topics:** `topic_matches`, one `ai` entry per topic, score 0 (no prompt change). The master confirmed these rules.
+  - **Later:** `embedding` matches, once embeddings run on the new server.
+  - **Then:** candidate scores (`analysis.candidate_score.v1`).
   - **Privacy:** the list goes to the AI provider (the owner's decision: Haiku makes the variants). Logs and the request log carry counts only, never the keywords.
