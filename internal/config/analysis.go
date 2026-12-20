@@ -170,8 +170,9 @@ type AnalysisFaces struct {
 // in the portal or the staff console. When Enabled, and faces are on, the
 // media role reads the topic in its own consumer group, ConsumerGroup,
 // from the start, and applies each action once with the same rules as the
-// CLI's actions (sb-analysis faces). Off by default until every action
-// shape is built (F5 part 2) and the platform has made the topic.
+// CLI's actions (sb-analysis faces). Every action shape is built (F5
+// part 2); off by default until the platform has made the topic with
+// read access for analysis.
 type AnalysisFaceActions struct {
 	Enabled       bool   `koanf:"enabled"`
 	ConsumerGroup string `koanf:"consumer_group"`

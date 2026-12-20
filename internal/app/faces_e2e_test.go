@@ -185,7 +185,7 @@ func TestFacesEndToEnd(t *testing.T) {
 	for _, r := range consume(t, ctx, e.brokers, prefix+topics.AnalysisPersons, 1) {
 		var p analysisv1.Person
 		decode(t, r, &p)
-		if err := conformance.Person(&p, prod); err != nil || p.GetName() != "Person One" {
+		if err := conformance.Person(&p, prod); err != nil || p.GetName() != "Person One" || p.GetPersonRef() != ref {
 			t.Fatalf("person %v: %v", &p, err)
 		}
 		person = p.GetPersonId()

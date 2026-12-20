@@ -105,6 +105,18 @@ func TestFaceActionFlags(t *testing.T) {
 		a.Account != "fb:page:7" || a.Name != "Page Owner" {
 		t.Fatalf("seed: %+v %v", a, err)
 	}
+	if a, err := parse("move", "--face", "7", "--from-person", "3", "--into-person", "4", "--by", "Sara"); err != nil ||
+		a.FromPerson != 3 || a.IntoPerson != 4 || a.FromGroup != 0 {
+		t.Fatalf("move to a person: %+v %v", a, err)
+	}
+	if a, err := parse("merge-persons", "--person", "3", "--into-person", "4", "--by", "Sara"); err != nil ||
+		a.Kind != store.FaceActMergePersons || a.Person != 3 || a.IntoPerson != 4 {
+		t.Fatalf("merge-persons: %+v %v", a, err)
+	}
+	if a, err := parse("define", "--face", "7", "--name", "Page Owner", "--account", "fb:page:7", "--by", "Sara"); err != nil ||
+		a.Kind != store.FaceActDefine || a.Face != 7 || a.Account != "fb:page:7" {
+		t.Fatalf("define with a seed: %+v %v", a, err)
+	}
 	if _, err := parse("link", "--group", "1", "--person", "2"); err == nil {
 		t.Fatal("an action without --by was taken")
 	}

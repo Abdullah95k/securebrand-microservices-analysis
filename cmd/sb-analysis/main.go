@@ -116,8 +116,10 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
                  pin|block|unpin|unblock [--group G] [--language L] TERM: a person's override, which always wins over the model
   faces          health [--url U] | bench --dir D [--url U] [--repeat 3] [--concurrency 1]: the face server (REQ-028); timings and
                  counts only (images read, never changed; nothing stored)
-                 | person-add --name N [--entity E] | link --group G --person P | define --group G --name N [--entity E]
-                 | merge --group G --into H | move --face F (--into H | --new) | not-a-face --face F | unlink --group G
+                 | person-add --name N [--entity E] | link (--group G | --face F) --person P
+                 | define (--group G | --face F) --name N [--entity E] [--account A] | merge --group G --into H
+                 | merge-persons --person P --into-person Q | not-a-face --face F | unlink (--group G | --face F --person P)
+                 | move --face F [--from-group G | --from-person P] (--into H | --new | --into-person Q)
                  | accept|reject --proposal X | seed --account A (--person P | --name N) | erase-person --person P --yes-delete
                  | undo --action ID: face actions (F3b), each with --by NAME [--note why] [--id ID], kept and undoable
                  | proposals [--kind merge|possible_match|seed|confirm_link] | show (--group G | --person P) | log [--limit n]

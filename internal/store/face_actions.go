@@ -29,18 +29,19 @@ import (
 
 // Face action kinds.
 const (
-	FaceActPersonAdd   = "person_add"   // a known person: Name, Entity
-	FaceActLink        = "link"         // Group to Person
-	FaceActDefine      = "define"       // Group as a new person: Name, Entity, PersonRef
-	FaceActMerge       = "merge"        // Group (and Groups) into Into
-	FaceActMove        = "move"         // Face (from FromGroup) to Into, or to a new group (NewGroup)
-	FaceActNotFace     = "not_face"     // Face (and Faces): false detections
-	FaceActUnlink      = "unlink"       // Group from its person (Person, if given)
-	FaceActAccept      = "accept"       // Proposal
-	FaceActReject      = "reject"       // Proposal
-	FaceActSeed        = "seed"         // Account's pictures' faces as possible matches of Person (or a new one: Name)
-	FaceActErasePerson = "erase_person" // Person: faces, crops, links and record (can't be undone)
-	FaceActUndo        = "undo"         // Undo: an action's id
+	FaceActPersonAdd    = "person_add"    // a known person: Name, Entity
+	FaceActLink         = "link"          // Group, or one Face, to Person
+	FaceActDefine       = "define"        // Group, or Face and Faces, as a new person: Name, Entity, PersonRef; seeded from Account
+	FaceActMerge        = "merge"         // Group (and Groups) into Into
+	FaceActMove         = "move"          // Face (from FromGroup or FromPerson) to Into, to a new group (NewGroup) or to IntoPerson
+	FaceActNotFace      = "not_face"      // Face (and Faces): false detections
+	FaceActUnlink       = "unlink"        // Group from its person (Person, if given), or one Face from Person
+	FaceActMergePersons = "merge_persons" // Person into IntoPerson: our team only
+	FaceActAccept       = "accept"        // Proposal
+	FaceActReject       = "reject"        // Proposal
+	FaceActSeed         = "seed"          // Account's pictures' faces as possible matches of Person (or a new one: Name)
+	FaceActErasePerson  = "erase_person"  // Person: faces, crops, links and record (can't be undone)
+	FaceActUndo         = "undo"          // Undo: an action's id
 )
 
 // Who acts: our admin and team act on everything; an entity's user only on
@@ -112,12 +113,19 @@ type FaceAction struct {
 	// (not_face), all in one action; with Group or Face, one more.
 	Groups []int64
 	Faces  []int64
-	// FromGroup: a move is refused unless the face is in this group (the
-	// portal's from_group_id), if given.
-	FromGroup int64
+	// FromGroup, FromPerson: a move is refused unless the face is in this
+	// group, or linked to this person (the portal's from_group_id,
+	// from_person_id), if given.
+	FromGroup  int64
+	FromPerson int64
+	// IntoPerson: the person a move links the face to (it stays in its
+	// group), or a merge_persons merges Person into.
+	IntoPerson int64
 	// PersonRef: the portal's UUID for the person a define or person_add
 	// makes (DEFINE's person_ref); one person each.
 	PersonRef string
+
+	seedFaces []int64 // a define seeded from Account: the account's faces
 }
 
 // FaceActionResult says what an action did.
@@ -154,8 +162,9 @@ type proposalState struct {
 }
 
 type personState struct {
-	Withdrawn bool    `json:"w"`
-	Account   *string `json:"a,omitempty"`
+	Withdrawn  bool    `json:"w"`
+	Account    *string `json:"a,omitempty"`
+	MergedInto *int64  `json:"mi,omitempty"` // merge_persons
 }
 
 // faceSnap is the decisions of the rows an action may change.
@@ -277,14 +286,15 @@ func snapshotFaces(ctx context.Context, tx pgx.Tx, sc *faceScope) (faceSnap, err
 	if err := rows.Err(); err != nil {
 		return snap, err
 	}
-	rows, err = tx.Query(ctx, `SELECT person_id, withdrawn_at IS NOT NULL, account_id FROM analysis.persons WHERE person_id = ANY($1)`, sc.persons)
+	rows, err = tx.Query(ctx, `SELECT person_id, withdrawn_at IS NOT NULL, account_id, merged_into FROM analysis.persons WHERE person_id = ANY($1)`,
+		sc.persons)
 	if err != nil {
 		return snap, err
 	}
 	for rows.Next() {
 		var id int64
 		var p personState
-		if err := rows.Scan(&id, &p.Withdrawn, &p.Account); err != nil {
+		if err := rows.Scan(&id, &p.Withdrawn, &p.Account, &p.MergedInto); err != nil {
 			rows.Close()
 			return snap, err
 		}
@@ -465,8 +475,10 @@ func (s *Store) FaceAct(ctx context.Context, a FaceAction) (FaceActionResult, er
 						targets[k] = v
 					}
 				}
-				if a.FromGroup != 0 {
-					targets["from_group"] = a.FromGroup
+				for k, v := range map[string]int64{"from_group": a.FromGroup, "from_person": a.FromPerson, "into_person": a.IntoPerson} {
+					if v != 0 {
+						targets[k] = v
+					}
 				}
 				if a.NewGroup {
 					targets["new_group"] = true
@@ -519,9 +531,11 @@ func checkFaceAction(a *FaceAction) error {
 		if a.Actor.Entity == "" {
 			return refuse("an entity's user needs their entity")
 		}
-		switch a.Kind {
-		case FaceActSeed, FaceActErasePerson:
+		switch {
+		case a.Kind == FaceActSeed, a.Kind == FaceActErasePerson, a.Kind == FaceActMergePersons:
 			return refuse("%s is for our team only", a.Kind)
+		case a.Kind == FaceActDefine && a.Account != "":
+			return refuse("seeding is for our team only")
 		}
 	default:
 		return refuse("role %q: want admin, team or entity", a.Actor.Role)
@@ -540,9 +554,23 @@ func checkFaceAction(a *FaceAction) error {
 		if a.Kind == FaceActPersonAdd {
 			return need(strings.TrimSpace(a.Name) != "", "a name")
 		}
-		return need(a.Group != 0 && strings.TrimSpace(a.Name) != "", "a group and a name")
+		a.Faces = addIDs(nil, append([]int64{a.Face}, a.Faces...)...)
+		a.Face = 0
+		if err := need((a.Group != 0) != (len(a.Faces) > 0) && strings.TrimSpace(a.Name) != "", "a group or faces, and a name"); err != nil {
+			return err
+		}
+		if core.IsReplacementID(a.Account) {
+			return refuse("%q is an erased account's replacement", a.Account)
+		}
 	case FaceActLink:
-		return need(a.Group != 0 && a.Person != 0, "a group and a person")
+		return need((a.Group != 0) != (a.Face != 0) && a.Person != 0, "a group or a face, and a person")
+	case FaceActMergePersons:
+		if err := need(a.Person != 0 && a.IntoPerson != 0, "a person and the person they go into"); err != nil {
+			return err
+		}
+		if a.Person == a.IntoPerson {
+			return refuse("a person can't be merged into themselves")
+		}
 	case FaceActMerge:
 		a.Groups = addIDs(nil, append([]int64{a.Group}, a.Groups...)...)
 		if err := need(len(a.Groups) > 0 && a.Into != 0, "a group and the group it goes into"); err != nil {
@@ -555,7 +583,13 @@ func checkFaceAction(a *FaceAction) error {
 			}
 		}
 	case FaceActMove:
-		return need(a.Face != 0 && (a.Into != 0) != a.NewGroup, "a face, and a group or a new one")
+		targets := 0
+		for _, t := range []bool{a.Into != 0, a.NewGroup, a.IntoPerson != 0} {
+			if t {
+				targets++
+			}
+		}
+		return need(a.Face != 0 && targets == 1, "a face, and a group, a new one or a person")
 	case FaceActNotFace:
 		a.Faces = addIDs(nil, append([]int64{a.Face}, a.Faces...)...)
 		if err := need(len(a.Faces) > 0, "a face"); err != nil {
@@ -563,7 +597,7 @@ func checkFaceAction(a *FaceAction) error {
 		}
 		a.Face = a.Faces[0]
 	case FaceActUnlink:
-		return need(a.Group != 0, "a group")
+		return need(a.Group != 0 && a.Face == 0 || a.Face != 0 && a.Group == 0 && a.Person != 0, "a group, or a face and its person")
 	case FaceActAccept, FaceActReject:
 		return need(a.Proposal != 0, "a proposal")
 	case FaceActSeed:
@@ -663,20 +697,77 @@ func planFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope
 	switch a.Kind {
 	case FaceActPersonAdd:
 	case FaceActLink, FaceActDefine:
-		g, err := readFaceGroup(ctx, tx, a.Group)
-		if err != nil {
-			return err
-		}
 		if a.Kind == FaceActLink {
 			if err := checkPerson(ctx, tx, a.Person); err != nil {
 				return err
 			}
 		}
-		if g.person != nil {
-			return refuse("group %d is linked to person %d already: unlink it first", a.Group, *g.person)
+		if a.Group != 0 {
+			g, err := readFaceGroup(ctx, tx, a.Group)
+			if err != nil {
+				return err
+			}
+			if g.person != nil {
+				return refuse("group %d is linked to person %d already: unlink it first", a.Group, *g.person)
+			}
+			sc.group(a.Group)
 		}
-		sc.group(a.Group)
+		// One face, or faces defined as a person, are linked one by one
+		// and stay in their groups (the master, 20 Dec).
+		faces := a.Faces
+		if a.Kind == FaceActLink {
+			faces = []int64{a.Face}
+		}
+		for _, id := range faces {
+			if id == 0 {
+				continue
+			}
+			_, person, _, err := readFace(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if person != nil {
+				return refuse("face %d is linked to person %d already: unlink it first", id, *person)
+			}
+			sc.face(id)
+		}
 		sc.person(a.Person)
+		if a.Kind == FaceActDefine && a.Account != "" {
+			ids, err := seedFaces(ctx, tx, a.Account)
+			if err != nil {
+				return err
+			}
+			a.seedFaces = ids
+			sc.face(ids...)
+		}
+	case FaceActMergePersons:
+		for _, id := range []int64{a.Person, a.IntoPerson} {
+			if err := checkPerson(ctx, tx, id); err != nil {
+				return err
+			}
+		}
+		// Every group and face linked to the person, and the proposals
+		// about them (in the snapshot through the person).
+		rows, err := tx.Query(ctx, `SELECT group_id FROM analysis.face_groups WHERE person_id = $1`, a.Person)
+		if err != nil {
+			return err
+		}
+		groups, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return err
+		}
+		rows, err = tx.Query(ctx, `SELECT face_id FROM analysis.faces WHERE person_id = $1 AND (group_id IS NULL OR NOT group_id = ANY($2))`,
+			a.Person, groups)
+		if err != nil {
+			return err
+		}
+		faces, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return err
+		}
+		sc.group(groups...)
+		sc.face(faces...)
+		sc.person(a.Person, a.IntoPerson)
 	case FaceActMerge:
 		h, err := readFaceGroup(ctx, tx, a.Into)
 		if err != nil {
@@ -733,6 +824,21 @@ func planFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope
 		if a.FromGroup != 0 && ptrID(group) != a.FromGroup {
 			return refuse("face %d isn't in group %d", a.Face, a.FromGroup)
 		}
+		if a.FromPerson != 0 && ptrID(person) != a.FromPerson {
+			return refuse("face %d isn't linked to person %d", a.Face, a.FromPerson)
+		}
+		if a.IntoPerson != 0 {
+			// To a person: linked to them, it stays in its group.
+			if err := checkPerson(ctx, tx, a.IntoPerson); err != nil {
+				return err
+			}
+			if ptrID(person) == a.IntoPerson {
+				return refuse("face %d is linked to person %d already", a.Face, a.IntoPerson)
+			}
+			sc.face(a.Face)
+			sc.person(ptrID(person), a.IntoPerson)
+			break
+		}
 		if a.Into != 0 {
 			if ptrID(group) == a.Into {
 				return refuse("face %d is in group %d already", a.Face, a.Into)
@@ -750,6 +856,28 @@ func planFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope
 		sc.group(ptrID(group), a.Into)
 		sc.person(ptrID(person))
 	case FaceActUnlink:
+		if a.Face != 0 {
+			group, person, _, err := readFace(ctx, tx, a.Face)
+			if err != nil {
+				return err
+			}
+			if ptrID(person) != a.Person {
+				return refuse("face %d isn't linked to person %d", a.Face, a.Person)
+			}
+			var gp *int64
+			if group != nil {
+				if err := tx.QueryRow(ctx, `SELECT person_id FROM analysis.face_groups WHERE group_id = $1`, *group).Scan(&gp); err != nil {
+					return err
+				}
+			}
+			sc.face(a.Face)
+			sc.person(a.Person, ptrID(gp))
+			if ptrID(gp) == a.Person {
+				// Out of its group, which would link it again.
+				sc.group(*group)
+			}
+			break
+		}
 		g, err := readFaceGroup(ctx, tx, a.Group)
 		if err != nil {
 			return err
@@ -796,31 +924,38 @@ func planFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope
 		// entity's user decides it even when the group holds faces of
 		// other entities' media.
 	case FaceActSeed:
-		var monitored bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.client_sources WHERE source_id = $1)`, a.Account).Scan(&monitored); err != nil {
-			return err
-		}
-		if !monitored {
-			return refuse("%s isn't an account monitored for a client", a.Account)
-		}
 		if a.Person != 0 {
 			if err := checkPerson(ctx, tx, a.Person); err != nil {
 				return err
 			}
 			sc.person(a.Person)
 		}
-		rows, err := tx.Query(ctx, `SELECT DISTINCT f.face_id FROM analysis.faces f JOIN analysis.face_media m ON m.sha256 = f.sha256
-			WHERE m.owner_content_id = $1 AND f.match IS DISTINCT FROM 'not_face'`, a.Account)
+		ids, err := seedFaces(ctx, tx, a.Account)
 		if err != nil {
 			return err
 		}
-		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-		if err != nil {
-			return err
-		}
+		a.seedFaces = ids
 		sc.face(ids...)
 	}
 	return nil
+}
+
+// seedFaces checks that an account is monitored for a client and gives
+// its pictures' faces (not those marked not a face).
+func seedFaces(ctx context.Context, tx pgx.Tx, account string) ([]int64, error) {
+	var monitored bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.client_sources WHERE source_id = $1)`, account).Scan(&monitored); err != nil {
+		return nil, err
+	}
+	if !monitored {
+		return nil, refuse("%s isn't an account monitored for a client", account)
+	}
+	rows, err := tx.Query(ctx, `SELECT DISTINCT f.face_id FROM analysis.faces f JOIN analysis.face_media m ON m.sha256 = f.sha256
+		WHERE m.owner_content_id = $1 AND f.match IS DISTINCT FROM 'not_face'`, account)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
 }
 
 // addPerson makes a known person, noting the entity whose user made it
@@ -988,6 +1123,9 @@ func doFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope, 
 		sc.person(id)
 	case FaceActLink:
 		res.Person, res.Group = a.Person, a.Group
+		if a.Face != 0 {
+			return linkFace(ctx, tx, a.Face, a.Person, by, actorLink(a.Actor))
+		}
 		return linkGroup(ctx, tx, a.Group, a.Person, by, actorLink(a.Actor))
 	case FaceActDefine:
 		id, err := addPerson(ctx, tx, a, "")
@@ -996,7 +1134,27 @@ func doFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope, 
 		}
 		a.Person, res.Person, res.Group = id, id, a.Group
 		sc.person(id)
-		return linkGroup(ctx, tx, a.Group, id, by, actorLink(a.Actor))
+		if a.Group != 0 {
+			if err := linkGroup(ctx, tx, a.Group, id, by, actorLink(a.Actor)); err != nil {
+				return err
+			}
+		}
+		for _, f := range a.Faces {
+			if err := linkFace(ctx, tx, f, id, by, actorLink(a.Actor)); err != nil {
+				return err
+			}
+		}
+		if a.Account != "" {
+			// Seeded from the public figure's own account, in the same
+			// action (the master, 20 Dec).
+			if _, err := tx.Exec(ctx, `UPDATE analysis.persons SET account_id = $2 WHERE person_id = $1`, id, a.Account); err != nil {
+				return err
+			}
+			return proposeSeed(ctx, tx, a.seedFaces, id, a.Account)
+		}
+	case FaceActMergePersons:
+		res.Person = a.IntoPerson
+		return mergePersons(ctx, tx, a.Person, a.IntoPerson, by)
 	case FaceActMerge:
 		res.Group = a.Into
 		for _, g := range a.Groups {
@@ -1005,6 +1163,10 @@ func doFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope, 
 			}
 		}
 	case FaceActMove:
+		if a.IntoPerson != 0 {
+			res.Person = a.IntoPerson
+			return linkFace(ctx, tx, a.Face, a.IntoPerson, by, actorLink(a.Actor))
+		}
 		into := a.Into
 		if a.NewGroup {
 			if err := tx.QueryRow(ctx, `INSERT INTO analysis.face_groups (embedder) SELECT embedder FROM analysis.faces WHERE face_id = $1
@@ -1036,6 +1198,10 @@ func doFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope, 
 			WHERE state = 'open' AND face_id = ANY($1)`, a.Faces, by)
 		return err
 	case FaceActUnlink:
+		if a.Face != 0 {
+			res.Person = a.Person
+			return unlinkFace(ctx, tx, a.Face, a.Person, by, sc, res)
+		}
 		var person int64
 		if err := tx.QueryRow(ctx, `SELECT person_id FROM analysis.face_groups WHERE group_id = $1`, a.Group).Scan(&person); err != nil {
 			return err
@@ -1164,16 +1330,114 @@ func doFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope, 
 			return err
 		}
 		res.Person = a.Person
-		// The account's pictures' faces wait for a person to confirm
-		// them (score 0: they come from the account, not a likeness).
-		if _, err := tx.Exec(ctx, `INSERT INTO analysis.face_proposals (kind, face_id, person_id, score, account_id)
-			SELECT 'seed', f, $2, 0, nullif($3, '') FROM unnest($1::bigint[]) AS f ON CONFLICT DO NOTHING`, sc.faces, a.Person, a.Account); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `UPDATE analysis.faces SET match = 'possible' WHERE face_id = ANY($1) AND match = 'unknown'`, sc.faces)
-		return err
+		return proposeSeed(ctx, tx, a.seedFaces, a.Person, a.Account)
 	}
 	return nil
+}
+
+// proposeSeed puts an account's pictures' faces to a person to confirm
+// (score 0: they come from the account, not a likeness); faces linked to
+// that person already are left out.
+func proposeSeed(ctx context.Context, tx pgx.Tx, faces []int64, person int64, account string) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO analysis.face_proposals (kind, face_id, person_id, score, account_id)
+		SELECT 'seed', f.face_id, $2, 0, nullif($3, '') FROM analysis.faces f
+		WHERE f.face_id = ANY($1) AND f.person_id IS DISTINCT FROM $2 ON CONFLICT DO NOTHING`, faces, person, account); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE analysis.faces SET match = 'possible' WHERE face_id = ANY($1) AND match = 'unknown'`, faces)
+	return err
+}
+
+// linkFace links one face to a person, apart from its group, which stays
+// as it is. linkEntity is the entity whose user made the link, nil when
+// our team did. The face's possible matches (and seeds) with that person
+// are accepted, with anyone else stale; a link waiting for our team to
+// confirm is stale if it was to someone else, and accepted when our team
+// links the face to the same person.
+func linkFace(ctx context.Context, tx pgx.Tx, face, person int64, by string, linkEntity *string) error {
+	if _, err := tx.Exec(ctx, `UPDATE analysis.faces SET person_id = $2, match = 'linked', link_entity = $3, link_rejected = false
+		WHERE face_id = $1`, face, person, linkEntity); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE analysis.face_proposals SET state = CASE WHEN person_id = $2 THEN 'accepted' ELSE 'stale' END,
+			decided_at = now(), decided_by = $3
+		WHERE state = 'open' AND face_id = $1
+		  AND (kind IN ('possible_match', 'seed') OR kind = $5 AND (person_id IS DISTINCT FROM $2 OR $4::text IS NULL))`,
+		face, person, by, linkEntity, faceConfirmLink)
+	return err
+}
+
+// unlinkFace takes one face from its person (the master, 20 Dec): a face
+// whose group is linked to that person leaves the group for a new unknown
+// one (otherwise the group's next link would put it back); a face linked
+// apart from its group goes back to its group's person, or to none. Links
+// waiting for our team about it are stale.
+func unlinkFace(ctx context.Context, tx pgx.Tx, face, person int64, by string, sc *faceScope, res *FaceActionResult) error {
+	var group, gp *int64
+	var gle *string
+	var grej bool
+	if err := tx.QueryRow(ctx, `SELECT f.group_id, g.person_id, g.link_entity, coalesce(g.link_rejected, false)
+		FROM analysis.faces f LEFT JOIN analysis.face_groups g ON g.group_id = f.group_id WHERE f.face_id = $1`, face).
+		Scan(&group, &gp, &gle, &grej); err != nil {
+		return err
+	}
+	if ptrID(gp) == person {
+		var into int64
+		if err := tx.QueryRow(ctx, `INSERT INTO analysis.face_groups (embedder) SELECT embedder FROM analysis.faces WHERE face_id = $1
+			RETURNING group_id`, face).Scan(&into); err != nil {
+			return err
+		}
+		sc.group(into)
+		res.Group = into
+		if _, err := tx.Exec(ctx, `UPDATE analysis.faces SET group_id = $2, person_id = NULL, match = 'unknown', searchable = true,
+			link_entity = NULL, link_rejected = false WHERE face_id = $1`, face, into); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE analysis.face_proposals SET state = 'stale', decided_at = now(), decided_by = $2
+			WHERE state = 'open' AND face_id = $1`, face, by)
+		return err
+	}
+	match := FaceUnknown
+	if gp != nil {
+		match = FaceLinked
+	} else {
+		gle, grej = nil, false
+	}
+	res.Group = ptrID(group)
+	if _, err := tx.Exec(ctx, `UPDATE analysis.faces SET person_id = $2, match = $3, link_entity = $4, link_rejected = $5 WHERE face_id = $1`,
+		face, gp, match, gle, grej); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE analysis.face_proposals SET state = 'stale', decided_at = now(), decided_by = $2
+		WHERE state = 'open' AND face_id = $1 AND kind = $3`, face, by, faceConfirmLink)
+	return err
+}
+
+// mergePersons merges a person into another (MERGE_PERSONS, our team
+// only; the master, 20 Dec): every group and face linked to the person is
+// linked to the other, as confirmed as it was; each open proposal about
+// the person is made again for the other (unless one is open already)
+// and goes stale; the person is withdrawn, pointing to the other. Undo
+// puts it all back.
+func mergePersons(ctx context.Context, tx pgx.Tx, from, into int64, by string) error {
+	for _, q := range []string{
+		`UPDATE analysis.face_groups SET person_id = $2, changed_at = now() WHERE person_id = $1`,
+		`UPDATE analysis.faces SET person_id = $2 WHERE person_id = $1`,
+		`INSERT INTO analysis.face_proposals (kind, group_id, other_group_id, face_id, person_id, score, link_entity, account_id)
+			SELECT kind, group_id, other_group_id, face_id, $2, score, link_entity, account_id FROM analysis.face_proposals
+			WHERE state = 'open' AND person_id = $1 ON CONFLICT DO NOTHING`,
+	} {
+		if _, err := tx.Exec(ctx, q, from, into); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE analysis.face_proposals SET state = 'stale', decided_at = now(), decided_by = $2
+		WHERE state = 'open' AND person_id = $1`, from, by); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE analysis.persons SET withdrawn_at = now(), merged_into = $2, updated_at = now() WHERE person_id = $1`,
+		from, into)
+	return err
 }
 
 // finishFaceAction works out again what follows from the decisions
@@ -1246,11 +1510,10 @@ func (s *Store) checkEntityScope(ctx context.Context, tx pgx.Tx, a *FaceAction, 
 
 // loadUndoable reads the changes of the action an undo undoes.
 func loadUndoable(ctx context.Context, tx pgx.Tx, a *FaceAction) (*faceChanges, error) {
-	var actor, role string
 	var entity, undoneBy *string
 	var cj []byte
-	err := tx.QueryRow(ctx, `SELECT actor_id, actor_role, actor_entity, undone_by, changes FROM analysis.face_actions WHERE action_id = $1`,
-		a.Undo).Scan(&actor, &role, &entity, &undoneBy, &cj)
+	err := tx.QueryRow(ctx, `SELECT actor_entity, undone_by, changes FROM analysis.face_actions WHERE action_id = $1`,
+		a.Undo).Scan(&entity, &undoneBy, &cj)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, refuse("no action %s", a.Undo)
 	}
@@ -1263,8 +1526,10 @@ func loadUndoable(ctx context.Context, tx pgx.Tx, a *FaceAction) (*faceChanges, 
 	if cj == nil {
 		return nil, refuse("action %s can't be undone", a.Undo)
 	}
-	if a.Actor.Role == FaceRoleEntity && (actor != a.Actor.ID || entity == nil || *entity != a.Actor.Entity) {
-		return nil, refuse("an entity's user undoes only their own actions")
+	// An entity's user undoes any action of their entity's users
+	// (portal.face_actions.v1; the master, 20 Dec); our team, anything.
+	if a.Actor.Role == FaceRoleEntity && (entity == nil || *entity != a.Actor.Entity) {
+		return nil, refuse("an entity's user undoes only their entity's actions")
 	}
 	var ch faceChanges
 	if err := json.Unmarshal(cj, &ch); err != nil {
@@ -1337,8 +1602,8 @@ func restoreFaces(ctx context.Context, tx pgx.Tx, ch *faceChanges, now faceSnap,
 				return refuse("person %d has faces linked since: unlink them first", id)
 			}
 		}
-		if _, err := tx.Exec(ctx, `UPDATE analysis.persons SET withdrawn_at = CASE WHEN $2 THEN now() END, account_id = $3, updated_at = now()
-			WHERE person_id = $1`, id, p.Withdrawn, p.Account); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE analysis.persons SET withdrawn_at = CASE WHEN $2 THEN now() END, account_id = $3, merged_into = $4,
+			updated_at = now() WHERE person_id = $1`, id, p.Withdrawn, p.Account, p.MergedInto); err != nil {
 			return err
 		}
 	}

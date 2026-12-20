@@ -23,7 +23,7 @@ import (
 //
 //	faces health [--url U]
 //	faces bench --dir D [--url U] [--repeat N] [--concurrency C]
-//	faces person-add|link|define|merge|move|not-a-face|unlink|accept|reject|seed|erase-person|undo ... --by NAME
+//	faces person-add|link|define|merge|merge-persons|move|not-a-face|unlink|accept|reject|seed|erase-person|undo ... --by NAME
 //	faces proposals|show|log ...
 //	faces calibrate [--embedder E] [--pairs N]
 func facesCmd(args []string) error {
