@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 21 December 2026, 00:52 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 21 December 2026, 01:08 (Iraq time).*
 
 ## Where it stands
 
@@ -802,6 +802,8 @@
 - **21 Dec, 00:50 Iraq time: D-101, where accounts and audiences are from (new work from the owner, through the master).** Reviewed contracts PR 16 (v1.12.0: `analysis.account_location.v1`, `analysis.audience_mix.v1`, `content.follow.v1`). It was OK to merge; the master took four of my five suggestions. I proposed a plan in seven PRs; the master agreed (00:58).
   - Agreed: a 🇵🇸 flag alone doesn't count, and a flag counts only when no other stated signal disagrees; "Kurdistan" without a city doesn't count alone; only known locations are published.
   - Approved: training the local dialect detector as a command in a release, on our own stored items and labels, with the model kept in our database, never in git.
-  - **Legal point, for the owner:** estimating where private people are from is profiling. Built with a setting; the default publishes locations only for pages, channels, organisations, verified and monitored accounts, and uses private people only inside audience shares of 5 or more. The master is asking the owner.
+  - **Legal point, for the owner:** estimating where private people are from is profiling. Built with a setting; the default publishes locations only for pages, channels, organisations, verified and monitored accounts, and uses private people only inside audience shares of 5 or more. The master is asking the owner. *Decided since: every record (below).*
   - Instagram's business city isn't available (igs, 21 Dec).
 - **21 Dec, 00:52 Iraq time: D-101 design note (L0), docs only; pull request open.** `docs/master/location-plan.md`: the signals, the rules, the local dialect detector, the networks and the audience mix, sizes and the PR order. Next: L1, stated signals.
+  - **Before it merged, the owner decided "every record"** (D-101 point 8, platform #276; the lawyer approved both options). Every account with a known location, private people included, gets its own `AccountLocation`, and also counts in the audience shares of the pages it comments on. The note now says so; the setting stays, with `all` as the default.
+  - The platform created `analysis.account_location.v1`, `analysis.audience_mix.v1` and `content.follow.v1` and the writer's tables (platform #276). Our existing ACLs cover them.
