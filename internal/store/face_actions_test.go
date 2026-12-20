@@ -187,7 +187,7 @@ func TestFaceActions(t *testing.T) {
 	_, err = act(t, s, FaceAction{Kind: FaceActUndo, Undo: "define-a"})
 	refused(t, err, "undo define with a face linked since")
 
-	shown, err := s.ShowFaces(ctx, a, 0, 10)
+	shown, err := s.ShowFaces(ctx, FaceActor{ID: "tester", Role: FaceRoleTeam}, a, 0, 10)
 	if err != nil || shown.Person != p1 || shown.PersonName != "Person One" || shown.Faces != 3 || len(shown.Crops) != 3 || shown.Crops[0].CropKey == "" {
 		t.Fatalf("show A: %+v %v", shown, err)
 	}
@@ -341,4 +341,227 @@ func TestFaceErasePersonAction(t *testing.T) {
 
 func containsName(s string) bool {
 	return strings.Contains(s, "To Erase") || strings.Contains(s, `"name"`)
+}
+
+// storeAt stores one file with a face of each given test person, in a
+// media item of the given account.
+func storeAt(t *testing.T, s *Store, source string, people ...int) string {
+	t.Helper()
+	testFileN++
+	sha := fmt.Sprintf("%064x", testFileN)
+	f := FaceFile{SHA256: sha, Status: FacesChecked, Detector: "yunet-2023mar", Embedder: "sface-2021dec", Width: 100, Height: 100,
+		Frames: 1, Found: len(people), Kept: len(people)}
+	var faces []StoredFace
+	for j, p := range people {
+		faces = append(faces, StoredFace{Index: j, Box: [4]float32{1, 2, 3, 4}, Score: 0.9, Sharpness: 100, Quality: 0.5,
+			Embedder: "sface-2021dec", Vector: personFace(p, testFileN*3+j), CropKey: fmt.Sprintf("%s/%d.jpg", sha, j)})
+	}
+	if _, err := s.StoreFaces(context.Background(), f, faces, faceJob(fmt.Sprintf("m%d", testFileN), "fb:post:x", source)); err != nil {
+		t.Fatal(err)
+	}
+	return sha
+}
+
+func faceID(t *testing.T, s *Store, sha string) int64 {
+	t.Helper()
+	return int64(count(t, s, `SELECT face_id FROM analysis.faces WHERE sha256 = $1 AND idx = 0`, sha))
+}
+
+func openProposal(t *testing.T, s *Store, kind string, face, group, person int64) int64 {
+	t.Helper()
+	return int64(count(t, s, `SELECT coalesce(max(proposal_id), 0) FROM analysis.face_proposals WHERE state = 'open' AND kind = $1
+		AND coalesce(face_id, 0) = $2 AND coalesce(group_id, 0) = $3 AND person_id = $4`, kind, face, group, person))
+}
+
+// TestFaceEntityLinks (the master, 20 Dec): an entity's user's link counts
+// in that entity's own view at once and waits for our team to confirm it;
+// until then it makes no reference face, matches nothing new, and other
+// entities see no link. Confirmed, it does. Only our team confirms; an
+// entity's rejection is no calibration label.
+func TestFaceEntityLinks(t *testing.T) {
+	s := facesStore(t)
+	ctx := context.Background()
+	a1 := storeAt(t, s, "fb:page:1", 1)
+	storeAt(t, s, "fb:page:1", 1)
+	b1 := storeAt(t, s, "fb:page:1", 2)
+	if _, err := s.MatchFaces(ctx, testMatch, 100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.clients (client_id, name) VALUES ('acme', 'Acme'), ('beta', 'Beta')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.client_sources (client_id, source_id) VALUES ('acme', 'fb:page:1'), ('beta', 'fb:page:9')`); err != nil {
+		t.Fatal(err)
+	}
+	acme := FaceActor{ID: "u1", Role: FaceRoleEntity, Entity: "acme"}
+	beta := FaceActor{ID: "u2", Role: FaceRoleEntity, Entity: "beta"}
+	team := FaceActor{ID: "tester", Role: FaceRoleTeam}
+	gA, _, _ := groupOf(t, s, a1, 0)
+	refs := func(p int64) int {
+		return count(t, s, `SELECT count(*) FROM analysis.faces WHERE reference AND person_id = $1`, p)
+	}
+
+	// Acme's user defines the group: linked at once, to confirm.
+	p1 := mustAct(t, s, FaceAction{Kind: FaceActDefine, Group: gA, Name: "Person One", Actor: acme}).Person
+	defineID := lastActionID()
+	if n := count(t, s, `SELECT count(*) FROM analysis.faces WHERE group_id = $1 AND person_id = $2 AND link_entity = 'acme'`, gA, p1); n != 2 || refs(p1) != 0 {
+		t.Fatalf("after acme's define: %d faces linked by acme, %d reference faces: want 2 and 0", n, refs(p1))
+	}
+	confirm := openProposal(t, s, faceConfirmLink, 0, gA, p1)
+	if confirm == 0 {
+		t.Fatal("no confirm_link proposal for our team")
+	}
+	if ps, err := s.OpenFaceProposals(ctx, faceConfirmLink, 10); err != nil || len(ps) != 1 || ps[0].Entity != "acme" {
+		t.Fatalf("proposals %+v %v", ps, err)
+	}
+
+	// A new face of theirs in beta's media joins the group but isn't a
+	// possible match: the link isn't confirmed.
+	x1 := storeAt(t, s, "fb:page:9", 1)
+	if _, err := s.MatchFaces(ctx, testMatch, 100); err != nil {
+		t.Fatal(err)
+	}
+	if g, m, p := groupOf(t, s, x1, 0); g != gA || m != FaceUnknown || p != nil {
+		t.Fatalf("beta's new face: group %d (want %d), %q, %v: want unknown", g, gA, m, p)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.face_proposals WHERE kind = 'possible_match' AND face_id = $1`, faceID(t, s, x1)); n != 0 {
+		t.Fatalf("%d possible matches from an unconfirmed link", n)
+	}
+
+	// The views.
+	show := func(v FaceActor, group, person int64) FaceShown {
+		t.Helper()
+		x, err := s.ShowFaces(ctx, v, group, person, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	if x := show(beta, gA, 0); x.Person != 0 || x.State != "open" || x.Faces != 1 || x.Linked != 0 || x.LinkEntity != "" {
+		t.Fatalf("beta sees %+v: want its one face, no link", x)
+	}
+	if x := show(acme, gA, 0); x.Person != p1 || x.LinkEntity != "acme" || x.Faces != 2 || x.Linked != 2 || x.Unconfirmed != 2 {
+		t.Fatalf("acme sees %+v: want its link on its 2 faces", x)
+	}
+	if x := show(team, gA, 0); x.Faces != 3 || x.Linked != 2 || x.Unconfirmed != 2 || len(x.Crops) != 3 {
+		t.Fatalf("our team sees %+v", x)
+	}
+	if x := show(beta, 0, p1); x.Faces != 0 || len(x.Crops) != 0 {
+		t.Fatalf("beta sees person one's %+v: want nothing", x)
+	}
+	if x := show(acme, 0, p1); x.Faces != 2 || x.Crops[0].LinkEntity != "acme" {
+		t.Fatalf("acme sees person one's %+v", x)
+	}
+
+	// Only our team confirms; then they are reference faces.
+	_, err := act(t, s, FaceAction{Kind: FaceActAccept, Proposal: confirm, Actor: acme})
+	refused(t, err, "an entity's user confirming")
+	mustAct(t, s, FaceAction{Kind: FaceActAccept, Proposal: confirm, Actor: team})
+	if refs(p1) != 2 {
+		t.Fatalf("%d reference faces after our team confirmed, want 2", refs(p1))
+	}
+	if x := show(beta, gA, 0); x.Person != p1 || x.Faces != 1 {
+		t.Fatalf("beta sees %+v after the confirmation: want the link", x)
+	}
+	_, err = act(t, s, FaceAction{Kind: FaceActUndo, Undo: defineID, Actor: acme})
+	refused(t, err, "undoing a link our team confirmed since")
+
+	// Now a new face of theirs is a possible match; beta's user rejects
+	// it (no calibration label: an entity's).
+	x2 := storeAt(t, s, "fb:page:9", 1)
+	if _, err := s.MatchFaces(ctx, testMatch, 100); err != nil {
+		t.Fatal(err)
+	}
+	pm := openProposal(t, s, "possible_match", faceID(t, s, x2), 0, p1)
+	if pm == 0 {
+		t.Fatal("no possible match after the confirmation")
+	}
+	mustAct(t, s, FaceAction{Kind: FaceActReject, Proposal: pm, Actor: beta})
+
+	// Acme's user accepts a possible match in the confirmed group: that
+	// face waits for our team; undone, its proposal goes stale.
+	a3 := storeAt(t, s, "fb:page:1", 1)
+	if _, err := s.MatchFaces(ctx, testMatch, 100); err != nil {
+		t.Fatal(err)
+	}
+	pm = openProposal(t, s, "possible_match", faceID(t, s, a3), 0, p1)
+	mustAct(t, s, FaceAction{Kind: FaceActAccept, Proposal: pm, Actor: acme})
+	acceptID := lastActionID()
+	confirm = openProposal(t, s, faceConfirmLink, 0, gA, p1)
+	if confirm == 0 || refs(p1) != 2 {
+		t.Fatalf("after acme's accept: confirm proposal %d, %d reference faces: want one, and 2", confirm, refs(p1))
+	}
+	mustAct(t, s, FaceAction{Kind: FaceActUndo, Undo: acceptID, Actor: acme})
+	if n := count(t, s, `SELECT count(*) FROM analysis.face_proposals WHERE proposal_id = $1 AND state = 'stale'`, confirm); n != 1 {
+		t.Fatal("the confirm proposal of an undone link isn't stale")
+	}
+	// Accepted again and confirmed: a face of a group our team linked
+	// already.
+	mustAct(t, s, FaceAction{Kind: FaceActAccept, Proposal: pm, Actor: acme})
+	mustAct(t, s, FaceAction{Kind: FaceActAccept, Proposal: openProposal(t, s, faceConfirmLink, 0, gA, p1), Actor: team})
+	if refs(p1) != 3 {
+		t.Fatalf("%d reference faces, want 3", refs(p1))
+	}
+
+	// One face linked apart from its group: its own proposal; our team
+	// rejects it, and it stays acme's, no reference face.
+	fb := faceID(t, s, b1)
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.face_proposals (kind, face_id, person_id, score) VALUES ('possible_match', $1, $2, 0.4)`,
+		fb, p1); err != nil {
+		t.Fatal(err)
+	}
+	mustAct(t, s, FaceAction{Kind: FaceActAccept, Proposal: openProposal(t, s, "possible_match", fb, 0, p1), Actor: acme})
+	confirm = openProposal(t, s, faceConfirmLink, fb, 0, p1)
+	if confirm == 0 {
+		t.Fatal("no confirm proposal for one face")
+	}
+	mustAct(t, s, FaceAction{Kind: FaceActReject, Proposal: confirm, Actor: team})
+	if _, m, p := groupOf(t, s, b1, 0); m != FaceLinked || p == nil || *p != p1 || refs(p1) != 3 {
+		t.Fatalf("after our team's rejection: %q %v, %d reference faces: want still acme's link, 3", m, p, refs(p1))
+	}
+	// Acme sees it, marked "not confirmed by SecureBrand"; the rejection
+	// is kept with who made it, and can be undone.
+	rejectID := lastActionID()
+	notConfirmed := func(want bool) {
+		t.Helper()
+		x := show(acme, 0, p1)
+		for _, c := range x.Crops {
+			if c.Face == fb {
+				if c.Rejected != want || c.LinkEntity != "acme" || (x.NotConfirmed == 1) != want {
+					t.Fatalf("acme sees face %d as %+v (%d not confirmed): want rejected %v", fb, c, x.NotConfirmed, want)
+				}
+				return
+			}
+		}
+		t.Fatalf("acme doesn't see its face %d: %+v", fb, x)
+	}
+	notConfirmed(true)
+	if n := count(t, s, `SELECT count(*) FROM analysis.face_actions WHERE action_id = $1 AND kind = 'reject' AND actor_id = 'tester'`, rejectID); n != 1 {
+		t.Fatal("the rejection isn't kept with who made it")
+	}
+	mustAct(t, s, FaceAction{Kind: FaceActUndo, Undo: rejectID, Actor: team})
+	notConfirmed(false)
+	if openProposal(t, s, faceConfirmLink, fb, 0, p1) != confirm {
+		t.Fatal("undoing the rejection doesn't reopen its proposal")
+	}
+	mustAct(t, s, FaceAction{Kind: FaceActReject, Proposal: confirm, Actor: team})
+	notConfirmed(true)
+
+	// A group's link rejected: the group and its faces are marked.
+	gB, _, _ := groupOf(t, s, b1, 0)
+	p2 := mustAct(t, s, FaceAction{Kind: FaceActDefine, Group: gB, Name: "Person Two", Actor: acme}).Person
+	mustAct(t, s, FaceAction{Kind: FaceActReject, Proposal: openProposal(t, s, faceConfirmLink, 0, gB, p2), Actor: team})
+	if x := show(acme, gB, 0); x.Person != p2 || !x.Rejected || x.NotConfirmed != 1 || !x.Crops[0].Rejected {
+		t.Fatalf("acme sees its rejected group as %+v", x)
+	}
+	if refs(p2) != 0 {
+		t.Fatal("a rejected link made reference faces")
+	}
+
+	// The calibration takes only confirmed links and our team's
+	// rejections.
+	c, err := s.CalibrateFaces(ctx, "", 100)
+	if err != nil || c.Persons != 1 || c.Same != 3 || c.Hard != 0 {
+		t.Fatalf("calibration %+v %v: want 1 person, 3 pairs (its 3 confirmed faces), no hard case", c, err)
+	}
 }

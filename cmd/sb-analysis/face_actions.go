@@ -85,7 +85,7 @@ func faceActionsCmd(sub string, args []string) error {
 	fs := flag.NewFlagSet("faces "+sub, flag.ExitOnError)
 	switch sub {
 	case "proposals":
-		kind := fs.String("kind", "", "merge, possible_match or seed (default all)")
+		kind := fs.String("kind", "", "merge, possible_match, seed or confirm_link (default all)")
 		limit := fs.Int("limit", 50, "at most this many")
 		return withApp("faces", args, fs, func(ctx context.Context, a *app.App) error {
 			rows, err := a.Store.OpenFaceProposals(ctx, *kind, *limit)
@@ -93,10 +93,14 @@ func faceActionsCmd(sub string, args []string) error {
 				return err
 			}
 			w := tabwriter.NewWriter(os.Stdout, 2, 4, 2, ' ', 0)
-			_, _ = fmt.Fprintln(w, "PROPOSAL\tKIND\tGROUP\tOTHER GROUP\tFACE\tPERSON\tSCORE\tSINCE (Iraq time)")
+			_, _ = fmt.Fprintln(w, "PROPOSAL\tKIND\tGROUP\tOTHER GROUP\tFACE\tPERSON\tLINKED BY ENTITY\tSCORE\tSINCE (Iraq time)")
 			for _, r := range rows {
-				_, _ = fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%.3f\t%s\n", r.ID, r.Kind, idOrDash(r.Group), idOrDash(r.Other), idOrDash(r.Face),
-					personLabel(r.Person, r.PersonName), r.Score, r.At.In(a.Store.Loc).Format("2006-01-02 15:04"))
+				by := r.Entity
+				if by == "" {
+					by = "-"
+				}
+				_, _ = fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%.3f\t%s\n", r.ID, r.Kind, idOrDash(r.Group), idOrDash(r.Other), idOrDash(r.Face),
+					personLabel(r.Person, r.PersonName), by, r.Score, r.At.In(a.Store.Loc).Format("2006-01-02 15:04"))
 			}
 			return w.Flush()
 		})
@@ -108,7 +112,9 @@ func faceActionsCmd(sub string, args []string) error {
 			if (*group == 0) == (*person == 0) {
 				return errors.New("faces show: give --group or --person")
 			}
-			x, err := a.Store.ShowFaces(ctx, *group, *person, *limit)
+			// The CLI is our team's: it sees everything, with the links an
+			// entity's user made, not yet confirmed, marked.
+			x, err := a.Store.ShowFaces(ctx, store.FaceActor{ID: "cli", Role: store.FaceRoleTeam}, *group, *person, *limit)
 			if err != nil {
 				return err
 			}
@@ -116,18 +122,26 @@ func faceActionsCmd(sub string, args []string) error {
 				fmt.Printf("Unknown person #%d: %s, %d faces", x.Group, x.State, x.Faces)
 				if x.Person != 0 {
 					fmt.Printf(", linked to %s", personLabel(x.Person, x.PersonName))
+					if x.LinkEntity != "" {
+						fmt.Printf(" (%s)", linkMark(x.LinkEntity, x.Rejected))
+					}
 				}
 				if x.MergedInto != 0 {
 					fmt.Printf(", merged into #%d", x.MergedInto)
 				}
 				fmt.Println()
 			} else {
-				fmt.Printf("%s: %s, %d faces (%d linked, %d reference faces)\n", personLabel(x.Person, x.PersonName), x.State, x.Faces, x.Linked, x.References)
+				fmt.Printf("%s: %s, %d faces (%d linked, %d of them by an entity: %d to confirm, %d not confirmed by SecureBrand; %d reference faces)\n",
+					personLabel(x.Person, x.PersonName), x.State, x.Faces, x.Linked, x.Unconfirmed, x.Unconfirmed-x.NotConfirmed, x.NotConfirmed, x.References)
 			}
 			w := tabwriter.NewWriter(os.Stdout, 2, 4, 2, ' ', 0)
 			_, _ = fmt.Fprintln(w, "FACE\tGROUP\tMATCH\tQUALITY\tCROP (faces bucket)")
 			for _, c := range x.Crops {
-				_, _ = fmt.Fprintf(w, "%d\t%s\t%s\t%.2f\t%s\n", c.Face, idOrDash(c.Group), c.Match, c.Quality, c.CropKey)
+				m := c.Match
+				if c.LinkEntity != "" {
+					m += " (" + linkMark(c.LinkEntity, c.Rejected) + ")"
+				}
+				_, _ = fmt.Fprintf(w, "%d\t%s\t%s\t%.2f\t%s\n", c.Face, idOrDash(c.Group), m, c.Quality, c.CropKey)
 			}
 			return w.Flush()
 		})
@@ -287,4 +301,13 @@ func calibrationReport(c store.FaceCalibration, f config.AnalysisFaces) string {
 	}
 	b.WriteString("Nothing was changed. The thresholds are settings (analysis.faces.match); auto_link stays off until the master decides.\n")
 	return b.String()
+}
+
+// linkMark is how an entity's user's link is marked: waiting for our team,
+// or rejected by it ("not confirmed by SecureBrand", the master's words).
+func linkMark(entity string, rejected bool) string {
+	if rejected {
+		return "by entity " + entity + ", not confirmed by SecureBrand"
+	}
+	return "by entity " + entity + ", to confirm"
 }

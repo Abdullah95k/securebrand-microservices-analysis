@@ -220,11 +220,14 @@ func matchFace(ctx context.Context, tx pgx.Tx, p FaceMatchParams, id int64, embe
 		}
 	}
 	if group != 0 && match != FaceLinked {
-		// A group a person linked to someone (F3b): the face is that
+		// A group our team linked to someone (F3b): the face is that
 		// person's possible match, or linked with auto_link, as for a
-		// reference face. Calibration first: auto_link stays off.
+		// reference face. Calibration first: auto_link stays off. A link
+		// an entity's user made, not yet confirmed, counts in that
+		// entity's view only: it matches nothing new.
 		var gp *int64
-		if err := tx.QueryRow(ctx, `SELECT person_id FROM analysis.face_groups WHERE group_id = $1`, group).Scan(&gp); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT person_id FROM analysis.face_groups WHERE group_id = $1 AND link_entity IS NULL`, group).
+			Scan(&gp); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 		if gp != nil {

@@ -120,7 +120,7 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
                  | merge --group G --into H | move --face F (--into H | --new) | not-a-face --face F | unlink --group G
                  | accept|reject --proposal X | seed --account A (--person P | --name N) | erase-person --person P --yes-delete
                  | undo --action ID: face actions (F3b), each with --by NAME [--note why] [--id ID], kept and undoable
-                 | proposals [--kind merge|possible_match|seed] | show (--group G | --person P) | log [--limit n]
+                 | proposals [--kind merge|possible_match|seed|confirm_link] | show (--group G | --person P) | log [--limit n]
                  | calibrate [--embedder E] [--pairs 5000]: the thresholds' error rates on labelled faces (read-only)`
 
 // withApp loads the config (flags parsed into fs first), opens the

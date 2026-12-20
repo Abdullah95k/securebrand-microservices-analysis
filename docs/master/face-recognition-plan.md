@@ -4,7 +4,7 @@
 
 > "I want all faces to be checked and ones we know we connect them to the person, while the ones we dont know we keep all the photos of the same person groups as unknown person with id number which we can either connect to another defined person or define them as a new person." (the owner)
 
-This note proposes the design, the contract shape, a CPU and storage estimate and a PR plan. The master's answers to section 9 are under it. **F1 is built** (section 11), and so are **F2a**, the faces of images (section 12), **F2b**, the faces of videos (section 13), **F2c**, commenters' avatars (section 14), **F3a**, the unknown groups and possible matches (section 15), and **F3b**, the actions (section 16) and the calibration (section 17); F4 and F5 are not. The owner's **D-097** (20 Dec, through the master) answered the open points: the lawyer approved the plan, commenters' avatars are checked, and labelling, actions and calibration take the shape in section 14.
+This note proposes the design, the contract shape, a CPU and storage estimate and a PR plan. The master's answers to section 9 are under it. **F1 is built** (section 11), and so are **F2a**, the faces of images (section 12), **F2b**, the faces of videos (section 13), **F2c**, commenters' avatars (section 14), **F3a**, the unknown groups and possible matches (section 15), and **F3b**, the actions (section 16), the calibration (section 17) and the entity links (section 18); F4 and F5 are not. The owner's **D-097** (20 Dec, through the master) answered the open points: the lawyer approved the plan, commenters' avatars are checked, and labelling, actions and calibration take the shape in section 14.
 
 ## In one paragraph
 
@@ -372,7 +372,7 @@ The actions of section 14, with the CLI of section 5. The portal's actions on a 
   - **Move:** a face moved into a linked group takes that group's person; moved anywhere else, it is no one's. **Not a face** takes it out of its group and the search for good.
   - **Seed:** only from an account a client monitors. Its profile-picture faces become `seed` proposals (score 0, since they come from the account, not from a likeness) for a person to confirm.
   - **Erase a person:** our team only, with `--yes-delete`. It works as a lifecycle `person:<n>` erasure, and also clears the person's name and the notes from the kept actions about them.
-  - **Who:** our admin and team act on everything. An entity's user acts only when every face the action touches is in its entity's media (a file carried by an item whose source the entity monitors, from `client_sources`). They undo only their own actions and can't seed or erase. Linking still sets reference faces used for every entity's media, since known people are shared.
+  - **Who:** our admin and team act on everything. An entity's user acts only when every face the action touches is in its entity's media (a file carried by an item whose source the entity monitors, from `client_sources`). They undo only their own actions and can't seed or erase. Linking still sets reference faces used for every entity's media, since known people are shared. *(Changed by the master on 20 Dec: an entity's user's link waits for our team before it sets reference faces; see section 18.)*
   - **Reference faces:** a person's best 50 linked faces by quality, per model, worked out again after every action.
 - **With faces off** (production today), the face tables don't exist yet, so the actions refuse and say so.
 
@@ -384,4 +384,15 @@ The actions of section 14, with the CLI of section 5. The portal's actions on a 
 - **It prints** the error rates at each threshold from 0.20 to 0.80, in steps of 0.025: different people matched (at or above it) and the same person missed (below it), with today's settings marked.
 - **It recommends** values only with at least 250 pairs of each kind (the ~500 labelled pairs of section 4): `possible` as the highest threshold that still finds 95% of the same person's pairs, and `link` as the lowest that matches at most 0.1% of different people's pairs. Those targets are my proposal, for the master to confirm or change. Changing the thresholds is a settings change in a release, and `auto_link` stays off until the master decides.
 - **Next:** label the seed set of public figures through the actions, run the calibration, and send the master the figures.
+
+## 18. Built: F3b part 3 (entity links, the master's change)
+
+The master confirmed the choices of section 16 except one (20 Dec, 19:25). Known people are shared, so an entity user's mistake would change matches in every other entity's media. So an entity's user's link waits for our team:
+- **At once, in its own view:** an entity's user's link (link, define, merge, accepting a possible match, moving a face into a linked group) applies at once and is kept with its entity (`link_entity` on `analysis.faces` and `analysis.face_groups`; NULL means made or confirmed by our team). The master confirmed this plan, items 1 to 4 and 6 to 8, on 20 Dec at 19:38.
+- **To our team:** each such link becomes a `confirm_link` proposal: one per group (its link, or its faces linked to its person), and one per face linked apart from its group. Only our team accepts or rejects it.
+- **Until confirmed,** its faces are no reference faces, so they match nothing new. A new face joining the group gets no possible match from it, and the calibration doesn't count it. **Once accepted,** it counts like our team's own link.
+- **Rejected** (the master, 20 Dec, 19:38): the link stays in that entity's view, marked there "not confirmed by SecureBrand" so the entity knows our team disagrees (`link_rejected`). The rejection is kept in `face_actions` with who made it. The link stays out of reference faces and calibration labels, and isn't proposed again. The team can still unlink it as a separate action.
+- **What each viewer sees:** our team sees everything, with unconfirmed links marked by entity. An entity's user sees only faces in its own media (`client_sources`), and another entity's unconfirmed link as no link. A person's page shows only the viewer's own organisation's faces. The portal (F5) uses the same rule (`ShowFaces` with the viewer).
+- **A face's proposal touches that face only:** an entity's user decides it even when the face's group also holds other entities' faces. A group-wide action still needs every face of the group in its media.
+- **Undo** restores the link's entity. Undoing an entity's link makes its proposal stale, and a link our team confirmed since can't be undone by the entity.
 
