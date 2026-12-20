@@ -122,6 +122,56 @@ type AnalysisKeywords struct {
 	// the variants kept per keyword.
 	PerRequest  int `koanf:"per_request"`
 	MaxVariants int `koanf:"max_variants"`
+	// Discover: the keyword list that grows (REQ-027).
+	Discover AnalysisDiscover `koanf:"discover"`
+}
+
+// AnalysisDiscover configures the keyword list that grows (REQ-027, the
+// owner's D-094; the master's answers of 20 Dec 2026). Once a day the
+// hashtags and short phrases of items matched to a keyword group (the
+// owner's list, its variants, and mentions of the tracked entity whose ID
+// is the group) are counted, held D-093 comments included, and the terms
+// that keep coming back or are rising become candidates, as do entities
+// approved in the last week found in those items. Discovered terms never
+// count as a match themselves (no drift). Counts only: no item text is
+// stored, and the owner's list is never logged.
+type AnalysisDiscover struct {
+	// Enabled runs the daily count on the component of the scheduled jobs
+	// (rollup role); it needs the owner's list (analysis.keywords.file).
+	Enabled bool `koanf:"enabled"`
+	// Every: how often the job looks for a day to count. Settle: a day is
+	// counted this long after it ends (Iraq time), so late items are in.
+	// BackfillDays: on the first run, the days before yesterday counted too
+	// (7 give the rising terms their baseline at once).
+	Every        time.Duration `koanf:"every"`
+	Settle       time.Duration `koanf:"settle"`
+	BackfillDays int           `koanf:"backfill_days"`
+	// Support over 7 days for a hashtag or a phrase: items, authors and
+	// sources (accounts or pages); MinLift: a phrase's share of the group's
+	// matched items over its share of all items.
+	MinItems   int     `koanf:"min_items"`
+	MinAuthors int     `koanf:"min_authors"`
+	MinSources int     `koanf:"min_sources"`
+	MinLift    float64 `koanf:"min_lift"`
+	// Rising: today's items at least RisingFactor times the average of the
+	// 7 days before, and at least RisingMinItems today (only once those 7
+	// days are counted).
+	RisingFactor   float64 `koanf:"rising_factor"`
+	RisingMinItems int     `koanf:"rising_min_items"`
+	// MinEntityItems: an approved entity's name in at least this many of a
+	// group's matched items in 7 days.
+	MinEntityItems int `koanf:"min_entity_items"`
+	// MaxWords: the longest phrase. MinDailyItems and MaxDailyTerms: what
+	// is kept per group and day (at least this many items; the most
+	// frequent first, at most this many). MaxCandidates: new or updated
+	// candidates per group per pass, the most items first.
+	MaxWords      int `koanf:"max_words"`
+	MinDailyItems int `koanf:"min_daily_items"`
+	MaxDailyTerms int `koanf:"max_daily_terms"`
+	MaxCandidates int `koanf:"max_candidates"`
+	// MaxTermsInMemory bounds the count's memory: past it, terms seen once
+	// so far that day are dropped (a term may then count one item short).
+	MaxTermsInMemory int `koanf:"max_terms_in_memory"`
 }
 
 // AnalysisCandidates configures the candidate scores (the owner, 20 Dec
@@ -664,6 +714,12 @@ func (a *Analysis) Validate() error {
 		if k.Route.Model == "" || k.Route.MaxTokens <= 0 || k.PerRequest <= 0 || k.MaxVariants <= 0 || k.Every <= 0 {
 			errs = append(errs, errors.New("analysis.keywords needs route.model, route.max_tokens, per_request, max_variants and every when file is set"))
 		}
+	}
+	if d := a.Keywords.Discover; d.Enabled && (a.Keywords.File == "" || d.Every <= 0 || d.Settle < 0 || d.BackfillDays < 0 ||
+		d.MinItems <= 0 || d.MinAuthors <= 0 || d.MinSources <= 0 || d.MinLift <= 0 || d.RisingFactor <= 1 || d.RisingMinItems <= 0 ||
+		d.MinEntityItems <= 0 || d.MaxWords < 1 || d.MaxWords > 5 || d.MinDailyItems < 1 || d.MaxDailyTerms <= 0 ||
+		d.MaxCandidates <= 0 || d.MaxTermsInMemory < 1000) {
+		errs = append(errs, errors.New("analysis.keywords.discover needs keywords.file, every > 0, settle and backfill_days >= 0, the min_* > 0, rising_factor > 1, max_words 1 to 5, min_daily_items >= 1, max_daily_terms and max_candidates > 0 and max_terms_in_memory >= 1000 when enabled"))
 	}
 	if c := a.Candidates; c.Enabled && (c.Every <= 0 || c.Batch <= 0 || c.RescoreEvery <= 0 || c.PostsLimit < 0 ||
 		c.PostsLimit > 0 && c.PostsWindow <= 0 || c.Medium <= 0 || c.High <= c.Medium || c.High > 1) {

@@ -392,6 +392,47 @@ Since 20 Dec 2026 (the owner), each keyword of the owner's list gets the other w
   - **The topic:** the platform creates it, compacted. Until it exists, the relay holds these records and retries (`sb_analysis_outbox_held`); other topics are not held up. On a local broker, `sb-analysis kafka-topics` creates it compacted.
   - **Watch:** the log line `keyword list changed` counts `republished` and `tombstoned`; `sb_analysis_published_total{topic="analysis.keyword_variants.v1"}`.
 
+## The keyword list that grows (REQ-027)
+
+Since 20 Dec 2026 (the owner's D-094; the master's answers the same day; design in [`keyword-discovery-plan.md`](../master/keyword-discovery-plan.md)). Once a day, analysis counts the hashtags and short phrases in items matched to a keyword group, and the terms that keep coming back or are rising become **candidates**. Entities approved in the last week that appear in those items become candidates too. A model checks each candidate in a later change (PR 2), and accepted terms go to the collectors on `analysis.discovered_keywords.v1` (PR 3, after contracts v1.7.0). Until then candidates are only stored.
+- **On:** `analysis.keywords.discover.enabled: true`. Off by default. It needs the owner's list (`keywords.enabled` in the chart, which sets `analysis.keywords.file`). It runs on the component of the scheduled jobs (the `rollup` role). No model, no cost.
+- **Matched items:** an item is matched to group G when its text has one of G's keywords or one of their current unambiguous variants (the matcher of the D-093 brand reason), or its current analysis mentions the tracked entity whose ID is G. Discovered terms never count as a match (no drift). Posts and comments are counted, including comments held unread under D-093.
+- **When:** every `every` (1 hour) the job looks for a day to count. An Iraq-time day is counted once, `settle` (3 hours) after it ends, so at 03:00 the next day. On the first run, the `backfill_days` (7) before yesterday are counted too, which gives rising terms their baseline at once. A day is counted in two passes over its items: first the matched items' terms per group, then the kept terms among all items. A database lock keeps two replicas from writing the same day.
+- **Terms:**
+  - hashtags, from the record and the text;
+  - phrases of 1 to `max_words` (3) words holding no stop word (Arabic, Iraqi dialect, Kurdish, English);
+  - an approved entity's name.
+  - Normalised as keyword matching normalises (letter forms, diacritics, tatweel, Latin case).
+  - Left out: tagged accounts' names, links, @handles, e-mail addresses, phone numbers, numbers, and one-word phrases under three letters.
+- **Kept per day** (counts and public terms, never item text):
+  - `analysis.keyword_discovery_days`: items, matched items, groups, terms kept, seconds;
+  - `analysis.keyword_group_daily`: matched items per group;
+  - `analysis.keyword_term_daily`: per group, the terms with at least `min_daily_items` (2) items, at most `max_daily_terms` (2000), the most items first. Authors and sources are distinct per day, capped at 8 and 4, so a sum over days can count one author twice.
+  - `analysis.term_background_daily`: those terms' items among all the day's items.
+  - Memory is bounded by `max_terms_in_memory` (1,000,000): past it, terms seen once so far that day are dropped (`pruned` in the log line).
+- **Candidates** (the 7 days ending on the counted day, defaults agreed with the master):
+
+  | Source | Rule |
+  |---|---|
+  | `hashtag` | at least 15 items, 5 authors and 2 sources (pages or accounts) |
+  | `phrase` | the same, and at least 3× more common in the group's matched items than in all items (the lift) |
+  | `rising` | once the 7 days before are counted: at least 10 items on the day and 3× the 7 days' average, from 2 sources (a phrase also with the lift) |
+  | `entity` | an entity approved from the review queue in the last 7 days (never a private person) whose name or alias is in at least 3 of the group's matched items |
+
+  - Never candidates: the owner's keywords and variants, a phrase holding one of them as whole words (a search for the keyword already finds it), and blocked terms (`analysis.keyword_overrides`, or state `blocked`).
+  - At most `max_candidates` (50) per group per pass, the most items first.
+  - New terms go to `analysis.discovered_keywords` in state `candidate`. A term already there keeps its state and gets fresh evidence (items, authors, sources, trend, lift).
+  - Nothing is deleted.
+- **To look:** `sb-analysis keywords discovered [--days 8]` shows the days counted and the discovered terms per group and state. It shows counts only: no term and no keyword of the owner's list. The log line `keyword discovery counted a day` gives counts only too.
+- **Watch:**
+  - `sb_analysis_keyword_discovery_days_total{outcome}` (counted, failed);
+  - `sb_analysis_keyword_discovery_items_total{kind}` (all, matched);
+  - `sb_analysis_keyword_candidates_total{source,outcome}` (added, refreshed);
+  - `sb_analysis_discovered_keywords{state}`.
+- **A day that failed** is tried again at the next pass. A day the job could not reach is never counted later than `backfill_days` after it.
+- **Erasure:** these tables hold counts and public terms, not items or authors. Erasure touches none of them.
+- **Off:** `analysis.keywords.discover.enabled: false`. Everything counted stays.
+
 ## Candidate scores
 
 Since 20 Dec 2026 (the owner; contracts v1.4.0; the master confirmed the design), every account a discovery source finds (`discovery.candidate.v1`) gets a relevance score on `analysis.candidate_score.v1`, so collectors check the best ones first. **Nothing is dropped for a low score** (D-092): low only means "check later".
@@ -571,6 +612,8 @@ The password file is created by the operator. Never pass passwords on the comman
 | `sb_analysis_items_deduplicated_total{route}` | items that shared the answer of an identical item of the same thread and parent (not sent to the model) |
 | `sb_analysis_cost_usd_total{route="curation"}` | the daily topic curation calls |
 | `sb_analysis_tokens_total`, `sb_analysis_cost_usd_total` | token usage and spend by model and route |
+| `sb_analysis_keyword_discovery_days_total{outcome}`, `sb_analysis_keyword_discovery_items_total{kind}` | the keyword list that grows: days counted (or failed), items read and matched |
+| `sb_analysis_keyword_candidates_total{source,outcome}`, `sb_analysis_discovered_keywords{state}` | discovered keyword candidates written, and discovered terms by state |
 | `sb_analysis_queue_depth`, `sb_analysis_queue_oldest_seconds` | queue by lane and route |
 | `sb_analysis_spent_today_usd`, `sb_analysis_budget_paused` | budget |
 | `sb_analysis_media_total`, `sb_analysis_media_ttl_at_risk` | media outcomes and deadlines |

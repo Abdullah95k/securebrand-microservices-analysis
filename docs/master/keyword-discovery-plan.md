@@ -1,6 +1,18 @@
 # REQ-027: a keyword list that grows — design note
 
-*sb-analysis, 20 December 2026, for the master session. The owner's D-094, item 3. A proposal: nothing is built until the master answers the questions at the end.*
+*sb-analysis, 20 December 2026, for the master session. The owner's D-094, item 3.*
+
+**The master's answers (20 Dec, 14:50 Iraq time), all under D-027:**
+1. A separate compacted topic, `analysis.discovered_keywords.v1` (platform PR #244 creates it, 3 partitions). The proto in section 6 goes into contracts v1.7.0 as written.
+2. Section 1 is right, and held D-093 comments count as evidence.
+3. The defaults in section 3 stand.
+4. Portal pins and blocks come later, on a compacted topic from the client service keyed by `keyword_id`; the CLI until then.
+5. No person approves each term: terms go live automatically (the master tells the owner). The model rejects private persons' names, and blocking stays possible.
+
+**Built:** PR 1 (counting and candidates), with these refinements:
+- A phrase holding one of the owner's keywords as whole words is never a candidate (a search for the keyword already finds it).
+- Rising terms also need 2 sources, and a rising phrase needs the lift.
+- An approved entity is never a private person.
 
 ## In one paragraph
 

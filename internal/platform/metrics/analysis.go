@@ -64,10 +64,15 @@ var (
 	AnalysisEmbedPending = analysisGauge("embed_pending", "Analysed items waiting to be embedded.")
 	AnalysisEmbedSecs    = analysisHist("embed_request_seconds", "Embedding server request latency, per batch.", prometheus.ExponentialBuckets(0.05, 2, 12))
 	// Keyword variants (the owner, 20 Dec 2026).
-	AnalysisKeywordRuns    = analysisCounter("keyword_runs_total", "Keywords run through the variants model, by outcome (expanded; failed: request failed or keyword missing from the answer, tried again later).", "outcome")
-	AnalysisKeywords       = analysisGaugeVec("keywords", "Keywords of the owner's list, by state (listed; pending: listed and still to run).", "state")
-	AnalysisTranscriptions = analysisCounter("transcriptions_total", "Speech-to-text calls by provider and outcome (ok, error; unavailable: no server reachable, the video comes back later without losing a try; frames_only: no slot or server near the video's deadline, analysed from its frames alone).", "provider", "outcome")
-	AnalysisSTTDeferred    = analysisCounter("stt_deferred_total", "Videos put back for later because speech-to-text was busy (analysis.media.video.stt_concurrency) or no server could be reached.")
+	AnalysisKeywordRuns = analysisCounter("keyword_runs_total", "Keywords run through the variants model, by outcome (expanded; failed: request failed or keyword missing from the answer, tried again later).", "outcome")
+	AnalysisKeywords    = analysisGaugeVec("keywords", "Keywords of the owner's list, by state (listed; pending: listed and still to run).", "state")
+	// The keyword list that grows (REQ-027).
+	AnalysisDiscoveryDays       = analysisCounter("keyword_discovery_days_total", "Days counted by the keyword discovery, by outcome (counted; failed: tried again at the next pass).", "outcome")
+	AnalysisDiscoveryItems      = analysisCounter("keyword_discovery_items_total", "Items read by the keyword discovery's daily count, by kind (all; matched: matched to a keyword group).", "kind")
+	AnalysisDiscoveryCandidates = analysisCounter("keyword_candidates_total", "Discovered keyword candidates written, by source (hashtag, phrase, rising, entity) and outcome (added; refreshed: evidence of a term already there).", "source", "outcome")
+	AnalysisDiscovered          = analysisGaugeVec("discovered_keywords", "Discovered keywords, by state (candidate, accepted, active, rejected, expired, blocked).", "state")
+	AnalysisTranscriptions      = analysisCounter("transcriptions_total", "Speech-to-text calls by provider and outcome (ok, error; unavailable: no server reachable, the video comes back later without losing a try; frames_only: no slot or server near the video's deadline, analysed from its frames alone).", "provider", "outcome")
+	AnalysisSTTDeferred         = analysisCounter("stt_deferred_total", "Videos put back for later because speech-to-text was busy (analysis.media.video.stt_concurrency) or no server could be reached.")
 
 	// Candidate scores (the owner, 20 Dec 2026).
 	AnalysisCandidatesReceived = analysisCounter("candidates_received_total", "Candidate scores' inputs stored by ingest, by kind (candidate: a new or changed discovery.candidate.v1 record; account: a content.account.v1 profile).", "kind")

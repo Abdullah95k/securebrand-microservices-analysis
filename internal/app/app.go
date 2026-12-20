@@ -22,6 +22,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/curate"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/discover"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/embed"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ingest"
@@ -443,6 +444,21 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 						st, err := kj.Run(ctx)
 						if st.Requests > 0 {
 							slog.Info("analysis: keyword variants", "expanded", st.Expanded, "failed", st.Failed, "requests", st.Requests)
+						}
+						return err
+					})
+				})
+			}
+			if cfg.Keywords.File != "" && cfg.Keywords.Discover.Enabled {
+				// The keyword list that grows (REQ-027): each day counted
+				// once (a database lock), then its candidates.
+				dj := &discover.Job{Store: a.Store, Cfg: cfg.Keywords.Discover, Entities: a.Pipeline.Entities}
+				fns = append(fns, func(ctx context.Context) error {
+					return Every(ctx, "keyword-discovery", cfg.Keywords.Discover.Every, func(ctx context.Context) error {
+						run, err := dj.Run(ctx)
+						if run.Days > 0 {
+							slog.Info("analysis: keyword discovery", "days", run.Days, "items", run.Items, "matched", run.Matched,
+								"candidates_added", run.Added, "candidates_refreshed", run.Refreshed)
 						}
 						return err
 					})
