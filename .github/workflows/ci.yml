@@ -160,8 +160,9 @@ jobs:
           # The real models, as in production (read-only root, /tmp only).
           docker run -d --name faces -p 8080:8080 --read-only --tmpfs /tmp --cpus 1 --memory 1536m sb-analysis-faces:ci
           # Public-domain test pictures shipped with scikit-image: NASA's
-          # portrait of Eileen Collins (one face), a coffee cup (none).
-          python3 -m venv /tmp/sk && /tmp/sk/bin/pip install --quiet scikit-image==0.25.2
+          # portrait of Eileen Collins (one face), a coffee cup (none). Wheels
+          # only: never build it from source on the runner's newer Python.
+          python3 -m venv /tmp/sk && /tmp/sk/bin/pip install --quiet --only-binary :all: scikit-image==0.26.0
           mkdir -p /tmp/bench
           /tmp/sk/bin/python -c "from skimage import data, io, transform; import numpy as np; \
             io.imsave('/tmp/bench/astronaut.png', data.astronaut()); io.imsave('/tmp/bench/coffee.png', data.coffee()); \

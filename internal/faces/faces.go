@@ -198,7 +198,7 @@ func (c *Client) detect(ctx context.Context, img []byte) (*Result, string, error
 		return nil, "error", err
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
-	resp, err := c.http().Do(req)
+	resp, err := c.http().Do(req) // #nosec G704 -- the operator-configured face server (analysis.faces.url)
 	if err != nil {
 		return nil, "error", fmt.Errorf("faces: %w", err)
 	}
