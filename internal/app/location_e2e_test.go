@@ -2,10 +2,12 @@ package app_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/abdullah95k/securebrand-contracts/conformance"
@@ -32,6 +34,10 @@ func TestAccountLocationEndToEnd(t *testing.T) {
 	e.cfg.Analysis.Audience.Enabled = true
 	e.cfg.Analysis.Audience.Every = 200 * time.Millisecond
 	e.app.Store.AudienceEdges, e.app.Store.AudienceKeepDays = true, e.cfg.Analysis.Audience.KeepDays // set by app.New
+	// And the daily audience mix (L5b), due at once.
+	e.cfg.Analysis.Audience.Mix.Enabled = true
+	e.cfg.Analysis.Audience.Mix.After = 0
+	e.cfg.Analysis.Audience.Mix.Every = 200 * time.Millisecond
 	pf := fakePlatform{t: t, prod: e.prod}
 
 	now := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
@@ -49,6 +55,11 @@ func TestAccountLocationEndToEnd(t *testing.T) {
 	pf.send(ctx, topics.ContentComment, "fb:post:7", &contentv1.Comment{Envelope: envelope("comment", "fb:comment:70", "70", now, v),
 		PostId: "fb:post:7", AccountId: page, Author: &contentv1.Author{Account: &contentv1.AccountRef{Id: person, DisplayName: "حيدر 🇮🇶"}},
 		Text: text("حلو"), PublishedAt: published(now), Status: visible})
+	// Yesterday's comment by the same person: in the mix's window (today's
+	// isn't).
+	pf.send(ctx, topics.ContentComment, "fb:post:7", &contentv1.Comment{Envelope: envelope("comment", "fb:comment:71", "71", now, v),
+		PostId: "fb:post:7", AccountId: page, Author: &contentv1.Author{Account: &contentv1.AccountRef{Id: person, DisplayName: "حيدر 🇮🇶"}},
+		Text: text("حلو كلش"), PublishedAt: published(now.Add(-26 * time.Hour)), Status: visible})
 
 	stop := e.run(t, ctx, "ingest", "relay")
 	defer stop()
@@ -80,8 +91,55 @@ func TestAccountLocationEndToEnd(t *testing.T) {
 	}
 	// The comment's row in the network: the page and its commenter.
 	if n := count(t, e.app, `SELECT count(*) FROM analysis.audience_comments c JOIN analysis.account_numbers o ON o.num = c.owner
-		JOIN analysis.account_numbers p ON p.num = c.commenter WHERE o.account_id = '`+page+`' AND p.account_id = '`+person+`'`); n != 1 {
-		t.Errorf("%d rows in the comment network for the comment, want 1", n)
+		JOIN analysis.account_numbers p ON p.num = c.commenter WHERE o.account_id = '`+page+`' AND p.account_id = '`+person+`'`); n != 2 {
+		t.Errorf("%d rows in the comment network for the comments, want 2", n)
 	}
 	waitFor(t, ctx, func() bool { return testutil.ToFloat64(ametrics.AudienceBytes) > 0 })
+
+	// The audience mix: run again now that the comments and the person's
+	// location are in (the first run may have come before them), then
+	// read the page's latest record.
+	if _, err := e.app.DB.Exec(ctx, `DELETE FROM analysis.audience_mix_runs`); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, ctx, func() bool {
+		return count(t, e.app, `SELECT count(*) FROM analysis.audience_mix_runs WHERE finished_at IS NOT NULL`) == 1
+	})
+	version := count(t, e.app, `SELECT coalesce(max(version), 0) FROM analysis.audience_mix_published WHERE account_id = '`+page+`' AND hash IS NOT NULL`)
+	if version == 0 {
+		t.Fatal("no audience mix sent for the page")
+	}
+	mix := latestMix(t, ctx, e.brokers, e.cfg.Kafka.TopicPrefix+topics.AnalysisAudienceMix, fmt.Sprintf("%s:%d", page, version))
+	if err := conformance.AudienceMix(mix, conformance.Options{Production: true}); err != nil {
+		t.Fatalf("audience mix: conformance: %v", err)
+	}
+	if mix.GetAccountId() != page || mix.GetComments() != 1 || mix.GetCommenters() != 1 || mix.GetCommentersLocated() != 1 ||
+		len(mix.GetCountries()) != 1 || mix.GetCountries()[0].GetValue() != "other" || mix.GetWindowDays() != 30 {
+		t.Errorf("audience mix %v", mix)
+	}
+	waitFor(t, ctx, func() bool { return testutil.ToFloat64(ametrics.AudienceMixWindow) > 0 })
+}
+
+// latestMix reads the topic from the start until the record with eventID.
+func latestMix(t *testing.T, ctx context.Context, brokers []string, topic, eventID string) *analysisv1.AudienceMix {
+	t.Helper()
+	cl, err := kgo.NewClient(kgo.SeedBrokers(brokers...), kgo.ConsumeTopics(topic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cl.Close()
+	for ctx.Err() == nil {
+		var found *analysisv1.AudienceMix
+		cl.PollFetches(ctx).EachRecord(func(r *kgo.Record) {
+			var m analysisv1.AudienceMix
+			if r.Value != nil && proto.Unmarshal(r.Value, &m) == nil && m.GetEventId() == eventID {
+				found = &m
+			}
+		})
+		if found != nil {
+			return found
+		}
+	}
+	t.Fatalf("no %s on %s", eventID, topic)
+	return nil
 }

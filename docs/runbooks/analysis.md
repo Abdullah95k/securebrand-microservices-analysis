@@ -678,6 +678,22 @@ Who comments on whose posts: the network the audience mix (L5b, `analysis.audien
 - **Off again:** `false` stops adding and rolling up; what was kept stays.
 - **Watch:** `sb_analysis_audience_comments_total{outcome}` (counted, repeated, old), `sb_analysis_audience_rolled_total`, `sb_analysis_audience_rows{table}` (comments, monthly, accounts: Postgres's estimates) and `sb_analysis_audience_bytes` (tables and indexes); the log line `analysis: comment network rows rolled into monthly totals` (counts only).
 
+## Audience mix (D-101 L5b)
+
+Who comments on each account's posts, by country and by language, on `analysis.audience_mix.v1` (contracts v1.12.0; compacted, keyed by the account ID), worked out daily from the comment network above. Counts only: no commenter is named, and a value with fewer than 5 commenters is counted in `other`.
+- **On:** `analysis.audience.mix.enabled: true` (off by default), with `analysis.audience.enabled` (the rows it reads). The platform creates the topic first (`configs/topics.yaml`: 3 partitions, compacted). The first full window needs `window_days` (30) days of rows after the network is switched on; before that, a mix covers only the days there are.
+- **When:** every `mix.every` (5 minutes) the ingest role checks whether the window before today (Iraq time) is done; from `mix.after` (30 minutes) past midnight, it isn't, so the run starts. One pod at a time; a run goes `mix.batch` (500) accounts a transaction and carries on after a restart.
+- **What:** for each account whose posts had comments in the 30 Iraq days before today:
+  - `comments` (each comment once, read or not) and distinct `commenters`;
+  - `countries`: commenters by their stated location (L1), as shares of `commenters_located`. Estimated locations join with L4, which leaves out the page itself;
+  - `languages`: commenters by their main language: the one most of their comments the AI read in the window are in, on any page. Values: an Arabic dialect (iraqi, gulf, levantine, egyptian, msa), other_arabic, `ar` (Arabic too short to tell the dialect), another language's code (ckb, kmr, en, tr, fa) or other. They are shares of `commenters_with_language`, which is small while the AI budget is small; L2, the local dialect detector, fills it.
+- **Only changes go out:** a record the same as the day before isn't sent again, so `window_end` is the window it was worked out for. An account with no comments in a finished window gets a tombstone; its version is kept, so an event ID (`<account>:<version>`) is never used twice. IDs that aren't accounts are skipped.
+- **What is kept** (migration 00039): `analysis.audience_mix_runs` (one row per window: how far it got, when it finished), `analysis.audience_languages` (each commenter's main language, rebuilt each run; unlogged) and `analysis.audience_mix_published` (what each account last went out as).
+- **Erasure (D-098):** an erased account's mix is withdrawn at once (a tombstone, `audience_mix` in the erasure's counts) and what was sent is forgotten. An erased commenter's rows are gone from the network, so the next day's mixes leave them out.
+- **Run a window again:** delete its row in `analysis.audience_mix_runs` (with the master's approval: no ad-hoc SQL on production otherwise); only the accounts whose mix changed go out again.
+- **Off again:** `false` stops the runs; the last records stay on the topic.
+- **Watch:** `sb_analysis_audience_mix_total{outcome}` (record, unchanged, tombstone, skipped), `sb_analysis_audience_mix_window_end_seconds` (the last finished window's end: it should move once a day, shortly after `after` past midnight), `sb_analysis_published_total{topic="analysis.audience_mix.v1"}`; the log line `analysis: audience mixes worked out` (counts only).
+
 ## Erasure
 
 Personal data is erased from **`lifecycle.erasure.v1`** requests (contracts v1.8.0, the owner's D-098): "not delete the posts and their data, just delete the personal information". The ingest role reads the topic in its own consumer group, `analysis-erasure` (`analysis.erasure.consumer_group`; the platform grants it Read). `fb.erasure.v1` and `content.erasure.v1` requests are **recorded only, never applied** (D-098), whatever the mode.
@@ -853,6 +869,7 @@ The password file is created by the operator. Never pass passwords on the comman
 | `sb_analysis_location_decide_pending`, `sb_analysis_location_publish_queue` | accounts waiting for the location decision and for its publish job |
 | `sb_analysis_audience_comments_total{outcome}`, `sb_analysis_audience_rolled_total` | the comment network ([Comment network](#comment-network-d-101-l5a)): comment records counted, repeated or too old; rows rolled into monthly totals |
 | `sb_analysis_audience_rows{table}`, `sb_analysis_audience_bytes` | the comment network's rows (estimates) and disk use |
+| `sb_analysis_audience_mix_total{outcome}`, `sb_analysis_audience_mix_window_end_seconds` | the audience mix ([Audience mix](#audience-mix-d-101-l5b)): mixes written, unchanged, withdrawn or skipped; the last finished window's end |
 | `sb_analysis_queue_depth`, `sb_analysis_queue_oldest_seconds` | queue by lane and route |
 | `sb_analysis_spent_today_usd`, `sb_analysis_budget_paused` | budget |
 | `sb_analysis_media_total`, `sb_analysis_media_ttl_at_risk` | media outcomes and deadlines |

@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 21 December 2026, 02:16 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 21 December 2026, 02:35 (Iraq time).*
 
 ## Where it stands
 
@@ -842,6 +842,7 @@
   - Languages come from what the AI already read until L2. The AI budget is $0.01 a day, so coverage starts near zero, and `commenters_with_language` must show that honestly. L2 (the local dialect detector, no AI spend) comes right after L5 and fills the languages.
   - Size is fine: the new server is an AX102 with about 1.9 TB of mirrored NVMe, and no production measurement is needed. The master asked for counts-only metrics of the network's rows and size.
 - **21 Dec, 02:06 Iraq time: faces scope merged** (pull request #116, `3c0bfaa`); sent to the master to pin. Nothing to switch on.
+- **21 Dec, 02:08 Iraq time: the master pinned faces scope (`3c0bfaa`)** (platform #280, merged as `5c1d0f0`). In the same message, sent before my corrected size, the master approved the L5a design: one row per comment keyed by a hash of its ID, rolled into monthly totals per month, page and commenter; off by default; counts-only size and row metrics; erasure removes a commenter's rows from both tables. The master okayed 9 GB now and up to 28 GB at worst, with 60 days kept.
 - **21 Dec, 02:16 Iraq time: D-101 L5a, the comment network; pull request #117 open. Off by default** (`analysis.audience.enabled`). With it on, every comment and reply record, read or not, adds one row: the post's account, the commenter, and the Iraq day it was published.
   - A comment read again counts once: each comment has one row, keyed by a hash of its ID, rather than +1 per page, commenter and day.
   - Rows are kept 35 days (`keep_days`), then rolled into monthly totals every hour; a comment published before that isn't counted. Nothing is thrown away.
@@ -849,3 +850,11 @@
   - Measured locally: about 118 bytes a comment with its indexes. That's about 11 GB at today's 2.7 million comment records a day, and 35 GB at the worst day seen. My earlier figure for the master (9 to 28 GB, with 60 days kept) was too low; with 35 days kept it's this.
   - New: migration 00038, config `analysis.audience`, metrics `sb_analysis_audience_*` (rows by table, bytes, comments counted). No topic, field or schema others use changed. No AI cost.
   - Next: L5b, the daily `AudienceMix`, then L2.
+- **21 Dec, 02:23 Iraq time: L5a merged** (pull request #117, `e25a63d`); sent to the master to pin. Off by default: to switch it on, set `analysis.audience.enabled`. The 30-day mix needs 30 days of rows, so I asked for it to be switched on soon after the pin. My corrected size (35 GB at worst, with 35 days kept) is above the 28 GB the master okayed. `keep_days` can go down to 31, about 31 GB at worst; that's the master's call.
+  - The local race run skipped the Kafka tests: the local Redpanda's disk had filled with old test topics. CI's integration job ran them and passed.
+- **21 Dec, 02:35 Iraq time: D-101 L5b, the daily audience mix; pull request #118 open. Off by default** (`analysis.audience.mix.enabled`, with the comment network on; the platform creates `analysis.audience_mix.v1` first, compacted, 3 partitions).
+  - From 30 minutes past each Iraq midnight, every account whose posts had comments in the 30 days before gets: its comments, its distinct commenters, its commenters by stated country, and its commenters by main language. Values with fewer than 5 commenters go in "other". Counts only.
+  - Languages come from the comments the AI read, so `commenters_with_language` stays small until L2. Estimated countries join with L4.
+  - Only changed records go out. An account with no comments in the window gets a tombstone; an erased one gets one at once.
+  - New: migration 00039, config `analysis.audience.mix`, metrics `sb_analysis_audience_mix_total{outcome}` and `sb_analysis_audience_mix_window_end_seconds`. No topic, field or schema others use changed. No AI cost.
+  - Next: L2, the local dialect detector (the master's request).

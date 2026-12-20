@@ -341,6 +341,14 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 		return nil, err
 	}
 	stats["comment_network"] = n
+	// Its audience mix (D-101 L5b): withdrawn at once if one went out.
+	withdrawn, err := eraseAudienceMix(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if withdrawn {
+		stats["audience_mix"] = 1
+	}
 	// Its profile pictures and banners: the files' jobs (pending ones are
 	// acknowledged, so the collector deletes them), their analysis and
 	// their faces. Only these media are owned by an account (a content

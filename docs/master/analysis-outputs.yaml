@@ -204,6 +204,31 @@ messages:
       - {name: provenance, type: Provenance, present: always, notes: "purpose current, analysis_version as above; no provider or model (the parser calls none)"}
     not_published: ["accounts with nothing stated (no record)", "IDs that are not accounts (such as fbs's fb:page:<id>)", "the observations per account (Postgres analysis.location_inputs) and the text they came from (never kept)"]
 
+  - name: AudienceMix
+    topic: analysis.audience_mix.v1
+    key: account_id
+    partitions: 3
+    cleanup: compact
+    published_when: "analysis.audience.mix.enabled (owner D-101 L5b, contracts v1.12.0; docs/master/location-plan.md section 5): after each Iraq day (from analysis.audience.mix.after, 30 minutes, past midnight), for each account whose posts had comments in the window before it, when its mix changed since last sent (a record the same as the day before isn't sent again, so window_end is the window it was worked out for); a tombstone (no value) when the account had no comments in a finished window, or is erased (D-098, at once)"
+    version_field: provenance.analysis_version   # grows by one per record sent for the account; keep the highest
+    fields:
+      - {name: event_id, meaning: "<account_id>:<version>", type: text, example: "fb:account:42:3", present: always}
+      - {name: platform, type: text, example: fb, present: always}
+      - {name: account_id, meaning: "the page, channel or profile whose posts were commented on", type: text, example: "fb:account:42", present: always, personal_data: true}
+      - {name: window_days, meaning: "analysis.audience.mix.window_days (30)", type: int32, example: 30, present: always}
+      - {name: window_end, meaning: "the start of the Iraq day after the window", type: timestamp, present: always}
+      - {name: comments, meaning: "comment and reply records in the window, read or not, each counted once", type: int64, present: always}
+      - {name: commenters, meaning: "distinct commenters", type: int64, present: always}
+      - {name: commenters_located, meaning: "commenters with a stated location (L1); estimated ones join with L4", type: int64, present: always}
+      - {name: countries, meaning: "by country (ISO 3166-1 alpha-2), the most first; values with fewer than 5 commenters in other, last; shares of commenters_located", type: "list of AudienceShare", present: sometimes}
+      - {name: commenters_with_language, meaning: "commenters with a known main language: the one most of their comments the AI read in the window (on any page) are in", type: int64, present: always}
+      - {name: languages, meaning: "iraqi, gulf, levantine, egyptian, msa, other_arabic, ar (Arabic, too short to tell the dialect), ckb, kmr, en, tr, fa..., or other; fewer than 5 commenters in other; shares of commenters_with_language", type: "list of AudienceShare", present: sometimes}
+      - {name: computed_at, type: timestamp, present: always}
+      - {name: account_handle, meaning: "from analysis.accounts (D-092)", type: text, present: sometimes, personal_data: true}
+      - {name: account_name, meaning: "from analysis.accounts (D-092)", type: text, present: sometimes, personal_data: true}
+      - {name: provenance, type: Provenance, present: always, notes: "purpose current, analysis_version as above; no provider or model"}
+    not_published: ["who the commenters are (counts only)", "the comment network's rows (Postgres analysis.audience_comments, analysis.audience_monthly)", "IDs that are not accounts"]
+
   - name: TopicUpdate
     topic: analysis.topic.v1
     key: topic_id

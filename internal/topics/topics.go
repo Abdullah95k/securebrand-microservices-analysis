@@ -68,4 +68,9 @@ const (
 	// and keyed by the account ID; a tombstone when an account is erased.
 	// Published when analysis.location.enabled.
 	AnalysisAccountLocation = "analysis.account_location.v1"
+	// Who comments on an account's posts, by country and language (owner
+	// D-101, L5b), compacted and keyed by the account ID; a tombstone when
+	// an account is erased or had no comments in the window. Published when
+	// analysis.audience.mix.enabled.
+	AnalysisAudienceMix = "analysis.audience_mix.v1"
 )

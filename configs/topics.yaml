@@ -37,3 +37,7 @@ topics:
   # Compacted, keyed by account ID (contracts v1.12.0, owner D-101): each
   # account's latest location; a tombstone when it is erased or withdrawn.
   - {name: analysis.account_location.v1, partitions: 3, cleanup: compact}
+  # Compacted, keyed by account ID (contracts v1.12.0, owner D-101 L5b):
+  # who comments on each account's posts, daily; a tombstone when it is
+  # erased or had no comments in the window.
+  - {name: analysis.audience_mix.v1, partitions: 3, cleanup: compact}

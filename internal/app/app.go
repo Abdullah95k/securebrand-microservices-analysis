@@ -279,6 +279,9 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 			if cfg.Audience.Enabled {
 				fns = append(fns, a.audienceRollup)
 			}
+			if cfg.Audience.Mix.Enabled {
+				fns = append(fns, a.audienceMix)
+			}
 			if cfg.Erasure.Lifecycle {
 				fns = append(fns, a.personalErasures()...)
 			}
@@ -797,6 +800,49 @@ func (a *App) audienceRollup(ctx context.Context) error {
 		ametrics.AudienceRows.WithLabelValues("monthly").Set(float64(z.MonthlyRows))
 		ametrics.AudienceRows.WithLabelValues("accounts").Set(float64(z.Accounts))
 		ametrics.AudienceBytes.Set(float64(z.Bytes))
+		return nil
+	})
+}
+
+// audienceMix works out, after each Iraq day, who comments on each
+// account's posts, by country and language, and publishes the changed
+// mixes on analysis.audience_mix.v1 (D-101 L5b).
+func (a *App) audienceMix(ctx context.Context) error {
+	mc := a.Cfg.Analysis.Audience.Mix
+	return Every(ctx, "audience-mix", mc.Every, func(ctx context.Context) error {
+		due, err := a.Store.AudienceMixDue(ctx, time.Now(), mc.After)
+		if err != nil || !due {
+			return err
+		}
+		var sum store.AudienceMixStats
+		for ctx.Err() == nil {
+			st, err := a.Store.AudienceMixStep(ctx, time.Now(), mc.WindowDays, mc.Batch)
+			if err != nil {
+				return err
+			}
+			sum.Accounts += st.Accounts
+			sum.Records += st.Records
+			sum.Unchanged += st.Unchanged
+			sum.Tombstones += st.Tombstones
+			sum.Skipped += st.Skipped
+			ametrics.AudienceMix.WithLabelValues("record").Add(float64(st.Records))
+			ametrics.AudienceMix.WithLabelValues("unchanged").Add(float64(st.Unchanged))
+			ametrics.AudienceMix.WithLabelValues("tombstone").Add(float64(st.Tombstones))
+			ametrics.AudienceMix.WithLabelValues("skipped").Add(float64(st.Skipped))
+			if st.Finished {
+				break
+			}
+			if st.Busy {
+				return nil // another pod holds the run; checked again next time
+			}
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		end, _, _ := store.AudienceWindow(time.Now(), a.Store.Loc, mc.WindowDays)
+		ametrics.AudienceMixWindow.Set(float64(end.Unix()))
+		slog.Info("analysis: audience mixes worked out", "accounts", sum.Accounts, "records", sum.Records, "unchanged", sum.Unchanged,
+			"tombstones", sum.Tombstones, "skipped", sum.Skipped)
 		return nil
 	})
 }
