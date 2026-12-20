@@ -644,6 +644,26 @@ Since 20 Dec 2026 (the owner; contracts v1.4.0; the master confirmed the design)
 - **Watch:** `sb_analysis_candidates_received_total{kind}` (candidate, account), `sb_analysis_candidate_scores_total{outcome}` (published, unchanged, undecodable), `sb_analysis_candidates_pending` (should stay near 0), `sb_analysis_published_total{topic="analysis.candidate_score.v1"}`; the log line `analysis: candidate scores`.
 - **Later, not now** (the master, 20 Dec): Haiku for the medium band, and embedding topic matches, once the new server runs and the budget is back on.
 
+## Account location (D-101)
+
+Since 21 Dec 2026 (the owner's D-101; contracts v1.12.0; design note `docs/master/location-plan.md`), every account that states where it is gets a location on `analysis.account_location.v1`, compacted, keyed by its ID. L1 reads only what accounts state (no model, no cost); supporting and network signals come in later PRs.
+- **On:** `analysis.location.enabled: true` (off by default). The ingest role then:
+  - reads `content.account.v1` in a consumer group of its own (`analysis.location.consumer_group`, default `analysis-location`), from the topic's start, committing only what it has stored;
+  - reads every post's and comment's author's display name, as the record carries it, before the comment sample (D-093), so unread comments count too;
+  - decides waiting accounts every `analysis.location.every` (1 minute), `batch` (500) per transaction; replicas share it (row locks, `SKIP LOCKED`);
+  - publishes changed locations at the same pace, one pod at a time (an advisory lock).
+- **Kafka:** read on `content.account.v1` (the `content.` prefix) and write on `analysis.account_location.v1` (the `analysis.` prefix; the platform made the topic, platform #276). The group `analysis-location` needs read access for the analysis user.
+- **What is kept** (migration 00036), never the text a signal came from:
+  - `analysis.location_inputs`: per account, the observations (kind, country, governorate, city, flag-like) from its own record and from its display name; whether it has a record of its own (`own_record`, also set by a record that states nothing); when it waits for the decision (`decide_after`). The highest `envelope.version` wins; a partial record only fills an account with nothing from a record.
+  - `analysis.account_locations`: the decision per account with a stated location, kept as `UNKNOWN` when one it had is lost.
+  - `analysis.location_published`: each account's last version and a hash of what went out (hash empty: withdrawn); `analysis.location_publish_queue`: accounts waiting for the publish job.
+- **The decision:** the rules and weights in the design note (section 2). Flags and nationality words count only when nothing else disagrees; a tie gives `UNKNOWN`. The same name read from the record and from a comment counts once.
+- **What goes out:** a known location (`STATED`); `UNKNOWN` only after a known one went out; nothing for an ID that isn't an account (such as fbs's `fb:page:<id>`). A record goes out only when it differs from the last one, or when the account's handle or name changes (`analysis.accounts`, D-092). `provenance.analysis_version` counts the records sent for the account (keep the highest); `event_id` is `<account_id>:<version>`.
+- **`analysis.location.publish`:** `all` (the default, the owner's choice of 21 Dec: every account with a known location, private people included) or `public`: only accounts with a record of their own on `content.account.v1` (the pages, channels and monitored accounts whose profiles the collectors read). Under `public`, an account known only by its name that went out before is withdrawn by a tombstone, and goes out once a record of its own arrives.
+- **Erasure (D-098):** an erased account's observations and location are deleted, a tombstone follows a record that went out, and what was sent is forgotten. Its later records and names are not stored.
+- **Off again:** `false` stops reading and publishing; what was kept stays. Display names of items stored before it was turned on are not read again.
+- **Watch:** `sb_analysis_location_records_total{outcome}` (read, stored, undecodable), `sb_analysis_location_decided_total{outcome}` (known, unknown, changed), `sb_analysis_location_published_total{outcome}` (record, tombstone, unchanged), `sb_analysis_location_decide_pending` and `sb_analysis_location_publish_queue` (both should stay near 0), `sb_analysis_published_total{topic="analysis.account_location.v1"}`; the log lines `analysis: account locations decided` and `analysis: account locations published` (counts only).
+
 ## Erasure
 
 Personal data is erased from **`lifecycle.erasure.v1`** requests (contracts v1.8.0, the owner's D-098): "not delete the posts and their data, just delete the personal information". The ingest role reads the topic in its own consumer group, `analysis-erasure` (`analysis.erasure.consumer_group`; the platform grants it Read). `fb.erasure.v1` and `content.erasure.v1` requests are **recorded only, never applied** (D-098), whatever the mode.
@@ -814,6 +834,8 @@ The password file is created by the operator. Never pass passwords on the comman
 | `sb_analysis_keyword_checks_total{outcome}`, `sb_analysis_discovered_keyword_changes_total{change}` | the model check of discovered terms, and their lifecycle (activated, deactivated, expired, blocked) |
 | `sb_analysis_keyword_actions_total{action,outcome}` | the portal's keyword actions: applied, unchanged, replayed, stale, refused (by why), invalid |
 | `sb_analysis_face_actions_total{action,outcome}` | the portal's face actions: applied, replayed, refused, invalid_id, invalid |
+| `sb_analysis_location_records_total{outcome}`, `sb_analysis_location_decided_total{outcome}`, `sb_analysis_location_published_total{outcome}` | account locations ([Account location](#account-location-d-101)): records read, stored or undecodable; accounts decided known, unknown or changed; records, tombstones and unchanged |
+| `sb_analysis_location_decide_pending`, `sb_analysis_location_publish_queue` | accounts waiting for the location decision and for its publish job |
 | `sb_analysis_queue_depth`, `sb_analysis_queue_oldest_seconds` | queue by lane and route |
 | `sb_analysis_spent_today_usd`, `sb_analysis_budget_paused` | budget |
 | `sb_analysis_media_total`, `sb_analysis_media_ttl_at_risk` | media outcomes and deadlines |

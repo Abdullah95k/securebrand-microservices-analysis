@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 21 December 2026, 01:21 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 21 December 2026, 01:46 (Iraq time).*
 
 ## Where it stands
 
@@ -816,3 +816,12 @@
   - Precision rules added to the note: in a bio, a country named without a cue counts like a flag; names that are common words, given names, religious references, or more often solidarity or politics than a home need a cue; streets, hotels and products' origins don't count.
   - Contracts v1.12.0; new libraries `nyaruka/phonenumbers` (MIT) and `golang.org/x/text`. Checking a commenter's name takes about 1.6 µs.
   - Next: L1b, the tables, the account records, names at ingest, the publish job and erasure.
+- **21 Dec, 01:28 Iraq time: L1a merged** (pull request #114, `687f9c8`). Nothing wired yet, so no pin needed; the master was told.
+- **21 Dec, 01:46 Iraq time: D-101 L1b, account locations published; pull request open. Off by default** (`analysis.location.enabled`). With it on, the ingest role:
+  - reads every account's own record (`content.account.v1`) in a consumer group of its own, `analysis-location`, from the topic's start;
+  - reads every post's and comment's author's display name before the comment sample, keeping only what it states (never the text);
+  - decides each waiting account every minute, and publishes on `analysis.account_location.v1` only what changed: a known location, and `UNKNOWN` only after a known one went out. The account's handle and name go with it, and a change to them sends it again.
+  - `analysis.location.publish`: `all` (the default, every record) or `public` (only accounts with a record of their own on `content.account.v1`).
+  - Erasure: the account's rows go, and a tombstone follows a record that went out.
+  - New: migration 00036 (four tables and a trigger on `analysis.accounts`), metrics `sb_analysis_location_*`, and the topic in the outputs list (`docs/master/analysis-outputs.yaml`). No topic, field or schema others use changed. No AI cost.
+  - Asked the master: does the analysis user's group ACL cover `analysis-location`?

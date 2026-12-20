@@ -47,6 +47,8 @@ func (it *Item) ReplaceAccount(old, rep string) bool {
 	}
 	if it.AuthorID == old || (len(it.AuthorKey) > 0 && string(it.AuthorKey) == old) {
 		it.AuthorID, it.AuthorKey, changed = rep, []byte(rep), true
+		// What its name stated about where it is (D-101) goes with it.
+		it.AuthorNameRead, it.AuthorLocation = false, nil
 	}
 	if changed {
 		it.AuthorIsSource = it.AuthorID != "" && it.AuthorID == it.SourceID

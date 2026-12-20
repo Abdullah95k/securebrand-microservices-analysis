@@ -396,6 +396,17 @@ analysis:
     medium: 0.4
     posts_window: 2160h    # 90 days
     posts_limit: 200
+  # Where accounts are from (owner D-101, docs/master/location-plan.md):
+  # stated signals from accounts' own records and every commenter's and
+  # poster's display name, on analysis.account_location.v1. publish: all
+  # (the owner's choice, 21 Dec: every account with a known location gets
+  # its own record) or public (accounts with a record of their own only).
+  location:
+    enabled: false
+    publish: all
+    consumer_group: analysis-location
+    every: 1m
+    batch: 500
   media:
     enabled: true
     consumer: analysis     # fbs's acks (fb.media.processed.v1); the contract's carry "sb-analysis"

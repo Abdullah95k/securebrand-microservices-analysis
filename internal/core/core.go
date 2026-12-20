@@ -5,6 +5,7 @@ package core
 import (
 	"time"
 
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/location"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
 )
 
@@ -95,6 +96,12 @@ type Item struct {
 	// co-authors (the owner, 20 Dec 2026: names, not only IDs). Kept in
 	// analysis.accounts, latest name first.
 	Accounts []Account
+	// AuthorNameRead: the author's display name was read for where they
+	// are from (analysis.location, owner D-101), at ingest, before the
+	// comment sample; AuthorLocation is what it states (often nothing).
+	// Only these observations are kept, never the name for this.
+	AuthorNameRead bool
+	AuthorLocation []location.Observation
 	// Counted: the record carried the comment's counts, and Score is its
 	// likes (else the reactions' total) plus its replies (CommentCounts).
 	Counted bool
@@ -127,6 +134,16 @@ type AccountProfile struct {
 	BioLanguage string
 	Version     int64 // envelope.version: the highest wins
 	Partial     bool
+}
+
+// LocationRecord is what an account's own record (content.account.v1)
+// states about where it is (owner D-101): observations only, never the
+// text they came from.
+type LocationRecord struct {
+	AccountID    string
+	Version      int64 // envelope.version: the highest wins
+	Partial      bool  // a partial record replaces nothing stored
+	Observations []location.Observation
 }
 
 // Candidate is a discovery candidate (discovery.candidate.v1) as received:

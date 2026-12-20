@@ -64,4 +64,8 @@ const (
 	AnalysisFaceGroups    = "analysis.face_groups.v1"
 	AnalysisPersons       = "analysis.persons.v1"
 	AnalysisFaceProposals = "analysis.face_proposals.v1"
+	// Where accounts are from (owner D-101, contracts v1.12.0), compacted
+	// and keyed by the account ID; a tombstone when an account is erased.
+	// Published when analysis.location.enabled.
+	AnalysisAccountLocation = "analysis.account_location.v1"
 )

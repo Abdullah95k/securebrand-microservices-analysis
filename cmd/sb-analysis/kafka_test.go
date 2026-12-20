@@ -32,14 +32,14 @@ func TestOwnTopicsOnly(t *testing.T) {
 	}
 	for _, want := range []string{"analysis.result.v1", "analysis.author.v1", "analysis.keyword_variants.v1", "analysis.candidate_score.v1",
 		"analysis.discovered_keywords.v1", "content.post.v1", "content.comment.v1", "content.account.v1", "discovery.candidate.v1",
-		"content.metrics.v1"} {
+		"content.metrics.v1", "analysis.account_location.v1"} {
 		if !seen[want] {
 			t.Errorf("%s missing", want)
 		}
 	}
 	for _, s := range specs {
 		compacted := s.Name == "analysis.keyword_variants.v1" || s.Name == "analysis.candidate_score.v1" ||
-			s.Name == "analysis.discovered_keywords.v1"
+			s.Name == "analysis.discovered_keywords.v1" || s.Name == "analysis.account_location.v1"
 		if want := map[bool]string{true: "compact", false: ""}[compacted]; s.Cleanup != want {
 			t.Errorf("%s: cleanup %q, want %q", s.Name, s.Cleanup, want)
 		}

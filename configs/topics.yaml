@@ -12,7 +12,8 @@ topics:
   - {name: content.media.processed.v1, partitions: 24, retention: 168h}
   - {name: content.media.deleted.v1,   partitions: 24, retention: 168h}
   # Read when analysis.candidates.enabled: accounts' profiles (bios) and
-  # discovery's candidates.
+  # discovery's candidates; accounts' profiles also when
+  # analysis.location.enabled, in a group of their own.
   - {name: content.account.v1,         partitions: 12, retention: 168h}
   - {name: discovery.candidate.v1,     partitions: 12, retention: 168h}
   # The posts' and comments' counts (key: the post ID): the comments' rank
@@ -33,3 +34,6 @@ topics:
   # discovered term's latest record; when it stops being active, a last
   # record that has already expired, then a tombstone.
   - {name: analysis.discovered_keywords.v1, partitions: 3, cleanup: compact}
+  # Compacted, keyed by account ID (contracts v1.12.0, owner D-101): each
+  # account's latest location; a tombstone when it is erased or withdrawn.
+  - {name: analysis.account_location.v1, partitions: 3, cleanup: compact}
