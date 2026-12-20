@@ -74,7 +74,7 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	}
 	st := store.New(db, loc)
 	st.ErasureMode = cfg.Analysis.Erasure.Mode
-	st.ErasureKey = []byte(cfg.Analysis.Erasure.HashKey)
+	st.ErasureKey = cfg.Analysis.Erasure.Key()
 	st.Replaced = func(kind string, n int) { ametrics.ErasureReplaced.WithLabelValues(kind).Add(float64(n)) }
 	st.CommentShare = cfg.Analysis.Comments.SampleShare
 	st.CommentTop = cfg.Analysis.Comments.AlwaysTop

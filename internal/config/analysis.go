@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -707,11 +708,22 @@ type AnalysisErasure struct {
 	Lifecycle     bool   `koanf:"lifecycle"`
 	ConsumerGroup string `koanf:"consumer_group"`
 	// HashKey keys the hash an erased account is remembered by, so its
-	// later content gets the same replacement: at least 32 bytes, secret
-	// (the chart reads it from platform-credentials), and kept for good.
-	// Never logged. Without it, account erasures wait (counted in
-	// sb_analysis_erasures_pending) and nothing is looked up.
+	// later content gets the same replacement: hex, at least 32 bytes (the
+	// platform's is 64 hex characters, derived from its seed), secret (the
+	// chart reads it from platform-credentials), and kept for good. Never
+	// logged. Without it, erasures are kept, not applied (counted in
+	// sb_analysis_erasures_pending), and nothing is looked up.
 	HashKey string `koanf:"hash_key"`
+}
+
+// Key is HashKey decoded from hex: nil when unset or invalid (Validate
+// refuses an invalid one).
+func (e AnalysisErasure) Key() []byte {
+	k, err := hex.DecodeString(strings.TrimSpace(e.HashKey))
+	if err != nil || len(k) < 32 {
+		return nil
+	}
+	return k
 }
 
 // Rollups recomputes the daily rollups of days marked dirty.
@@ -732,8 +744,9 @@ var RouteNames = []string{"comment", "post", "image", "video", "escalation", "au
 // Validate rejects analysis configs that would misbehave at runtime.
 func (a *Analysis) Validate() error {
 	var errs []error
-	if a.Erasure.HashKey != "" && len(a.Erasure.HashKey) < 32 {
-		errs = append(errs, errors.New("analysis.erasure.hash_key must be at least 32 bytes"))
+	if a.Erasure.HashKey != "" && a.Erasure.Key() == nil {
+		// Never the value itself.
+		errs = append(errs, errors.New("analysis.erasure.hash_key must be hex, at least 32 bytes (64 hex characters)"))
 	}
 	if a.Erasure.Lifecycle && a.Erasure.ConsumerGroup == "" {
 		errs = append(errs, errors.New("analysis.erasure.consumer_group is required with analysis.erasure.lifecycle"))

@@ -218,7 +218,7 @@ There are also read-only `agent.*` views filtered per client (row-level, by logi
 | `SB_ANALYSIS_POSTGRES__DSN` (or `SB_ANALYSIS_ANALYSIS__POSTGRES__DSN`) | Always |
 | `SB_ANALYSIS_KAFKA__SASL__USERNAME` / `PASSWORD` | When the cluster needs them |
 | `SB_ANALYSIS_S3__ACCESS_KEY` / `SECRET_KEY` | Media role |
-| `SB_ANALYSIS_ANALYSIS__ERASURE__HASH_KEY` (in Kubernetes from `platform-credentials` key `ANALYSIS_ERASURE_HASH_KEY`, optional) | To apply erasures (D-098); 32 random bytes or more, made by the platform |
+| `SB_ANALYSIS_ANALYSIS__ERASURE__HASH_KEY` (in Kubernetes from `platform-credentials` key `ANALYSIS_ERASURE_HASH_KEY`, optional) | To apply erasures (D-098); hex, 32 bytes or more (the platform's: 64 hex characters derived from its seed) |
 | One password file per read-only client role | `sb-analysis agent-role --password-file` |
 
 **Logging of secrets:** none are logged. A keyless hosted provider is skipped, with its name logged, never a key.

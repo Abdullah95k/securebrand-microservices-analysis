@@ -604,7 +604,7 @@ Personal data is erased from **`lifecycle.erasure.v1`** requests (contracts v1.8
 
 **Applying again** changes nothing new, and finds rows a restore brought back. Requests replayed from the topic are applied again the same way.
 
-**Hash key:** `ANALYSIS_ERASURE_HASH_KEY`, 32 random bytes made by the platform, in the analysis namespace's `platform-credentials` (the chart reads it into `SB_ANALYSIS_ANALYSIS__ERASURE__HASH_KEY`; key name `erasure.hashKey`). Never printed or logged. Record mode works without it; apply refuses without it, and the requests wait (`sb_analysis_erasures_pending` and an error log each minute).
+**Hash key:** `ANALYSIS_ERASURE_HASH_KEY`, 64 hex characters (32 bytes, decoded as hex) derived by the platform from its seed, so it never changes and comes back with the seed after a restore (platform PR #256), in the analysis namespace's `platform-credentials` (the chart reads it into `SB_ANALYSIS_ANALYSIS__ERASURE__HASH_KEY`; key name `erasure.hashKey`). Never printed or logged. Record mode works without it; apply refuses without it, and the requests wait (`sb_analysis_erasures_pending` and an error log each minute).
 
 **Metrics:** `sb_analysis_erasures_total{subject}` (`account` and `person` from `lifecycle.erasure.v1`; `author` and `source` from `fb.erasure.v1`; `invalid` counts records that aren't a valid personal-data erasure: skipped, with a warning naming the offset), `sb_analysis_erasures_pending` (requests waiting), `sb_analysis_erasure_replaced_total{kind}` (later records naming an erased account: `items` stored under its replacement; `pictures`, `profiles` and `candidates` dropped).
 

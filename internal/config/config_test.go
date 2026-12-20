@@ -450,3 +450,31 @@ func TestFacesDefaults(t *testing.T) {
 		t.Errorf("from the environment: %v %v", c.Analysis.Faces.MinFacePx, err)
 	}
 }
+
+// analysis.erasure.hash_key is hex, 32 bytes or more; an invalid one is
+// refused without the error showing it.
+func TestErasureHashKey(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Analysis.Erasure.Key() != nil {
+		t.Fatal("a key without one set")
+	}
+	c.Analysis.Erasure.HashKey = strings.Repeat("ab", 32)
+	if err := c.Validate(); err != nil {
+		t.Fatalf("64 hex characters refused: %v", err)
+	}
+	if k := c.Analysis.Erasure.Key(); len(k) != 32 || k[0] != 0xab {
+		t.Fatalf("decoded %x", k)
+	}
+	for _, bad := range []string{strings.Repeat("ab", 16), strings.Repeat("zz", 32), strings.Repeat("k", 64)} {
+		c.Analysis.Erasure.HashKey = bad
+		err := c.Validate()
+		if err == nil {
+			t.Errorf("%d characters accepted", len(bad))
+		} else if strings.Contains(err.Error(), bad) {
+			t.Errorf("the error shows the key: %v", err)
+		}
+	}
+}

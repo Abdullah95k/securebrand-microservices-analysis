@@ -102,7 +102,7 @@ var (
 	AnalysisPublishFailed = analysisCounter("publish_failed_total", "Outbox records Kafka refused or didn't take, by topic; each waits and is tried again.", "topic")
 	AnalysisOutboxHeld    = analysisGauge("outbox_held", "Outbox records waiting to be tried again after a failed publish.")
 	AnalysisErasures      = analysisCounter("erasures_total", "Erasure requests processed by subject (author, source: fbs's fb.erasure.v1; account, person: lifecycle.erasure.v1, D-098; invalid: a lifecycle record passed over).", "subject")
-	AnalysisErasuresWait  = analysisGauge("erasures_pending", "Personal-data erasure requests (lifecycle.erasure.v1) kept and not applied yet: all of them in record mode; in apply mode, account erasures waiting for analysis.erasure.hash_key.")
+	AnalysisErasuresWait  = analysisGauge("erasures_pending", "Personal-data erasure requests (lifecycle.erasure.v1) kept and not applied yet: all of them in record mode; in apply mode, those waiting for analysis.erasure.hash_key.")
 	AnalysisErasureRepl   = analysisCounter("erasure_replaced_total", "Records naming an erased account (D-098) when they arrived, by kind (items: stored under its replacement ID; pictures: its profile pictures and banners, not kept; profiles and candidates: not stored).", "kind")
 	AnalysisRollupDays    = analysisCounter("rollup_days_total", "Rollup days recomputed.")
 )

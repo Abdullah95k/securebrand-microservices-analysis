@@ -180,9 +180,10 @@ embed:
 # bucket named by bucketKey). The server keeps nothing. Off by default.
 # Erasure of personal data (lifecycle.erasure.v1, the owner's D-098): the
 # key of the hashes erased accounts are remembered by, read from
-# platformCredentials' secret (optional). At least 32 random bytes, kept
-# for good: lost, an erased account's later content can't be matched to
-# its replacement ID.
+# platformCredentials' secret (optional). Hex, at least 32 bytes (the
+# platform's: 64 hex characters derived from its seed), kept for good:
+# lost, an erased account's later content can't be matched to its
+# replacement ID.
 erasure:
   hashKey: ANALYSIS_ERASURE_HASH_KEY
 
