@@ -134,6 +134,32 @@ whisper:
   # allows 15 minutes to start and load the model.
   startupFailureThreshold: 45
 
+# An own embedding server for the embed role (D-086, the owner, 20 Dec
+# 2026): Hugging Face's text-embeddings-inference on CPU, serving one
+# pinned model, BAAI/bge-m3 (Arabic, Iraqi dialect and Kurdish; 1024
+# values a vector). The texts never leave the cluster, and there is no
+# bill. On: analysis.embed is turned on, its url set, and the embed role
+# added to the component that runs the pipeline. Its vectors need pgvector
+# in the analysis database (a superuser runs CREATE EXTENSION vector once).
+# The model, about 2.3 GB, is fetched from Hugging Face on the first start
+# onto the volume.
+embed:
+  enabled: false
+  image:
+    repository: ghcr.io/huggingface/text-embeddings-inference
+    digest: sha256:2538ea1c9640d3763b15af668039d24172d063b42337b0c27796fc2be180c78d # cpu-1.9.4
+  model:
+    id: BAAI/bge-m3
+    revision: 5617a9f61b028005a4858fdac845db406aefb181 # the commit, not a branch
+    dims: 1024
+  # Texts in one request (the role's analysis.embed.batch stays within it).
+  maxClientBatchSize: 64
+  storage: {size: 10Gi, storageClassName: ""}
+  resources:
+    requests: {cpu: "4", memory: 5Gi}
+    limits: {memory: 6Gi}
+  # Up to an hour for the first start's download (startup probe every 20 s).
+  startupFailureThreshold: 180
 podSecurityContext:
   runAsNonRoot: true
   runAsUser: 65532

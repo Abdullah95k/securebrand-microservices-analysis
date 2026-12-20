@@ -304,6 +304,22 @@ Results (`analysis.result.v1`, `analysis.media.v1`) and media acks (`fb.media.pr
 - Acks wait in the outbox too, so a long outage can push media past its TTL.
 - Records are delivered at least once: consumers deduplicate on `event_id`.
 
+## Embeddings
+
+Since 20 Dec 2026 (D-086): analysed posts and comments become vectors made by a local model on the cluster's CPUs. The model is BAAI/bge-m3, served by Hugging Face's text-embeddings-inference, the chart's `embed` component. There is no outside vendor and no bill.
+- **On:** `embed.enabled: true` in the chart starts the server (one pod, a 10 GiB volume for the model). It turns on `analysis.embed`, sets its url, and adds the `embed` role to the component that runs the pipeline.
+- **Database:** the vectors need **pgvector** in the analysis database: a superuser runs `CREATE EXTENSION vector` once (pgvector 0.7 or later, for `halfvec`). The role makes `analysis.embeddings` (`halfvec(1024)` keyed by `content_id`, with an HNSW index for cosine distance) and the agent view `agent.item_embeddings` at start. Without pgvector it logs `analysis: embeddings not set up; the embed role waits` every 10 minutes, and the pod's other roles carry on.
+- **Flow:** storing an item's analysis queues it in `analysis.embed_queue`; an edit, analysed again, queues it again. The role takes `analysis.embed.batch` items at a time and stores their vectors. An item with no text left (redacted, gone) is dropped with its vector. A failed request puts the batch back for a minute.
+- **Watch:**
+  - `sb_analysis_embed_pending` should stay small. It grows if the server can't keep up: give it more CPU, or a second server.
+  - `sb_analysis_embeddings_total{outcome}`: embedded, empty, failed.
+  - `sb_analysis_embed_request_seconds`, per batch.
+- **Sizing (to measure on the server):** about 2.3 GB of weights, about 3–4 GB in use; requests 4 CPU and 5 GiB. Storage is about 2 KB a vector plus the index, about 5 GB per million items. To time it on the server:
+  - Forward the server's port (`kubectl port-forward svc/<release>-embed 8080:80`), then time one batch of 32 short texts: `python3 -c 'import json;print(json.dumps({"inputs":["نص قصير من منشور في بغداد"]*32}))' > batch.json && time curl -s -o /dev/null -H 'content-type: application/json' --data @batch.json localhost:8080/embed`.
+- **For an agent:** `SELECT content_id FROM agent.item_embeddings ORDER BY embedding <=> (SELECT embedding FROM agent.item_embeddings WHERE content_id = $1) LIMIT 10` gives the items closest to one item, among those the client may read.
+- **Another model:** a model of another vector length needs a new table (the role refuses to mix lengths). `analysis.embed.dims` must match the model.
+- **Erasure (apply mode):** an erased item's vector and queue place are deleted.
+
 ## Accounts by name
 
 Since 20 Dec 2026 (the owner: "Show the names and all information of all accounts/pages not just codes"), every account a contract record names is kept in `analysis.accounts` by its latest handle, display name and link. That covers a post's account and author, a comment's author, and the accounts a post mentions, tags or has as co-authors; fbs's posts give their page's name. An unchanged name writes nothing. A comment whose author the platform hides has no name: the platform never sends it.

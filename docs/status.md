@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 11:30 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 12:10 (Iraq time).*
 
 ## Where it stands
 
@@ -541,3 +541,8 @@
   - **Plan sent to the master:** four PRs: identity, embeddings (bge-m3 on text-embeddings-inference, CPU, pgvector `halfvec(1024)`), keyword variants (a table plus a compacted topic), candidate scores (a compacted topic). Open: where the shared keyword list lives, the two new topics' names and contract messages, pgvector on the new server's Postgres.
   - **Legal points put to the owner, not decided here:** whether "hide nothing" also ends hiding tagged names in text sent to Anthropic, and phone and email masking (both kept until the owner says); the image rule (never identify a person in a picture, D-061) is kept; the client's earlier condition (a lawyer's review before client screens name who wrote a flagged item) is the client's.
   - **First PR, accounts by name:** `analysis.accounts` (migration 00014) keeps every account a record names by its latest handle, name and link; `agent.items`, `agent.texts` and `agent.mentions` show the source's and the author's handle and name. Names in `analysis.*` messages need contracts v1.3.0 (the platform's).
+- **20 Dec, 12:10 Iraq time: embeddings, D-086 (in review).**
+  - **The role:** `embed`. Storing an analysis queues the item (`analysis.embed_queue`, migration 00015). The role sends texts to the cluster's own embedding server and stores the vectors in `analysis.embeddings`, as pgvector `halfvec(1024)` keyed by `content_id` with an HNSW index. The agent view is `agent.item_embeddings`.
+  - **pgvector:** the role makes the table, index and view at start, so a database without pgvector still migrates. Until a superuser runs `CREATE EXTENSION vector`, the role waits and says so.
+  - **The server:** the chart's `embed` component, Hugging Face text-embeddings-inference `cpu-1.9.4` (by digest) with BAAI/bge-m3 at commit 5617a9f. It requests 4 CPU and 5 GiB, with a 10 GiB volume for the model. Off by default: the master turns it on with the new server's storage class. Throughput is to be measured on the new server (the runbook gives the command); this container can't reach Hugging Face's file host.
+  - **Next:** how each item was found (`matched_by`: keyword, AI tag or embedding), in its own PR.

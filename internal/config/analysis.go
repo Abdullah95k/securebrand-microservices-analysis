@@ -49,6 +49,7 @@ type Analysis struct {
 	Backpressure AnalysisBackpressure `koanf:"backpressure"`
 	Comments     AnalysisComments     `koanf:"comments"`
 	Media        AnalysisMedia        `koanf:"media"`
+	Embed        AnalysisEmbed        `koanf:"embed"`
 	Privacy      AnalysisPrivacy      `koanf:"privacy"`
 	Erasure      AnalysisErasure      `koanf:"erasure"`
 	Rollups      Rollups              `koanf:"rollups"`
@@ -56,6 +57,34 @@ type Analysis struct {
 	Topics       AnalysisTopics       `koanf:"topics"`
 	Entities     AnalysisEntities     `koanf:"entities"`
 	Bots         AnalysisBots         `koanf:"bots"`
+}
+
+// AnalysisEmbed configures the embed role (D-086, the owner, 20 Dec 2026):
+// analysed posts and comments are turned into vectors by a local model on
+// the cluster's CPUs (text-embeddings-inference serving BAAI/bge-m3; no
+// outside vendor, no bill), kept with pgvector in analysis.embeddings.
+type AnalysisEmbed struct {
+	// Enabled queues analysed items for embedding and runs the embed role.
+	Enabled bool `koanf:"enabled"`
+	// URL is the embedding server (its /embed endpoint is called); the
+	// chart sets it when embed.enabled.
+	URL string `koanf:"url"`
+	// Model names the model the server runs, kept with each vector.
+	Model string `koanf:"model"`
+	// Dims is the model's vector length (bge-m3: 1024); the table's column
+	// is made with it, and a server answering otherwise is refused.
+	Dims int `koanf:"dims"`
+	// Batch is how many texts go in one request; MaxChars cuts a text
+	// (the server also truncates to the model's 8192 tokens).
+	Batch    int `koanf:"batch"`
+	MaxChars int `koanf:"max_chars"`
+	// Poll and IdlePoll: the wait after an empty queue, doubling to
+	// IdlePoll. Lease: how long a claimed batch is held. Timeout: one
+	// request to the server.
+	Poll     time.Duration `koanf:"poll"`
+	IdlePoll time.Duration `koanf:"idle_poll"`
+	Lease    time.Duration `koanf:"lease"`
+	Timeout  time.Duration `koanf:"timeout"`
 }
 
 // AnalysisTopics configures the dynamic topic list: the model proposes
@@ -514,6 +543,9 @@ func (a *Analysis) Validate() error {
 	}
 	if a.Media.Enabled && (a.Media.MaxBytes <= 0 || a.Media.ImageMaxBytes <= 0 || a.Media.ImageMaxPixels <= 0 || a.Media.WorkerMemoryMiB <= 0) {
 		errs = append(errs, errors.New("analysis.media.max_bytes, image_max_bytes, image_max_pixels and worker_memory_mib must be > 0"))
+	}
+	if e := a.Embed; e.Enabled && (e.URL == "" || e.Model == "" || e.Dims <= 0 || e.Dims > 4000 || e.Batch <= 0 || e.Lease <= 0 || e.Timeout <= 0) {
+		errs = append(errs, errors.New("analysis.embed needs url, model, dims (1 to 4000, pgvector's halfvec index limit), batch, lease and timeout when enabled"))
 	}
 	if a.Media.RecentFirst < 0 || a.Media.DeadlineWithin < 0 || a.Media.DeadlineShare < 0 || a.Media.DeadlineShare > 1 {
 		errs = append(errs, errors.New("analysis.media.recent_first and deadline_within must be >= 0, deadline_share from 0 to 1"))

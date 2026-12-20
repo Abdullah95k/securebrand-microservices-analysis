@@ -267,6 +267,22 @@ func eraseItems(ctx context.Context, tx pgx.Tx, s *Store, keys []itemKey, keepRo
 		}
 		stats[q.name] = tag.RowsAffected()
 	}
+	// Their vectors, when the embeddings table exists (it needs pgvector),
+	// and their places in the embed queue.
+	var hasEmbeddings bool
+	if err := tx.QueryRow(ctx, `SELECT to_regclass('analysis.embeddings') IS NOT NULL`).Scan(&hasEmbeddings); err != nil {
+		return nil, err
+	}
+	if hasEmbeddings {
+		tag, err := tx.Exec(ctx, `DELETE FROM analysis.embeddings WHERE content_id = ANY($1)`, ids)
+		if err != nil {
+			return nil, fmt.Errorf("erase embeddings: %w", err)
+		}
+		stats["embeddings"] = tag.RowsAffected()
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM analysis.embed_queue WHERE content_id = ANY($1)`, ids); err != nil {
+		return nil, fmt.Errorf("erase embed queue: %w", err)
+	}
 	var tag interface{ RowsAffected() int64 }
 	var err error
 	if keepRow {
