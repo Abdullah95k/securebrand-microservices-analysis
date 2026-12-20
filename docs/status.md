@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 11:50 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 12:55 (Iraq time).*
 
 ## Where it stands
 
@@ -564,9 +564,18 @@
   - **What:** `analysis.result.v1` gets the account's and the author's handle and display name; `analysis.media.v1` the account's and, for a comment's file, the comment's author (`author_id`, handle, name; contracts v1.4.0); `analysis.author.v1` the author's. From `analysis.accounts` (#77), the latest known names; one read per batch of results. No schema change; additions to the records only.
   - **Legal point for the owner (not decided here):** commenters' handles and names now travel on `analysis.*` to every consumer of those topics (the owner's decision D-092 asks for names). A record already published keeps a name until the topic's retention ends (set by the platform), even after an erasure.
   - **The master (09:26Z):** names everywhere stays the owner's standing word (D-092); the legal point goes to the owner; erasure stays as it is (lifecycle erasure events; ClickHouse views and consumers drop erased authors).
-- **20 Dec, 12:50 Iraq time: how a match was found (in review).**
+- **20 Dec, 12:50 Iraq time: how a match was found (merged as `0362cee`, sent to the master to pin).**
   - **Mentions:** `matched_by: keyword` with score 1 when the entity finder saw the entity's alias in the text (tracked or not), else `ai` with the model's confidence. Image and video mentions are always `ai`.
   - **Topics:** `topic_matches`, one `ai` entry per topic, score 0 (no prompt change). The master confirmed these rules.
   - **Later:** `embedding` matches, once embeddings run on the new server.
   - **Then:** candidate scores (`analysis.candidate_score.v1`).
   - **Privacy:** the list goes to the AI provider (the owner's decision: Haiku makes the variants). Logs and the request log carry counts only, never the keywords.
+- **20 Dec, 12:55 Iraq time: candidate scores (in review).**
+  - **What:** every account a discovery source finds (`discovery.candidate.v1`) gets a relevance score on `analysis.candidate_score.v1` (compacted, keyed exactly as the candidate record), as the master confirmed. Nothing is dropped for a low score (D-092). Off by default: `analysis.candidates.enabled`; the master turns it on.
+  - **Score v1, no AI cost:** keyword hits (the owner's list and its published variants) in the name, handle, bio and evidence; Iraq signals (the candidate's own rules, Iraqi places, Arabic or Kurdish script); tracked entities in the name, bio and evidence; the evidence's sightings and distinct sources; and the share of the account's analysed posts that mention tracked entities, whose topics give `topic_matches` (`ai`, score = share). Bands: high from 0.7, medium from 0.4 (config). The weights are in the runbook ("Candidate scores").
+  - **Bio:** the ingest role also reads `content.account.v1` and keeps each account's bio in `analysis.accounts` (latest version wins); a new bio scores its candidates again, and `inputs` says `bio`.
+  - **Stored:** `analysis.candidates` (the latest record per key), `analysis.candidate_scores` (every score sent), migration 00018, additions only. A score goes out only when it differs from the last one (a hash); candidates are scored again every 24 hours for new posts, keywords and entities.
+  - **Checked:** every score passes `conformance.CandidateScore` (production mode), in unit, database and end-to-end tests.
+  - **Erasure (apply mode only):** an erased account's candidates and scores go, and a tombstone removes its score from the compacted topic. Erasure itself still records only, by default.
+  - **Fixed on the way:** #82 had dropped the runbook's "Keyword variants" heading; restored.
+  - **Later (the master):** Haiku for the medium band, and embedding topic matches.

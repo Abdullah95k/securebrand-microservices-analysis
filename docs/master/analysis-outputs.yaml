@@ -127,6 +127,31 @@ messages:
       - {name: provenance, type: Provenance, present: always, notes: "route keywords, lane realtime, analysis_version = version"}
     not_published: ["variants a later run dropped: kept in Postgres analysis.keyword_variants with their last version"]
 
+  - name: CandidateScore
+    topic: analysis.candidate_score.v1
+    key: "the discovery.candidate.v1 record's own Kafka key (target platform + account reference); \"<target_platform>|<account ref>\" for a record that came without one"
+    partitions: 3
+    cleanup: compact
+    published_when: "analysis.candidates.enabled: a candidate is scored (a new or changed candidate record, a new profile of its account on content.account.v1, or every 24 h) and its score differs from the last one sent; a tombstone (no value) when its account is erased"
+    version_field: provenance.analysis_version   # grows by one per score sent for the key; keep the highest
+    fields:
+      - {name: event_id, meaning: "a UUIDv7 per record", type: text, present: always}
+      - {name: target_platform, meaning: "as on the candidate", type: text, example: fb, present: always}
+      - {name: account, meaning: "the candidate's account reference, its platform set to target_platform; the ID, handle, name and link found in analysis.accounts fill what the record lacks", type: AccountRef, present: always, personal_data: true}
+      - {name: relevance.score, meaning: "analysis's score, 0 to 1 (not the candidate's own score)", type: double, example: 0.76, present: always}
+      - {name: relevance.relevant, meaning: "true for bands high and medium; unset for low (undecided, never drop)", type: bool, present: sometimes}
+      - {name: relevance.matched_keyword_ids, meaning: "the owner's list IDs found in the name, handle, bio or evidence (a variant counts as its keyword), plus the candidate's own valid IDs", type: "list of text", present: sometimes}
+      - {name: relevance.matched_rules, meaning: "the candidate's rules as they are, plus place-<entity id>, script-arabic, lang-ckb", type: "list of text", example: ["stated-country-IQ", "place-basra", "script-arabic"], present: sometimes}
+      - {name: band, type: "text: high (>= 0.7), medium (>= 0.4), low", present: always, notes: "thresholds in analysis.candidates.high and medium"}
+      - {name: matched_entity_ids, meaning: "tracked entities in the name, handle, bio or evidence (unambiguous aliases)", type: "list of text", present: sometimes}
+      - {name: topic_matches, meaning: "topics of the account's analysed posts (90 days, at most 200), score = share of posts with the topic, matched_by ai; the 10 closest, closest first", type: "list of TopicMatch", present: sometimes}
+      - {name: topics, meaning: "topic_matches' IDs, closest first", type: "list of text", present: sometimes}
+      - {name: inputs, meaning: "what was read: name, bio, evidence, posts", type: "list of text", present: always}
+      - {name: candidate_event_id, meaning: "the discovery.candidate.v1 event scored", type: text, present: always}
+      - {name: scored_at, type: timestamp, present: always}
+      - {name: provenance, type: Provenance, present: always, notes: "route candidate_score, lane batch, input_hash = hex SHA-256 of what was read and found, analysis_version as above; no provider or model (score v1 calls none)"}
+    not_published: ["scores equal to the last one sent (kept as checked only)", "every score sent: kept in Postgres analysis.candidate_scores"]
+
   - name: TopicUpdate
     topic: analysis.topic.v1
     key: topic_id

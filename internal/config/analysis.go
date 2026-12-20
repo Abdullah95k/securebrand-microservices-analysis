@@ -51,6 +51,7 @@ type Analysis struct {
 	Media        AnalysisMedia        `koanf:"media"`
 	Embed        AnalysisEmbed        `koanf:"embed"`
 	Keywords     AnalysisKeywords     `koanf:"keywords"`
+	Candidates   AnalysisCandidates   `koanf:"candidates"`
 	Privacy      AnalysisPrivacy      `koanf:"privacy"`
 	Erasure      AnalysisErasure      `koanf:"erasure"`
 	Rollups      Rollups              `koanf:"rollups"`
@@ -108,6 +109,35 @@ type AnalysisKeywords struct {
 	// the variants kept per keyword.
 	PerRequest  int `koanf:"per_request"`
 	MaxVariants int `koanf:"max_variants"`
+}
+
+// AnalysisCandidates configures the candidate scores (the owner, 20 Dec
+// 2026): every account a discovery source finds (discovery.candidate.v1)
+// gets a relevance score on analysis.candidate_score.v1, and collectors
+// check the best ones first. Nothing is dropped for a low score (D-092).
+// Score v1 calls no model: keyword hits (the owner's list and its
+// variants), Iraq signals, tracked entities, the evidence's weight and the
+// account's analysed posts, with its bio from content.account.v1.
+type AnalysisCandidates struct {
+	// Enabled: the ingest role reads discovery.candidate.v1 and
+	// content.account.v1, and scores the candidates.
+	Enabled bool `koanf:"enabled"`
+	// Every: how often waiting candidates are scored; Batch: how many in
+	// one transaction (a pass takes up to 20 batches).
+	Every time.Duration `koanf:"every"`
+	Batch int           `koanf:"batch"`
+	// RescoreEvery: a candidate is scored again after this long (its
+	// posts, the keywords and the tracked entities change); a score that
+	// comes out the same is not published again.
+	RescoreEvery time.Duration `koanf:"rescore_every"`
+	// High and Medium: the bands' lower bounds (0 to 1); below Medium is
+	// low.
+	High   float64 `koanf:"high"`
+	Medium float64 `koanf:"medium"`
+	// PostsWindow and PostsLimit: the account's analysed posts read, the
+	// newest first (0 posts: not read).
+	PostsWindow time.Duration `koanf:"posts_window"`
+	PostsLimit  int           `koanf:"posts_limit"`
 }
 
 // AnalysisTopics configures the dynamic topic list: the model proposes
@@ -577,6 +607,10 @@ func (a *Analysis) Validate() error {
 		if k.Route.Model == "" || k.Route.MaxTokens <= 0 || k.PerRequest <= 0 || k.MaxVariants <= 0 || k.Every <= 0 {
 			errs = append(errs, errors.New("analysis.keywords needs route.model, route.max_tokens, per_request, max_variants and every when file is set"))
 		}
+	}
+	if c := a.Candidates; c.Enabled && (c.Every <= 0 || c.Batch <= 0 || c.RescoreEvery <= 0 || c.PostsLimit < 0 ||
+		c.PostsLimit > 0 && c.PostsWindow <= 0 || c.Medium <= 0 || c.High <= c.Medium || c.High > 1) {
+		errs = append(errs, errors.New("analysis.candidates needs every, batch and rescore_every > 0, 0 < medium < high <= 1, posts_limit >= 0 and posts_window > 0 with posts when enabled"))
 	}
 	if a.Media.RecentFirst < 0 || a.Media.DeadlineWithin < 0 || a.Media.DeadlineShare < 0 || a.Media.DeadlineShare > 1 {
 		errs = append(errs, errors.New("analysis.media.recent_first and deadline_within must be >= 0, deadline_share from 0 to 1"))

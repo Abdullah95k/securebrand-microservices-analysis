@@ -30,13 +30,15 @@ func TestOwnTopicsOnly(t *testing.T) {
 			t.Errorf("fbs topic %s in the analysis list", s.Name)
 		}
 	}
-	for _, want := range []string{"analysis.result.v1", "analysis.author.v1", "analysis.keyword_variants.v1", "content.post.v1", "content.comment.v1"} {
+	for _, want := range []string{"analysis.result.v1", "analysis.author.v1", "analysis.keyword_variants.v1", "analysis.candidate_score.v1",
+		"content.post.v1", "content.comment.v1", "content.account.v1", "discovery.candidate.v1"} {
 		if !seen[want] {
 			t.Errorf("%s missing", want)
 		}
 	}
 	for _, s := range specs {
-		if want := map[bool]string{true: "compact", false: ""}[s.Name == "analysis.keyword_variants.v1"]; s.Cleanup != want {
+		compacted := s.Name == "analysis.keyword_variants.v1" || s.Name == "analysis.candidate_score.v1"
+		if want := map[bool]string{true: "compact", false: ""}[compacted]; s.Cleanup != want {
 			t.Errorf("%s: cleanup %q, want %q", s.Name, s.Cleanup, want)
 		}
 	}

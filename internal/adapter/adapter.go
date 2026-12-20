@@ -25,6 +25,11 @@ type Event struct {
 	Media     *core.MediaJob
 	MediaGone *core.MediaGone
 	Erasure   *core.Erasure
+	// Account and Candidate (Decoder.Candidates): an account's profile and
+	// a discovery candidate, for the candidate scores. A candidate's Key is
+	// the record's Kafka key, set by the consumer.
+	Account   *core.AccountProfile
+	Candidate *core.Candidate
 }
 
 // Decoder maps topics (without prefix) to their adapter.
@@ -38,6 +43,10 @@ type Decoder struct {
 	// one with a different hash (link titles, media names) would be
 	// analysed again on every re-scrape. FB includes all of these.
 	FBMedia bool
+	// Candidates (analysis.candidates.enabled): discovery's candidates
+	// (discovery.candidate.v1) and the accounts' profiles
+	// (content.account.v1), for the candidate scores.
+	Candidates bool
 }
 
 // NewDecoder enables the adapters named in inputs: "fb" (fbs's own topics)
@@ -70,6 +79,15 @@ func (d Decoder) ItemTopics() []string {
 		ts = append(ts, topics.ContentPost, topics.ContentComment)
 	}
 	return ts
+}
+
+// CandidateTopics are the topics of the candidate scores' inputs: the
+// accounts' profiles and discovery's candidates. Few records; never paused.
+func (d Decoder) CandidateTopics() []string {
+	if !d.Candidates {
+		return nil
+	}
+	return []string{topics.ContentAccount, topics.DiscoveryCandidate}
 }
 
 // ContentTopics are the item topics without the erasure topics: the ones
@@ -159,6 +177,8 @@ func (d Decoder) Decode(topic string, value []byte) ([]Event, error) {
 		return decodeContract(topic, value)
 	case topics.ContentMediaReady, topics.ContentMediaDeleted:
 		return decodeContractMedia(topic, value)
+	case topics.ContentAccount, topics.DiscoveryCandidate:
+		return decodeCandidateInput(topic, value)
 	}
 	return nil, nil
 }

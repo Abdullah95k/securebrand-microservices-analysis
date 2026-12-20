@@ -40,6 +40,9 @@ var (
 	EmbedSecs         = metrics.AnalysisEmbedSecs
 	KeywordRuns       = metrics.AnalysisKeywordRuns
 	Keywords          = metrics.AnalysisKeywords
+	CandidatesRecv    = metrics.AnalysisCandidatesReceived
+	CandidateScores   = metrics.AnalysisCandidateScores
+	CandidatesPending = metrics.AnalysisCandidatesPending
 	Transcribed       = metrics.AnalysisTranscriptions
 	STTDeferred       = metrics.AnalysisSTTDeferred
 	OutboxBacklog     = metrics.AnalysisOutboxBacklog

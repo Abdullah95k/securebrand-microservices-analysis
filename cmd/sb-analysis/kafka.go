@@ -15,10 +15,10 @@ import (
 )
 
 // ownTopicPrefixes are the topics the analysis service owns: the canonical
-// content contract it reads and the results it publishes. Next to a running
-// fbs, the analysis creates only these and never alters fbs's topics (their
-// retention is fbs's to set).
-var ownTopicPrefixes = []string{"content.", "analysis."}
+// content contract it reads (and discovery's candidates), and the results
+// it publishes. Next to a running fbs, the analysis creates only these and
+// never alters fbs's topics (their retention is fbs's to set).
+var ownTopicPrefixes = []string{"content.", "discovery.", "analysis."}
 
 // ownTopics returns the analysis topics of a topics.yaml document, with the
 // partition counts capped (0 = no cap).

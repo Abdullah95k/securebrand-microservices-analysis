@@ -253,6 +253,19 @@ analysis:
     route: {provider: anthropic, model: claude-haiku-5-5, thinking: "off", effort: low, max_tokens: 16000, daily_usd: 1}
     per_request: 10
     max_variants: 30
+  # Candidate scores (the owner, 20 Dec 2026): a relevance score for every
+  # account discovery finds (discovery.candidate.v1), on
+  # analysis.candidate_score.v1; no model, no cost. Bands: high from 0.7,
+  # medium from 0.4, else low. Nothing is dropped for a low score.
+  candidates:
+    enabled: false
+    every: 1m
+    batch: 100
+    rescore_every: 24h
+    high: 0.7
+    medium: 0.4
+    posts_window: 2160h    # 90 days
+    posts_limit: 200
   media:
     enabled: true
     consumer: analysis     # fbs's acks (fb.media.processed.v1); the contract's carry "sb-analysis"

@@ -67,6 +67,9 @@ func New(cfg Config) (*Consumer, error) {
 	if cfg.Media {
 		base = append(base, cfg.Decoder.MediaTopics()...)
 	}
+	// The candidate scores' inputs (analysis.candidates.enabled): few
+	// records, never paused.
+	base = append(base, cfg.Decoder.CandidateTopics()...)
 	if len(base) == 0 {
 		return nil, errors.New("ingest: no input topics (analysis.inputs)")
 	}
@@ -215,6 +218,8 @@ func (c *Consumer) Flush(ctx context.Context, recs []*kgo.Record) error {
 		media    []*core.MediaJob
 		gone     []*core.MediaGone
 		erasures []*core.Erasure
+		accounts []core.AccountProfile
+		cands    []core.Candidate
 	)
 	for _, r := range recs {
 		topic := strings.TrimPrefix(r.Topic, c.prefix)
@@ -235,6 +240,14 @@ func (c *Consumer) Flush(ctx context.Context, recs []*kgo.Record) error {
 				gone = append(gone, e.MediaGone)
 			case e.Erasure != nil:
 				erasures = append(erasures, e.Erasure)
+			case e.Account != nil:
+				accounts = append(accounts, *e.Account)
+			case e.Candidate != nil:
+				// The score goes out keyed as the record came in.
+				if len(r.Key) > 0 {
+					e.Candidate.Key = string(r.Key)
+				}
+				cands = append(cands, *e.Candidate)
 			}
 		}
 	}
@@ -294,6 +307,23 @@ func (c *Consumer) Flush(ctx context.Context, recs []*kgo.Record) error {
 		if n > 0 {
 			slog.Info("analysis: media files deleted before analysis", "jobs", n)
 		}
+	}
+	// Profiles before candidates: a candidate and its account's profile in
+	// one batch are scored with the bio. Both before erasures, which
+	// remove them.
+	if len(accounts) > 0 {
+		n, err := c.store.UpsertAccountProfiles(ctx, accounts)
+		if err != nil {
+			return fmt.Errorf("accounts: %w", err)
+		}
+		ametrics.CandidatesRecv.WithLabelValues("account").Add(float64(n))
+	}
+	if len(cands) > 0 {
+		n, err := c.store.UpsertCandidates(ctx, cands)
+		if err != nil {
+			return fmt.Errorf("candidates: %w", err)
+		}
+		ametrics.CandidatesRecv.WithLabelValues("candidate").Add(float64(n))
 	}
 	for _, e := range erasures {
 		stats, err := c.store.Erase(ctx, *e, c.consumer)

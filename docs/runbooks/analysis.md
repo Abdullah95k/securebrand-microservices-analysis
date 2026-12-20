@@ -336,6 +336,7 @@ Since 20 Dec 2026 (contracts v1.4.0; the master confirmed the rules), the publis
 - **Topics** (`topic_matches` on `analysis.result.v1`): one per topic in `topics`, `matched_by: ai`, score 0. The model gives no confidence per topic; asking for one would change the prompt and analyse everything again.
 - **Not yet:** `embedding` matches. They wait for embeddings to run on the new server (an anchor per topic, and a second record for the item, its shape to be decided then).
 
+## Keyword variants
 
 Since 20 Dec 2026 (the owner), each keyword of the owner's list gets the other ways people write it: Iraqi dialect, Arabizi, nicknames, misspellings, Kurdish, hashtags. Claude Haiku finds them, on its own budget line.
 - **The list:** the Secret `keyword-list` (key `keywords.tsv`), written by the platform's bootstrap, never in git. One keyword per line: `keyword<TAB>language` or `keyword<TAB>language<TAB>group`, with `#` comments allowed. It is read with the shared reader, `contracts.ParseKeywordLine` (contracts v1.5.0), so every service derives the same IDs. The keyword's ID is `contracts.KeywordID(group, language, keyword)`. The group is the third column or, without one, the keyword, both through `contracts.KeywordGroup`: an ASCII term becomes a slug (`Zain Iraq` → `zain-iraq`), any other term a stable `k-` hash. To tie spellings together, give them the same group (`بغداد` and `Baghdad` both `baghdad`). A line without a keyword or a language, or whose language isn't an ISO 639 code, is left out; the log line `keyword lines left out` gives the count and the first line numbers (never the words), and `sb_analysis_keywords{state="skipped"}` counts them.
@@ -348,6 +349,37 @@ Since 20 Dec 2026 (the owner), each keyword of the owner's list gets the other w
 - **For the collectors:** each run's variants go out on `analysis.keyword_variants.v1` (contracts' `KeywordVariants`), a compacted topic keyed by the keyword ID. Each record is the keyword's whole current set, with its `version` (keep the highest); the latest record per key is the one that counts. When a keyword leaves the list, its key gets a tombstone (no value). When it comes back, its current set is published again without a new run. The records go through the outbox, in the same transaction as the tables (an outbox row without a payload is a tombstone, migration 00017). A variant marked `ambiguous` (also a common word or another name) should be matched only together with other evidence.
   - **The topic:** the platform creates it, compacted. Until it exists, the relay holds these records and retries (`sb_analysis_outbox_held`); other topics are not held up. On a local broker, `sb-analysis kafka-topics` creates it compacted.
   - **Watch:** the log line `keyword list changed` counts `republished` and `tombstoned`; `sb_analysis_published_total{topic="analysis.keyword_variants.v1"}`.
+
+## Candidate scores
+
+Since 20 Dec 2026 (the owner; contracts v1.4.0; the master confirmed the design), every account a discovery source finds (`discovery.candidate.v1`) gets a relevance score on `analysis.candidate_score.v1`, so collectors check the best ones first. **Nothing is dropped for a low score** (D-092): low only means "check later".
+- **On:** `analysis.candidates.enabled: true` (off by default). The ingest role then also reads `discovery.candidate.v1` and `content.account.v1` (no new Kafka permission: the analysis user reads `discovery.` and `content.` already), and scores waiting candidates every `analysis.candidates.every` (1 minute), `batch` (100) per transaction. Replicas share the work (row locks, `SKIP LOCKED`).
+- **What is kept:** each candidate's latest record by its Kafka key in `analysis.candidates`; each account's bio and its language in `analysis.accounts` (columns `bio`, `bio_language`, from `content.account.v1`; the highest `envelope.version` wins, and a partial record never blanks a stored value); every published score in `analysis.candidate_scores` (migration 00018). Nothing is deleted outside erasure.
+- **Score v1, no model, no cost.** Read: the account's display name and handle (`name`), its bio (`bio`), the candidate's evidence (`evidence`), and its analysed posts (`posts`: current analyses within `posts_window`, 90 days, at most `posts_limit`, 200). The account is found in `analysis.accounts` by the record's ID, else by its handle on the target platform; its stored names fill the score's account reference where the record has none. Each signal counts as an independent chance (`score = 1 − Π(1 − weight × strength)`, so it stays between 0 and 1 and no signal alone decides):
+
+  | Signal | Weight |
+  |---|---|
+  | A keyword of the owner's list, or one of its current variants, in the name or handle (a handle like `zainiraq` also matches `Zain Iraq`) | 0.5 |
+  | A keyword in the bio | 0.35 |
+  | A keyword in the evidence (its `keyword_id`, or the evidence's keyword text) | 0.25 |
+  | A tracked entity (the entity finder, unambiguous aliases only) in the name or handle | 0.6 |
+  | A tracked entity in the bio | 0.4 |
+  | A tracked entity in the evidence's keywords | 0.25 |
+  | The candidate's own Iraq rules (`relevance.matched_rules`) | 0.3 |
+  | An Iraqi place (the registry's places) in the name, handle, bio or evidence | 0.3 |
+  | Arabic or Kurdish script in the name | 0.15 |
+  | Distinct sources that saw it: × (1 − e^(−n/3)) | 0.3 |
+  | Sightings: × (1 − e^(−n/10)) | 0.15 |
+  | Share of its analysed posts mentioning a tracked entity: × share | 0.6 |
+
+  For example, a tracked brand in the name, written in Arabic, with discovery's own Iraq rule scores 0.76 (high); a keyword-search hit seen once scores 0.32 (low), and 0.53 (medium) with an Iraqi place in its bio. An ambiguous variant or alias never counts on its own.
+- **Bands:** `high` from `analysis.candidates.high` (0.7), `medium` from `medium` (0.4), else `low`. `relevance.relevant` is true for high and medium and left unset for low (undecided, never "drop").
+- **The record** (`CandidateScore`): `relevance.score` is analysis's own score, 0 to 1 (the candidate's own score, on the collector's scale, is not carried); `matched_keyword_ids` are the list's IDs (a variant's hit counts as its keyword; the candidate's own valid IDs are kept); `matched_rules` keeps the candidate's rules and adds `place-<id>`, `script-arabic` and `lang-ckb` (Kurdish letters in the name or bio); `matched_entity_ids` are the tracked entities in the name, bio or evidence; `topic_matches` are the topics of its analysed posts, `matched_by: ai`, the score being the share of posts with that topic (the 10 closest, closest first, also in `topics`); `inputs` lists what was read; `candidate_event_id` is the candidate event scored; `provenance.analysis_version` counts the account's scores (keep the highest).
+- **When it is scored again:** a new or changed candidate record, a new profile for its account, and every `rescore_every` (24 hours: its posts, the keyword list and the tracked entities change). A score is published only when it differs from the last one (its hash covers what was read and found, the rules' version and the bands); a candidate republished with only its outcome changed scores the same and is not sent again, so `candidate_event_id` stays the event first scored that way.
+- **The topic:** the platform creates `analysis.candidate_score.v1`, compacted, with write for the analysis user. Until it exists, the relay holds these records and retries (`sb_analysis_outbox_held`); other topics are not held up. On a local broker, `sb-analysis kafka-topics` creates it compacted (and the two input topics).
+- **Erasure (apply mode):** an erased author's or source's candidates and scores are deleted, and each published score gets a tombstone, so the compacted topic forgets it.
+- **Watch:** `sb_analysis_candidates_received_total{kind}` (candidate, account), `sb_analysis_candidate_scores_total{outcome}` (published, unchanged, undecodable), `sb_analysis_candidates_pending` (should stay near 0), `sb_analysis_published_total{topic="analysis.candidate_score.v1"}`; the log line `analysis: candidate scores`.
+- **Later, not now** (the master, 20 Dec): Haiku for the medium band, and embedding topic matches, once the new server runs and the budget is back on.
 
 ## Erasure
 

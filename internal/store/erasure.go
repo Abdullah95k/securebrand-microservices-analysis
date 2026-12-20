@@ -174,6 +174,13 @@ func (s *Store) applyErasure(ctx context.Context, e core.Erasure, consumer strin
 				if _, err := tx.Exec(ctx, `DELETE FROM analysis.accounts WHERE account_id = $1`, id); err != nil {
 					return err
 				}
+				// Their discovery candidates and scores (a tombstone on
+				// the compacted topic for each published one).
+				n, err := eraseCandidates(ctx, tx, id)
+				if err != nil {
+					return err
+				}
+				stats["candidates"] = n
 			}
 		}
 		for k, v := range n {
@@ -207,6 +214,11 @@ func (s *Store) applyErasure(ctx context.Context, e core.Erasure, consumer strin
 			if _, err := tx.Exec(ctx, `DELETE FROM analysis.accounts WHERE account_id = $1`, e.SourceID); err != nil {
 				return err
 			}
+			n, err := eraseCandidates(ctx, tx, e.SourceID)
+			if err != nil {
+				return err
+			}
+			stats["candidates"] = n
 		} else {
 			ids := make([]string, len(keys))
 			for i, k := range keys {

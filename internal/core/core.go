@@ -103,6 +103,30 @@ type Account struct {
 	URL         string
 }
 
+// AccountProfile is an account's own record (content.account.v1): its
+// names and its bio, for the candidate scores. Partial: only the fields
+// that are set are known; an empty one never blanks a stored value.
+type AccountProfile struct {
+	Account
+	Bio         string
+	BioLanguage string
+	Version     int64 // envelope.version: the highest wins
+	Partial     bool
+}
+
+// Candidate is a discovery candidate (discovery.candidate.v1) as received:
+// its Kafka key (target platform and account reference), used again for
+// its score, and the record itself.
+type Candidate struct {
+	Key            string
+	TargetPlatform string // the contract's code: fb, ig, tt, yt
+	AccountID      string
+	Handle         string
+	EventID        string
+	FoundAt        time.Time
+	Record         []byte
+}
+
 // PlatformCode is the contract's platform code of a contract ID
 // ("fb:comment:1" -> "fb"); "" when the ID has no code.
 func PlatformCode(id string) string {
