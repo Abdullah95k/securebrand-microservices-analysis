@@ -1,0 +1,148 @@
+package location
+
+import (
+	"strings"
+
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
+)
+
+// pinToken stands for 📍 after normalisation, which drops emoji.
+const pinToken = "pinmark"
+
+// cueWords, when one of the two words before a name, say the name is where
+// someone is: "من الكوت", "ساكن في الحلة", "based in Erbil", "📍 Kut".
+var cueWords = normSet(
+	"من", "في", "ساكن", "ساكنة", "سكن", "اسكن", "مقيم", "مقيمة", "عايش", "عايشة",
+	"مواليد", "تولد", "مدينة", "محافظة", "قضاء", "ناحية", "اهل",
+	"لە", "خەڵکی", "ji", "li",
+	"from", "in", "based", "live", "living", "lives", "city", "province", "governorate", pinToken,
+)
+
+// streetWords before or after a name make it a street, square or hotel,
+// not where the account is: "شارع فلسطين" in Baghdad, "Baghdad Street" in
+// Damascus. quarterWords do so only for a country ("حي فلسطين" is a quarter
+// of Baghdad; "حي الكرادة" is still Karrada).
+var (
+	streetWords = normSet(
+		"شارع", "ش", "طريق", "ساحة", "جسر", "فندق",
+		"street", "st", "road", "rd", "avenue", "ave", "square", "sq", "blvd", "bridge", "hotel",
+	)
+	quarterWords = normSet("حي", "منطقة")
+)
+
+// madeWords before a country name ("صنع في الصين", "made in Turkey") make it
+// a product's origin.
+var madeWords = normSet("صنع", "صناعة", "منتجات", "منتج", "made", "product", "products")
+
+// hit is one alias found in a text.
+type hit struct {
+	t *target
+	// cued: a cue word or an attached ب came before it.
+	cued bool
+}
+
+// form is a token with some leading clitics taken off, and what was taken.
+type form struct{ s, prefix string }
+
+// forms lists a token's readings: itself, without one or two clitics
+// ("وببغداد" -> "ببغداد" -> "بغداد"), and each of those without ال.
+func forms(tok string) []form {
+	fs := []form{{s: tok}}
+	if s1 := textnorm.StripClitic(tok); s1 != "" {
+		p1 := tok[:len(tok)-len(s1)]
+		fs = append(fs, form{s1, p1})
+		if s2 := textnorm.StripClitic(s1); s2 != "" {
+			fs = append(fs, form{s2, p1 + s1[:len(s1)-len(s2)]})
+		}
+	}
+	for _, f := range fs {
+		if rest, ok := strings.CutPrefix(f.s, "ال"); ok && len([]rune(rest)) >= 2 {
+			fs = append(fs, form{rest, f.prefix + "ال"})
+		}
+	}
+	return fs
+}
+
+// hasArticle: the clitics taken off carried ال (ال, بال, وال, لل, ...).
+func (f form) hasArticle() bool {
+	return strings.HasSuffix(f.prefix, "ال") || strings.HasSuffix(f.prefix, "لل")
+}
+
+// attachedBa: the clitics taken off end in the preposition ب ("ببغداد",
+// "بالحلة"), which is a cue.
+func (f form) attachedBa() bool {
+	return strings.HasSuffix(f.prefix, "ب") || strings.HasSuffix(f.prefix, "بال")
+}
+
+// scan finds the aliases in a raw text, longest first, skipping streets and
+// products' origins. The text is not kept.
+func (l *Lists) scan(raw string) []hit {
+	raw = strings.ReplaceAll(raw, "📍", " "+pinToken+" ")
+	toks := textnorm.Tokens(textnorm.Normalize(raw))
+	var hits []hit
+	for i := 0; i < len(toks); {
+		var best *target
+		var bestForm form
+		for _, f := range forms(toks[i]) {
+			for _, t := range l.index[f.s] {
+				if t.article && !f.hasArticle() {
+					continue
+				}
+				if best != nil && len(t.rest) <= len(best.rest) {
+					continue
+				}
+				if i+1+len(t.rest) > len(toks) || !equal(toks[i+1:i+1+len(t.rest)], t.rest) {
+					continue
+				}
+				best, bestForm = t, f
+			}
+		}
+		if best == nil {
+			i++
+			continue
+		}
+		end := i + 1 + len(best.rest)
+		skip := in(streetWords, toks, i-1) || in(streetWords, toks, end) ||
+			(best.role != rolePlace && (in(quarterWords, toks, i-1) || in(madeWords, toks, i-1) ||
+				(in(madeWords, toks, i-2) && in(cueWords, toks, i-1))))
+		if !skip {
+			hits = append(hits, hit{t: best, cued: bestForm.attachedBa() || cueBefore(toks, i)})
+		}
+		i = end
+	}
+	return hits
+}
+
+// cueBefore: one of the two tokens before i is a cue word, possibly with an
+// attached و ("ومن").
+func cueBefore(toks []string, i int) bool {
+	for _, j := range []int{i - 1, i - 2} {
+		if j < 0 {
+			continue
+		}
+		if cueWords[toks[j]] {
+			return true
+		}
+		if rest, ok := strings.CutPrefix(toks[j], "و"); ok && cueWords[rest] {
+			return true
+		}
+	}
+	return false
+}
+
+func in(words map[string]bool, toks []string, i int) bool {
+	return i >= 0 && i < len(toks) && words[toks[i]]
+}
+
+func equal(a, b []string) bool {
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return len(a) == len(b)
+}
+
+func normSet(xs ...string) map[string]bool {
+	return set(xs, textnorm.Normalize)
+}

@@ -1,0 +1,322 @@
+# Iraq's governorates (ISO 3166-2:IQ) and their main cities and districts,
+# for where an account is from (owner D-101; docs/master/location-plan.md).
+# Public geography only.
+#
+# Names are matched after textnorm.Normalize (alef, yaa and taa forms, case),
+# as whole words, with or without an attached و, ب, ل, ف or ال.
+#   governorate: names of the governorate itself (no city);
+#   cities: a city (its standard English name, the one published) and its
+#     names; districts of a city list that city.
+#   cue: names that are also common words, personal names or religious
+#     references (Karbala, Najaf and Kufa in prayers). They count only
+#     after a cue (من, في, an attached ب, 📍, "from", "in", "governorate", ...)
+#     or in an address. cues_for_governorate: the governorate's own names
+#     need a cue too (they are also personal or historical names).
+# Demonyms (Baghdadi, Basrawi, ...) are left out: they are common family names.
+# Halabja has no ISO 3166-2 code: it is listed under IQ-SU. "Kurdistan" is
+# not a place here: without a city it can be Iraq, Turkey, Iran or Syria.
+
+governorates:
+  - code: IQ-BG
+    name: Baghdad
+    cities:
+      - city: Baghdad
+        names: [بغداد, baghdad, bagdad, بەغدا]
+      - city: Baghdad
+        names: [الكرادة, karrada, الأعظمية, adhamiya, adhamiyah, الكاظمية, kadhimiya, kadhimiyah, kazimiyah, مدينة الصدر, sadr city,
+          الجادرية, jadriya, jadriyah, زيونة, zayouna, zayuna, الشعلة, shuala, البياع, bayaa, الغزالية, ghazaliya, العامرية, amiriya,
+          الزعفرانية, zafaraniya, الحبيبية, السيدية, saydiya, الكسرة, حي الجامعة, الدورة, dora, اليرموك, yarmouk, المنصور, mansour]
+        cue: [الدورة, dora, اليرموك, yarmouk, المنصور, mansour, البياع, الشعلة, الكسرة, الحبيبية]
+      - city: Abu Ghraib
+        names: [أبو غريب, ابو غريب, abu ghraib, abu ghurayb]
+      - city: Taji
+        names: [التاجي, taji]
+        cue: [التاجي]
+      - city: Mahmudiyah
+        names: [المحمودية, mahmudiya, mahmudiyah]
+      - city: Tarmiyah
+        names: [الطارمية, tarmiya, tarmiyah]
+
+  - code: IQ-BA
+    name: Basra
+    cities:
+      - city: Basra
+        names: [البصرة, بصرة, basra, basrah, بەسرە]
+      - city: Zubair
+        names: [الزبير, zubair, zubayr]
+        cue: [الزبير, zubair, zubayr]
+      - city: Abu al-Khasib
+        names: [أبو الخصيب, ابو الخصيب, abu al khasib, abul khasib]
+      - city: Qurna
+        names: [القرنة, qurna]
+      - city: Fao
+        names: [الفاو, fao, faw]
+        cue: [fao]
+      - city: Umm Qasr
+        names: [أم قصر, ام قصر, umm qasr]
+
+  - code: IQ-NI
+    name: Nineveh
+    governorate: [نينوى, ninawa, nineveh, ninewa, neineva]
+    cities:
+      - city: Mosul
+        names: [الموصل, موصل, mosul, mosel, موسڵ]
+      - city: Tal Afar
+        names: [تلعفر, تل عفر, tal afar, tal'afar, telafer]
+      - city: Sinjar
+        names: [سنجار, sinjar, شنكال, شنگال, shingal, şengal]
+      - city: Qaraqosh
+        names: [قرقوش, بغديدا, qaraqosh, bakhdida, الحمدانية, hamdaniya]
+      - city: Tel Keppe
+        names: [تلكيف, tel keppe, tilkaif]
+      - city: Bashiqa
+        names: [بعشيقة, bashiqa]
+      - city: Zummar
+        names: [زمار, zummar]
+
+  - code: IQ-AR
+    name: Erbil
+    cities:
+      - city: Erbil
+        names: [أربيل, اربيل, erbil, arbil, irbil, هولير, hawler, hewler, hewlêr, هەولێر, عينكاوة, ankawa, عەنکاوە]
+      - city: Soran
+        names: [سوران, soran, سۆران]
+        cue: [سوران, soran, سۆران]
+      - city: Shaqlawa
+        names: [شقلاوة, shaqlawa, شەقڵاوە]
+      - city: Koya
+        names: [كويسنجق, koya, koysinjaq, کۆیە]
+        cue: [koya]
+      - city: Rawanduz
+        names: [راوندوز, رواندوز, rawanduz, rewandiz]
+
+  - code: IQ-SU
+    name: Sulaymaniyah
+    cities:
+      - city: Sulaymaniyah
+        names: [السليمانية, سليمانية, sulaymaniyah, sulaimani, sulaimaniya, sulaymaniya, slemani, slemany, silêmanî, سلێمانی, سليماني]
+        cue: [سليماني, sulaimani]
+      - city: Halabja
+        names: [حلبجة, halabja, هەڵەبجە, helebce]
+      - city: Ranya
+        names: [رانية, ranya, raniya, ڕانیە]
+        cue: [رانية, ranya, raniya]
+      - city: Kalar
+        names: [كلار, kalar, کەلار]
+      - city: Chamchamal
+        names: [جمجمال, chamchamal, چەمچەماڵ]
+      - city: Dukan
+        names: [دوكان, dukan, dokan]
+        cue: [دوكان, dukan, dokan]
+      - city: Penjwen
+        names: [بنجوين, penjwen, پێنجوێن]
+      - city: Qaladiza
+        names: [قلعة دزة, qaladiza, قەڵادزێ]
+
+  - code: IQ-DA
+    name: Duhok
+    cities:
+      - city: Duhok
+        names: [دهوك, duhok, dohuk, dahuk, dihok, دهۆک]
+      - city: Zakho
+        names: [زاخو, zakho, zaxo, زاخۆ]
+      - city: Amedi
+        names: [العمادية, amadiya, amedi, ئامێدی]
+      - city: Simele
+        names: [سميل, simele, sumel]
+
+  - code: IQ-KI
+    name: Kirkuk
+    cities:
+      - city: Kirkuk
+        names: [كركوك, kirkuk, kerkuk, kerkûk, کەرکووک]
+      - city: Hawija
+        names: [الحويجة, hawija, hawijah]
+      - city: Daquq
+        names: [داقوق, daquq]
+      - city: Dibis
+        names: [دبس, dibis]
+        cue: [دبس]
+
+  - code: IQ-DI
+    name: Diyala
+    governorate: [ديالى, diyala]
+    cities:
+      - city: Baqubah
+        names: [بعقوبة, baqubah, baquba]
+      - city: Muqdadiyah
+        names: [المقدادية, muqdadiya, muqdadiyah]
+      - city: Khanaqin
+        names: [خانقين, khanaqin, خانەقین]
+      - city: Baladruz
+        names: [بلدروز, baladruz]
+      - city: Jalawla
+        names: [جلولاء, jalawla]
+      - city: Khalis
+        names: [الخالص, khalis]
+        cue: [الخالص]
+      - city: Kifri
+        names: [كفري, kifri]
+
+  - code: IQ-AN
+    name: Anbar
+    governorate: [الأنبار, الانبار, anbar]
+    cities:
+      - city: Ramadi
+        names: [الرمادي, ramadi]
+        cue: [الرمادي]
+      - city: Fallujah
+        names: [الفلوجة, فلوجة, fallujah, falluja]
+      - city: Haditha
+        names: [حديثة, haditha]
+        cue: [حديثة]
+      - city: Hit
+        names: [هيت, hit]
+        cue: [هيت, hit]
+      - city: Al-Qaim
+        names: [القائم, qaim]
+        cue: [القائم, qaim]
+      - city: Rutba
+        names: [الرطبة, rutba]
+        cue: [الرطبة]
+      - city: Anah
+        names: [عانة, anah]
+        cue: [عانة, anah]
+      - city: Rawa
+        names: [راوة, rawa]
+        cue: [rawa]
+      - city: Habbaniyah
+        names: [الحبانية, habbaniyah]
+
+  - code: IQ-SD
+    name: Saladin
+    governorate: [صلاح الدين, salah al din, salahaddin, saladin]
+    cues_for_governorate: true
+    cities:
+      - city: Tikrit
+        names: [تكريت, tikrit]
+      - city: Samarra
+        names: [سامراء, سامراء, samarra]
+      - city: Baiji
+        names: [بيجي, baiji, bayji]
+      - city: Balad
+        names: [بلد, balad]
+        cue: [بلد, balad]
+      - city: Dour
+        names: [الدور, dour]
+        cue: [الدور, dour]
+      - city: Shirqat
+        names: [الشرقاط, shirqat]
+      - city: Tuz Khurmatu
+        names: [طوزخورماتو, طوز خورماتو, tuz khurmatu, tuz]
+        cue: [tuz]
+
+  - code: IQ-BB
+    name: Babil
+    governorate: [بابل, babil, babylon]
+    cities:
+      - city: Hillah
+        names: [الحلة, hilla, hillah]
+        cue: [الحلة]
+      - city: Musayyib
+        names: [المسيب, musayyib]
+        cue: [المسيب]
+      - city: Iskandariya
+        names: [الإسكندرية, الاسكندرية, iskandariya]
+        cue: [الإسكندرية, الاسكندرية]
+      - city: Mahawil
+        names: [المحاويل, mahawil]
+
+  - code: IQ-KA
+    name: Karbala
+    cities:
+      - city: Karbala
+        names: [كربلاء, كربلا, karbala, kerbala]
+        cue: [كربلاء, كربلا, karbala, kerbala]
+      - city: Ain al-Tamr
+        names: [عين التمر, ain al tamr]
+
+  - code: IQ-NA
+    name: Najaf
+    cities:
+      - city: Najaf
+        names: [النجف, najaf]
+        cue: [النجف, najaf]
+      - city: Kufa
+        names: [الكوفة, kufa]
+        cue: [الكوفة, kufa]
+      - city: Mishkhab
+        names: [المشخاب, mishkhab]
+
+  - code: IQ-QA
+    name: Al-Qadisiyah
+    governorate: [القادسية, qadisiyah, qadisiyyah]
+    cues_for_governorate: true
+    cities:
+      - city: Diwaniyah
+        names: [الديوانية, diwaniyah, diwaniya]
+      - city: Afak
+        names: [عفك, afak]
+      - city: Shamiya
+        names: [الشامية, shamiya]
+        cue: [الشامية, shamiya]
+      - city: Ghammas
+        names: [غماس, ghammas]
+
+  - code: IQ-MU
+    name: Muthanna
+    governorate: [المثنى, muthanna]
+    cues_for_governorate: true
+    cities:
+      - city: Samawah
+        names: [السماوة, samawah, samawa]
+      - city: Rumaitha
+        names: [الرميثة, rumaitha]
+      - city: Warka
+        names: [الوركاء, warka]
+
+  - code: IQ-DQ
+    name: Dhi Qar
+    governorate: [ذي قار, ذيقار, dhi qar, thi qar]
+    cities:
+      - city: Nasiriyah
+        names: [الناصرية, nasiriyah, nasiriya, nasriya]
+      - city: Shatra
+        names: [الشطرة, shatra]
+      - city: Suq al-Shuyukh
+        names: [سوق الشيوخ, suq al shuyukh]
+      - city: Qalat Sukkar
+        names: [قلعة سكر, qalat sukkar]
+      - city: Chibayish
+        names: [الجبايش, chibayish]
+
+  - code: IQ-MA
+    name: Maysan
+    governorate: [ميسان, maysan, misan]
+    cues_for_governorate: true
+    cities:
+      - city: Amarah
+        names: [العمارة, amarah, amara]
+        cue: [العمارة, amara]
+      - city: Ali al-Gharbi
+        names: [علي الغربي, ali al gharbi]
+        cue: [علي الغربي, ali al gharbi]
+      - city: Majar al-Kabir
+        names: [المجر الكبير, majar al kabir]
+      - city: Qalat Salih
+        names: [قلعة صالح, qalat salih]
+
+  - code: IQ-WA
+    name: Wasit
+    governorate: [واسط, wasit]
+    cities:
+      - city: Kut
+        names: [الكوت, kut]
+        cue: [الكوت, kut]
+      - city: Suwaira
+        names: [الصويرة, suwaira]
+      - city: Numaniyah
+        names: [النعمانية, numaniya, numaniyah]
+      - city: Badra
+        names: [بدرة, badra]
+        cue: [بدرة, badra]

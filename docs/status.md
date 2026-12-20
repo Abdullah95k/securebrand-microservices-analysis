@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 21 December 2026, 01:08 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 21 December 2026, 01:21 (Iraq time).*
 
 ## Where it stands
 
@@ -807,3 +807,12 @@
 - **21 Dec, 00:52 Iraq time: D-101 design note (L0), docs only; pull request open.** `docs/master/location-plan.md`: the signals, the rules, the local dialect detector, the networks and the audience mix, sizes and the PR order. Next: L1, stated signals.
   - **Before it merged, the owner decided "every record"** (D-101 point 8, platform #276; the lawyer approved both options). Every account with a known location, private people included, gets its own `AccountLocation`, and also counts in the audience shares of the pages it comments on. The note now says so; the setting stays, with `all` as the default.
   - The platform created `analysis.account_location.v1`, `analysis.audience_mix.v1` and `content.follow.v1` and the writer's tables (platform #276). Our existing ACLs cover them.
+- **21 Dec, 01:13 Iraq time: L0 merged** (pull request #113, `6f5edae`). Docs only, no pin; the master was told.
+- **21 Dec, 01:21 Iraq time: D-101 L1a, the stated location parser; pull request open.** `internal/location`, unit tests only, nothing wired yet. It reads what an account states about where it is:
+  - its stated country, stated location and contact addresses;
+  - Iraq's 18 governorates and their cities and districts (`configs/analysis/places.yaml`, in Arabic, Kurdish and English), and every country's English and Arabic names (`configs/analysis/countries.yaml` adds common names and nationality words), in its bio and display name;
+  - flags and nationality words, which count only when nothing else disagrees (a 🇵🇸 only with a stated Palestine);
+  - the calling codes of its full phone numbers and WhatsApp links, and its sites' country domains (`.iq`).
+  - Precision rules added to the note: in a bio, a country named without a cue counts like a flag; names that are common words, given names, religious references, or more often solidarity or politics than a home need a cue; streets, hotels and products' origins don't count.
+  - Contracts v1.12.0; new libraries `nyaruka/phonenumbers` (MIT) and `golang.org/x/text`. Checking a commenter's name takes about 1.6 µs.
+  - Next: L1b, the tables, the account records, names at ingest, the publish job and erasure.
