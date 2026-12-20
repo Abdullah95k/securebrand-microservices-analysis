@@ -4,7 +4,7 @@
 
 > "I want all faces to be checked and ones we know we connect them to the person, while the ones we dont know we keep all the photos of the same person groups as unknown person with id number which we can either connect to another defined person or define them as a new person." (the owner)
 
-This note proposes the design, the contract shape, a CPU and storage estimate and a PR plan. The master's answers to section 9 are under it. **F1 is built** (section 11), and so are **F2a**, the faces of images (section 12), and **F2b**, the faces of videos (section 13); F3 to F5 are not.
+This note proposes the design, the contract shape, a CPU and storage estimate and a PR plan. The master's answers to section 9 are under it. **F1 is built** (section 11), and so are **F2a**, the faces of images (section 12), **F2b**, the faces of videos (section 13), and **F2c**, commenters' avatars (section 14); F3 to F5 are not. The owner's **D-097** (20 Dec, through the master) answered the open points: the lawyer approved the plan, commenters' avatars are checked, and labelling, actions and calibration take the shape in section 14.
 
 ## In one paragraph
 
@@ -26,7 +26,7 @@ A small face server in the cluster runs OpenCV's YuNet (finds faces) and SFace (
 | Covers (`image/cover`; about 80% of TikTok images) | analysed | checked |
 | Profile pictures and banners of monitored accounts (D-061) | analysed | checked |
 | YouTube thumbnails | analysed at 512 px | checked at full size |
-| Commenters' avatars | skipped (D-061) | **not checked unless the master says so** (question 3) |
+| Commenters' avatars | skipped (D-061) | **checked, with no vision description** (D-097, section 14) |
 | GIFs, stickers, audio, documents | skipped | not checked |
 
 **Independent of the vision budget.** The image route's $21 daily line stops the paid vision call, and today the worker waits before even fetching the file. Faces cost nothing, so with faces on, a file waiting for the budget is fetched once for faces only. Its faces are stored, and the job stays pending for the vision call. When the budget allows, the file is fetched a second time. A file that expires before the vision call still has its faces.
@@ -229,6 +229,7 @@ Matching in Postgres takes about 2 to 5 ms per face.
   - two replicas with 2 CPU each at B.
 - **The media worker:** the face call adds 50 to 500 ms to a file that takes about 5 s today.
 - **No AI cost:** the vision budget is unchanged. The extra cost is the server's CPU, Postgres storage, and the crops' bucket.
+- **Commenters' avatars (D-097):** the master expects hundreds of thousands to about a million small images, sent once per commenter and again when a picture changes. At about 50 ms each on the face server (small images; the measured mix averaged 106 ms), a million is about 14 CPU-hours: 3 to 4 hours on B's two 2-CPU replicas. With about 0.5 faces kept each (many avatars are logos, cartoons or too small), that is about 500k faces: about 0.5 GB in Postgres and 2.5 GB of crops, within B. The master confirmed the million is a total, then tens of thousands a day, so this holds; a daily cap (section 14) guards it.
 
 ## 8. PR plan
 
@@ -259,7 +260,11 @@ Off by default throughout: `analysis.faces.enabled` and the chart's `faces.enabl
 5. The three topics and section 6's shape are accepted. The master makes the contracts change (v1.8.0) before F4.
 6. Calibration first: only possible matches until about 500 pairs are labelled.
 
+**The owner's D-097 (20 Dec, through the master)** replaces answer 3: commenters' profile pictures are checked for faces, without the paid vision description. Its other points are in sections 10 and 14.
+
 ## 10. Legal points for the owner (flagged, not decided)
+
+**Settled by D-097 (20 Dec):** the owner's lawyer approved the plan, which covers the points below, including D-061's review condition for face results. They stay here as the record of what was put to the owner. Whether production erasure moves from record to apply mode is a separate approval; record mode stays until the master says otherwise.
 
 - **Biometric data.** Face vectors and face crops are biometric data. In many countries this carries the highest legal risk of anything collected. The owner set this aside under D-092; this note only records it again.
 - **Private persons.** The groups will hold private people: commenters' photos, people in the background of posts. Today analysis drops private persons' names (`person_private`). Here it would keep their faces and group them, without a name.
@@ -324,3 +329,16 @@ F2 is split in two: F2a (images) and F2b (video frames at 1024 px, the best face
 - **Failures:** a frame the server can't read or refuses is passed over. A video none of whose frames it reads is kept as `unreadable`, unless it refused one (then nothing is kept, as for an image). The server unreachable, or a crop not written, sends the video back to the queue as for an image; the STT slot it held is freed.
 - **Before the budget, and on reuse:** a video is fetched and its frames taken (without the audio) for its faces alone, once, as for an image.
 - **Not yet:** the sharpness floor; matching, groups and actions (F3); publishing (F4).
+
+## 14. Built: F2c (commenters' avatars), and F3's shape from D-097
+
+**F2c.** A profile picture of an account that isn't monitored (a commenter's: `MediaRole PROFILE_PICTURE`, owned by the commenter's account) has its faces looked for, linked to that account as the file's source. It gets no vision description: D-061 stands for that, as the owner hasn't approved the cost. It is acknowledged as before (`SKIPPED`, `policy:not_monitored`), so nothing changes for the collectors. The server down sends it back to the queue without losing a try, as for any file. Banners of accounts that aren't monitored stay skipped.
+- **A daily cap** (the master's request, 20 Dec): `analysis.faces.avatar_daily_cap` (200,000) pictures sent a day (Iraq time), all media pods together, counted in `analysis.face_avatar_days` (migration 00025). A picture looked at before (the same SHA-256, such as a platform's default avatar) is only linked and uses none of the cap; one the server can't take now gives its slot back. Over the cap, a picture waits for the next day without losing a try; near its deadline it is acknowledged without its faces. 0 turns commenters' pictures off. Counts: `sb_analysis_face_avatars_total{outcome}` (checked, reused, capped, dropped).
+- **The backlog** (the master): about a million commenters once the backlog is saved, then tens of thousands a day, so section 7's estimate holds. At the cap the backlog takes about five days.
+
+**F3, as D-097 shapes it** (not built yet):
+- **Who labels:** an entity's users label faces in their entity's media; our admin and team label everything. analysis checks this too, from the action's role and entity, so a bypassed client check can't widen it.
+- **Actions:** link to a person, confirm or reject a possible match, merge groups, move a face out, mark not a face, create a person, seed a person from an account, and erase a person (their faces, crops and links). Every action is kept in `face_actions` with who did it (user id, role, entity), and our team can undo any action.
+- **One action code for two ways in:** the CLI, and the portal's actions on a fourth topic in contracts v1.8.0, from the client service, keyed by action id (actor, entity, action, targets, note).
+- **Calibration:** public figures first. Their faces come from what is already collected from their own accounts (profile pictures and their own posts), and from openly licensed photos (such as Wikimedia Commons), with each photo's source and licence kept. No scraping of image search engines. "Seed a person from an account" links a person to a monitored account and puts that account's profile-picture faces up as possible matches for a person to confirm. The ~500 labelled pairs come from our team on this seed set first, then from everyday labelling; until then, possible matches only.
+- **Erasure:** a person's deletion request removes their face data: crops, vectors, face rows, and links to groups and people. F2 does this for files only the erased subject's media carry; F3 adds the group and person links and the "erase a person" action.

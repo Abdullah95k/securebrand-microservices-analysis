@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -212,4 +214,26 @@ func eraseFaces(ctx context.Context, tx pgx.Tx, where string, arg any) (map[stri
 	}
 	stats["face_files"] = tag.RowsAffected()
 	return stats, nil
+}
+
+// FaceAvatarSlot counts one commenter's profile picture sent for its faces
+// on now's day (the store's day), and reports whether it was within limit;
+// over it, nothing is counted.
+func (s *Store) FaceAvatarSlot(ctx context.Context, now time.Time, limit int) (bool, error) {
+	var n int
+	err := s.DB.QueryRow(ctx, `INSERT INTO analysis.face_avatar_days AS d (day, checked) VALUES ($1::date, 1)
+		ON CONFLICT (day) DO UPDATE SET checked = d.checked + 1 WHERE d.checked < $2
+		RETURNING checked`, s.DayStart(now).Format(time.DateOnly), limit).Scan(&n)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// FaceAvatarUnslot gives back a slot FaceAvatarSlot took, for a picture
+// whose faces couldn't be looked for after all (it comes back later).
+func (s *Store) FaceAvatarUnslot(ctx context.Context, now time.Time) error {
+	_, err := s.DB.Exec(ctx, `UPDATE analysis.face_avatar_days SET checked = checked - 1 WHERE day = $1::date AND checked > 0`,
+		s.DayStart(now).Format(time.DateOnly))
+	return err
 }

@@ -382,6 +382,54 @@ func (w *Worker) facesAlone(ctx context.Context, j core.MediaJob) error {
 	return w.findFaces(ctx, j, faceImg)
 }
 
+// avatarWait: the day's analysis.faces.avatar_daily_cap is reached; the
+// picture waits For, until the next day, without losing a try.
+type avatarWait struct{ For time.Duration }
+
+func (e *avatarWait) Error() string {
+	return "media: commenters' pictures checked today reached the cap"
+}
+
+// avatarFaces looks for the faces of a commenter's profile picture (the
+// owner's D-097), within analysis.faces.avatar_daily_cap pictures sent a
+// day (0: none). A picture looked at before (the same SHA-256: a default
+// avatar, say) is only linked, and uses none of the cap. Over the cap it
+// waits for the next day (*avatarWait), unless its deadline is near: then
+// it goes on without its faces. errFacesUnavailable gives its slot back.
+func (w *Worker) avatarFaces(ctx context.Context, j core.MediaJob) error {
+	limit := w.P.Cfg.Faces.AvatarDailyCap
+	if limit <= 0 {
+		return nil
+	}
+	if known, err := w.facesKnown(ctx, j); err != nil {
+		return fmt.Errorf("%w: %w", errFacesUnavailable, err)
+	} else if known {
+		ametrics.FaceAvatars.WithLabelValues("reused").Inc()
+		return nil
+	}
+	now := time.Now()
+	ok, err := w.P.Store.FaceAvatarSlot(ctx, now, limit)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errFacesUnavailable, err)
+	}
+	if !ok {
+		if w.facesCanWait(j) {
+			ametrics.FaceAvatars.WithLabelValues("capped").Inc()
+			return &avatarWait{For: w.P.Store.DayStart(now).AddDate(0, 0, 1).Sub(now) + time.Minute}
+		}
+		ametrics.FaceAvatars.WithLabelValues("dropped").Inc()
+		return nil
+	}
+	if err := w.facesOnly(ctx, j); err != nil {
+		if uerr := w.P.Store.FaceAvatarUnslot(context.WithoutCancel(ctx), now); uerr != nil {
+			slog.Warn("analysis: a commenter's picture slot not given back", "err", uerr)
+		}
+		return err
+	}
+	ametrics.FaceAvatars.WithLabelValues("checked").Inc()
+	return nil
+}
+
 // DeleteCrops deletes up to limit crops an erasure queued, and returns how
 // many went; a failed one is tried again later.
 func DeleteCrops(ctx context.Context, st *store.Store, crops Crops, limit int) (int, error) {

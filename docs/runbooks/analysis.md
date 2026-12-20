@@ -368,6 +368,7 @@ The owner's D-095: every face is checked, linked to a known person or grouped as
 - **F1 (built):** the face server, its client, the settings and a benchmark.
 - **F2a (built):** the media worker sends the server every image it analyses and keeps the faces found (below, "Faces kept").
 - **F2b (built):** videos too: their frames go to the server, and each video keeps the best face of each person it shows, with the frame's time (below, "Videos").
+- **F2c (built):** commenters' profile pictures get the face check only, with no vision description (the owner's D-097).
 - **To come:** people and unknown groups (F3).
 - **The server:** the chart's `faces` component, built from this repository (`deploy/docker/Dockerfile --target analysis-faces`; the platform builds it and sets `faces.image`). Python with OpenCV 4.12:
   - YuNet (`face_detection_yunet_2023mar`, MIT) finds the faces;
@@ -400,7 +401,8 @@ The owner's D-095: every face is checked, linked to a known person or grouped as
     2. Run the bench against a folder of sample images on your own machine: `sb-analysis faces bench --url http://localhost:8080 --dir ./sample --repeat 5`.
     
     Keep the images off the repository.
-- **Faces kept (F2a, F2b).** With faces on, the media worker sends every image it analyses to the server: post images, comment images, covers, monitored accounts' profile pictures and banners, YouTube thumbnails (at full size). Videos' frames go too (below). Commenters' avatars, GIFs and stickers are still skipped (D-061).
+- **Faces kept (F2a, F2b).** With faces on, the media worker sends every image it analyses to the server: post images, comment images, covers, monitored accounts' profile pictures and banners, YouTube thumbnails (at full size). Videos' frames go too (below). Commenters' profile pictures get the face check only (D-097): no vision call, and they are acknowledged `SKIPPED` (`policy:not_monitored`) as before. GIFs and stickers are still skipped.
+  - **Commenters' pictures, a daily cap:** at most `analysis.faces.avatar_daily_cap` (200,000) are sent a day (Iraq time), all media pods together (`analysis.face_avatar_days`). A picture looked at before (a default avatar, say) uses none of it. Over the cap, a picture waits for the next day without losing a try; near its deadline it is acknowledged without its faces. 0 stops commenters' pictures being checked. The first backlog (about a million, the master says) takes about five days at the cap.
   - **The bucket:** `analysis.faces.bucket`, which the chart reads from `S3_BUCKET_FACES` in `platform-credentials` (the master: `securebrand-prod-faces`, no expiry, in the nightly copy to B2). analysis's S3 key must read and write it. The key is optional in the chart: without it, or with the bucket missing, the pods start and the media role logs `analysis: faces off, ...` and analyses as before. A restart picks the bucket up.
   - **Postgres:** the media role makes `analysis.faces` at start. Its vectors need pgvector, already there for the embeddings. Without it the role logs `faces off` and goes on without faces.
   - **What is stored**, per file (its SHA-256):
@@ -429,8 +431,9 @@ The owner's D-095: every face is checked, linked to a known person or grouped as
   - `sb_analysis_face_requests_total{outcome}`: ok; unreadable (an image OpenCV can't read); refused (too large, or a setting out of range); error (may pass on a retry).
   - `sb_analysis_face_request_seconds`, per image.
   - `sb_analysis_faces_total{outcome}`: kept, small, turned, over_limit, blurred; duplicate (a video's same person, a better face of them kept; also counted in kept, which is per frame).
+  - `sb_analysis_face_avatars_total{outcome}`, commenters' pictures: checked (took a slot of the day's cap), reused (looked at before, no slot), capped (waiting for the next day), dropped (over the cap near the deadline, no faces). Steady `dropped` means the cap is too low for the inflow.
   - `sb_analysis_face_crop_deletes_total{outcome}`: deleted, failed (tried again).
-- **Legal points for the owner (not decided here):** face vectors and crops are biometric data, and private people's faces will be grouped. See section 10 of the design note.
+- **Legal:** the owner's lawyer approved the plan (D-097, 20 Dec). The points put to the owner are kept in section 10 of the design note. Production erasure stays in record mode until the master says otherwise.
 
 ## Accounts by name
 

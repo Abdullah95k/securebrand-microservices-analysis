@@ -297,6 +297,12 @@ analysis:
     frame_side: 1024
     video_dedupe: true
     video_same: 0.6
+    # Commenters' profile pictures (the owner's D-097): checked for faces,
+    # with no vision description. At most this many sent a day (Iraq
+    # time), all media pods together; over it a picture waits for the
+    # next day (the master: about 1 million in the first backlog, then
+    # tens of thousands a day). 0: commenters' pictures aren't checked.
+    avatar_daily_cap: 200000
   # Keyword variants (the owner, 20 Dec 2026): each keyword of the owner's
   # list goes to the model, which gives the other ways people write it
   # (Iraqi dialect, Arabizi, nicknames, misspellings, Kurdish, hashtags),

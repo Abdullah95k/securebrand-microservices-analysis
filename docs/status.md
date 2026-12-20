@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 17:25 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 17:35 (Iraq time).*
 
 ## Where it stands
 
@@ -603,21 +603,21 @@
 - **20 Dec, 14:50 Iraq time: the master's answers on D-094; embeddings from OpenAI built.**
   - **Embeddings:** the master said yes to the whole proposal. The bge-m3 server never ran in production, and the new server starts empty. Built: the embed role can call OpenAI's `/embeddings` (`analysis.embed.provider: openai`, `model: text-embedding-3-large`, `dims: 1024`). The text sent follows `analysis.privacy`. Each request is logged on the route `embed` with its tokens and cost, inside its own line `analysis.embed.daily_usd: 3`. Over the line, batches wait in the queue (nothing lost). The role refuses a table holding another model's vectors, and with no key it stays idle while the pod's other roles go on. Chart: `providerSecrets` gives the key from Secret `openai-provider` (key `API_KEY`, optional), and the embed role is added to the pipeline's component. Additions only; nothing renamed or removed. Runbook: "Embeddings from OpenAI (D-094)". The platform's PR #244 writes the Secret from the Actions secret `OPENAI_API_KEY`.
   - **REQ-027:** the master's answers. A separate topic, `analysis.discovered_keywords.v1` (platform PR #244 creates it: compacted, 3 partitions). The proto goes into contracts v1.7.0 as written. Held D-093 comments count as evidence. The thresholds are the defaults in the note. Portal pins and blocks come later from the client service (the CLI until then). No person approves each term: terms go live automatically (the master tells the owner; the model rejects private persons' names, and blocking stays possible). PRs 1 and 2 next; PR 3 after the contracts tag.
-- **20 Dec, 15:10 Iraq time: embeddings from OpenAI merged (#89, `ec3a131`) and sent to the master to pin, with its settings.** The platform's pin needs `config.analysis.embed` (`enabled: true`, `provider: openai`, `model: text-embedding-3-large`, `dims: 1024`, `daily_usd: 3`) and `providerSecrets: [{provider: openai, secret: openai-provider, key: API_KEY}]`, with the chart's own-server `embed.enabled` left off. The vectors need pgvector in the analysis database.
-- **20 Dec, 15:25 Iraq time: REQ-027 PR 1 built (the keyword list that grows: counting and candidates).** It is off by default (`analysis.keywords.discover.enabled`), calls no model and has no cost.
+- **20 Dec, 15:05 Iraq time: embeddings from OpenAI merged (#89, `ec3a131`) and sent to the master to pin, with its settings.** The platform's pin needs `config.analysis.embed` (`enabled: true`, `provider: openai`, `model: text-embedding-3-large`, `dims: 1024`, `daily_usd: 3`) and `providerSecrets: [{provider: openai, secret: openai-provider, key: API_KEY}]`, with the chart's own-server `embed.enabled` left off. The vectors need pgvector in the analysis database.
+- **20 Dec, 15:10 Iraq time: REQ-027 PR 1 built (the keyword list that grows: counting and candidates).** It is off by default (`analysis.keywords.discover.enabled`), calls no model and has no cost.
   - **What it does:** once a day, at 03:00 Iraq time for the day before, it counts the hashtags and short phrases in items matched to a keyword group. Matched means the owner's list or its variants are in the text, or the analysis mentions the group's tracked entity; held D-093 comments are included. The terms that pass the agreed thresholds become candidates, and so do entities approved this week found in those items.
   - **Kept:** day counts and candidates, in migration 00020's new tables (counts and public terms, no item text). `sb-analysis keywords discovered` shows the counts.
   - **Never candidates:** the owner's terms (and phrases holding them), blocked terms, tagged people's names, and private persons.
   - Additions only; runbook section "The keyword list that grows (REQ-027)".
   - **Next:** PR 2, the model check and the lifecycle. PR 3 follows the contracts v1.7.0 tag.
-- **20 Dec, 15:30 Iraq time: REQ-027 PR 1 merged (#90, `6dcbb66`) and sent to the master to pin.** Off by default; the master may turn the count on now (`analysis.keywords.discover.enabled: true`) to build the 7-day baseline before PR 2 lands.
-- **20 Dec, 15:45 Iraq time: REQ-027 PR 2 built (the model check and the lifecycle; pull request open).** Still off by default, under the same switch.
+- **20 Dec, 15:15 Iraq time: REQ-027 PR 1 merged (#90, `6dcbb66`) and sent to the master to pin.** Off by default; the master may turn the count on now (`analysis.keywords.discover.enabled: true`) to build the 7-day baseline before PR 2 lands.
+- **20 Dec, 15:31 Iraq time: REQ-027 PR 2 built (the model check and the lifecycle; pull request open).** Still off by default, under the same switch.
   - **The model check:** every hour, the candidates (and rejected terms found again, and accepted terms due for their 30-day recheck) go to Claude Haiku on the keywords route, 25 at a time, within its $1 line, about $0.0012 a request. The model sees each group's keywords, the evidence and up to 3 short extracts. Extracts come only from items analysis reads, never from comments held unread, with contact details masked, and are not stored. Accepted: accept, relevance at least 0.7, and not generic, spam or unsafe (unsafe covers private persons' names). Every decision is kept.
   - **Active terms:** the score is relevance × evidence; at most 20 per group and 500 in all, best first; 14 days without a matching item and a term expires, and it comes back without a new model call when items match it again.
   - **Pins and blocks:** `sb-analysis keywords pin|block|unpin|unblock`, which always win over the model. Every override is kept.
   - Additions only (no new migration; PR 1's tables). Runbook section "The keyword list that grows (REQ-027)" extended.
   - **Legal point for the owner, not decided here:** terms go live with no person's approval (the master's answer), and collectors will search for terms nobody on the team chose, within the caps and the block list.
-- **20 Dec, 15:55 Iraq time: the owner's D-095 built into REQ-027 PR 2 (same pull request; its merge commit will differ from the one first reported).**
+- **20 Dec, 15:43 Iraq time: the owner's D-095 built into REQ-027 PR 2 (same pull request; its merge commit will differ from the one first reported).**
   - **No cap:** "there is no limit for the terms per brand". Every accepted term that still matches is active: no cap per group and none in all (`max_per_group` and `max_active` are 0; they stay as an emergency lever).
   - **45 days:** a term expires after 45 days without a matching item, not 14 (`expire_after: 1080h`).
   - **5 times, no timeframe:** a hashtag or phrase becomes a candidate once it has been in 5 matched items in all, over every day counted, with no author or source rule; an approved entity's name at 5 too. The lift, the generic filters, rising terms and the model check stay.
@@ -625,36 +625,36 @@
   - **Entity curation** needed no change: its "5 times" (`min_seen: 5`) already counts over all time.
   - **Legal point for the owner, not decided here:** with no cap, collectors may search for many more terms nobody on the team chose; the block list stays the only limit besides the model check.
 - **20 Dec, 15:48 Iraq time: REQ-027 PR 2 merged with D-095 (#91, `9be73d5`) and sent to the master to pin.** It includes #90. The migrate hook runs migration 00021; no new settings are needed.
-- **20 Dec, 16:05 Iraq time: REQ-027 PR 3 built (publishing on `analysis.discovered_keywords.v1`, contracts v1.7.0; pull request open).**
+- **20 Dec, 15:59 Iraq time: REQ-027 PR 3 built (publishing on `analysis.discovered_keywords.v1`, contracts v1.7.0; pull request open).**
   - **What:** each lifecycle pass sends every changed term in the same transaction (the outbox): an active term's record, keyed by its keyword ID, and a tombstone when a published term stops being active (expired, blocked, rejected at its recheck, moved). Every record passes the contract's conformance checks.
   - **Switch:** `analysis.keywords.discover.publish` (on by default); off, records wait and none is lost. The pin and block commands publish at once.
   - **Stored:** migration 00022 adds `discovered_keywords.live` (whether the topic holds the term). Additions only.
   - **Fix:** a term keeps the language its keyword ID was made with, so its record always matches its key.
   - **Contract comments:** v1.7.0's `DiscoveredKeyword` comments said "top 20" and "7 days". The master agreed the evidence is the totals over every day counted and tagged contracts v1.7.1 (comments only, same wire format); PR 3 uses it.
-- **20 Dec, 16:10 Iraq time: REQ-027 PR 3 merged (#92, `146ca2e`) and sent to the master to pin.** The migrate hook runs migration 00022. The topic `analysis.discovered_keywords.v1` (compacted, 3 partitions) must exist before the first pass publishes. `analysis.keywords.discover.publish` is on by default.
-- **20 Dec, 16:15 Iraq time: REQ-028 (face recognition, the owner's D-095) design note written: [`face-recognition-plan.md`](master/face-recognition-plan.md). Nothing built.**
+- **20 Dec, 16:11 Iraq time: REQ-027 PR 3 merged (#92, `146ca2e`) and sent to the master to pin.** The migrate hook runs migration 00022. The topic `analysis.discovered_keywords.v1` (compacted, 3 partitions) must exist before the first pass publishes. `analysis.keywords.discover.publish` is on by default.
+- **20 Dec, 16:12 Iraq time: REQ-028 (face recognition, the owner's D-095) design note written: [`face-recognition-plan.md`](master/face-recognition-plan.md). Nothing built.**
   - **How:** a face server of its own (OpenCV's YuNet and SFace, MIT and Apache 2.0, on CPU) called by the media worker before it acknowledges each file, since analysis keeps no image bytes. Faces are stored with a 128-number vector and a small crop, linked to known people, or grouped as "Unknown person #N"; a person links, defines, merges or moves faces, and every action is kept.
   - **Proposed contract:** `analysis.media_faces.v1`, `analysis.face_groups.v1` and `analysis.persons.v1`, all compacted; vectors never on Kafka.
   - **Estimate:** at today's analysis rate, about 25k faces a day, 0.04 cores, about 9 GB a year in Postgres and 45 GB of crops; at all announced media, about 220k faces a day, 0.6 cores, 80 GB and 400 GB a year. No AI cost.
   - **Waiting on the master:** the planned volume, a bucket analysis can write crops to, commenters' avatars, video frames, the contract shape, and a calibration before the first links count.
   - **Legal points for the owner, not decided here:** face vectors and crops are biometric data; private people's faces are grouped; D-061's lawyer review; the models' training data; erasure in record mode keeps faces.
-- **20 Dec, 16:40 Iraq time: a follow-up to REQ-027 PR 3, at the master's request (pull request open).**
+- **20 Dec, 16:21 Iraq time: a follow-up to REQ-027 PR 3, at the master's request (pull request open).**
   - **Why:** the platform's ClickHouse table for `analysis.discovered_keywords.v1` keeps each term's highest version and can't store tombstones, so a withdrawn term would keep looking live.
   - **What:** before each tombstone, the term goes out one last time at its new version, not pinned, with `expires_at` and `decided_at` both the time it was withdrawn. A term is live while `expires_at` is empty (pinned) or later than now. Collectors behave the same.
   - **Fix found on the way:** a term a pin added, once unpinned and accepted by the model, went out as `PINNED` with `pinned` false, which the contract's checks reject. It now goes out by its own form (entity, hashtag or phrase).
   - No new setting, migration or topic.
-- **20 Dec, 16:30 Iraq time: the follow-up merged (#94, `cd59488`) and sent to the master to pin.**
-- **20 Dec, 17:00 Iraq time: REQ-028 F1 built (the face server; pull request open).** The master answered section 9 and said go (answers in the design note).
+- **20 Dec, 16:27 Iraq time: the follow-up merged (#94, `cd59488`) and sent to the master to pin.**
+- **20 Dec, 16:36 Iraq time: REQ-028 F1 built (the face server; pull request open).** The master answered section 9 and said go (answers in the design note).
   - **Server:** OpenCV's YuNet and SFace on CPU, in a new image (`--target analysis-faces`; the platform builds it and sets `faces.image`), with the models inside, pinned by SHA-256. The chart's `faces.enabled` (off) runs it and points `analysis.faces` at it.
   - **New:** `analysis.faces` settings, the `internal/faces` client, `sb-analysis faces health|bench`, and metrics `sb_analysis_face_requests_total`, `sb_analysis_face_request_seconds` and `sb_analysis_faces_total`.
   - Nothing calls the server yet (the media worker does from F2), and nothing is stored. No migration, topic or AI cost.
   - **Checked in CI** with the real models on a public-domain portrait.
-- **20 Dec, 17:05 Iraq time: F1 merged (#95, `1690e90`) and sent to the master to pin.** First measurement, with the real models in CI (1 CPU, 1 worker, public-domain pictures):
+- **20 Dec, 16:47 Iraq time: F1 merged (#95, `1690e90`) and sent to the master to pin.** First measurement, with the real models in CI (1 CPU, 1 worker, public-domain pictures):
   - one face found in NASA's portrait (score 0.93), none in a picture of a coffee cup;
   - the same face matched itself at 0.996 as a JPEG, 0.968 three times as large, and 0.947 mirrored (SFace's usual same-person line is 0.363);
   - per image: about 9 ms to decode and 21 ms to find faces (166 ms at the 95th percentile, from the 2048-pixel picture), and 26 ms to align and embed each face;
   - about 10 images a second on one CPU for this mix.
-- **20 Dec, 17:15 Iraq time: REQ-028 F2a built (faces of images kept; pull request open).** Off until `faces.enabled`.
+- **20 Dec, 17:05 Iraq time: REQ-028 F2a built (faces of images kept; pull request open).** Off until `faces.enabled`.
   - **The media worker** sends the face server every image it analyses (post and comment images, covers, monitored accounts' profile pictures, thumbnails at full size) and keeps the faces. Video frames come in F2b.
   - **New tables:** `analysis.face_files`, `analysis.face_media` and `analysis.face_crop_deletes` (migration 00023), and `analysis.faces`, made at start by the media role because its vectors need pgvector. Crops go to the bucket from `S3_BUCKET_FACES` in `platform-credentials` (optional in the chart).
   - **Faces belong to the file:** one with the same SHA-256 as a file looked at before is only linked. While the vision budget is spent, a file is fetched once for its faces alone.
@@ -663,9 +663,20 @@
   - **New settings:** `analysis.faces.bucket` and `retry_after`.
   - **New metrics:** `sb_analysis_face_files_total` and `sb_analysis_face_crop_deletes_total`.
   - Nothing is published and no agent view shows faces (F4). No topic, field or schema changed, and no AI cost.
-- **20 Dec, 17:20 Iraq time: F2a merged (#96, `898d108`) and sent to the master to pin.**
-- **20 Dec, 17:25 Iraq time: REQ-028 F2b built (faces of videos; pull request open).** Off until `faces.enabled`.
+- **20 Dec, 17:11 Iraq time: F2a merged (#96, `898d108`) and sent to the master to pin.**
+- **20 Dec, 17:13 Iraq time: the owner's D-097, through the master.**
+  - **Legal:** the owner's lawyer approved the face plan, which settles the design note's section 10.
+  - **Erasure:** a person's deletion request removes their face data. F2 already does this for files; F3 adds person and group links. Production erasure stays in record mode until the master says otherwise.
+  - **Commenters' profile pictures** are now checked for faces, with no vision description. That means about a million in the first backlog, then tens of thousands a day (the master), which is within the estimate.
+  - **Labelling:** entity users label their entity's media, and our team labels everything. Every action is kept with who did it, our team can undo any of them, and the CLI and the portal's topic in contracts v1.8.0 share one action code. analysis checks the role too.
+  - **Calibration:** public figures first, from their own accounts and openly licensed photos, with each photo's source and licence kept; no image-search scraping. There will be a "seed a person from an account" action.
+- **20 Dec, 17:21 Iraq time: REQ-028 F2b built (faces of videos; pull request open).** Off until `faces.enabled`.
   - **Videos' frames** go to the face server too, taken at 1024 pixels (no larger than the video) and shrunk to 512 for the vision call, whose cost doesn't change. ffmpeg still runs once.
   - **The best face of each person per video** is kept, with its frame's time (`analysis.faces.frame_ms`); the other faces of the same person are counted as duplicates. Two faces are the same person at similarity `analysis.faces.video_same` (0.6, a first guess for the F3 calibration). `video_dedupe: false` keeps every frame's faces.
   - **New:** migration 00024 (column `analysis.face_files.duplicate`), settings `analysis.faces.frame_side`, `video_dedupe` and `video_same`, and the outcome `duplicate` on `sb_analysis_faces_total`.
   - Failures and the budget work as for images. Nothing is published (F4). No topic, field or schema changed, and no AI cost.
+- **20 Dec, 17:29 Iraq time: F2b merged (#97, `2d6f71a`) and sent to the master to pin.**
+- **20 Dec, 17:35 Iraq time: REQ-028 F2c built (commenters' profile pictures; pull request open).** Off until `faces.enabled`.
+  - A profile picture of an account we don't monitor has its faces looked for. It gets no vision call and is acknowledged as before (`SKIPPED`, `policy:not_monitored`), so nothing changes for the collectors.
+  - **A daily cap, at the master's request:** `analysis.faces.avatar_daily_cap` (200,000 a day, Iraq time, all pods together; migration 00025). A picture already looked at uses none of the cap. Over the cap, a picture waits for the next day; near its deadline it goes on without its faces.
+  - **New metric:** `sb_analysis_face_avatars_total`. No topic, field or schema changed, and no AI cost.
