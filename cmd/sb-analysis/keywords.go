@@ -21,7 +21,7 @@ import (
 
 const keywordsUsage = `usage: sb-analysis keywords discovered [--days n]
        sb-analysis keywords pin --group G --language L [--by who] [--note why] TERM
-       sb-analysis keywords block [--group G] [--by who] [--note why] TERM
+       sb-analysis keywords block [--group G] --language L [--by who] [--note why] TERM
        sb-analysis keywords unpin --group G [--by who] TERM
        sb-analysis keywords unblock [--group G] [--by who] TERM`
 
@@ -104,7 +104,7 @@ func printDiscovered(w io.Writer, days []store.CountedDay, counts []store.Discov
 func overrideCmd(action string, args []string) error {
 	fs := flag.NewFlagSet("keywords "+action, flag.ExitOnError)
 	group := fs.String("group", "", "the keyword group (required to pin or unpin; a block without it applies to every group)")
-	lang := fs.String("language", "", "the term's language, to pin: ar, ar-Latn, ckb, kmr or en")
+	lang := fs.String("language", "", "the term's language, to pin or block: ar, ar-Latn, ckb, kmr or en")
 	by := fs.String("by", os.Getenv("USER"), "who (kept with the override)")
 	note := fs.String("note", "", "why (kept with the override)")
 	return withApp("keywords", args, fs, func(ctx context.Context, a *app.App) error {
@@ -118,7 +118,7 @@ func overrideCmd(action string, args []string) error {
 			found = true
 			lifted, err = a.Store.AddKeywordOverride(ctx, o)
 		default:
-			found, err = a.Store.LiftKeywordOverride(ctx, o.Group, o.Term, o.Action, o.By)
+			found, err = a.Store.LiftKeywordOverride(ctx, o)
 		}
 		if err != nil {
 			return err
@@ -134,7 +134,9 @@ func overrideCmd(action string, args []string) error {
 }
 
 // override checks a pin, block, unpin or unblock and gives the term its
-// key, kind, script and (to pin) language and keyword ID.
+// key and kind; to pin or block, its language (kept with the override and
+// published on analysis.keyword_overrides.v1) and script; to pin, its
+// keyword ID.
 func override(action, spelling, group, lang, by, note string) (store.Override, error) {
 	spelling = strings.Join(strings.Fields(spelling), " ")
 	o := store.Override{Group: group, Spelling: spelling, By: by, Note: note, Action: strings.TrimPrefix(action, "un")}
@@ -155,7 +157,7 @@ func override(action, spelling, group, lang, by, note string) (store.Override, e
 	if o.Action == "pin" && group == "" {
 		return o, errors.New("keywords " + action + ": --group is required")
 	}
-	if action != "pin" {
+	if action != "pin" && action != "block" {
 		return o, nil
 	}
 	o.Language, o.Script = keywords.Language(lang), prompt.Script(spelling)
@@ -168,7 +170,10 @@ func override(action, spelling, group, lang, by, note string) (store.Override, e
 	switch o.Language {
 	case "ar", "ar-Latn", "ckb", "kmr", "en":
 	default:
-		return o, errors.New("keywords pin: --language must be ar, ar-Latn, ckb, kmr or en")
+		return o, errors.New("keywords " + action + ": --language must be ar, ar-Latn, ckb, kmr or en")
+	}
+	if action == "block" {
+		return o, nil
 	}
 	if o.KeywordID = contracts.KeywordID(group, o.Language, spelling); !contracts.ValidKeywordID(o.KeywordID) {
 		return o, errors.New("keywords pin: the term gives no valid keyword ID")
@@ -192,8 +197,8 @@ func printOverride(w io.Writer, action, group string, found, lifted bool, st sto
 	if st.Skipped {
 		msg += "; it applies at the job's next pass"
 	} else {
-		msg += fmt.Sprintf("; now %d term(s) activated, %d deactivated, %d blocked; %d record(s) and %d tombstone(s) for the collectors",
-			st.Activated, st.Deactivated, st.Blocked, st.Published, st.Withdrawn)
+		msg += fmt.Sprintf("; now %d term(s) activated, %d deactivated, %d blocked; %d record(s) and %d tombstone(s) for the collectors; %d override record(s)",
+			st.Activated, st.Deactivated, st.Blocked, st.Published, st.Withdrawn, st.Overrides)
 	}
 	_, err := fmt.Fprintln(w, msg)
 	return err

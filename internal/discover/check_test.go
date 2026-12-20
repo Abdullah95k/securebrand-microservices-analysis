@@ -347,7 +347,7 @@ func TestDiscoveryCheck(t *testing.T) {
 		t.Errorf("pinned term's record: %v", m)
 	}
 	// Unpinned, the term goes to the model like any other.
-	if ok, err := s.LiftKeywordOverride(ctx, "zain-iraq", pin.Term, "pin", "test"); err != nil || !ok {
+	if ok, err := s.LiftKeywordOverride(ctx, store.Override{Group: "zain-iraq", Term: pin.Term, Action: "pin", By: "test"}); err != nil || !ok {
 		t.Fatalf("unpin: %v %v", ok, err)
 	}
 	p.answers["#زين_الجديد"] = map[string]any{"relevance": 0.95}

@@ -38,6 +38,9 @@ const (
 	// compacted, keyed by keyword ID; a tombstone when it stops being
 	// active (contracts v1.7.0).
 	AnalysisDiscoveredKeywords = "analysis.discovered_keywords.v1"
+	// The pins and blocks a person set on discovered terms (contracts
+	// v1.10.0), compacted, keyed kwo:<n>: each again when lifted.
+	AnalysisKeywordOverrides = "analysis.keyword_overrides.v1"
 	// The posts' and comments' counts (key: the post ID); the comments'
 	// rank them among their post's comments, when
 	// analysis.comments.metrics_topic (owner D-093).

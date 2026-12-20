@@ -488,13 +488,15 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 					return Every(ctx, "keyword-discovery", cfg.Keywords.Discover.Every, func(ctx context.Context) error {
 						run, err := dj.Run(ctx)
 						// Counts only: neither the groups nor the terms are logged.
-						if run.Days > 0 || run.Requests > 0 || run.Settled.Changed > 0 || run.Settled.Published > 0 || run.Settled.Withdrawn > 0 {
+						if run.Days > 0 || run.Requests > 0 || run.Settled.Changed > 0 || run.Settled.Published > 0 || run.Settled.Withdrawn > 0 ||
+							run.Settled.Overrides > 0 {
 							slog.Info("analysis: keyword discovery", "days", run.Days, "items", run.Items, "matched", run.Matched,
 								"candidates_added", run.Added, "candidates_refreshed", run.Refreshed, "requests", run.Requests,
 								"accepted", run.Accepted, "rejected", run.Rejected, "skipped", run.Skipped, "failed", run.Failed,
 								"deferred", run.Deferred, "activated", run.Settled.Activated, "deactivated", run.Settled.Deactivated,
 								"expired", run.Settled.Expired, "blocked", run.Settled.Blocked, "published", run.Settled.Published,
-								"withdrawn", run.Settled.Withdrawn)
+								"withdrawn", run.Settled.Withdrawn, "overrides", run.Settled.Overrides,
+								"overrides_waiting", run.Settled.OverridesWaiting)
 						}
 						return err
 					})

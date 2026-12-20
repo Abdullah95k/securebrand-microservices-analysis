@@ -568,19 +568,21 @@ Since 20 Dec 2026 (the owner's D-094; the master's answers the same day; design 
   - `analysis.discovered_keywords.published_version` and `live` record what went out. With `publish: false`, changes wait and go out once it is back on; nothing is lost.
   - The pin and block commands publish at once, with the same switch.
   - **Watch:** `sb_analysis_discovered_keyword_changes_total{change="published"|"withdrawn"}` and `sb_analysis_published_total{topic="analysis.discovered_keywords.v1"}`; the log line `keyword discovery` counts `published` and `withdrawn`.
-- **Pins and blocks** (a person's word always wins over the model; the portal later, on a compacted topic from the client service):
+- **Pins and blocks** (a person's word always wins over the model; the portal later, on `portal.keyword_actions.v1`, contracts v1.10.0):
   - `sb-analysis keywords pin --group G --language L [--by who] [--note why] TERM`: always active in group G. The language is ar, ar-Latn, ckb, kmr or en. A term discovery has not found is added (source `pinned`).
-  - `sb-analysis keywords block [--group G] [--by who] [--note why] TERM`: never active; without `--group`, in every group. Blocking a pinned term lifts the pin.
+  - `sb-analysis keywords block [--group G] --language L [--by who] [--note why] TERM`: never active; without `--group`, in every group. Blocking a pinned term lifts the pin. The language (as for a pin) is kept with the block and published; it doesn't narrow the block, which covers the spelling in its group whatever the language.
   - `sb-analysis keywords unpin --group G TERM` and `sb-analysis keywords unblock [--group G] TERM` lift them. An unpinned term goes to the model like any other.
   - TERM is a hashtag with its `#`, or a phrase. G is the group as the list writes it (`zain-iraq`).
   - The command applies the lifecycle at once and prints counts, not terms. Every override stays in `analysis.keyword_overrides`, with who lifted it and when.
+  - **Published** (contracts v1.10.0; with `analysis.keywords.discover.publish`): every pin and block goes out on `analysis.keyword_overrides.v1`, compacted, key `kwo:<n>` (the override's number), in the lifecycle pass's transaction: when set (version 1) and once more when lifted (version 2, with `lifted_at`). A record holds the kind, group (empty for a block on every group), language, spelling, keyword ID (`contracts.KeywordID`; empty without a group), note, when it was set, and the portal's action IDs that set and lifted it (empty from the CLI). So the portal can list live pins and blocks and offer to lift them.
+  - Overrides set before 20 Dec (migration 00032) had no language. They take the language of their term's keyword ID (in their group; for a block on every group, in any group). One whose term discovery never found stays off the topic, counted as `overrides_waiting` in the log line `keyword discovery`. To publish it, lift it and set it again with `--language`.
 - **To look:** `sb-analysis keywords discovered [--days 8]` shows the days counted and the discovered terms per group and state. It shows counts only: no term and no keyword of the owner's list. The log lines `keyword discovery counted a day` and `keyword discovery` give counts only too.
 - **Watch:**
   - `sb_analysis_keyword_discovery_days_total{outcome}` (counted, failed);
   - `sb_analysis_keyword_discovery_items_total{kind}` (all, matched);
   - `sb_analysis_keyword_candidates_total{source,outcome}` (added, refreshed);
   - `sb_analysis_keyword_checks_total{outcome}` (accepted, moved, rejected, skipped, failed, deferred): many `deferred` means the keywords route's budget line is too small or the provider is down;
-  - `sb_analysis_discovered_keyword_changes_total{change}` (activated, deactivated, expired, blocked, published, withdrawn);
+  - `sb_analysis_discovered_keyword_changes_total{change}` (activated, deactivated, expired, blocked, published, withdrawn; overrides: pins and blocks published);
   - `sb_analysis_discovered_keywords{state}`;
   - `sb_analysis_cost_usd_total{route="keywords"}` (the variants and the check together).
 - **A day that failed** is tried again at the next pass. A day the job could not reach is never counted later than `backfill_days` after it.

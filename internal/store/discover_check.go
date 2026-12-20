@@ -193,6 +193,10 @@ type Settled struct {
 	// after a last record that has already expired (not counted in
 	// Published).
 	Published, Withdrawn int
+	// Overrides: records written for analysis.keyword_overrides.v1 (pins
+	// and blocks set or lifted); OverridesWaiting: overrides set before
+	// their language was kept whose term has none, kept off the topic.
+	Overrides, OverridesWaiting int
 	// Skipped: another replica was settling.
 	Skipped bool
 }
@@ -215,7 +219,8 @@ type Settled struct {
 // being active, and when an active term's score or expiry changes (it is
 // published again). With l.Publish, every change since the last
 // publication goes to analysis.discovered_keywords.v1 in the same
-// transaction (publishDiscovered).
+// transaction (publishDiscovered), and so does every pin and block set or
+// lifted, to analysis.keyword_overrides.v1 (publishOverrides).
 func (s *Store) SettleDiscovered(ctx context.Context, now time.Time, l Lifecycle) (Settled, error) {
 	var out Settled
 	perGroup, total := l.MaxPerGroup, l.MaxActive
@@ -291,7 +296,10 @@ func (s *Store) SettleDiscovered(ctx context.Context, now time.Time, l Lifecycle
 			return nil
 		}
 		var err error
-		out.Published, out.Withdrawn, err = publishDiscovered(ctx, tx, now)
+		if out.Published, out.Withdrawn, err = publishDiscovered(ctx, tx, now); err != nil {
+			return err
+		}
+		out.Overrides, out.OverridesWaiting, err = publishOverrides(ctx, tx, now)
 		return err
 	})
 	return out, err
@@ -303,8 +311,13 @@ type Override struct {
 	Group, Term, Spelling, Kind string
 	Action                      string // pin | block
 	By, Note                    string
-	// For a pin: the term's language, script and keyword ID.
+	// Language: the term's, as set (kept with the override, for
+	// analysis.keyword_overrides.v1). For a pin, also its script and
+	// keyword ID (the term discovery adds).
 	Language, Script, KeywordID string
+	// ActionID: the portal.keyword_actions.v1 action setting or lifting
+	// it ("" from the CLI).
+	ActionID string
 }
 
 // Override errors.
@@ -331,15 +344,17 @@ func (s *Store) AddKeywordOverride(ctx context.Context, o Override) (bool, error
 			}
 		}
 		if o.Action == "block" {
-			tag, err := tx.Exec(ctx, `UPDATE analysis.keyword_overrides SET lifted_at = now(), lifted_by = $3
-				WHERE grp = $1 AND term = $2 AND action = 'pin' AND lifted_at IS NULL`, o.Group, o.Term, o.By)
+			tag, err := tx.Exec(ctx, `UPDATE analysis.keyword_overrides SET lifted_at = now(), lifted_by = $3,
+					lifted_by_action = nullif($4, ''), version = version + 1
+				WHERE grp = $1 AND term = $2 AND action = 'pin' AND lifted_at IS NULL`, o.Group, o.Term, o.By, o.ActionID)
 			if err != nil {
 				return err
 			}
 			lifted = tag.RowsAffected() > 0
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO analysis.keyword_overrides (grp, term, spelling, action, by_whom, note)
-			VALUES ($1, $2, $3, $4, $5, nullif($6, '')) ON CONFLICT DO NOTHING`, o.Group, o.Term, o.Spelling, o.Action, o.By, o.Note)
+		tag, err := tx.Exec(ctx, `INSERT INTO analysis.keyword_overrides (grp, term, spelling, action, by_whom, note, language, set_by_action)
+			VALUES ($1, $2, $3, $4, $5, nullif($6, ''), nullif($7, ''), nullif($8, '')) ON CONFLICT DO NOTHING`,
+			o.Group, o.Term, o.Spelling, o.Action, o.By, o.Note, o.Language, o.ActionID)
 		if err != nil {
 			return err
 		}
@@ -364,11 +379,13 @@ func (s *Store) AddKeywordOverride(ctx context.Context, o Override) (bool, error
 	return lifted, err
 }
 
-// LiftKeywordOverride lifts a live pin or block (the row stays, with who
-// lifted it and when). It reports whether there was one.
-func (s *Store) LiftKeywordOverride(ctx context.Context, grp, term, action, by string) (bool, error) {
-	tag, err := s.DB.Exec(ctx, `UPDATE analysis.keyword_overrides SET lifted_at = now(), lifted_by = $4
-		WHERE grp = $1 AND term = $2 AND action = $3 AND lifted_at IS NULL`, grp, term, action, by)
+// LiftKeywordOverride lifts a live pin or block (o's group, term and
+// action; the row stays, with who lifted it, when, and the portal's action
+// if any). It reports whether there was one.
+func (s *Store) LiftKeywordOverride(ctx context.Context, o Override) (bool, error) {
+	tag, err := s.DB.Exec(ctx, `UPDATE analysis.keyword_overrides SET lifted_at = now(), lifted_by = $4,
+			lifted_by_action = nullif($5, ''), version = version + 1
+		WHERE grp = $1 AND term = $2 AND action = $3 AND lifted_at IS NULL`, o.Group, o.Term, o.Action, o.By, o.ActionID)
 	return tag.RowsAffected() > 0, err
 }
 

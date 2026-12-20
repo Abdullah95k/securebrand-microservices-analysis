@@ -34,7 +34,8 @@ func TestPrintDiscovered(t *testing.T) {
 
 // TestOverride: a hashtag keeps its # in its key, a phrase is normalised;
 // a pin needs a group and a language of the closed list (Arabizi told
-// apart by the script), and gets a keyword ID; a block may have no group;
+// apart by the script), and gets a keyword ID; a block needs a language
+// and may have no group;
 // unpin and unblock lift the pin or the block; the message names no term.
 func TestOverride(t *testing.T) {
 	o, err := override("pin", " #زين_كاش ", "zain-iraq", "ar", "", "")
@@ -45,10 +46,13 @@ func TestOverride(t *testing.T) {
 	if o, err := override("pin", "zain cash", "zain-iraq", "ar", "me", ""); err != nil || o.Language != "ar-Latn" || o.Term != "zain cash" {
 		t.Fatalf("Arabizi pin %+v (%v)", o, err)
 	}
+	if o, err := override("block", "باقة", "", "ckb", "me", ""); err != nil || o.Language != "ckb" || o.KeywordID != "" {
+		t.Fatalf("block %+v (%v)", o, err)
+	}
 	for _, bad := range [][3]string{{"pin", "x y", ""}, {"pin", "باقة", "zain-iraq"}, {"block", "", ""}, {"unpin", "باقة", ""},
-		{"block", "باقة", "Zain Iraq"}} {
+		{"block", "باقة", "Zain Iraq"}, {"block", "باقة", ""}} {
 		lang := ""
-		if bad[1] == "x y" {
+		if bad[1] == "x y" || bad[2] == "Zain Iraq" {
 			lang = "ar"
 		}
 		if _, err := override(bad[0], bad[1], bad[2], lang, "me", ""); err == nil {
