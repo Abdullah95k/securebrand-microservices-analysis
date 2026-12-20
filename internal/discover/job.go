@@ -9,6 +9,8 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ametrics"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider/registry"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
 
@@ -36,7 +38,15 @@ type Job struct {
 	// Now is the clock (time.Now when nil).
 	Now func() time.Time
 
-	waitLogged bool
+	// The model check, on the keywords route (none when Providers is
+	// nil): its provider and model, pricing, and the budget (Allow checks
+	// the day's and the route's before each request).
+	Providers *registry.Registry
+	Pricing   provider.Pricing
+	Route     config.Route
+	Allow     func(ctx context.Context, route string, est float64) (bool, error)
+
+	waitLogged, downLogged bool
 }
 
 // Run counts one pass.
@@ -47,6 +57,12 @@ type Run struct {
 	Added, Refreshed int
 	// Waiting: the owner's list is not there yet.
 	Waiting bool
+	// The model check: requests, terms accepted (here or in another
+	// group), rejected, left out of the answer (skipped), in a failed
+	// request, and put off to the next pass (budget or provider).
+	Requests, Accepted, Rejected, Skipped, Failed, Deferred int
+	// Settled: what the lifecycle changed.
+	Settled store.Settled
 }
 
 func (j *Job) now() time.Time {
@@ -65,7 +81,9 @@ func (j *Job) Latest(now time.Time) time.Time {
 
 // Run counts the days not yet counted, from BackfillDays before the latest
 // day to the latest, then writes the candidates of the latest day once it
-// is counted.
+// is counted. Every pass then asks the model about the terms due (while
+// the budget allows) and applies the lifecycle: caps, expiry, pins and
+// blocks.
 func (j *Job) Run(ctx context.Context) (Run, error) {
 	var run Run
 	now := j.now()
@@ -75,25 +93,65 @@ func (j *Job) Run(ctx context.Context) (Run, error) {
 	if err != nil {
 		return run, err
 	}
-	if counted[latest] {
-		return run, j.gauge(ctx)
+	var m *Matcher
+	var tracked []string
+	built := false
+	matcher := func() (*Matcher, []string, error) {
+		if !built {
+			var err error
+			if m, tracked, err = j.matcher(ctx, now); err != nil {
+				return nil, nil, err
+			}
+			built = true
+		}
+		return m, tracked, nil
 	}
-	kws, err := j.Store.DiscoveryKeywords(ctx)
-	if err != nil {
+	if !counted[latest] {
+		if _, _, err := matcher(); err != nil {
+			return run, err
+		}
+		if m == nil {
+			run.Waiting = true
+			if !j.waitLogged {
+				slog.Info("analysis: keyword discovery waits for the owner's list")
+				j.waitLogged = true
+			}
+			return run, nil
+		}
+		j.waitLogged = false
+		if err := j.count(ctx, first, latest, counted, m, tracked, &run); err != nil {
+			return run, err
+		}
+	}
+	if counted[latest] && j.Providers != nil {
+		if err := j.check(ctx, now, latest, &run, matcher); err != nil {
+			return run, err
+		}
+	}
+	if run.Settled, err = j.Store.SettleDiscovered(ctx, now, store.Lifecycle{ExpireAfter: j.Cfg.ExpireAfter,
+		MaxPerGroup: j.Cfg.MaxPerGroup, MaxActive: j.Cfg.MaxActive}); err != nil {
 		return run, err
 	}
-	if len(kws) == 0 {
-		run.Waiting = true
-		if !j.waitLogged {
-			slog.Info("analysis: keyword discovery waits for the owner's list")
-			j.waitLogged = true
+	st := run.Settled
+	for change, n := range map[string]int{"activated": st.Activated, "deactivated": st.Deactivated, "expired": st.Expired, "blocked": st.Blocked} {
+		if n > 0 {
+			ametrics.DiscoveryChanges.WithLabelValues(change).Add(float64(n))
 		}
-		return run, nil
 	}
-	j.waitLogged = false
+	return run, j.gauge(ctx)
+}
+
+// matcher builds the matcher from the owner's list, its variants and the
+// entities approved lately, and lists the groups that are tracked
+// entities. It returns a nil matcher when the list is not there yet.
+func (j *Job) matcher(ctx context.Context, now time.Time) (*Matcher, []string, error) {
+	kws, err := j.Store.DiscoveryKeywords(ctx)
+	if err != nil || len(kws) == 0 {
+		return nil, nil, err
+	}
 	ents, aliases, err := j.Store.RecentEntities(ctx, now.Add(-recentEntities))
 	if err != nil {
-		return run, err
+		return nil, nil, err
 	}
 	in := make([]Keyword, len(kws))
 	for i, k := range kws {
@@ -110,9 +168,15 @@ func (j *Job) Run(ctx context.Context) (Run, error) {
 			}
 		}
 	}
+	return m, tracked, nil
+}
+
+// count counts the days not counted, then writes the latest day's
+// candidates once it is counted.
+func (j *Job) count(ctx context.Context, first, latest time.Time, counted map[time.Time]bool, m *Matcher, tracked []string, run *Run) error {
 	keys, err := j.Store.DiscoveredKeys(ctx)
 	if err != nil {
-		return run, err
+		return err
 	}
 	for d := first; !d.After(latest); d = d.AddDate(0, 0, 1) {
 		if counted[d] {
@@ -121,7 +185,7 @@ func (j *Job) Run(ctx context.Context) (Run, error) {
 		items, matched, written, err := j.countDay(ctx, d, m, tracked, keys)
 		if err != nil {
 			ametrics.DiscoveryDays.WithLabelValues("failed").Inc()
-			return run, err
+			return err
 		}
 		if written {
 			run.Days++
@@ -130,27 +194,28 @@ func (j *Job) Run(ctx context.Context) (Run, error) {
 			counted[d] = true
 		}
 	}
-	if counted[latest] {
-		cs, err := j.Candidates(ctx, latest, m)
-		if err != nil {
-			return run, err
-		}
-		added, err := j.Store.UpsertDiscoveryCandidates(ctx, latest, cs)
-		if err != nil {
-			return run, err
-		}
-		for i, ok := range added {
-			outcome := "refreshed"
-			if ok {
-				outcome = "added"
-				run.Added++
-			} else {
-				run.Refreshed++
-			}
-			ametrics.DiscoveryCands.WithLabelValues(cs[i].Source, outcome).Inc()
-		}
+	if !counted[latest] {
+		return nil
 	}
-	return run, j.gauge(ctx)
+	cs, err := j.Candidates(ctx, latest, m)
+	if err != nil {
+		return err
+	}
+	added, err := j.Store.UpsertDiscoveryCandidates(ctx, latest, cs)
+	if err != nil {
+		return err
+	}
+	for i, ok := range added {
+		outcome := "refreshed"
+		if ok {
+			outcome = "added"
+			run.Added++
+		} else {
+			run.Refreshed++
+		}
+		ametrics.DiscoveryCands.WithLabelValues(cs[i].Source, outcome).Inc()
+	}
+	return nil
 }
 
 // countDay counts one day in two passes over its items: the matched items'

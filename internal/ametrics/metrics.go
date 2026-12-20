@@ -44,6 +44,8 @@ var (
 	DiscoveryItems    = metrics.AnalysisDiscoveryItems
 	DiscoveryCands    = metrics.AnalysisDiscoveryCandidates
 	Discovered        = metrics.AnalysisDiscovered
+	DiscoveryChecks   = metrics.AnalysisDiscoveryChecks
+	DiscoveryChanges  = metrics.AnalysisDiscoveryChanges
 	CandidatesRecv    = metrics.AnalysisCandidatesReceived
 	CandidateScores   = metrics.AnalysisCandidateScores
 	CandidatesPending = metrics.AnalysisCandidatesPending

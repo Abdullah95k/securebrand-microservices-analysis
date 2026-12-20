@@ -279,7 +279,8 @@ analysis:
     max_variants: 30
     # The keyword list that grows (REQ-027, the owner's D-094): daily counts
     # of the hashtags and phrases in items matched to a keyword group, and
-    # candidates from them. Off by default; counts only, no item text kept.
+    # candidates from them, checked by the model on the keywords route.
+    # Off by default; counts only, no item text kept.
     discover:
       enabled: false
       every: 1h
@@ -297,6 +298,19 @@ analysis:
       max_daily_terms: 2000  # per group and day
       max_candidates: 50     # per group and pass
       max_terms_in_memory: 1000000
+      # The model check (keywords route): about $0.0012 a request.
+      per_request: 25
+      max_requests: 20       # per pass (hourly)
+      snippets: 3            # per candidate, from items analysis reads
+      snippet_runes: 200
+      snippet_days: 3
+      min_relevance: 0.7
+      ask_again_after: 720h  # 30 days after a reject, unless the items triple
+      evidence_factor: 3
+      recheck_after: 720h    # 30 days after an accept
+      expire_after: 336h     # 14 days without a matching item
+      max_per_group: 20
+      max_active: 500
   # Candidate scores (the owner, 20 Dec 2026): a relevance score for every
   # account discovery finds (discovery.candidate.v1), on
   # analysis.candidate_score.v1; no model, no cost. Bands: high from 0.7,

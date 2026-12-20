@@ -9,10 +9,17 @@
 4. Portal pins and blocks come later, on a compacted topic from the client service keyed by `keyword_id`; the CLI until then.
 5. No person approves each term: terms go live automatically (the master tells the owner). The model rejects private persons' names, and blocking stays possible.
 
-**Built:** PR 1 (counting and candidates), with these refinements:
+**Built:** PR 1 (counting and candidates, #90), with these refinements:
 - A phrase holding one of the owner's keywords as whole words is never a candidate (a search for the keyword already finds it).
 - Rising terms also need 2 sources, and a rising phrase needs the lift.
 - An approved entity is never a private person.
+
+**Built:** PR 2 (the model check and the lifecycle), with these refinements:
+- The extracts come only from items analysis reads, never from comments held unread (D-093), and contact details are masked.
+- The model may move a term to another group shown; it is then accepted there and rejected where it was found.
+- An expired term's last match is followed for 30 days, so it comes back without a model call when items match it again; once its decision is over 30 days old it is rechecked.
+- A term the model leaves out of its answer is asked again 6 hours later.
+- Blocking a pinned term lifts the pin; an unpinned term goes to the model like any other.
 
 ## In one paragraph
 

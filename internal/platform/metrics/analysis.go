@@ -71,6 +71,8 @@ var (
 	AnalysisDiscoveryItems      = analysisCounter("keyword_discovery_items_total", "Items read by the keyword discovery's daily count, by kind (all; matched: matched to a keyword group).", "kind")
 	AnalysisDiscoveryCandidates = analysisCounter("keyword_candidates_total", "Discovered keyword candidates written, by source (hashtag, phrase, rising, entity) and outcome (added; refreshed: evidence of a term already there).", "source", "outcome")
 	AnalysisDiscovered          = analysisGaugeVec("discovered_keywords", "Discovered keywords, by state (candidate, accepted, active, rejected, expired, blocked).", "state")
+	AnalysisDiscoveryChecks     = analysisCounter("keyword_checks_total", "Discovered keywords checked by the model, by outcome (accepted; moved: accepted in another group; rejected; skipped: left out of the answer, asked again later; failed: the request failed; deferred: budget reached or provider down, asked at the next pass).", "outcome")
+	AnalysisDiscoveryChanges    = analysisCounter("discovered_keyword_changes_total", "Lifecycle changes of discovered keywords, by change (activated; deactivated: stopped being active; expired; blocked).", "change")
 	AnalysisTranscriptions      = analysisCounter("transcriptions_total", "Speech-to-text calls by provider and outcome (ok, error; unavailable: no server reachable, the video comes back later without losing a try; frames_only: no slot or server near the video's deadline, analysed from its frames alone).", "provider", "outcome")
 	AnalysisSTTDeferred         = analysisCounter("stt_deferred_total", "Videos put back for later because speech-to-text was busy (analysis.media.video.stt_concurrency) or no server could be reached.")
 

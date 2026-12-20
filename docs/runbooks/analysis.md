@@ -394,8 +394,8 @@ Since 20 Dec 2026 (the owner), each keyword of the owner's list gets the other w
 
 ## The keyword list that grows (REQ-027)
 
-Since 20 Dec 2026 (the owner's D-094; the master's answers the same day; design in [`keyword-discovery-plan.md`](../master/keyword-discovery-plan.md)). Once a day, analysis counts the hashtags and short phrases in items matched to a keyword group, and the terms that keep coming back or are rising become **candidates**. Entities approved in the last week that appear in those items become candidates too. A model checks each candidate in a later change (PR 2), and accepted terms go to the collectors on `analysis.discovered_keywords.v1` (PR 3, after contracts v1.7.0). Until then candidates are only stored.
-- **On:** `analysis.keywords.discover.enabled: true`. Off by default. It needs the owner's list (`keywords.enabled` in the chart, which sets `analysis.keywords.file`). It runs on the component of the scheduled jobs (the `rollup` role). No model, no cost.
+Since 20 Dec 2026 (the owner's D-094; the master's answers the same day; design in [`keyword-discovery-plan.md`](../master/keyword-discovery-plan.md)). Once a day, analysis counts the hashtags and short phrases in items matched to a keyword group, and the terms that keep coming back or are rising become **candidates**. Entities approved in the last week that appear in those items become candidates too. A model checks each candidate, and accepted terms become **active**, within caps, until they stop matching. Active terms go to the collectors on `analysis.discovered_keywords.v1` in a later change (PR 3, after contracts v1.7.0); until then they are only stored. No person approves each term (the master, 20 Dec): terms go live automatically, and a person can block or pin any term.
+- **On:** `analysis.keywords.discover.enabled: true`. Off by default. It needs the owner's list (`keywords.enabled` in the chart, which sets `analysis.keywords.file`). It runs on the component of the scheduled jobs (the `rollup` role). The count costs nothing; the model check runs on the keywords route (below).
 - **Matched items:** an item is matched to group G when its text has one of G's keywords or one of their current unambiguous variants (the matcher of the D-093 brand reason), or its current analysis mentions the tracked entity whose ID is G. Discovered terms never count as a match (no drift). Posts and comments are counted, including comments held unread under D-093.
 - **When:** every `every` (1 hour) the job looks for a day to count. An Iraq-time day is counted once, `settle` (3 hours) after it ends, so at 03:00 the next day. On the first run, the `backfill_days` (7) before yesterday are counted too, which gives rising terms their baseline at once. A day is counted in two passes over its items: first the matched items' terms per group, then the kept terms among all items. A database lock keeps two replicas from writing the same day.
 - **Terms:**
@@ -423,15 +423,37 @@ Since 20 Dec 2026 (the owner's D-094; the master's answers the same day; design 
   - At most `max_candidates` (50) per group per pass, the most items first.
   - New terms go to `analysis.discovered_keywords` in state `candidate`. A term already there keeps its state and gets fresh evidence (items, authors, sources, trend, lift).
   - Nothing is deleted.
-- **To look:** `sb-analysis keywords discovered [--days 8]` shows the days counted and the discovered terms per group and state. It shows counts only: no term and no keyword of the owner's list. The log line `keyword discovery counted a day` gives counts only too.
+- **The model check** (every pass, hourly, once the latest day is counted):
+  - Who is asked: terms never decided (candidates, and a pinned term once unpinned); rejected terms found again on the latest day, once `ask_again_after` (30 days) has passed or their items reached `evidence_factor` (3) times those they were rejected on; accepted or active terms after `recheck_after` (30 days). Pinned and blocked terms are never asked. Never-asked terms go first, then the most items.
+  - How: `per_request` (25) terms in one request, at most `max_requests` (20) a pass, on the keywords route (`analysis.keywords.route`, Claude Haiku) within its budget line (`daily_usd`, $1, shared with the keyword variants) and the day's budget. About 4k input and 1.5k output tokens a request, about $0.0012. A budget reached or a provider down puts the rest off to the next pass. Each request is logged in `analysis.provider_requests` on route `keywords`, with numbers as references, never the terms.
+  - What the model sees: every group with its keywords and variants (a term's own group with up to 15, others with 3; past 40 groups only the request's own groups), the entity's name and type for a tracked group or an entity term, the evidence (items, authors, accounts, trend) and up to `snippets` (3) extracts of `snippet_runes` (200) from the group's items of the last `snippet_days` (3) days. **Extracts come only from items analysis reads, never from a comment held unread (D-093).** Tagged accounts, links, e-mail addresses and phone numbers are masked. Extracts are not stored.
+  - What it answers per term: accept or reject, the group it belongs to (it may move a term to another group shown), relevance (0 to 1), generic, spam, unsafe (a private person's name, a slur, sexual or violent terms, anything a collector should not search), ambiguous, language and a short reason.
+  - **Accepted:** accept, relevance at least `min_relevance` (0.7), and not generic, spam or unsafe. Accepted in another group: the term is accepted there and rejected where it was found. A term left out of the answer is asked again 6 hours later.
+  - Every decision is kept in `analysis.discovered_keyword_decisions` (append-only) with its evidence, model, prompt version (`dk1`) and request ID.
+- **Active terms** (the lifecycle, every pass, after the check):
+  - The score is the decision's relevance times the evidence, 1 − e^(−items/20).
+  - Active: accepted, with a matching item in the last `expire_after` (14 days), among the `max_per_group` (20) best of its group by score and the `max_active` (500) best in all. One pushed out of the caps waits as `accepted`.
+  - A term with no matching item for 14 days becomes `expired`. It comes back without a new model call when items match it again (its last match is followed for 30 days after it expires).
+  - A pinned term is always active, with no expiry, outside both caps. A blocked term is never active and never a candidate.
+  - States: `candidate`, `accepted`, `active`, `rejected`, `expired`, `blocked`. The version of a term grows when it becomes or stops being active, and when an active term's score or expiry changes (PR 3 publishes it again).
+- **Pins and blocks** (a person's word always wins over the model; the portal later, on a compacted topic from the client service):
+  - `sb-analysis keywords pin --group G --language L [--by who] [--note why] TERM`: always active in group G. The language is ar, ar-Latn, ckb, kmr or en. A term discovery has not found is added (source `pinned`).
+  - `sb-analysis keywords block [--group G] [--by who] [--note why] TERM`: never active; without `--group`, in every group. Blocking a pinned term lifts the pin.
+  - `sb-analysis keywords unpin --group G TERM` and `sb-analysis keywords unblock [--group G] TERM` lift them. An unpinned term goes to the model like any other.
+  - TERM is a hashtag with its `#`, or a phrase. G is the group as the list writes it (`zain-iraq`).
+  - The command applies the lifecycle at once and prints counts, not terms. Every override stays in `analysis.keyword_overrides`, with who lifted it and when.
+- **To look:** `sb-analysis keywords discovered [--days 8]` shows the days counted and the discovered terms per group and state. It shows counts only: no term and no keyword of the owner's list. The log lines `keyword discovery counted a day` and `keyword discovery` give counts only too.
 - **Watch:**
   - `sb_analysis_keyword_discovery_days_total{outcome}` (counted, failed);
   - `sb_analysis_keyword_discovery_items_total{kind}` (all, matched);
   - `sb_analysis_keyword_candidates_total{source,outcome}` (added, refreshed);
-  - `sb_analysis_discovered_keywords{state}`.
+  - `sb_analysis_keyword_checks_total{outcome}` (accepted, moved, rejected, skipped, failed, deferred): many `deferred` means the keywords route's budget line is too small or the provider is down;
+  - `sb_analysis_discovered_keyword_changes_total{change}` (activated, deactivated, expired, blocked);
+  - `sb_analysis_discovered_keywords{state}`;
+  - `sb_analysis_cost_usd_total{route="keywords"}` (the variants and the check together).
 - **A day that failed** is tried again at the next pass. A day the job could not reach is never counted later than `backfill_days` after it.
 - **Erasure:** these tables hold counts and public terms, not items or authors. Erasure touches none of them.
-- **Off:** `analysis.keywords.discover.enabled: false`. Everything counted stays.
+- **Off:** `analysis.keywords.discover.enabled: false`. Everything counted and decided stays.
 
 ## Candidate scores
 
@@ -614,6 +636,7 @@ The password file is created by the operator. Never pass passwords on the comman
 | `sb_analysis_tokens_total`, `sb_analysis_cost_usd_total` | token usage and spend by model and route |
 | `sb_analysis_keyword_discovery_days_total{outcome}`, `sb_analysis_keyword_discovery_items_total{kind}` | the keyword list that grows: days counted (or failed), items read and matched |
 | `sb_analysis_keyword_candidates_total{source,outcome}`, `sb_analysis_discovered_keywords{state}` | discovered keyword candidates written, and discovered terms by state |
+| `sb_analysis_keyword_checks_total{outcome}`, `sb_analysis_discovered_keyword_changes_total{change}` | the model check of discovered terms, and their lifecycle (activated, deactivated, expired, blocked) |
 | `sb_analysis_queue_depth`, `sb_analysis_queue_oldest_seconds` | queue by lane and route |
 | `sb_analysis_spent_today_usd`, `sb_analysis_budget_paused` | budget |
 | `sb_analysis_media_total`, `sb_analysis_media_ttl_at_risk` | media outcomes and deadlines |

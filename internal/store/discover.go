@@ -118,6 +118,10 @@ type DiscoveryItem struct {
 // item's Mentioned lists the groups among groups whose entity its current
 // analysis mentions (none looked up when groups is empty).
 func (s *Store) ScanDiscoveryItems(ctx context.Context, from, to time.Time, groups []string, fn func(DiscoveryItem) error) error {
+	return s.scanDiscovery(ctx, from, to, groups, true, fn)
+}
+
+func (s *Store) scanDiscovery(ctx context.Context, from, to time.Time, groups []string, held bool, fn func(DiscoveryItem) error) error {
 	rows, err := s.DB.Query(ctx, `SELECT coalesce(c.text, ''), coalesce(c.hashtags, '{}'), coalesce(c.tag_spans, '{}'), c.author_key, c.source_id,
 			coalesce(CASE WHEN cardinality($3::text[]) > 0 THEN (SELECT array_agg(DISTINCT m.entity_id ORDER BY m.entity_id) FROM analysis.entity_mentions m
 				JOIN analysis.analyses a ON a.created_at = m.created_at AND a.content_id = m.content_id AND a.version = m.version AND a.is_current
@@ -129,7 +133,7 @@ func (s *Store) ScanDiscoveryItems(ctx context.Context, from, to time.Time, grou
 			CASE WHEN jsonb_typeof(h.item->'Hashtags') = 'array' THEN ARRAY(SELECT jsonb_array_elements_text(h.item->'Hashtags')) ELSE '{}' END,
 			'{}', h.author_key, h.source_id, '{}', h.item->'RemoveSpans'
 		FROM analysis.comment_holds h
-		WHERE h.created_at >= $1 AND h.created_at < $2 AND h.status = 'visible' AND h.read_at IS NULL`, from, to, groups)
+		WHERE $4 AND h.created_at >= $1 AND h.created_at < $2 AND h.status = 'visible' AND h.read_at IS NULL`, from, to, groups, held)
 	if err != nil {
 		return err
 	}
@@ -244,9 +248,11 @@ func (s *Store) WriteDiscoveryDay(ctx context.Context, d DiscoveryDay) (bool, er
 }
 
 // DiscoveredKeys returns the keys of discovered terms whose last match is
-// followed (accepted, active) and of pinned terms.
+// followed: accepted, active, expired in the last 30 days (they come back
+// when items match them again), and pinned.
 func (s *Store) DiscoveredKeys(ctx context.Context) ([]string, error) {
-	rows, err := s.DB.Query(ctx, `SELECT term FROM analysis.discovered_keywords WHERE state IN ('accepted', 'active')
+	rows, err := s.DB.Query(ctx, `SELECT term FROM analysis.discovered_keywords
+		WHERE state IN ('accepted', 'active') OR (state = 'expired' AND expires_at > now() - interval '30 days')
 		UNION SELECT term FROM analysis.keyword_overrides WHERE action = 'pin' AND lifted_at IS NULL`)
 	if err != nil {
 		return nil, err
