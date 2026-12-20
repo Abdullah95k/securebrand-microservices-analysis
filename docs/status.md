@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 21:59 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 22:15 (Iraq time).*
 
 ## Where it stands
 
@@ -796,3 +796,6 @@
   - The published person now carries `person_ref` and `merged_into`. New: migration 00035 (`analysis.persons.merged_into`).
   - An action refused as "not built" by part 1 is tried again.
   - The consumer stays **off by default** until the master turns it on (`analysis.faces.actions.enabled`, with faces on in the media role). The topic exists, with read access for analysis on it and on every group (platform #265, the master at 21:52). The platform's writer stores the two new person fields (platform #272). No topic, field or schema others use changed. No AI cost.
+- **20 Dec, 22:14 Iraq time: F5 part 2 merged** (`307f14f`, pull request #111) and sent to the master to pin.
+- **20 Dec, 22:17 Iraq time: the master pinned `307f14f`** (platform #274). F4 and F5 are complete on both sides. The platform's writer stores `person_ref` and `merged_into` (platform migration 0009, writer at `c4f88eb`).
+  - `analysis.faces.actions.enabled` stays off. It will be turned on together with `analysis.faces.enabled`, once the new face server is up and the owner switches faces on.
