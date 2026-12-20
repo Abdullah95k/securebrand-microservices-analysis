@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 17:49 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 17:50 (Iraq time).*
 
 ## Where it stands
 
@@ -681,7 +681,7 @@
   - **A daily cap, at the master's request:** `analysis.faces.avatar_daily_cap` (200,000 a day, Iraq time, all pods together; migration 00025). A picture already looked at uses none of the cap. Over the cap, a picture waits for the next day; near its deadline it goes on without its faces.
   - **New metric:** `sb_analysis_face_avatars_total`. No topic, field or schema changed, and no AI cost.
 - **20 Dec, 17:36 Iraq time: F2c merged (#98, `faaf64e`) and sent to the master to pin.**
-- **20 Dec, 17:49 Iraq time: REQ-028 F3a built (unknown groups and possible matches; pull request open).** Off until `faces.enabled`.
+- **20 Dec, 17:50 Iraq time: REQ-028 F3a built (unknown groups and possible matches; pull request open).** Off until `faces.enabled`.
   - Every face kept gets its unknown group ("Unknown person #N"): it joins the group most of its nearest faces are in, if the group's centre is close too, or starts a new one. A face or a group like a known person gets a **possible match** for a person to confirm. Two alike groups get a **merge proposal**. Nothing is linked or merged without a person: the actions come in F3b. `auto_link` stays off (the master: possible matches only until the calibration).
   - **New:** migration 00026 (`analysis.persons`, `analysis.face_proposals`), the table `analysis.face_groups` (made at start), settings under `analysis.faces.match`, and the metrics `sb_analysis_faces_matched_total`, `sb_analysis_face_proposals_total` and `sb_analysis_faces_unmatched`.
   - Erasure: an erased file's faces leave their groups, whose centres are worked out again. No topic, field or schema changed, and no AI cost.
