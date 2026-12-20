@@ -626,12 +626,29 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 	var images []provider.Image
 	var audio []byte
 	if j.IsVideo() {
-		f, err := w.video(ctx, j, videoPath)
+		f, err := w.video(ctx, j, videoPath, true)
 		if err != nil {
 			return nil, err
 		}
 		defer func() { _ = f.Close() }()
+		// Its faces, from the frames as taken (larger with faces on),
+		// before the paid call; as for an image.
+		if w.facesOn(j) {
+			if err := w.videoFaces(ctx, j, videoPath, f); err != nil {
+				if w.facesCanWait(j) {
+					return nil, err
+				}
+				ametrics.FaceFiles.WithLabelValues("missed").Inc()
+				slog.Warn("analysis: faces not looked for, near the file's deadline; analysed without them", "media", j.MediaID, "err", err)
+			}
+		}
+		shrink := w.frameSide(j) > w.Cfg.Video.FrameSide
 		for _, img := range f.Images {
+			if shrink {
+				if img, err = Resize(img, w.Cfg.Video.FrameSide, 0); err != nil {
+					return nil, err
+				}
+			}
 			images = append(images, provider.Image{MediaType: "image/jpeg", Data: img})
 		}
 		audio = f.Audio
@@ -883,11 +900,14 @@ func (w *Worker) fetchVideo(ctx context.Context, j core.MediaJob) (string, error
 	return name, nil
 }
 
-func (w *Worker) video(ctx context.Context, j core.MediaJob, path string) (*Frames, error) {
+// video takes a video's frames (at frameSide, but not enlarged past the
+// video's own size beyond media.video.frame_side) and, withAudio, its
+// audio.
+func (w *Worker) video(ctx context.Context, j core.MediaJob, path string, withAudio bool) (*Frames, error) {
 	vctx, cancel := context.WithTimeout(ctx, w.Cfg.Video.Timeout)
 	defer cancel()
 	v := w.Cfg.Video
-	return ExtractFrames(vctx, v.FFmpeg, path, v.TempDir, j.DurationMS, v.MaxFrames, v.FrameSide, v.MaxSeconds)
+	return extractFrames(vctx, v.FFmpeg, path, v.TempDir, j.DurationMS, v.MaxFrames, w.frameSide(j), v.FrameSide, v.MaxSeconds, withAudio)
 }
 
 // call sends the request to the route's provider, or its fallback when the

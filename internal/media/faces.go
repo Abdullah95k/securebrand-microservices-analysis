@@ -7,7 +7,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -19,12 +22,14 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
 
-// Faces (REQ-028, the owner's D-095): while the worker holds an image, it
-// sends it to the face server and keeps the faces found (analysis.faces),
-// their crops in the faces bucket. Faces belong to the file: a file with
-// the same SHA-256 as one looked at before is only linked to this media.
-// No AI provider is involved, so the vision budget doesn't hold faces
-// back: a file waiting for the budget has its faces looked for first.
+// Faces (REQ-028, the owner's D-095): while the worker holds an image or a
+// video's frames, it sends them to the face server and keeps the faces
+// found (analysis.faces), their crops in the faces bucket; a video keeps
+// the best face of each person it shows, with its frame's time. Faces
+// belong to the file: a file with the same SHA-256 as one looked at before
+// is only linked to this media. No AI provider is involved, so the vision
+// budget doesn't hold faces back: a file waiting for the budget has its
+// faces looked for first.
 
 // FaceFinder finds the faces in an image (faces.Client).
 type FaceFinder interface {
@@ -60,10 +65,20 @@ func (m MinioCrops) Delete(ctx context.Context, key string) error {
 // after analysis.faces.retry_after without losing a try.
 var errFacesUnavailable = errors.New("media: faces not looked for")
 
-// facesOn reports whether this job's faces are looked for: faces set up,
-// and an image (video frames follow in F2b).
-func (w *Worker) facesOn(j core.MediaJob) bool {
-	return w.Faces != nil && w.Crops != nil && !j.IsVideo()
+// facesOn reports whether this job's faces are looked for: faces set up
+// (images and videos alike).
+func (w *Worker) facesOn(core.MediaJob) bool {
+	return w.Faces != nil && w.Crops != nil
+}
+
+// frameSide is the size a video's frames are taken at: analysis.faces.
+// frame_side with faces on (the vision call gets them shrunk to media.
+// video.frame_side), else media.video.frame_side.
+func (w *Worker) frameSide(j core.MediaJob) int {
+	if w.facesOn(j) && w.P.Cfg.Faces.FrameSide > w.Cfg.Video.FrameSide {
+		return w.P.Cfg.Faces.FrameSide
+	}
+	return w.Cfg.Video.FrameSide
 }
 
 // facesCanWait reports whether a file whose faces couldn't be looked for
@@ -95,6 +110,24 @@ func validSHA(s string) bool {
 	return err == nil
 }
 
+// videoSHA is a video's hex SHA-256: the announced one when well formed,
+// else its file's (the temporary copy at path).
+func videoSHA(j core.MediaJob, path string) (string, error) {
+	if s := strings.ToLower(j.Sha256); validSHA(s) {
+		return s, nil
+	}
+	f, err := os.Open(path) // #nosec G304 -- our temporary file
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
 // cropKey names a crop in the bucket: the file's SHA-256, then the face's
 // place in its picture. The same file always gives the same keys, so a
 // retry writes over its own crops.
@@ -102,13 +135,15 @@ func cropKey(sha string, i int) string {
 	return fmt.Sprintf("%s/%d.jpg", sha, i)
 }
 
-// facesKnown links the job to its file when the file's faces were looked
-// for already, by the announced SHA-256 (no fetch needed).
-func (w *Worker) facesKnown(ctx context.Context, j core.MediaJob) (bool, error) {
-	sha := strings.ToLower(j.Sha256)
-	if !validSHA(sha) {
-		return false, nil
-	}
+// frameCropKey names a video face's crop: the file's SHA-256, the frame's
+// place among the frames taken, then the face's place in the frame.
+func frameCropKey(sha string, frame, i int) string {
+	return fmt.Sprintf("%s/f%d-%d.jpg", sha, frame, i)
+}
+
+// linkChecked links the job to its file when the file's faces were looked
+// for already, and reports whether they were.
+func (w *Worker) linkChecked(ctx context.Context, sha string, j core.MediaJob) (bool, error) {
 	done, err := w.P.Store.FacesChecked(ctx, sha)
 	if err != nil || !done {
 		return false, err
@@ -120,20 +155,24 @@ func (w *Worker) facesKnown(ctx context.Context, j core.MediaJob) (bool, error) 
 	return true, nil
 }
 
+// facesKnown links the job to its file when the file's faces were looked
+// for already, by the announced SHA-256 (no fetch needed).
+func (w *Worker) facesKnown(ctx context.Context, j core.MediaJob) (bool, error) {
+	sha := strings.ToLower(j.Sha256)
+	if !validSHA(sha) {
+		return false, nil
+	}
+	return w.linkChecked(ctx, sha, j)
+}
+
 // findFaces looks for the faces in an image the worker holds (img: the
 // file's bytes, or its JPEG conversion) and keeps them, linked to this
 // media. errFacesUnavailable when it can't be done now.
 func (w *Worker) findFaces(ctx context.Context, j core.MediaJob, img []byte) error {
 	sha := fileSHA(j, img)
-	done, err := w.P.Store.FacesChecked(ctx, sha)
-	if err != nil {
+	if done, err := w.linkChecked(ctx, sha, j); err != nil {
 		return fmt.Errorf("%w: %w", errFacesUnavailable, err)
-	}
-	if done {
-		if err := w.P.Store.LinkFaceMedia(ctx, sha, j); err != nil {
-			return fmt.Errorf("%w: %w", errFacesUnavailable, err)
-		}
-		ametrics.FaceFiles.WithLabelValues("reused").Inc()
+	} else if done {
 		return nil
 	}
 	r, err := w.Faces.Detect(ctx, img)
@@ -173,10 +212,140 @@ func (w *Worker) findFaces(ctx context.Context, j core.MediaJob, img []byte) err
 	return nil
 }
 
+// frameFace is a face found in one of a video's frames.
+type frameFace struct {
+	frame, idx int
+	face       faces.Face
+}
+
+// bestFaces keeps a video's best face of each person: by quality, best
+// first, a face as alike as same to one kept already (cosine similarity)
+// is the same person, and is counted as a duplicate. The faces kept come
+// back in frame order.
+func bestFaces(all []frameFace, same float32) (kept []frameFace, duplicate int) {
+	order := make([]frameFace, len(all))
+	copy(order, all)
+	sort.SliceStable(order, func(a, b int) bool { return order[a].face.Quality() > order[b].face.Quality() })
+	for _, c := range order {
+		dup := false
+		for _, k := range kept {
+			if faces.Similarity(c.face.Vector, k.face.Vector) >= same {
+				dup = true
+				break
+			}
+		}
+		if dup {
+			duplicate++
+			continue
+		}
+		kept = append(kept, c)
+	}
+	sort.SliceStable(kept, func(a, b int) bool {
+		if kept[a].frame != kept[b].frame {
+			return kept[a].frame < kept[b].frame
+		}
+		return kept[a].idx < kept[b].idx
+	})
+	return kept, duplicate
+}
+
+// findVideoFaces looks for the faces in a video's frames (taken at
+// analysis.faces.frame_side) and keeps them, each with its frame's time:
+// the best face of each person (analysis.faces.video_dedupe), or every
+// frame's. A frame the server can't read or refuses is passed over; a
+// video none of whose frames it reads is kept as looked at (unreadable),
+// unless it refused one: then nothing is kept, as for an image.
+// errFacesUnavailable when it can't be done now.
+func (w *Worker) findVideoFaces(ctx context.Context, j core.MediaJob, sha string, f *Frames) error {
+	if done, err := w.linkChecked(ctx, sha, j); err != nil {
+		return fmt.Errorf("%w: %w", errFacesUnavailable, err)
+	} else if done {
+		return nil
+	}
+	file := store.FaceFile{SHA256: sha, Status: store.FacesChecked}
+	var all []frameFace
+	unreadable, refused := 0, 0
+	for i, img := range f.Images {
+		r, err := w.Faces.Detect(ctx, img)
+		switch {
+		case errors.Is(err, faces.ErrUnreadable):
+			unreadable++
+			continue
+		case errors.Is(err, faces.ErrRefused):
+			refused++
+			slog.Warn("analysis: the face server refused a video frame", "media", j.MediaID, "platform", j.Platform, "frame", i, "err", err)
+			continue
+		case err != nil:
+			return fmt.Errorf("%w: %w", errFacesUnavailable, err)
+		}
+		if file.Frames == 0 {
+			file.Detector, file.Embedder, file.Width, file.Height = r.Detector, r.Embedder, r.Width, r.Height
+		}
+		file.Frames++
+		file.Found += r.Found
+		file.Small += r.Skipped.Small
+		file.Turned += r.Skipped.Turned
+		file.OverLimit += r.Skipped.OverLimit
+		file.Blurred += r.Skipped.Blurred
+		for k, face := range r.Faces {
+			all = append(all, frameFace{frame: i, idx: k, face: face})
+		}
+	}
+	if file.Frames == 0 {
+		if refused > 0 {
+			ametrics.FaceFiles.WithLabelValues("refused").Inc()
+			return nil
+		}
+		if _, err := w.P.Store.StoreFaces(ctx, store.FaceFile{SHA256: sha, Status: store.FacesUnreadable}, nil, j); err != nil {
+			return fmt.Errorf("%w: %w", errFacesUnavailable, err)
+		}
+		ametrics.FaceFiles.WithLabelValues("unreadable").Inc()
+		return nil
+	}
+	if unreadable > 0 {
+		slog.Info("analysis: video frames the face server can't read, passed over", "media", j.MediaID, "frames", unreadable)
+	}
+	kept := all
+	if w.P.Cfg.Faces.VideoDedupe {
+		kept, file.Duplicate = bestFaces(all, float32(w.P.Cfg.Faces.VideoSame))
+	}
+	stored := make([]store.StoredFace, 0, len(kept))
+	for _, c := range kept {
+		key := frameCropKey(sha, c.frame, c.idx)
+		if err := w.Crops.Put(ctx, key, c.face.Crop); err != nil {
+			return fmt.Errorf("%w: crop: %w", errFacesUnavailable, err)
+		}
+		var ms int64
+		if c.frame < len(f.TimesMS) {
+			ms = f.TimesMS[c.frame]
+		}
+		fc := c.face
+		stored = append(stored, store.StoredFace{FrameMS: &ms, Index: c.idx, Box: fc.Box, Landmarks: fc.Landmarks, Score: fc.Score,
+			Yaw: fc.Yaw, Roll: fc.Roll, Sharpness: fc.Sharpness, Quality: fc.Quality(), Embedder: file.Embedder, Vector: fc.Vector, CropKey: key})
+	}
+	file.Kept = len(stored)
+	if _, err := w.P.Store.StoreFaces(ctx, file, stored, j); err != nil {
+		return fmt.Errorf("%w: %w", errFacesUnavailable, err)
+	}
+	ametrics.Faces.WithLabelValues("duplicate").Add(float64(file.Duplicate))
+	ametrics.FaceFiles.WithLabelValues("checked").Inc()
+	return nil
+}
+
+// videoFaces is findVideoFaces for a video at path (its temporary copy).
+func (w *Worker) videoFaces(ctx context.Context, j core.MediaJob, path string, f *Frames) error {
+	sha, err := videoSHA(j, path)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errFacesUnavailable, err)
+	}
+	return w.findVideoFaces(ctx, j, sha, f)
+}
+
 // facesAlone looks for a file's faces when nothing else will be done with
 // it now: its vision call waits for the budget, or its vision result is
 // reused from an identical file. The file is fetched (unless its faces
-// are known by its SHA-256) and read as for the vision call. Only
+// are known by its SHA-256) and read as for the vision call: an image
+// decoded, a video's frames taken (without its audio). Only
 // errFacesUnavailable is returned; a file that can't be fetched or read is
 // left to the vision path, which says so.
 func (w *Worker) facesAlone(ctx context.Context, j core.MediaJob) error {
@@ -184,6 +353,21 @@ func (w *Worker) facesAlone(ctx context.Context, j core.MediaJob) error {
 		return fmt.Errorf("%w: %w", errFacesUnavailable, err)
 	} else if known {
 		return nil
+	}
+	if j.IsVideo() {
+		path, err := w.fetchVideo(ctx, j)
+		if err != nil {
+			slog.Info("analysis: video not fetched for its faces", "media", j.MediaID, "err", err)
+			return nil
+		}
+		defer func() { _ = os.Remove(path) }()
+		f, err := w.video(ctx, j, path, false)
+		if err != nil {
+			slog.Info("analysis: video frames not taken for its faces", "media", j.MediaID, "err", err)
+			return nil
+		}
+		defer func() { _ = f.Close() }()
+		return w.videoFaces(ctx, j, path, f)
 	}
 	var buf bytes.Buffer
 	if _, err := w.Objects.Fetch(ctx, j.Bucket, j.Key, w.Cfg.ImageMaxBytes, &buf); err != nil {
