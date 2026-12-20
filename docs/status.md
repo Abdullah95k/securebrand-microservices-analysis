@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 21 December 2026, 01:46 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 21 December 2026, 01:49 (Iraq time).*
 
 ## Where it stands
 
@@ -826,3 +826,7 @@
   - New: migration 00036 (four tables and a trigger on `analysis.accounts`), metrics `sb_analysis_location_*`, and the topic in the outputs list (`docs/master/analysis-outputs.yaml`). No topic, field or schema others use changed. No AI cost.
   - The consumer group needs no platform change: the analysis user's group ACL is on `*` (the master, 01:28). The master approved the L1b plan and switches it on through GitOps after pinning.
   - Also in this pull request, docs only (the master, 01:28): a client's ID here must be the portal's organisation ID, since the portal compares it directly with the faces' `defined_by_entity_id` and `link_entity_id` (runbook, Entities).
+- **21 Dec, 01:49 Iraq time: answered the master's three faces questions for contracts v1.13.0.**
+  - Scope: yes. Profile pictures and banners (commenters' avatars included) stay out of an organisation's scope. Comment photos are in scope already when the collector follows the contract: a media file's account is its item's account, and a comment's account is its post's. I suggested the contract say so in plain words, and that the collectors confirm what they send.
+  - Organisations from the portal (`portal.client_sources.v1`): it fits, adding a role per account, and a marker of who manages each client. I asked whether the portal also manages the brands an organisation tracks. On removal I proposed keeping everything: the client is marked removed, its accounts stop counting and its agent logins are switched off, and the persons and links it made stay. Deleting them instead is the owner's call.
+  - Outcomes (`analysis.face_action_outcomes.v1`): yes, one record per action (applied or refused), with a reason class (not found, out of scope, not permitted, conflict, invalid), no names or text. One small PR after the contract.
