@@ -579,4 +579,5 @@
   - **Erasure (apply mode only):** an erased account's candidates and scores go, and a tombstone removes its score from the compacted topic. Erasure itself still records only, by default.
   - **Fixed on the way:** #82 had dropped the runbook's "Keyword variants" heading; restored.
   - **Merged:** #83 as `a991a7d` (13:03 Iraq time). Sent to the master with what to turn on (`config.analysis.candidates.enabled: true`); no ACL change needed. All four PRs from the owner's 20 Dec decisions are merged.
+  - **Pinned and turned on:** the master pinned `a991a7d` in platform PR #239 (`cf82fb1`) with `config.analysis.candidates.enabled: true`. The AI budget stays paused at $0.01/day until the new server is live; the score itself costs nothing.
   - **Later (the master):** Haiku for the medium band, and embedding topic matches.
