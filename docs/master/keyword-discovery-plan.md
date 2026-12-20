@@ -26,6 +26,13 @@
 - "Only drop after 45 days, not 14": `expire_after` is 45 days.
 - "5 times, without a timeframe": a hashtag or phrase qualifies once it has been in 5 matched items in all, over every day counted, with no window and no author or source rule; an approved entity's name at 5 too. A running total per group and term (`analysis.keyword_term_totals`, migration 00021) adds each counted day's terms, those seen once that day included. The lift, the generic filters and the model check stay. Rising stays, and is checked first.
 
+**Built:** PR 3 (publishing on `analysis.discovered_keywords.v1`, contracts v1.7.0), with these refinements:
+- The changes go out in the lifecycle pass's own transaction (the outbox); `published_version` and a new `live` column (migration 00022) say what went out, so a term that stops being active gets a tombstone only when the topic holds it.
+- A term's language stays the one its keyword ID was made with; a later decision in another language is kept in the decisions only, so a record always matches its key.
+- A pinned term the model never weighed has score 1, and its decision time is the pin's.
+- `analysis.keywords.discover.publish` (on) can hold the records back without losing any.
+- D-095 made two comments of v1.7.0 out of date (the top 20, and 7-day evidence). The master agreed: the evidence carries the totals over every day counted, and contracts v1.7.1 (comments only, same wire format) says so. PR 3 builds on v1.7.1.
+
 ## In one paragraph
 
 Once a day, analysis counts the hashtags and short phrases in items already matched to a keyword group, and spots the terms that keep coming back or are rising against their own 7-day baseline. It also takes the names of entities the 6-hourly job has just approved. Each candidate goes to Claude Haiku on the keywords route. The model says which group or entity it belongs to, how relevant it is, and whether it is generic, spam or unsafe to search. Accepted terms become active search terms, at most 20 per group, best first, and expire after 14 days without new matching items. They go to the collectors on their own compacted topic, marked as discovered. The owner's list and its variants never change, every candidate and decision is kept, and pinned or blocked terms always win.

@@ -34,6 +34,10 @@ const (
 	ContentAccount         = "content.account.v1"
 	DiscoveryCandidate     = "discovery.candidate.v1"
 	AnalysisCandidateScore = "analysis.candidate_score.v1"
+	// Discovered search terms (REQ-027): an active term's record,
+	// compacted, keyed by keyword ID; a tombstone when it stops being
+	// active (contracts v1.7.0).
+	AnalysisDiscoveredKeywords = "analysis.discovered_keywords.v1"
 	// The posts' and comments' counts (key: the post ID); the comments'
 	// rank them among their post's comments, when
 	// analysis.comments.metrics_topic (owner D-093).

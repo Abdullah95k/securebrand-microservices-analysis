@@ -386,7 +386,7 @@ func TestDiscoverDefaults(t *testing.T) {
 	d := c.Analysis.Keywords.Discover
 	if d.Enabled || d.MinItems != 5 || d.MinAuthors != 1 || d.MinSources != 1 || d.MinLift != 3 || d.RisingFactor != 3 ||
 		d.RisingMinItems != 10 || d.MaxWords != 3 || d.Settle != 3*time.Hour || d.BackfillDays != 7 || d.MinEntityItems != 5 ||
-		d.PerRequest != 25 || d.MinRelevance != 0.7 || d.MaxPerGroup != 0 || d.MaxActive != 0 || d.ExpireAfter != 45*24*time.Hour ||
+		d.PerRequest != 25 || d.MinRelevance != 0.7 || d.MaxPerGroup != 0 || d.MaxActive != 0 || d.ExpireAfter != 45*24*time.Hour || !d.Publish ||
 		d.AskAgainAfter != 30*24*time.Hour || d.RecheckAfter != 30*24*time.Hour || d.EvidenceFactor != 3 || d.Snippets != 3 {
 		t.Fatalf("defaults %+v", d)
 	}

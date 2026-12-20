@@ -153,6 +153,34 @@ messages:
       - {name: provenance, type: Provenance, present: always, notes: "route candidate_score, lane batch, input_hash = hex SHA-256 of what was read and found, analysis_version as above; no provider or model (score v1 calls none)"}
     not_published: ["scores equal to the last one sent (kept as checked only)", "every score sent: kept in Postgres analysis.candidate_scores"]
 
+  - name: DiscoveredKeyword
+    topic: analysis.discovered_keywords.v1
+    key: keyword_id
+    partitions: 3
+    cleanup: compact
+    published_when: "analysis.keywords.discover.enabled and publish (REQ-027, contracts v1.7.0): a term becomes active, or an active term's score (by 0.01 or more), expiry, decision or pin changes; a tombstone (no value) when a published term stops being active (expired after expire_after, 45 days, without a matching item; blocked; rejected at its recheck; moved to another group; out of a cap, when one is set)"
+    version_field: version   # also provenance.analysis_version; starts at 1, keep the highest
+    fields:
+      - {name: event_id, meaning: "a UUIDv7 per record", type: text, present: always}
+      - {name: keyword_id, meaning: "contracts.KeywordID(group, language, spelling), set once per term", type: text, example: "zain-iraq:ar:#زین کاش", present: always}
+      - {name: spelling, meaning: "the term as first written (a hashtag with its #)", type: text, example: "#زين_كاش", present: always}
+      - {name: group, meaning: "the owner's list group it searches for", type: text, example: zain-iraq, present: always}
+      - {name: language, meaning: "the language its keyword_id holds: ar, ar-Latn, ckb, kmr, en", type: text, example: ar, present: always}
+      - {name: script, type: "text: arabic, latin or empty", example: arabic, present: sometimes}
+      - {name: entity_id, meaning: "the approved entity whose name it is (source entity)", type: text, present: sometimes}
+      - {name: source, type: "enum DiscoverySource: HASHTAG, PHRASE, RISING, ENTITY, PINNED (added by a person, not found)", example: DISCOVERY_SOURCE_HASHTAG, present: always}
+      - {name: score, meaning: "the model's relevance x (1 - e^(-items/20)); 1 for a pinned term the model never weighed", type: float, example: 0.7, present: always}
+      - {name: ambiguous, meaning: "the model's flag: match it only with other evidence", type: bool, present: sometimes}
+      - {name: pinned, meaning: "a live pin by a person: no expiry, outside any cap", type: bool, present: sometimes}
+      - {name: first_seen_at, type: timestamp, present: always}
+      - {name: last_matched_at, meaning: "the end of the last counted day with a matching item", type: timestamp, present: sometimes}
+      - {name: expires_at, meaning: "last_matched_at + expire_after (45 days); unset when pinned", type: timestamp, present: sometimes}
+      - {name: evidence, meaning: "items, authors, sources over every day counted (D-095; authors and sources are sums of daily distinct counts); trend: the latest day over its 7-day average", type: DiscoveryEvidence, present: always}
+      - {name: decided_at, meaning: "the model's latest decision, or the pin's time for a pinned term", type: timestamp, present: always}
+      - {name: version, type: uint32, example: 1, present: always}
+      - {name: provenance, type: Provenance, present: always, notes: "route keywords, lane batch, provider, model and prompt_version (dk1) of the decision (empty for a pin), analyzed_at = decided_at, analysis_version = version"}
+    not_published: ["candidates, rejected, accepted-but-inactive and blocked terms, every decision (Postgres analysis.discovered_keywords and analysis.discovered_keyword_decisions)", "the owner's list and its variants (analysis.keyword_variants.v1)"]
+
   - name: TopicUpdate
     topic: analysis.topic.v1
     key: topic_id

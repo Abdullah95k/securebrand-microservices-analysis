@@ -125,7 +125,7 @@ func overrideCmd(action string, args []string) error {
 		}
 		d := a.Cfg.Analysis.Keywords.Discover
 		st, err := a.Store.SettleDiscovered(ctx, time.Now(), store.Lifecycle{ExpireAfter: d.ExpireAfter, MaxPerGroup: d.MaxPerGroup,
-			MaxActive: d.MaxActive})
+			MaxActive: d.MaxActive, Publish: d.Publish})
 		if err != nil {
 			return err
 		}
@@ -192,7 +192,8 @@ func printOverride(w io.Writer, action, group string, found, lifted bool, st sto
 	if st.Skipped {
 		msg += "; it applies at the job's next pass"
 	} else {
-		msg += fmt.Sprintf("; now %d term(s) activated, %d deactivated, %d blocked", st.Activated, st.Deactivated, st.Blocked)
+		msg += fmt.Sprintf("; now %d term(s) activated, %d deactivated, %d blocked; %d record(s) and %d tombstone(s) for the collectors",
+			st.Activated, st.Deactivated, st.Blocked, st.Published, st.Withdrawn)
 	}
 	_, err := fmt.Fprintln(w, msg)
 	return err

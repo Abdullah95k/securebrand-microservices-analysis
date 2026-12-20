@@ -11,7 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	contracts "github.com/abdullah95k/securebrand-contracts"
+	"github.com/abdullah95k/securebrand-contracts/conformance"
+	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
@@ -23,6 +27,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/testenv"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/topics"
 )
 
 // judge answers discovered-term requests: each term (by its spelling) gets
@@ -181,6 +186,61 @@ func TestDiscoveryCheck(t *testing.T) {
 		}
 		return st, k, sc
 	}
+	// What went out on analysis.discovered_keywords.v1 since the last look:
+	// records by key (nil for a tombstone), each passing the contract's
+	// conformance checks.
+	var seen int64
+	published := func() map[string]*analysisv1.DiscoveredKeyword {
+		t.Helper()
+		rows, err := db.Query(ctx, `SELECT id, key, type, payload FROM analysis.outbox WHERE topic = $1 AND id > $2 ORDER BY id`,
+			topics.AnalysisDiscoveredKeywords, seen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		out := map[string]*analysisv1.DiscoveredKeyword{}
+		for rows.Next() {
+			var key, typ string
+			var b []byte
+			if err := rows.Scan(&seen, &key, &typ, &b); err != nil {
+				t.Fatal(err)
+			}
+			if typ != "securebrand.analysis.v1.DiscoveredKeyword" {
+				t.Errorf("type %q", typ)
+			}
+			if b == nil {
+				out[key] = nil
+				continue
+			}
+			m := &analysisv1.DiscoveredKeyword{}
+			if err := proto.Unmarshal(b, m); err != nil {
+				t.Fatal(err)
+			}
+			if err := conformance.DiscoveredKeyword(m, conformance.Options{Production: true}); err != nil {
+				t.Errorf("%s: conformance: %v", key, err)
+			}
+			if m.GetKeywordId() != key {
+				t.Errorf("record keyed %q holds %q", key, m.GetKeywordId())
+			}
+			out[key] = m
+		}
+		return out
+	}
+	kidCash, kidPkg, kidOffer := contracts.KeywordID("zain-iraq", "ar", "#زين_كاش"), contracts.KeywordID("zain-iraq", "ar", "باقة"),
+		contracts.KeywordID("zain-iraq", "ar", "#عرض_زين")
+	kidMoved := contracts.KeywordID("asiacell", "ar", "اسياسيل كاش")
+	got := published()
+	if len(got) != 3 || got[kidCash] == nil || got[kidPkg] == nil || got[kidMoved] == nil {
+		t.Fatalf("first pass published %v", keysOf(got))
+	}
+	if m := got[kidCash]; m.GetVersion() != 1 || m.GetSource() != analysisv1.DiscoverySource_DISCOVERY_SOURCE_HASHTAG ||
+		m.GetPinned() || m.GetEvidence().GetItems() != 30 || m.GetSpelling() != "#زين_كاش" || m.GetGroup() != "zain-iraq" ||
+		m.GetLanguage() != "ar" || !m.GetExpiresAt().AsTime().Equal(matchedAt.Add(14*24*time.Hour)) ||
+		math.Abs(float64(m.GetScore())-0.9*(1-math.Exp(-1.5))) > 1e-4 || m.GetProvenance().GetModel() != "haiku" ||
+		m.GetProvenance().GetProvider() != "judge" || m.GetProvenance().GetPromptVersion() != prompt.DiscoverPromptVersion {
+		t.Errorf("hashtag's record: %v", m)
+	}
+
 	want := map[[2]string]string{
 		{"zain-iraq", pkg}: "active", {"zain-iraq", cash}: "active", {"zain-iraq", offer}: "accepted",
 		{"zain-iraq", "مبروك"}: "rejected", {"zain-iraq", "علي حسن"}: "rejected", {"zain-iraq", "شي"}: "rejected",
@@ -235,6 +295,9 @@ func TestDiscoveryCheck(t *testing.T) {
 		!touchedAgain.Equal(touched) {
 		t.Fatalf("rows rewritten by a pass that changed nothing (%v)", err)
 	}
+	if got := published(); len(got) != 0 {
+		t.Fatalf("a pass that changed nothing published %v", keysOf(got))
+	}
 
 	// A block wins and frees a place; a pin is active outside the cap.
 	if _, err := s.AddKeywordOverride(ctx, store.Override{Group: "", Term: pkg, Spelling: "باقة", Kind: "phrase", Action: "block", By: "test"}); err != nil {
@@ -259,6 +322,21 @@ func TestDiscoveryCheck(t *testing.T) {
 			t.Errorf("%q: %s, want %s", k[1], st, w)
 		}
 	}
+	// The blocked term withdrawn (a tombstone); the freed place and the pin
+	// published, the pin with no expiry and a person's full score.
+	got = published()
+	if m, ok := got[kidPkg]; !ok || m != nil || got[kidOffer] == nil || len(got) != 3 {
+		t.Fatalf("after block and pin published %v", keysOf(got))
+	}
+	var pinnedAt time.Time
+	if err := db.QueryRow(ctx, `SELECT created_at FROM analysis.keyword_overrides WHERE action = 'pin'`).Scan(&pinnedAt); err != nil {
+		t.Fatal(err)
+	}
+	if m := got[pin.KeywordID]; m == nil || !m.GetPinned() || m.GetSource() != analysisv1.DiscoverySource_DISCOVERY_SOURCE_PINNED ||
+		m.GetExpiresAt() != nil || m.GetScore() != 1 || !m.GetDecidedAt().AsTime().Equal(pinnedAt.UTC().Truncate(time.Microsecond)) ||
+		m.GetVersion() != 1 || m.GetScript() != "arabic" {
+		t.Errorf("pinned term's record: %v", m)
+	}
 	// Unpinned, the term goes to the model like any other.
 	if ok, err := s.LiftKeywordOverride(ctx, "zain-iraq", pin.Term, "pin", "test"); err != nil || !ok {
 		t.Fatalf("unpin: %v %v", ok, err)
@@ -281,16 +359,42 @@ func TestDiscoveryCheck(t *testing.T) {
 			t.Errorf("%q: %s, want expired", k[1], st)
 		}
 	}
+	// Every term the topic held is withdrawn by now.
+	published()
+	var live int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM analysis.discovered_keywords WHERE live`).Scan(&live); err != nil || live != 0 {
+		t.Fatalf("%d terms still live after expiry (%v)", live, err)
+	}
+	var tombs int
+	if err := db.QueryRow(ctx, `SELECT count(DISTINCT key) FROM analysis.outbox WHERE topic = $1 AND payload IS NULL`,
+		topics.AnalysisDiscoveredKeywords).Scan(&tombs); err != nil || tombs != 5 {
+		t.Fatalf("%d terms withdrawn, want 5 (%v)", tombs, err)
+	}
 	// Items match it again: back without a model call.
 	exec(`UPDATE analysis.discovered_keywords SET last_matched_at = $1 WHERE grp = 'zain-iraq' AND term = $2`, now.Add(-time.Hour), cash)
-	if run, err = j.Run(ctx); err != nil || run.Requests != 0 || run.Settled.Activated != 1 {
+	if run, err = j.Run(ctx); err != nil || run.Requests != 0 || run.Settled.Activated != 1 || run.Settled.Published != 1 {
 		t.Fatalf("matched again %+v (%v)", run, err)
 	}
+	if got = published(); got[kidCash] == nil || got[kidCash].GetVersion() <= 1 {
+		t.Fatalf("back: published %v", keysOf(got))
+	}
 	// 31 days after the first decisions: the active term is checked again.
+	// The model now gives another language: the term keeps the one its
+	// keyword ID holds, and its record still matches the ID.
 	now = now.AddDate(0, 0, 16)
+	p.answers["#زين_كاش"] = map[string]any{"language": "ckb"}
+	exec(`UPDATE analysis.discovered_keywords SET last_matched_at = $1 WHERE grp = 'zain-iraq' AND term = $2`, now.Add(-time.Hour), cash)
 	before := len(p.calls())
 	if run, err = j.Run(ctx); err != nil || run.Requests != 1 || run.Accepted != 1 {
 		t.Fatalf("recheck %+v (%v)", run, err)
+	}
+	var lang string
+	if err := db.QueryRow(ctx, `SELECT language FROM analysis.discovered_keywords WHERE grp = 'zain-iraq' AND term = $1`, cash).
+		Scan(&lang); err != nil || lang != "ar" {
+		t.Fatalf("language after a recheck in another language: %q (%v)", lang, err)
+	}
+	if got = published(); got[kidCash] == nil || got[kidCash].GetLanguage() != "ar" {
+		t.Fatalf("recheck published %v", keysOf(got))
 	}
 	if last := p.calls()[before]; !strings.Contains(last, "#زين_كاش") || strings.Contains(last, "مبروك") {
 		t.Errorf("recheck asked:\n%s", last)
@@ -306,7 +410,9 @@ func TestDiscoveryCheck(t *testing.T) {
 
 	// No cap and 45 days (the defaults, D-095): every accepted term
 	// matched in the last 45 days is active, the third of its group too.
-	if st, err := s.SettleDiscovered(ctx, now, store.Lifecycle{ExpireAfter: 45 * 24 * time.Hour}); err != nil || st.Activated < 2 {
+	// With publishing off, the changes wait; on, they go out.
+	if st, err := s.SettleDiscovered(ctx, now, store.Lifecycle{ExpireAfter: 45 * 24 * time.Hour}); err != nil || st.Activated < 2 ||
+		st.Published != 0 {
 		t.Fatalf("no cap %+v (%v)", st, err)
 	}
 	for _, k := range [][2]string{{"zain-iraq", cash}, {"zain-iraq", offer}, {"asiacell", "اسياسيل كاش"}} {
@@ -314,6 +420,24 @@ func TestDiscoveryCheck(t *testing.T) {
 			t.Errorf("no cap: %q %s", k[1], st)
 		}
 	}
+	if got = published(); len(got) != 0 {
+		t.Fatalf("published while off: %v", keysOf(got))
+	}
+	if st, err := s.SettleDiscovered(ctx, now, store.Lifecycle{ExpireAfter: 45 * 24 * time.Hour, Publish: true}); err != nil ||
+		st.Changed != 0 || st.Published < 2 {
+		t.Fatalf("publishing on %+v (%v)", st, err)
+	}
+	if got = published(); got[kidOffer] == nil || got[kidMoved] == nil {
+		t.Fatalf("publishing on: %v", keysOf(got))
+	}
+}
+
+func keysOf[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
 }
 
 // TestSnippet: tagged accounts, links and contact details are masked; a
