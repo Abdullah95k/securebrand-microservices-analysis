@@ -47,6 +47,8 @@ var (
 	FacesMatched      = metrics.AnalysisFacesMatched
 	FaceProposals     = metrics.AnalysisFaceProposals
 	FacesUnmatched    = metrics.AnalysisFacesUnmatched
+	FacesPublished    = metrics.AnalysisFacesPublished
+	FacePublishQueue  = metrics.AnalysisFacePublishQueue
 	KeywordRuns       = metrics.AnalysisKeywordRuns
 	Keywords          = metrics.AnalysisKeywords
 	DiscoveryDays     = metrics.AnalysisDiscoveryDays

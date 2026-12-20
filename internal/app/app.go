@@ -623,8 +623,37 @@ func (a *App) faceMatching(m config.FaceMatch) []func(context.Context) error {
 			return err
 		})
 	}
-	return []func(context.Context) error{match, propose}
+	// The persons, groups and proposals changed meanwhile go out
+	// (analysis.persons.v1, analysis.face_groups.v1,
+	// analysis.face_proposals.v1; F4), at the matcher's pace.
+	publish := func(ctx context.Context) error {
+		return Every(ctx, "face-publish", m.Every, func(ctx context.Context) error {
+			for ctx.Err() == nil {
+				st, err := a.Store.PublishFaces(ctx, facePublishBatch)
+				if err != nil {
+					return err
+				}
+				for topic, n := range st.Records {
+					ametrics.FacesPublished.WithLabelValues(topic).Add(float64(n))
+				}
+				ametrics.FacesPublished.WithLabelValues("tombstone").Add(float64(st.Tombstones))
+				if st.Read < facePublishBatch {
+					break
+				}
+			}
+			n, err := a.Store.FacePublishBacklog(ctx)
+			if err == nil {
+				ametrics.FacePublishQueue.Set(float64(n))
+			}
+			return err
+		})
+	}
+	return []func(context.Context) error{match, propose, publish}
 }
+
+// facePublishBatch is how many queued changes one round of the face
+// publish job reads.
+const facePublishBatch = 1000
 
 // countFaceMatches adds a matcher round to the metrics.
 func countFaceMatches(st store.FaceMatchStats) {

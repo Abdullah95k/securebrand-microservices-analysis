@@ -4,7 +4,7 @@
 
 > "I want all faces to be checked and ones we know we connect them to the person, while the ones we dont know we keep all the photos of the same person groups as unknown person with id number which we can either connect to another defined person or define them as a new person." (the owner)
 
-This note proposes the design, the contract shape, a CPU and storage estimate and a PR plan. The master's answers to section 9 are under it. **F1 is built** (section 11), and so are **F2a**, the faces of images (section 12), **F2b**, the faces of videos (section 13), **F2c**, commenters' avatars (section 14), **F3a**, the unknown groups and possible matches (section 15), and **F3b**, the actions (section 16), the calibration (section 17) and the entity links (section 18); F4 and F5 are not. The owner's **D-097** (20 Dec, through the master) answered the open points: the lawyer approved the plan, commenters' avatars are checked, and labelling, actions and calibration take the shape in section 14.
+This note proposes the design, the contract shape, a CPU and storage estimate and a PR plan. The master's answers to section 9 are under it. **F1 is built** (section 11), and so are **F2a**, the faces of images (section 12), **F2b**, the faces of videos (section 13), **F2c**, commenters' avatars (section 14), **F3a**, the unknown groups and possible matches (section 15), and **F3b**, the actions (section 16), the calibration (section 17) and the entity links (section 18), and **F4 part 1**, publishing the people, groups and proposals (section 19); F4 part 2 (the faces of each media item) and F5 are not. The owner's **D-097** (20 Dec, through the master) answered the open points: the lawyer approved the plan, commenters' avatars are checked, and labelling, actions and calibration take the shape in section 14.
 
 ## In one paragraph
 
@@ -395,4 +395,20 @@ The master confirmed the choices of section 16 except one (20 Dec, 19:25). Known
 - **What each viewer sees:** our team sees everything, with unconfirmed links marked by entity. An entity's user sees only faces in its own media (`client_sources`), and another entity's unconfirmed link as no link. A person's page shows only the viewer's own organisation's faces. The portal (F5) uses the same rule (`ShowFaces` with the viewer).
 - **A face's proposal touches that face only:** an entity's user decides it even when the face's group also holds other entities' faces. A group-wide action still needs every face of the group in its media.
 - **Undo** restores the link's entity. Undoing an entity's link makes its proposal stale, and a link our team confirmed since can't be undone by the entity.
+
+## 19. Built: F4 part 1 (people, groups and proposals published)
+
+Contracts v1.9.0 (tagged 20 Dec, `54ad9e9`) took this note's review: `Face.frame` counts the frames checked, `FaceSkips` has `not_face` and `duplicate`, `Person` has `defined_by_entity_id`, and proposals have their own topic. Part 1 publishes three of the four topics:
+- **Topics:** `analysis.persons.v1` (`person:<n>`), `analysis.face_groups.v1` (`fg:<N>`) and `analysis.face_proposals.v1` (`prop:<n>`), compacted, through the outbox. Every record passes the contract's checks in the tests.
+- **Every change, once:** triggers on `analysis.persons`, `analysis.face_proposals`, `analysis.face_groups` and `analysis.faces` queue the keys a statement changes (migration 00030's `analysis.face_publish_queue`), so no path is missed: the matcher, an action and its undo, the proposals job, an erasure. A person is queued too when what its record counts changes (a group's link, a face's reference). The job `face-publish` builds each record as it now stands and sends it only when it differs from the last one sent (a hash in `analysis.face_published`), at the next version.
+- **Fields worked out:**
+  - a person's `reference_faces` (confirmed faces used for matching) and `groups` (linked groups);
+  - `defined_by_entity_id`: the entity whose user defined the person (new column `persons.defined_entity`), until any of its links is confirmed by our team;
+  - a group's `link_review`: confirmed (our team's), pending or rejected (an entity's, with `link_entity_id`);
+  - a group's `media` and `cover_face_id` among media announced through the contract only, since fbs's own media aren't published; a reader always finds the cover;
+  - a merge proposal's direction as accepting does it (the smaller group into the larger);
+  - a confirm_link proposal's entity and a seed proposal's account, now kept on the proposal (new columns), a fbs page as `fb:account:<id>`;
+  - `decided_at` only when accepted or rejected; `decided_by_action_id` when the deciding action's ID is a UUID (the portal's).
+- **Erasure:** an erased person's record and proposals get tombstones.
+- **Part 2** publishes `analysis.media_faces.v1` (the faces of each media item, with the frame index) and adds the end-to-end test through Kafka.
 

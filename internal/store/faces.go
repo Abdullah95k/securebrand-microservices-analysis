@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -129,13 +130,90 @@ func (s *Store) EnsureFaces(ctx context.Context) error {
 			`CREATE INDEX IF NOT EXISTS faces_search ON analysis.faces USING hnsw (vector halfvec_cosine_ops) WHERE searchable AND group_id IS NOT NULL`,
 			`CREATE INDEX IF NOT EXISTS face_groups_centre ON analysis.face_groups USING hnsw (centre halfvec_cosine_ops) WHERE state IN ('open', 'linked')`,
 			`CREATE INDEX IF NOT EXISTS face_groups_changed ON analysis.face_groups (changed_at)`,
+			// F4: a person's faces (their reference faces and links).
+			`CREATE INDEX IF NOT EXISTS faces_person ON analysis.faces (person_id) WHERE person_id IS NOT NULL`,
 		} {
+			if _, err := tx.Exec(ctx, q); err != nil {
+				return err
+			}
+		}
+		for _, q := range facePublishTriggers() {
 			if _, err := tx.Exec(ctx, q); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+// facePublishTriggers queue, in analysis.face_publish_queue, the key of
+// every person, group and proposal a statement changes, for the publish job
+// (F4): whatever changes them (the matcher, an action, the proposals job,
+// an erasure) is covered. A person is queued too when what its record
+// counts changes: a group's link, a face's reference or link.
+func facePublishTriggers() []string {
+	fns := map[string]string{
+		"persons": `IF TG_OP = 'DELETE' THEN
+				INSERT INTO analysis.face_publish_queue (topic, key) SELECT DISTINCT 'person', person_id::text FROM old_rows;
+			ELSE
+				INSERT INTO analysis.face_publish_queue (topic, key) SELECT DISTINCT 'person', person_id::text FROM new_rows;
+			END IF;`,
+		"face_proposals": `IF TG_OP = 'DELETE' THEN
+				INSERT INTO analysis.face_publish_queue (topic, key) SELECT DISTINCT 'proposal', proposal_id::text FROM old_rows;
+			ELSE
+				INSERT INTO analysis.face_publish_queue (topic, key) SELECT DISTINCT 'proposal', proposal_id::text FROM new_rows;
+			END IF;`,
+		"face_groups": `IF TG_OP = 'INSERT' THEN
+				INSERT INTO analysis.face_publish_queue (topic, key)
+					SELECT 'group', group_id::text FROM new_rows
+					UNION SELECT 'person', person_id::text FROM new_rows WHERE person_id IS NOT NULL;
+			ELSIF TG_OP = 'DELETE' THEN
+				INSERT INTO analysis.face_publish_queue (topic, key)
+					SELECT 'group', group_id::text FROM old_rows
+					UNION SELECT 'person', person_id::text FROM old_rows WHERE person_id IS NOT NULL;
+			ELSE
+				INSERT INTO analysis.face_publish_queue (topic, key)
+					SELECT 'group', n.group_id::text FROM new_rows n JOIN old_rows o USING (group_id)
+					WHERE (n.state, n.person_id, n.merged_into, n.faces, n.cover_face_id, n.first_seen_at, n.last_seen_at, n.link_entity, n.link_rejected)
+						IS DISTINCT FROM (o.state, o.person_id, o.merged_into, o.faces, o.cover_face_id, o.first_seen_at, o.last_seen_at, o.link_entity, o.link_rejected)
+					UNION
+					SELECT 'person', v.p::text FROM new_rows n JOIN old_rows o USING (group_id), LATERAL (VALUES (n.person_id), (o.person_id)) v(p)
+					WHERE v.p IS NOT NULL AND (n.state, n.person_id, n.link_entity, n.link_rejected) IS DISTINCT FROM (o.state, o.person_id, o.link_entity, o.link_rejected);
+			END IF;`,
+		"faces": `IF TG_OP = 'DELETE' THEN
+				INSERT INTO analysis.face_publish_queue (topic, key)
+					SELECT 'person', person_id::text FROM old_rows WHERE person_id IS NOT NULL
+					UNION SELECT 'group', group_id::text FROM old_rows WHERE group_id IS NOT NULL;
+			ELSIF TG_OP = 'UPDATE' THEN
+				INSERT INTO analysis.face_publish_queue (topic, key)
+					SELECT 'person', v.p::text FROM new_rows n JOIN old_rows o USING (face_id), LATERAL (VALUES (n.person_id), (o.person_id)) v(p)
+					WHERE v.p IS NOT NULL AND (n.reference, n.person_id, n.link_entity) IS DISTINCT FROM (o.reference, o.person_id, o.link_entity)
+					UNION
+					SELECT 'group', v.g::text FROM new_rows n JOIN old_rows o USING (face_id), LATERAL (VALUES (n.group_id), (o.group_id)) v(g)
+					WHERE v.g IS NOT NULL AND n.group_id IS DISTINCT FROM o.group_id;
+			END IF;`,
+	}
+	var qs []string
+	for _, table := range []string{"persons", "face_proposals", "face_groups", "faces"} {
+		fn := "analysis.face_publish_" + table
+		qs = append(qs, `CREATE OR REPLACE FUNCTION `+fn+`() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+			`+fns[table]+`
+			RETURN NULL;
+			END $$`)
+		events := []string{"INSERT", "UPDATE", "DELETE"}
+		if table == "faces" {
+			// A new face has no person or group yet.
+			events = events[1:]
+		}
+		for _, ev := range events {
+			ref := map[string]string{"INSERT": "NEW TABLE AS new_rows", "UPDATE": "OLD TABLE AS old_rows NEW TABLE AS new_rows",
+				"DELETE": "OLD TABLE AS old_rows"}[ev]
+			qs = append(qs, fmt.Sprintf(`CREATE OR REPLACE TRIGGER face_publish_%s AFTER %s ON analysis.%s
+				REFERENCING %s FOR EACH STATEMENT EXECUTE FUNCTION %s()`, strings.ToLower(ev), ev, table, ref, fn))
+		}
+	}
+	return qs
 }
 
 // FacesChecked reports whether a file's faces were looked for already
