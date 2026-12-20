@@ -369,6 +369,7 @@ The owner's D-095: every face is checked, linked to a known person or grouped as
 - **F2a (built):** the media worker sends the server every image it analyses and keeps the faces found (below, "Faces kept").
 - **F2b (built):** videos too: their frames go to the server, and each video keeps the best face of each person it shows, with the frame's time (below, "Videos").
 - **F2c (built):** commenters' profile pictures get the face check only, with no vision description (the owner's D-097).
+- **F3a (built):** every face kept gets its unknown group ("Unknown person #N"), and a possible match when it looks like a known person (below, "Groups and possible matches"). Nothing is decided without a person: the actions come in F3b.
 - **To come:** people and unknown groups (F3).
 - **The server:** the chart's `faces` component, built from this repository (`deploy/docker/Dockerfile --target analysis-faces`; the platform builds it and sets `faces.image`). Python with OpenCV 4.12:
   - YuNet (`face_detection_yunet_2023mar`, MIT) finds the faces;
@@ -420,7 +421,14 @@ The owner's D-095: every face is checked, linked to a known person or grouped as
   - **Duplicates:** a file with the same SHA-256 as one looked at before is only linked, not sent again; that includes a file whose vision result is reused.
   - **Before the budget:** faces cost nothing. While the vision budget is spent, a file is fetched once for its faces and goes back to wait for the budget. When it comes back, its faces are known and it isn't sent again.
   - **When the server fails** (unreachable, an error, or a crop not written), the file goes back to the queue for `analysis.faces.retry_after` (2 minutes) without losing a try, and before its vision call. Within `media.video.frames_only_within` of its deadline (at least an hour), it is analysed without its faces. An image the server refuses (too large) is analysed without faces.
-  - **Erasure:** in apply mode, the erased subject's media are unlinked. A file no other media carries goes with its faces, and its crops are deleted from the bucket by the media role, within a minute (they wait in `analysis.face_crop_deletes`). In record mode, production's mode today, nothing changes.
+  - **Groups and possible matches (F3a).** The media role matches the faces kept, oldest first, `analysis.faces.match.batch` (200) every `every` (10 seconds), on one pod at a time. Each face gets:
+    - **its group:** with two of its 10 nearest faces at `join` (0.45) and the group's centre that close too, it joins that group; otherwise it starts a new one. A second group that close gets a merge proposal.
+    - **a possible match:** when a known person's reference face is `possible` (0.40) alike or more, a proposal waits for a person. With `auto_link: true` (off; the master: not before the calibration), from `link` (0.50) it is linked directly.
+    - Every `propose_every` (6 hours), the groups changed since are compared: a merge proposal for two groups whose centres are `merge` (0.55) alike, and a possible match for a group like a known person. Proposals sit in `analysis.face_proposals` (open, accepted, rejected, stale) until F3b's actions decide them; none is made twice.
+    - One-face groups unseen for `single_days` (90) leave the search index, so it stays small; they are still found by their centre.
+    - **Tables:** `analysis.persons`, `analysis.face_proposals` (migration 00026), and `analysis.face_groups`, made at start like `analysis.faces`, which gains each face's group, person, outcome and scores.
+    - The thresholds are first guesses (SFace's own line is 0.363): the calibration in F3b sets them.
+  - **Erasure:** in apply mode, the erased subject's media are unlinked. A file no other media carries goes with its faces, and its crops are deleted from the bucket by the media role, within a minute (they wait in `analysis.face_crop_deletes`). The faces leave their groups, whose counts and centres are worked out again. In record mode, production's mode today, nothing changes.
 - **Watch:**
   - `sb_analysis_face_files_total{outcome}`, the files looked at:
     - checked: sent and kept;
@@ -432,6 +440,9 @@ The owner's D-095: every face is checked, linked to a known person or grouped as
   - `sb_analysis_face_request_seconds`, per image.
   - `sb_analysis_faces_total{outcome}`: kept, small, turned, over_limit, blurred; duplicate (a video's same person, a better face of them kept; also counted in kept, which is per frame).
   - `sb_analysis_face_avatars_total{outcome}`, commenters' pictures: checked (took a slot of the day's cap), reused (looked at before, no slot), capped (waiting for the next day), dropped (over the cap near the deadline, no faces). Steady `dropped` means the cap is too low for the inflow.
+  - `sb_analysis_faces_matched_total{group, person}`: group joined or new; person linked, possible or none.
+  - `sb_analysis_face_proposals_total{kind}`: merge, possible_match (new proposals only).
+  - `sb_analysis_faces_unmatched`: faces waiting for the matcher. It should stay near 0; a steady climb means the matcher is behind or failing (its log line `face-match`).
   - `sb_analysis_face_crop_deletes_total{outcome}`: deleted, failed (tried again).
 - **Legal:** the owner's lawyer approved the plan (D-097, 20 Dec). The points put to the owner are kept in section 10 of the design note. Production erasure stays in record mode until the master says otherwise.
 
