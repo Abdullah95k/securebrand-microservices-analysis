@@ -25,6 +25,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/discover"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/embed"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/faceactions"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/faces"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ingest"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/keywords"
@@ -343,6 +344,9 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 						})
 					})
 					fns = append(fns, a.faceMatching(cfg.Faces.Match)...)
+					if cfg.Faces.Actions.Enabled {
+						fns = append(fns, a.faceActions)
+					}
 				}
 			}
 			fns = append(fns, w.Run, func(ctx context.Context) error {
@@ -676,6 +680,18 @@ func (a *App) keywordActions(ctx context.Context) error {
 	d := a.Cfg.Analysis.Keywords.Discover
 	c, err := ingest.NewKeywordActions(ingest.KeywordActionsConfig{Kafka: a.Kafka, Group: d.Actions.ConsumerGroup,
 		Apply: &discover.Actions{Store: a.Store, Cfg: d}})
+	if err != nil {
+		return err
+	}
+	return c.Run(ctx)
+}
+
+// faceActions reads the portal's face actions (portal.face_actions.v1,
+// REQ-028 F5) in their own consumer group and applies each once, with the
+// same rules as the CLI's; the face publish job sends what they change.
+func (a *App) faceActions(ctx context.Context) error {
+	c, err := ingest.NewFaceActions(ingest.FaceActionsConfig{Kafka: a.Kafka, Group: a.Cfg.Analysis.Faces.Actions.ConsumerGroup,
+		Apply: &faceactions.Applier{Store: a.Store}})
 	if err != nil {
 		return err
 	}

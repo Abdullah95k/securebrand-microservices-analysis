@@ -318,6 +318,12 @@ analysis:
       batch: 200          # faces matched per round, a round every `every`
       every: 10s
       propose_every: 6h   # merge and possible-match proposals
+    # The portal's face actions (F5, portal.face_actions.v1): read by the
+    # media role, with faces on, in their own consumer group, and applied
+    # with the same rules as the CLI's. Off until every action is built.
+    actions:
+      enabled: false
+      consumer_group: analysis-face-actions
   # Keyword variants (the owner, 20 Dec 2026): each keyword of the owner's
   # list goes to the model, which gives the other ways people write it
   # (Iraqi dialect, Arabizi, nicknames, misspellings, Kurdish, hashtags),

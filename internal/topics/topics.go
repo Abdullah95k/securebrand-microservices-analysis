@@ -46,6 +46,7 @@ const (
 	// action ID. Read by its own consumer group
 	// (analysis.keywords.discover.actions.consumer_group).
 	PortalKeywordActions = "portal.keyword_actions.v1"
+	PortalFaceActions    = "portal.face_actions.v1"
 	// The posts' and comments' counts (key: the post ID); the comments'
 	// rank them among their post's comments, when
 	// analysis.comments.metrics_topic (owner D-093).

@@ -410,7 +410,8 @@ func TestDiscoverDefaults(t *testing.T) {
 }
 
 // analysis.faces (REQ-028 F1): off by default with the design note's
-// settings; on, it needs the server's url and sane numbers.
+// settings; on, it needs the server's url and sane numbers. The portal's
+// face actions (F5) are off, and need their consumer group when on.
 func TestFacesDefaults(t *testing.T) {
 	c, err := Load("")
 	if err != nil {
@@ -418,7 +419,8 @@ func TestFacesDefaults(t *testing.T) {
 	}
 	f := c.Analysis.Faces
 	if f.Enabled || f.URL != "" || f.MinFacePx != 40 || f.MinScore != 0.8 || f.MaxYaw != 0.45 || f.MinSharpness != 0 ||
-		f.MaxFaces != 30 || f.DetectMaxSide != 1280 || f.CropQuality != 90 || f.Timeout != 30*time.Second {
+		f.MaxFaces != 30 || f.DetectMaxSide != 1280 || f.CropQuality != 90 || f.Timeout != 30*time.Second ||
+		f.Actions != (AnalysisFaceActions{ConsumerGroup: "analysis-face-actions"}) {
 		t.Fatalf("defaults: %+v", f)
 	}
 	c.Analysis.Faces.Enabled = true
@@ -438,6 +440,7 @@ func TestFacesDefaults(t *testing.T) {
 		"detect_max_side": func(f *AnalysisFaces) { f.DetectMaxSide = 100 },
 		"crop_quality":    func(f *AnalysisFaces) { f.CropQuality = 101 },
 		"timeout":         func(f *AnalysisFaces) { f.Timeout = 0 },
+		"actions":         func(f *AnalysisFaces) { f.Actions = AnalysisFaceActions{Enabled: true} },
 	} {
 		c2 := *c
 		bad(&c2.Analysis.Faces)

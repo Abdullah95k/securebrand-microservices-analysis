@@ -161,6 +161,20 @@ type AnalysisFaces struct {
 	AvatarDailyCap int `koanf:"avatar_daily_cap"`
 	// Match: known people and unknown groups (F3).
 	Match FaceMatch `koanf:"match"`
+	// Actions: the portal's face actions (portal.face_actions.v1, F5).
+	Actions AnalysisFaceActions `koanf:"actions"`
+}
+
+// AnalysisFaceActions configures the portal's face actions (REQ-028 F5;
+// portal.face_actions.v1, contracts v1.9.0): what a person does on faces
+// in the portal or the staff console. When Enabled, and faces are on, the
+// media role reads the topic in its own consumer group, ConsumerGroup,
+// from the start, and applies each action once with the same rules as the
+// CLI's actions (sb-analysis faces). Off by default until every action
+// shape is built (F5 part 2) and the platform has made the topic.
+type AnalysisFaceActions struct {
+	Enabled       bool   `koanf:"enabled"`
+	ConsumerGroup string `koanf:"consumer_group"`
 }
 
 // FaceMatch configures how a stored face finds its person and its unknown
@@ -885,6 +899,9 @@ func (a *Analysis) Validate() error {
 		f.MaxFaces > 1000 || f.DetectMaxSide < 160 || f.DetectMaxSide > 4096 || f.CropQuality < 10 || f.CropQuality > 100 ||
 		f.RetryAfter <= 0 || f.FrameSide < 160 || f.FrameSide > 4096 || f.VideoSame <= 0 || f.VideoSame > 1 || f.AvatarDailyCap < 0) {
 		errs = append(errs, errors.New("analysis.faces needs url, timeout > 0, min_face_px 1 to 10000, min_score 0 to 1, max_yaw 0 to 10, min_sharpness >= 0, max_faces 1 to 1000, detect_max_side 160 to 4096, crop_quality 10 to 100, retry_after > 0, frame_side 160 to 4096, video_same above 0 up to 1 and avatar_daily_cap >= 0 when enabled"))
+	}
+	if fa := a.Faces.Actions; a.Faces.Enabled && fa.Enabled && fa.ConsumerGroup == "" {
+		errs = append(errs, errors.New("analysis.faces.actions needs consumer_group when enabled"))
 	}
 	if m := a.Faces.Match; a.Faces.Enabled && (m.Possible <= 0 || m.Possible > m.Link || m.Link > 1 || m.Join <= 0 || m.Join > 1 ||
 		m.Merge <= 0 || m.Merge > 1 || m.Neighbours < 1 || m.Neighbours > 100 || m.SingleDays < 1 || m.Batch < 1 || m.Batch > 10000 ||
