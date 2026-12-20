@@ -21,6 +21,11 @@
 - A term the model leaves out of its answer is asked again 6 hours later.
 - Blocking a pinned term lifts the pin; an unpinned term goes to the model like any other.
 
+**The owner's D-095 (20 Dec, relayed by the master at 15:30 Iraq time), built in PR 2.** It replaces the caps, the expiry and the 7-day thresholds of sections 2 and 4 (the rest stands):
+- "No limit for the terms per brand": no cap per group and no cap in all. `max_per_group` and `max_active` default to 0 (no cap) and stay as an emergency lever.
+- "Only drop after 45 days, not 14": `expire_after` is 45 days.
+- "5 times, without a timeframe": a hashtag or phrase qualifies once it has been in 5 matched items in all, over every day counted, with no window and no author or source rule; an approved entity's name at 5 too. A running total per group and term (`analysis.keyword_term_totals`, migration 00021) adds each counted day's terms, those seen once that day included. The lift, the generic filters and the model check stay. Rising stays, and is checked first.
+
 ## In one paragraph
 
 Once a day, analysis counts the hashtags and short phrases in items already matched to a keyword group, and spots the terms that keep coming back or are rising against their own 7-day baseline. It also takes the names of entities the 6-hourly job has just approved. Each candidate goes to Claude Haiku on the keywords route. The model says which group or entity it belongs to, how relevant it is, and whether it is generic, spam or unsafe to search. Accepted terms become active search terms, at most 20 per group, best first, and expire after 14 days without new matching items. They go to the collectors on their own compacted topic, marked as discovered. The owner's list and its variants never change, every candidate and decision is kept, and pinned or blocked terms always win.

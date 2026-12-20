@@ -239,6 +239,19 @@ func (j *Job) countDay(ctx context.Context, day time.Time, m *Matcher, tracked, 
 			Sources: r.Sources, Spelling: r.Spelling, Entity: r.EntityID}
 		keys = append(keys, r.Term)
 	}
+	// The running totals take every term with an item (D-095), and their
+	// background too; the daily background table keeps only the day's
+	// kept and discovered terms.
+	kept := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		kept[k] = true
+	}
+	all := d.Rows(1, j.Cfg.MaxDailyTotals)
+	for _, r := range all {
+		if !kept[r.Term] {
+			keys = append(keys, r.Term)
+		}
+	}
 	bg := NewBackground(keys, j.Cfg.MaxWords)
 	if d.Matched > 0 {
 		if err := j.Store.ScanDiscoveryItems(ctx, from, to, nil, func(it store.DiscoveryItem) error {
@@ -250,12 +263,17 @@ func (j *Job) countDay(ctx context.Context, day time.Time, m *Matcher, tracked, 
 	}
 	background := map[string]int{}
 	for k, n := range bg.Terms {
-		if n > 0 {
+		if n > 0 && kept[k] {
 			background[k] = n
 		}
 	}
+	totals := make([]store.DiscoveryTotal, len(all))
+	for i, r := range all {
+		totals[i] = store.DiscoveryTotal{DiscoveryTerm: store.DiscoveryTerm{Group: r.Group, Kind: r.Kind, Term: r.Term, Items: r.Items,
+			Authors: r.Authors, Sources: r.Sources, Spelling: r.Spelling, Entity: r.EntityID}, Background: bg.Terms[r.Term]}
+	}
 	written, err := j.Store.WriteDiscoveryDay(ctx, store.DiscoveryDay{Day: day, Items: d.Items, Matched: d.Matched, Groups: d.Groups,
-		Terms: terms, Background: background, Seconds: time.Since(start).Seconds()})
+		Terms: terms, Background: background, Totals: totals, Seconds: time.Since(start).Seconds()})
 	if err != nil || !written {
 		return 0, 0, false, err
 	}
@@ -268,10 +286,11 @@ func (j *Job) countDay(ctx context.Context, day time.Time, m *Matcher, tracked, 
 	return d.Items, d.Matched, true, nil
 }
 
-// Candidates returns the candidates of a counted day from the 7 days
-// ending on it: per group, the terms that pass a source's thresholds,
-// neither the owner's (nor a phrase holding one of the owner's terms) nor
-// blocked, the most items first, at most MaxCandidates.
+// Candidates returns the candidates of a counted day: per group, the
+// terms seen that day that pass a source's thresholds (on their running
+// totals, D-095; rising on the 7 days before), neither the owner's (nor a
+// phrase holding one of the owner's terms) nor blocked, the most items
+// first, at most MaxCandidates.
 func (j *Job) Candidates(ctx context.Context, day time.Time, m *Matcher) ([]store.DiscoveryCandidate, error) {
 	c := j.Cfg
 	ws, before, err := j.Store.DiscoveryWindow(ctx, day, min(c.MinItems, c.MinEntityItems, c.RisingMinItems))
@@ -316,13 +335,16 @@ func (j *Job) Candidates(ctx context.Context, day time.Time, m *Matcher) ([]stor
 }
 
 // classify returns a term's source, or "" when it passes none:
-//   - entity: an approved entity's name in at least MinEntityItems items;
+//   - entity: an approved entity's name in at least MinEntityItems items
+//     in all;
+//   - rising (checked first, so a trending term says so): once the 7 days
+//     before are counted, at least RisingMinItems items on the day and
+//     RisingFactor times the 7 days' average, from MinSources sources in
+//     all (a phrase also with MinLift);
 //   - hashtag, phrase: MinItems items from MinAuthors authors and
-//     MinSources sources over 7 days; a phrase also MinLift times more
-//     common in the group's items than in all items;
-//   - rising: once the 7 days before are counted, at least RisingMinItems
-//     items on the day and RisingFactor times the 7 days' average, from
-//     MinSources sources (a phrase also with MinLift).
+//     MinSources sources in all, over every day counted (D-095: no
+//     window); a phrase also MinLift times more common in the group's
+//     items than in all items.
 func (j *Job) classify(w store.WindowTerm, lift float64, baseline bool) string {
 	c := j.Cfg
 	switch w.Kind {
@@ -336,21 +358,21 @@ func (j *Job) classify(w store.WindowTerm, lift float64, baseline bool) string {
 		return ""
 	}
 	liftOK := w.Kind == KindHashtag || lift >= c.MinLift
+	if baseline && liftOK && w.Today >= c.RisingMinItems && w.Sources >= c.MinSources &&
+		float64(w.Today) >= c.RisingFactor*float64(w.Before)/7 {
+		return SourceRising
+	}
 	if liftOK && w.Items >= c.MinItems && w.Authors >= c.MinAuthors && w.Sources >= c.MinSources {
 		if w.Kind == KindHashtag {
 			return SourceHashtag
 		}
 		return SourcePhrase
 	}
-	if baseline && liftOK && w.Today >= c.RisingMinItems && w.Sources >= c.MinSources &&
-		float64(w.Today) >= c.RisingFactor*float64(w.Before)/7 {
-		return SourceRising
-	}
 	return ""
 }
 
 // Lift is a term's share of its group's matched items over its share of
-// all items, over the 7 days (0 when unknown).
+// all items, on the days it was seen (0 when unknown).
 func Lift(w store.WindowTerm) float64 {
 	if w.GroupItems <= 0 || w.AllItems <= 0 || w.Items <= 0 {
 		return 0

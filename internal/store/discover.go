@@ -173,7 +173,16 @@ type DiscoveryDay struct {
 	Terms          []DiscoveryTerm
 	// Background: items among all the day's items holding each term.
 	Background map[string]int
-	Seconds    float64
+	// Totals: the day's terms added to the running totals (at least one
+	// item), with their items among all the day's items.
+	Totals  []DiscoveryTotal
+	Seconds float64
+}
+
+// DiscoveryTotal is one term of a day added to the running totals.
+type DiscoveryTotal struct {
+	DiscoveryTerm
+	Background int
 }
 
 // WriteDiscoveryDay stores a counted day, and moves the last match of the
@@ -236,6 +245,9 @@ func (s *Store) WriteDiscoveryDay(ctx context.Context, d DiscoveryDay) (bool, er
 			SELECT $1, t, n FROM unnest($2::text[], $3::int[]) AS u(t, n)`, day, terms, items); err != nil {
 			return err
 		}
+		if err := writeTotals(ctx, tx, day, d); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `UPDATE analysis.discovered_keywords d SET last_matched_at = $2, updated_at = now()
 			FROM analysis.term_background_daily b
 			WHERE b.day = $1 AND b.term = d.term AND b.items > 0 AND (d.last_matched_at IS NULL OR d.last_matched_at < $2)`, day, end); err != nil {
@@ -245,6 +257,49 @@ func (s *Store) WriteDiscoveryDay(ctx context.Context, d DiscoveryDay) (bool, er
 		return nil
 	})
 	return written, err
+}
+
+// writeTotals adds a counted day's terms to the running totals (D-095),
+// with the group's matched items, the term's background and all items of
+// the day, for the lift on the days the term was seen.
+func writeTotals(ctx context.Context, tx pgx.Tx, day time.Time, d DiscoveryDay) error {
+	for i := 0; i < len(d.Totals); i += 5000 {
+		chunk := d.Totals[i:min(i+5000, len(d.Totals))]
+		cols := struct {
+			grp, kind, term, spelling, entity     []string
+			items, authors, sources, gi, bg, alls []int32
+		}{}
+		for _, t := range chunk {
+			cols.grp = append(cols.grp, t.Group)
+			cols.kind = append(cols.kind, t.Kind)
+			cols.term = append(cols.term, t.Term)
+			cols.spelling = append(cols.spelling, t.Spelling)
+			cols.entity = append(cols.entity, t.Entity)
+			cols.items = append(cols.items, int32(t.Items))
+			cols.authors = append(cols.authors, int32(t.Authors))
+			cols.sources = append(cols.sources, int32(t.Sources))
+			cols.gi = append(cols.gi, int32(d.Groups[t.Group]))
+			cols.bg = append(cols.bg, int32(t.Background))
+			cols.alls = append(cols.alls, int32(d.Items))
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO analysis.keyword_term_totals AS k (grp, kind, term, items, authors, sources, days,
+				last_items, group_items, background, all_items, spelling, entity_id, first_day, last_day)
+			SELECT g, kd, t, i, a, s, 1, i, gi, b, al, sp, e, $1, $1
+			FROM unnest($2::text[], $3::text[], $4::text[], $5::int[], $6::int[], $7::int[], $8::int[], $9::int[], $10::int[], $11::text[], $12::text[])
+				AS u(g, kd, t, i, a, s, gi, b, al, sp, e)
+			ON CONFLICT (grp, kind, term) DO UPDATE SET items = k.items + EXCLUDED.items, authors = k.authors + EXCLUDED.authors,
+				sources = k.sources + EXCLUDED.sources, days = k.days + 1,
+				last_items = CASE WHEN EXCLUDED.last_day > k.last_day THEN EXCLUDED.last_items ELSE k.last_items END,
+				group_items = k.group_items + EXCLUDED.group_items,
+				background = k.background + EXCLUDED.background, all_items = k.all_items + EXCLUDED.all_items,
+				entity_id = CASE WHEN k.entity_id = '' THEN EXCLUDED.entity_id ELSE k.entity_id END,
+				first_day = LEAST(k.first_day, EXCLUDED.first_day), last_day = GREATEST(k.last_day, EXCLUDED.last_day)`,
+			day, cols.grp, cols.kind, cols.term, cols.items, cols.authors, cols.sources, cols.gi, cols.bg, cols.alls,
+			cols.spelling, cols.entity); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // DiscoveredKeys returns the keys of discovered terms whose last match is
@@ -260,20 +315,24 @@ func (s *Store) DiscoveredKeys(ctx context.Context) ([]string, error) {
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-// WindowTerm is a term's counts over the 8 days ending on a day: the 7
-// days of support (ending on it), that day, and the 7 days before it.
+// WindowTerm is a term of a group seen on a day: its running totals over
+// every day counted (D-095), and its items that day and over the 7 days
+// before (the rising terms).
 type WindowTerm struct {
 	Group, Kind, Term, Entity, Spelling string
-	Items, Authors, Sources             int
-	Today, Before                       int
-	// GroupItems: the group's matched items over the 7 days; Background:
-	// the term's items among all items; AllItems: every item.
+	// Items, Authors, Sources: in all, every day counted.
+	Items, Authors, Sources int
+	// Today: items on day; Before: items on the 7 days before.
+	Today, Before int
+	// On the days the term was seen: GroupItems, the group's matched
+	// items; Background, the term's items among all items; AllItems, every
+	// item.
 	GroupItems, Background, AllItems int
 }
 
-// DiscoveryWindow returns the terms with at least minItems items in a
-// group over the 7 days ending on day, and how many of the 7 days before
-// day are counted.
+// DiscoveryWindow returns the terms seen in a group on day with at least
+// minItems items in all (that day's included), and how many of the 7 days
+// before day are counted.
 func (s *Store) DiscoveryWindow(ctx context.Context, day time.Time, minItems int) ([]WindowTerm, int, error) {
 	day = Date(day)
 	var before int
@@ -281,31 +340,27 @@ func (s *Store) DiscoveryWindow(ctx context.Context, day time.Time, minItems int
 		Scan(&before); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.DB.Query(ctx, `WITH t AS (
-			SELECT grp, kind, term, max(entity_id) AS entity_id,
-				coalesce(sum(items) FILTER (WHERE day > $1::date - 7), 0) AS items,
-				coalesce(sum(authors) FILTER (WHERE day > $1::date - 7), 0) AS authors,
-				coalesce(sum(sources) FILTER (WHERE day > $1::date - 7), 0) AS sources,
-				coalesce(sum(items) FILTER (WHERE day = $1), 0) AS today,
-				coalesce(sum(items) FILTER (WHERE day < $1), 0) AS before,
-				(array_agg(spelling ORDER BY items DESC, spelling) FILTER (WHERE day > $1::date - 7))[1] AS spelling
-			FROM analysis.keyword_term_daily WHERE day >= $1::date - 7 AND day <= $1
-			GROUP BY grp, kind, term),
-		g AS (SELECT grp, sum(items) AS items FROM analysis.keyword_group_daily WHERE day > $1::date - 7 AND day <= $1 GROUP BY grp),
-		b AS (SELECT term, sum(items) AS items FROM analysis.term_background_daily WHERE day > $1::date - 7 AND day <= $1 GROUP BY term),
-		tot AS (SELECT coalesce(sum(items), 0) AS items FROM analysis.keyword_discovery_days WHERE day > $1::date - 7 AND day <= $1)
-		SELECT t.grp, t.kind, t.term, t.entity_id, coalesce(t.spelling, ''), t.items, t.authors, t.sources, t.today, t.before,
-			coalesce(g.items, 0), coalesce(b.items, 0), tot.items
-		FROM t LEFT JOIN g USING (grp) LEFT JOIN b USING (term) CROSS JOIN tot
-		WHERE t.items >= $2 OR t.today >= $2
-		ORDER BY t.grp, t.items DESC, t.kind, t.term`, day, minItems)
+	// Today from the totals (seen that day); before from the kept daily
+	// rows (at least min_daily_items a day: a term seen once a day on the
+	// 7 days before reads low there).
+	rows, err := s.DB.Query(ctx, `WITH w AS (
+			SELECT grp, kind, term, sum(items) AS before
+			FROM analysis.keyword_term_daily WHERE day >= $1::date - 7 AND day < $1
+			GROUP BY grp, kind, term)
+		SELECT k.grp, k.kind, k.term, k.entity_id, k.spelling, k.items, k.authors, k.sources, k.last_items, coalesce(w.before, 0),
+			k.group_items, k.background, k.all_items
+		FROM analysis.keyword_term_totals k LEFT JOIN w USING (grp, kind, term)
+		WHERE k.last_day = $1 AND k.items >= $2
+		ORDER BY k.grp, k.items DESC, k.kind, k.term`, day, minItems)
 	if err != nil {
 		return nil, 0, err
 	}
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (WindowTerm, error) {
 		var w WindowTerm
+		var gi, bg, all int64
 		err := r.Scan(&w.Group, &w.Kind, &w.Term, &w.Entity, &w.Spelling, &w.Items, &w.Authors, &w.Sources, &w.Today, &w.Before,
-			&w.GroupItems, &w.Background, &w.AllItems)
+			&gi, &bg, &all)
+		w.GroupItems, w.Background, w.AllItems = int(gi), int(bg), int(all)
 		return w, err
 	})
 	return out, before, err

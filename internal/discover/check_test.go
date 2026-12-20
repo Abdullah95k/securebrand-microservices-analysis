@@ -150,7 +150,7 @@ func TestDiscoveryCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := c.Analysis.Keywords.Discover
-	cfg.Enabled, cfg.MaxPerGroup, cfg.PerRequest = true, 2, 5
+	cfg.Enabled, cfg.MaxPerGroup, cfg.PerRequest, cfg.ExpireAfter = true, 2, 5, 14*24*time.Hour
 	ents := entities.New([]entities.Entity{{ID: "zain-iraq", Name: "Zain Iraq", Type: "brand", Tracked: true}}, nil, nil)
 	j := &discover.Job{Store: s, Cfg: cfg, Entities: func() *entities.Registry { return ents }, Now: func() time.Time { return now },
 		Providers: reg, Pricing: provider.Pricing{"haiku": {Input: 1, Output: 5}},
@@ -302,6 +302,17 @@ func TestDiscoveryCheck(t *testing.T) {
 	before = len(p.calls())
 	if run, err = j.Run(ctx); err != nil || run.Requests != 0 || run.Deferred != 1 || len(p.calls()) != before {
 		t.Fatalf("budget reached %+v (%v)", run, err)
+	}
+
+	// No cap and 45 days (the defaults, D-095): every accepted term
+	// matched in the last 45 days is active, the third of its group too.
+	if st, err := s.SettleDiscovered(ctx, now, store.Lifecycle{ExpireAfter: 45 * 24 * time.Hour}); err != nil || st.Activated < 2 {
+		t.Fatalf("no cap %+v (%v)", st, err)
+	}
+	for _, k := range [][2]string{{"zain-iraq", cash}, {"zain-iraq", offer}, {"asiacell", "اسياسيل كاش"}} {
+		if st, _, _ := state(k[0], k[1]); st != "active" {
+			t.Errorf("no cap: %q %s", k[1], st)
+		}
 	}
 }
 

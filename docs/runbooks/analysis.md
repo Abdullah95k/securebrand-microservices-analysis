@@ -394,7 +394,7 @@ Since 20 Dec 2026 (the owner), each keyword of the owner's list gets the other w
 
 ## The keyword list that grows (REQ-027)
 
-Since 20 Dec 2026 (the owner's D-094; the master's answers the same day; design in [`keyword-discovery-plan.md`](../master/keyword-discovery-plan.md)). Once a day, analysis counts the hashtags and short phrases in items matched to a keyword group, and the terms that keep coming back or are rising become **candidates**. Entities approved in the last week that appear in those items become candidates too. A model checks each candidate, and accepted terms become **active**, within caps, until they stop matching. Active terms go to the collectors on `analysis.discovered_keywords.v1` in a later change (PR 3, after contracts v1.7.0); until then they are only stored. No person approves each term (the master, 20 Dec): terms go live automatically, and a person can block or pin any term.
+Since 20 Dec 2026 (the owner's D-094; the master's answers the same day; design in [`keyword-discovery-plan.md`](../master/keyword-discovery-plan.md)). Once a day, analysis counts the hashtags and short phrases in items matched to a keyword group, and the terms that keep coming back or are rising become **candidates**. Entities approved in the last week that appear in those items become candidates too. A model checks each candidate, and accepted terms become **active** until they stop matching (no cap by default: the owner's D-095, 20 Dec 2026). Active terms go to the collectors on `analysis.discovered_keywords.v1` in a later change (PR 3, after contracts v1.7.0); until then they are only stored. No person approves each term (the master, 20 Dec): terms go live automatically, and a person can block or pin any term.
 - **On:** `analysis.keywords.discover.enabled: true`. Off by default. It needs the owner's list (`keywords.enabled` in the chart, which sets `analysis.keywords.file`). It runs on the component of the scheduled jobs (the `rollup` role). The count costs nothing; the model check runs on the keywords route (below).
 - **Matched items:** an item is matched to group G when its text has one of G's keywords or one of their current unambiguous variants (the matcher of the D-093 brand reason), or its current analysis mentions the tracked entity whose ID is G. Discovered terms never count as a match (no drift). Posts and comments are counted, including comments held unread under D-093.
 - **When:** every `every` (1 hour) the job looks for a day to count. An Iraq-time day is counted once, `settle` (3 hours) after it ends, so at 03:00 the next day. On the first run, the `backfill_days` (7) before yesterday are counted too, which gives rising terms their baseline at once. A day is counted in two passes over its items: first the matched items' terms per group, then the kept terms among all items. A database lock keeps two replicas from writing the same day.
@@ -409,18 +409,21 @@ Since 20 Dec 2026 (the owner's D-094; the master's answers the same day; design 
   - `analysis.keyword_group_daily`: matched items per group;
   - `analysis.keyword_term_daily`: per group, the terms with at least `min_daily_items` (2) items, at most `max_daily_terms` (2000), the most items first. Authors and sources are distinct per day, capped at 8 and 4, so a sum over days can count one author twice.
   - `analysis.term_background_daily`: those terms' items among all the day's items.
+  - `analysis.keyword_term_totals` (migration 00021, D-095): a running total per group and term over every day counted, with no window. Each counted day adds every term of the group's matched items with at least one item (at most `max_daily_totals`, 20,000, per group and day, the most items first), its items among all items, the group's matched items and all items (for the lift), and the items on its last day. Authors and sources are sums of the daily counts. The migration filled it from the days counted before it, whose terms seen once a day were not kept.
   - Memory is bounded by `max_terms_in_memory` (1,000,000): past it, terms seen once so far that day are dropped (`pruned` in the log line).
-- **Candidates** (the 7 days ending on the counted day, defaults agreed with the master):
+- **Candidates** (terms seen on the counted day, by their running totals: the owner's D-095, "5 times, without a timeframe"):
 
   | Source | Rule |
   |---|---|
-  | `hashtag` | at least 15 items, 5 authors and 2 sources (pages or accounts) |
-  | `phrase` | the same, and at least 3× more common in the group's matched items than in all items (the lift) |
-  | `rising` | once the 7 days before are counted: at least 10 items on the day and 3× the 7 days' average, from 2 sources (a phrase also with the lift) |
-  | `entity` | an entity approved from the review queue in the last 7 days (never a private person) whose name or alias is in at least 3 of the group's matched items |
+  | `rising` (checked first, so a trending term says so) | once the 7 days before are counted: at least 10 items on the day and 3× the 7 days' average (a phrase also with the lift) |
+  | `hashtag` | at least `min_items` (5) items in all, over every day counted (`min_authors` and `min_sources` are 1: no rule beyond the items) |
+  | `phrase` | the same, and at least 3× more common in the group's matched items than in all items, on the days it was seen (the lift) |
+  | `entity` | an entity approved from the review queue in the last 7 days (never a private person) whose name or alias is in at least `min_entity_items` (5) of the group's matched items in all |
+
+  - The 7 days before come from the kept daily rows (2 items a day or more), so a term seen once a day reads low there.
 
   - Never candidates: the owner's keywords and variants, a phrase holding one of them as whole words (a search for the keyword already finds it), and blocked terms (`analysis.keyword_overrides`, or state `blocked`).
-  - At most `max_candidates` (50) per group per pass, the most items first.
+  - At most `max_candidates` (200) per group per pass, the most items first.
   - New terms go to `analysis.discovered_keywords` in state `candidate`. A term already there keeps its state and gets fresh evidence (items, authors, sources, trend, lift).
   - Nothing is deleted.
 - **The model check** (every pass, hourly, once the latest day is counted):
@@ -432,9 +435,10 @@ Since 20 Dec 2026 (the owner's D-094; the master's answers the same day; design 
   - Every decision is kept in `analysis.discovered_keyword_decisions` (append-only) with its evidence, model, prompt version (`dk1`) and request ID.
 - **Active terms** (the lifecycle, every pass, after the check):
   - The score is the decision's relevance times the evidence, 1 − e^(−items/20).
-  - Active: accepted, with a matching item in the last `expire_after` (14 days), among the `max_per_group` (20) best of its group by score and the `max_active` (500) best in all. One pushed out of the caps waits as `accepted`.
-  - A term with no matching item for 14 days becomes `expired`. It comes back without a new model call when items match it again (its last match is followed for 30 days after it expires).
-  - A pinned term is always active, with no expiry, outside both caps. A blocked term is never active and never a candidate.
+  - Active: accepted, with a matching item in the last `expire_after` (1080h, 45 days: D-095).
+  - **No cap** (D-095: "no limit for the terms per brand"). `max_per_group` and `max_active` are 0, which means no cap. They stay as an emergency lever: set above 0, only the best by score of a group, or in all, are active, and the rest wait as `accepted`.
+  - A term with no matching item for 45 days becomes `expired`. It comes back without a new model call when items match it again (its last match is followed for 30 days after it expires).
+  - A pinned term is always active, with no expiry, outside any cap. A blocked term is never active and never a candidate.
   - States: `candidate`, `accepted`, `active`, `rejected`, `expired`, `blocked`. The version of a term grows when it becomes or stops being active, and when an active term's score or expiry changes (PR 3 publishes it again).
 - **Pins and blocks** (a person's word always wins over the model; the portal later, on a compacted topic from the client service):
   - `sb-analysis keywords pin --group G --language L [--by who] [--note why] TERM`: always active in group G. The language is ar, ar-Latn, ckb, kmr or en. A term discovery has not found is added (source `pinned`).

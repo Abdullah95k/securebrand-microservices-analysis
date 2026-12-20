@@ -286,17 +286,18 @@ analysis:
       every: 1h
       settle: 3h             # a day is counted at 03:00 Iraq time the next day
       backfill_days: 7
-      min_items: 15          # over 7 days
-      min_authors: 5
-      min_sources: 2
+      min_items: 5           # in all, over every day counted (D-095: no window)
+      min_authors: 1         # 1: no rule beyond the items
+      min_sources: 1
       min_lift: 3
       rising_factor: 3
       rising_min_items: 10
-      min_entity_items: 3
+      min_entity_items: 5    # in all
       max_words: 3
       min_daily_items: 2
       max_daily_terms: 2000  # per group and day
-      max_candidates: 50     # per group and pass
+      max_candidates: 200    # per group and pass, seen on the day counted
+      max_daily_totals: 20000 # per group and day, added to the running totals
       max_terms_in_memory: 1000000
       # The model check (keywords route): about $0.0012 a request.
       per_request: 25
@@ -308,9 +309,9 @@ analysis:
       ask_again_after: 720h  # 30 days after a reject, unless the items triple
       evidence_factor: 3
       recheck_after: 720h    # 30 days after an accept
-      expire_after: 336h     # 14 days without a matching item
-      max_per_group: 20
-      max_active: 500
+      expire_after: 1080h    # 45 days without a matching item (D-095)
+      max_per_group: 0       # 0: no cap (D-095); an emergency lever
+      max_active: 0
   # Candidate scores (the owner, 20 Dec 2026): a relevance score for every
   # account discovery finds (discovery.candidate.v1), on
   # analysis.candidate_score.v1; no model, no cost. Bands: high from 0.7,

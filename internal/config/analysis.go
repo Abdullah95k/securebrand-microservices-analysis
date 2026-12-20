@@ -146,9 +146,11 @@ type AnalysisDiscover struct {
 	Every        time.Duration `koanf:"every"`
 	Settle       time.Duration `koanf:"settle"`
 	BackfillDays int           `koanf:"backfill_days"`
-	// Support over 7 days for a hashtag or a phrase: items, authors and
-	// sources (accounts or pages); MinLift: a phrase's share of the group's
-	// matched items over its share of all items.
+	// Support for a hashtag or a phrase, over all the days counted (the
+	// owner's D-095: 5 matched items in all, no window): items, authors
+	// and sources (accounts or pages); MinLift: a phrase's share of the
+	// group's matched items over its share of all items, on the days it
+	// was seen.
 	MinItems   int     `koanf:"min_items"`
 	MinAuthors int     `koanf:"min_authors"`
 	MinSources int     `koanf:"min_sources"`
@@ -159,7 +161,7 @@ type AnalysisDiscover struct {
 	RisingFactor   float64 `koanf:"rising_factor"`
 	RisingMinItems int     `koanf:"rising_min_items"`
 	// MinEntityItems: an approved entity's name in at least this many of a
-	// group's matched items in 7 days.
+	// group's matched items in all.
 	MinEntityItems int `koanf:"min_entity_items"`
 	// MaxWords: the longest phrase. MinDailyItems and MaxDailyTerms: what
 	// is kept per group and day (at least this many items; the most
@@ -169,6 +171,9 @@ type AnalysisDiscover struct {
 	MinDailyItems int `koanf:"min_daily_items"`
 	MaxDailyTerms int `koanf:"max_daily_terms"`
 	MaxCandidates int `koanf:"max_candidates"`
+	// MaxDailyTotals: the terms of a group and day added to the running
+	// totals (at least one item; the most frequent first).
+	MaxDailyTotals int `koanf:"max_daily_totals"`
 	// MaxTermsInMemory bounds the count's memory: past it, terms seen once
 	// so far that day are dropped (a term may then count one item short).
 	MaxTermsInMemory int `koanf:"max_terms_in_memory"`
@@ -193,10 +198,11 @@ type AnalysisDiscover struct {
 	AskAgainAfter  time.Duration `koanf:"ask_again_after"`
 	RecheckAfter   time.Duration `koanf:"recheck_after"`
 	EvidenceFactor float64       `koanf:"evidence_factor"`
-	// Active terms: accepted and matched in the last ExpireAfter, the
-	// MaxPerGroup best of their group by score and the MaxActive best in
-	// all. A pinned term is always active, outside both caps; a blocked one
-	// never.
+	// Active terms: accepted and matched in the last ExpireAfter (45 days,
+	// D-095). No cap by default (D-095): MaxPerGroup and MaxActive, when
+	// above 0, keep only the best of a group, and in all, by score (an
+	// emergency lever). A pinned term is always active, outside any cap; a
+	// blocked one never.
 	ExpireAfter time.Duration `koanf:"expire_after"`
 	MaxPerGroup int           `koanf:"max_per_group"`
 	MaxActive   int           `koanf:"max_active"`
@@ -746,13 +752,13 @@ func (a *Analysis) Validate() error {
 	if d := a.Keywords.Discover; d.Enabled && (a.Keywords.File == "" || d.Every <= 0 || d.Settle < 0 || d.BackfillDays < 0 ||
 		d.MinItems <= 0 || d.MinAuthors <= 0 || d.MinSources <= 0 || d.MinLift <= 0 || d.RisingFactor <= 1 || d.RisingMinItems <= 0 ||
 		d.MinEntityItems <= 0 || d.MaxWords < 1 || d.MaxWords > 5 || d.MinDailyItems < 1 || d.MaxDailyTerms <= 0 ||
-		d.MaxCandidates <= 0 || d.MaxTermsInMemory < 1000) {
-		errs = append(errs, errors.New("analysis.keywords.discover needs keywords.file, every > 0, settle and backfill_days >= 0, the min_* > 0, rising_factor > 1, max_words 1 to 5, min_daily_items >= 1, max_daily_terms and max_candidates > 0 and max_terms_in_memory >= 1000 when enabled"))
+		d.MaxCandidates <= 0 || d.MaxDailyTotals < d.MaxDailyTerms || d.MaxTermsInMemory < 1000) {
+		errs = append(errs, errors.New("analysis.keywords.discover needs keywords.file, every > 0, settle and backfill_days >= 0, the min_* > 0, rising_factor > 1, max_words 1 to 5, min_daily_items >= 1, max_daily_terms and max_candidates > 0, max_daily_totals >= max_daily_terms and max_terms_in_memory >= 1000 when enabled"))
 	}
 	if d := a.Keywords.Discover; d.Enabled && (d.PerRequest < 1 || d.PerRequest > 50 || d.MaxRequests < 1 || d.Snippets < 0 || d.Snippets > 5 ||
 		d.SnippetRunes < 50 || d.SnippetRunes > 500 || d.SnippetDays < 1 || d.SnippetDays > 7 || d.MinRelevance <= 0 || d.MinRelevance > 1 ||
-		d.AskAgainAfter <= 0 || d.RecheckAfter <= 0 || d.EvidenceFactor <= 1 || d.ExpireAfter <= 0 || d.MaxPerGroup < 1 || d.MaxActive < 1) {
-		errs = append(errs, errors.New("analysis.keywords.discover needs per_request 1 to 50, max_requests >= 1, snippets 0 to 5, snippet_runes 50 to 500, snippet_days 1 to 7, 0 < min_relevance <= 1, ask_again_after, recheck_after and expire_after > 0, evidence_factor > 1, max_per_group and max_active >= 1 when enabled"))
+		d.AskAgainAfter <= 0 || d.RecheckAfter <= 0 || d.EvidenceFactor <= 1 || d.ExpireAfter <= 0 || d.MaxPerGroup < 0 || d.MaxActive < 0) {
+		errs = append(errs, errors.New("analysis.keywords.discover needs per_request 1 to 50, max_requests >= 1, snippets 0 to 5, snippet_runes 50 to 500, snippet_days 1 to 7, 0 < min_relevance <= 1, ask_again_after, recheck_after and expire_after > 0, evidence_factor > 1, max_per_group and max_active >= 0 (0: no cap) when enabled"))
 	}
 	if c := a.Candidates; c.Enabled && (c.Every <= 0 || c.Batch <= 0 || c.RescoreEvery <= 0 || c.PostsLimit < 0 ||
 		c.PostsLimit > 0 && c.PostsWindow <= 0 || c.Medium <= 0 || c.High <= c.Medium || c.High > 1) {

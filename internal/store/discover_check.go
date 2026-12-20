@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -163,7 +164,8 @@ func (s *Store) RecordDiscoveryDecisions(ctx context.Context, meta DecisionMeta,
 	})
 }
 
-// Lifecycle holds the rules of active terms.
+// Lifecycle holds the rules of active terms. MaxPerGroup and MaxActive
+// at 0 mean no cap (the owner's D-095).
 type Lifecycle struct {
 	ExpireAfter time.Duration
 	MaxPerGroup int
@@ -189,8 +191,9 @@ type Settled struct {
 //     keyword ID held by another term: rejected;
 //   - accepted, but no matching item for ExpireAfter: expired (it comes
 //     back, without a new model call, when items match it again);
-//   - otherwise accepted, and active when among the MaxPerGroup best of its
-//     group by score and the MaxActive best in all.
+//   - otherwise accepted, and active (when a cap is set, only among the
+//     MaxPerGroup best of its group by score and the MaxActive best in
+//     all).
 //
 // The score is the decision's relevance times the term's latest evidence
 // (1 - e^(-items/20)). The version grows when a term becomes or stops
@@ -198,6 +201,13 @@ type Settled struct {
 // published again).
 func (s *Store) SettleDiscovered(ctx context.Context, now time.Time, l Lifecycle) (Settled, error) {
 	var out Settled
+	perGroup, total := l.MaxPerGroup, l.MaxActive
+	if perGroup <= 0 {
+		perGroup = math.MaxInt32 // no cap (D-095)
+	}
+	if total <= 0 {
+		total = math.MaxInt32
+	}
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		var locked bool
 		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, lockDiscover).Scan(&locked); err != nil {
@@ -256,7 +266,7 @@ func (s *Store) SettleDiscovered(ctx context.Context, now time.Time, l Lifecycle
 				count(*) FILTER (WHERE new_state = 'expired' AND old_state <> 'expired'),
 				count(*) FILTER (WHERE new_state = 'blocked' AND old_state <> 'blocked'),
 				count(*) FILTER (WHERE new_state <> old_state)
-			FROM upd`, now, l.ExpireAfter.Seconds(), l.MaxPerGroup, l.MaxActive).
+			FROM upd`, now, l.ExpireAfter.Seconds(), perGroup, total).
 			Scan(&out.Activated, &out.Deactivated, &out.Expired, &out.Blocked, &out.Changed)
 	})
 	return out, err

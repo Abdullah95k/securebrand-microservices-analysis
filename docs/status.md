@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 15:45 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 15:55 (Iraq time).*
 
 ## Where it stands
 
@@ -617,3 +617,10 @@
   - **Pins and blocks:** `sb-analysis keywords pin|block|unpin|unblock`, which always win over the model. Every override is kept.
   - Additions only (no new migration; PR 1's tables). Runbook section "The keyword list that grows (REQ-027)" extended.
   - **Legal point for the owner, not decided here:** terms go live with no person's approval (the master's answer), and collectors will search for terms nobody on the team chose, within the caps and the block list.
+- **20 Dec, 15:55 Iraq time: the owner's D-095 built into REQ-027 PR 2 (same pull request; its merge commit will differ from the one first reported).**
+  - **No cap:** "there is no limit for the terms per brand". Every accepted term that still matches is active: no cap per group and none in all (`max_per_group` and `max_active` are 0; they stay as an emergency lever).
+  - **45 days:** a term expires after 45 days without a matching item, not 14 (`expire_after: 1080h`).
+  - **5 times, no timeframe:** a hashtag or phrase becomes a candidate once it has been in 5 matched items in all, over every day counted, with no author or source rule; an approved entity's name at 5 too. The lift, the generic filters, rising terms and the model check stay.
+  - **Stored:** migration 00021 adds `analysis.keyword_term_totals` (a running total per group and term, counts and public terms only), filled at once from the days already counted. Additions only; nothing is deleted.
+  - **Entity curation** needed no change: its "5 times" (`min_seen: 5`) already counts over all time.
+  - **Legal point for the owner, not decided here:** with no cap, collectors may search for many more terms nobody on the team chose; the block list stays the only limit besides the model check.
