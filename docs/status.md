@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 19:44 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 19:43 (Iraq time).*
 
 ## Where it stands
 
@@ -735,7 +735,7 @@
   - **A recommendation** for `possible` and `link` only with 250 pairs of each kind (about 500 in all). The targets (find 95% of the same person; match at most 0.1% of different people) are my proposal, for the master to confirm. `auto_link` stays off.
   - No topic, field or schema changed. No AI cost. Next: label the seed set of public figures once faces are on, then run the calibration and send the master the figures. F4 (publishing) waits for contracts v1.9.0.
 - **20 Dec, 19:33 Iraq time: REQ-028 F3b part 2 merged (#103, `7fd94a5`) and sent to the master to pin**, with my plan for the master's change to choice 6.
-- **20 Dec, 19:44 Iraq time: REQ-028 F3b part 3 built (entity links wait for our team; pull request open).** The master's change to choice 6:
+- **20 Dec, 19:43 Iraq time: REQ-028 F3b part 3 built (entity links wait for our team; pull request open).** The master's change to choice 6:
   - an entity's user's link (link, define, merge, accepting a possible match, moving a face into a linked group) counts at once in that entity's own view, and becomes a `confirm_link` proposal for our team; only our team accepts or rejects it;
   - until accepted, its faces are no reference faces, so it matches nothing new, and the calibration doesn't count it; accepted, it counts like our team's own link. Rejected, it stays in that entity's view, never a reference face (my choice, for the master to confirm);
   - what each viewer sees: our team everything, with unconfirmed links marked; an entity's user only faces in its own media, and another entity's unconfirmed link as no link (the rule the portal will use);
