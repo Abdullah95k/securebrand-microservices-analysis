@@ -304,6 +304,14 @@ Results (`analysis.result.v1`, `analysis.media.v1`) and media acks (`fb.media.pr
 - Acks wait in the outbox too, so a long outage can push media past its TTL.
 - Records are delivered at least once: consumers deduplicate on `event_id`.
 
+## Accounts by name
+
+Since 20 Dec 2026 (the owner: "Show the names and all information of all accounts/pages not just codes"), every account a contract record names is kept in `analysis.accounts` by its latest handle, display name and link. That covers a post's account and author, a comment's author, and the accounts a post mentions, tags or has as co-authors; fbs's posts give their page's name. An unchanged name writes nothing. A comment whose author the platform hides has no name: the platform never sends it.
+- The agent views `agent.items`, `agent.texts` and `agent.mentions` show `source_handle`, `source_name`, `author_id`, `author_handle` and `author_name` next to the IDs.
+- The contract's `analysis.*` messages carry account IDs only; names there need the platform's contracts change. Clients join on the IDs to the `content.*` records, which carry the names.
+- Unchanged: tagged people's names are still hidden in text sent to the AI provider, and phones and emails are masked in `agent.texts`, until the owner decides otherwise (a legal point put to the owner).
+- With `analysis.erasure.mode: apply`, an author's or source's erasure deletes its row, and records naming it later don't add it back.
+
 ## Erasure
 
 `fb.erasure.v1` and `content.erasure.v1` reach the ingest role. **What happens is set by `analysis.erasure.mode`:**

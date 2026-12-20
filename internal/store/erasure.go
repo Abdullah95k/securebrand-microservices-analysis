@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -167,6 +168,13 @@ func (s *Store) applyErasure(ctx context.Context, e core.Erasure, consumer strin
 			if _, err := tx.Exec(ctx, `DELETE FROM analysis.author_overrides WHERE author_key = $1`, e.AuthorKey); err != nil {
 				return err
 			}
+			// Their handle and name (a contract author's key is their
+			// account ID; fbs's hashed keys name no account).
+			if id := string(e.AuthorKey); utf8.ValidString(id) {
+				if _, err := tx.Exec(ctx, `DELETE FROM analysis.accounts WHERE account_id = $1`, id); err != nil {
+					return err
+				}
+			}
 		}
 		for k, v := range n {
 			stats[k] = v
@@ -194,6 +202,9 @@ func (s *Store) applyErasure(ctx context.Context, e core.Erasure, consumer strin
 				stats[t] = tag.RowsAffected()
 			}
 			if _, err := tx.Exec(ctx, `DELETE FROM analysis.client_sources WHERE source_id = $1`, e.SourceID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM analysis.accounts WHERE account_id = $1`, e.SourceID); err != nil {
 				return err
 			}
 		} else {

@@ -192,6 +192,9 @@ func FromFBPost(p *fbv1.Post) *core.Item {
 	if p.Status == fbv1.PostStatus_POST_STATUS_UNAVAILABLE {
 		it.Status = core.StatusDeleted
 	}
+	if p.AuthorName != "" {
+		it.Accounts = []core.Account{{ID: it.SourceID, Platform: "facebook", DisplayName: p.AuthorName}}
+	}
 	return it
 }
 

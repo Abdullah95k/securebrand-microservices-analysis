@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 14 November 2026, 00:40 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 11:30 (Iraq time).*
 
 ## Where it stands
 
@@ -536,3 +536,8 @@
 - **14 Nov, 00:40 Iraq time: the converter works; the catch-up caps are in.**
   - **The master's counts on d47c6ab** (2 hours to 00:37 Iraq time, counts only): 43 to 45 `image converted to JPEG`, 0 `format not read yet`, 0 `image not converted`. About 20 an hour: TikTok's HEIC photos as they arrive, plus the files kept earlier as their waits ended.
   - **D-065:** image $39 and total $78, live since 00:02 Iraq time (platform #151, settings only) for 14 and 15 Nov; the master removes both just after midnight at the end of 15 Nov. The master reads the budget meter and the media pace with the morning's `analysis-stats`.
+- **20 Dec, 11:30 Iraq time: the owner's 20 Dec decisions (via the master); accounts by name (in review).**
+  - **Asked:** keyword expansion with Haiku (own budget line), embeddings with a local CPU model (D-086), a relevance score for discovery candidates, and names of every account and page, not only codes ("hide nothing"; replaces the writer-hidden and pseudonym rule). The $60 cap stays.
+  - **Plan sent to the master:** four PRs: identity, embeddings (bge-m3 on text-embeddings-inference, CPU, pgvector `halfvec(1024)`), keyword variants (a table plus a compacted topic), candidate scores (a compacted topic). Open: where the shared keyword list lives, the two new topics' names and contract messages, pgvector on the new server's Postgres.
+  - **Legal points put to the owner, not decided here:** whether "hide nothing" also ends hiding tagged names in text sent to Anthropic, and phone and email masking (both kept until the owner says); the image rule (never identify a person in a picture, D-061) is kept; the client's earlier condition (a lawyer's review before client screens name who wrote a flagged item) is the client's.
+  - **First PR, accounts by name:** `analysis.accounts` (migration 00014) keeps every account a record names by its latest handle, name and link; `agent.items`, `agent.texts` and `agent.mentions` show the source's and the author's handle and name. Names in `analysis.*` messages need contracts v1.3.0 (the platform's).

@@ -221,6 +221,8 @@ func TestEraseAuthorAndSource(t *testing.T) {
 	at := time.Now().UTC().Add(-2 * time.Hour)
 	a := comment("fb:comment:1", "اسياسيل زين", at, "author-x")
 	b := comment("fb:comment:2", "اسياسيل سيء", at, "author-y")
+	a.Accounts = []core.Account{{ID: "author-x", Platform: "facebook", Handle: "x"}, {ID: "fb:page:1", Platform: "facebook", DisplayName: "Page 1"}}
+	b.Accounts = []core.Account{{ID: "author-y", Platform: "facebook", Handle: "y"}}
 	if _, err := s.Ingest(ctx, []*core.Item{a, b}, plan); err != nil {
 		t.Fatal(err)
 	}
@@ -252,9 +254,25 @@ func TestEraseAuthorAndSource(t *testing.T) {
 	if n := count(t, s, `SELECT count(*) FROM analysis.erased_subjects WHERE subject_key = $1`, hex.EncodeToString([]byte("author-x"))); n != 1 {
 		t.Fatal("subject not recorded")
 	}
+	// Their name goes too, and a later record naming them doesn't bring it
+	// back; another author's stays.
+	mention := comment("fb:comment:4", "نص اخر", at, "author-z")
+	mention.Accounts = []core.Account{{ID: "author-x", Platform: "facebook", Handle: "x again"}}
+	if _, err := s.Ingest(ctx, []*core.Item{mention}, plan); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.accounts WHERE account_id = 'author-x'`); n != 0 {
+		t.Fatal("the erased author's name was kept")
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.accounts WHERE account_id IN ('author-y', 'fb:page:1')`); n != 2 {
+		t.Fatal("other accounts' names were deleted")
+	}
 	// Source erasure removes the rest.
 	if _, err := s.Erase(ctx, core.Erasure{RequestID: "r2", Subject: "source", SourceID: "fb:page:1"}, "analysis"); err != nil {
 		t.Fatal(err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.accounts WHERE account_id = 'fb:page:1'`); n != 0 {
+		t.Fatal("the erased page's name was kept")
 	}
 	for _, tbl := range []string{"content_items", "analyses", "entity_mentions", "content_index", "analysis_queue"} {
 		if n := count(t, s, `SELECT count(*) FROM analysis.`+tbl); n != 0 {
