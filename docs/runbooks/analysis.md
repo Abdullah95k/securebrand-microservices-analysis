@@ -371,7 +371,8 @@ The owner's D-095: every face is checked, linked to a known person or grouped as
 - **F2c (built):** commenters' profile pictures get the face check only, with no vision description (the owner's D-097).
 - **F3a (built):** every face kept gets its unknown group ("Unknown person #N"), and a possible match when it looks like a known person (below, "Groups and possible matches"). Nothing is decided without a person.
 - **F3b part 1 (built):** the actions that decide them, kept with who took them, and undo (below, "Face actions").
-- **To come:** F3b part 2, `faces calibrate` (the ~500 labelled pairs); F4, publishing (contracts v1.9.0).
+- **F3b part 2 (built):** `faces calibrate`, the error rates of the thresholds on our own labelled faces (below, "Calibration").
+- **To come:** F4, publishing (contracts v1.9.0).
 - **The server:** the chart's `faces` component, built from this repository (`deploy/docker/Dockerfile --target analysis-faces`; the platform builds it and sets `faces.image`). Python with OpenCV 4.12:
   - YuNet (`face_detection_yunet_2023mar`, MIT) finds the faces;
   - SFace (`face_recognition_sface_2021dec`, Apache 2.0) turns each into 128 numbers.
@@ -442,6 +443,12 @@ The owner's D-095: every face is checked, linked to a known person or grouped as
     - **Reference faces:** a known person's best 50 linked faces by quality (per model), worked out again after every action; the matcher compares new faces with them.
     - **Who:** our admin and team act on everything. An entity's user (the portal, later) acts only on faces in its entity's media (files carried by items of accounts the entity monitors), undoes only its own actions, and can't seed or erase. The CLI acts as our team.
     - **Kept:** `analysis.face_actions` (migration 00029; who, role, entity, targets, note, and the decisions changed, before and after, for undo). A replayed action id changes nothing. With faces off (no face tables yet), the actions refuse and say so.
+  - **Calibration (F3b part 2).** `sb-analysis faces calibrate [--embedder E] [--pairs N]` measures the thresholds on faces our team has labelled through the actions. It only reads: it changes no face and no setting.
+    - **Labels:** two faces linked to one known person are the same person; faces linked to two different people are different people. A face rejected as a person's possible match (or seed) is a hard case of different people: it is measured against that person's nearest linked face. At most 40 faces per person (the best), so one person with many faces doesn't make most pairs; at most `--pairs` (5,000) of each kind, picked at random (different people's from a random sample of faces, so a large set stays quick).
+    - **It prints,** for each threshold from 0.20 to 0.80 (steps of 0.025): the share of different people's pairs at or above it (they would be matched) and of the same person's pairs below it (missed), with the thresholds set now (`analysis.faces.match`: possible, link, join, merge; and `analysis.faces.video_same`) shown at their step.
+    - **Recommendation,** only with at least 250 pairs of each kind (about 500 in all): `possible`, the highest threshold that still finds 95% of the same person's pairs; `link`, the lowest that matches at most 0.1% of different people's pairs. Changing them is a settings change, in a release; `auto_link` stays off until the master decides.
+    - **Caveat:** the same real person added twice as two known people makes false "different" pairs. Merge such people (link one's groups to the other) before calibrating.
+    - **One model at a time:** vectors of two embedders are never compared; the default is the one with the most faces.
   - **Erasure (D-098):** applying an account's erasure unlinks its profile pictures and banners. A file no other media carries goes with its faces, and its crops are deleted from the bucket by the media role, within a minute (they wait in `analysis.face_crop_deletes`). The faces leave their groups, whose counts and centres are worked out again. Faces in its posts' photos stay, under its replacement ID. A person's erasure (`person:<n>`) deletes the faces linked to them and their person record; their groups open again. In record mode, production's mode today, nothing changes. See [Erasure](#erasure).
 - **Watch:**
   - `sb_analysis_face_files_total{outcome}`, the files looked at:

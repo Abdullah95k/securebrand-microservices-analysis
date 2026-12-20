@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 19:13 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 19:28 (Iraq time).*
 
 ## Where it stands
 
@@ -722,3 +722,15 @@
   - **Who:** our admin and team act on everything. An entity's user (the portal, later) acts only on faces in its entity's media, undoes only its own actions, and can't seed or erase.
   - **Reference faces:** a known person's best 50 linked faces, worked out again after every action. A new face joining a group linked to a person is that person's possible match (linked only with `auto_link`, off until the calibration).
   - The choices I made within the plan are listed in section 16 of the face plan, for the master to confirm. No topic, field or schema changed. No AI cost. Next: F3b part 2 (`faces calibrate`).
+- **20 Dec, 19:20 Iraq time: REQ-028 F3b part 1 merged (#102, `c5a0ff6`) and sent to the master to pin**, with the seven choices of section 16 of the face plan to confirm or change.
+- **20 Dec, 19:25 Iraq time: the master pinned F3b part 1 (`c5a0ff6`, platform #263, merged as `0569c85`); faces stay off.** Choices 1 to 5 and 7 of section 16 confirmed as written. Choice 6 changed, because known people are shared and an entity user's mistake would change matches in every other entity's media:
+  - reference faces come only from links made or confirmed by our admin or team;
+  - an entity user's link counts at once in that entity's own view, and goes to the team as a proposal to confirm; once confirmed, it can become a reference face;
+  - an entity user's link never shows that entity faces or media from sources it doesn't monitor (a person's page stays limited to the viewer's own organisation).
+  
+  The rest of 6 stands (entity users undo only their own actions and can't seed or erase). The calibration as described is right. Next after part 2: this change (F3b part 3).
+- **20 Dec, 19:28 Iraq time: REQ-028 F3b part 2 built (`faces calibrate`; pull request open).**
+  - `sb-analysis faces calibrate` prints the error rates at each threshold from 0.20 to 0.80: different people matched, the same person missed, with today's settings marked. It only reads: no face and no setting changes.
+  - **Labels come from our team's actions:** two faces linked to one known person are the same person; faces of two people, and faces rejected as a person's possible match (the hard cases), are different people.
+  - **A recommendation** for `possible` and `link` only with 250 pairs of each kind (about 500 in all). The targets (find 95% of the same person; match at most 0.1% of different people) are my proposal, for the master to confirm. `auto_link` stays off.
+  - No topic, field or schema changed. No AI cost. Next: label the seed set of public figures once faces are on, then run the calibration and send the master the figures. F4 (publishing) waits for contracts v1.9.0.
