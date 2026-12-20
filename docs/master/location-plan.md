@@ -36,12 +36,13 @@ Not wanted: posting hours, and tagged or mentioned people. Everything is off by 
 
 - **Places list** (new, `configs/analysis/places.yaml`, public geography only): Iraq's 18 governorates with their ISO 3166-2 codes, and the main cities and districts under each, with their names and common spellings in Arabic, Kurdish (Sorani and Kurmanji) and English (Hawler, Slemani, Duhok, Halabja under `IQ-SU`). The entity seed's places are folded in.
 - **Country list** (new, `configs/analysis/countries.yaml`): every country's ISO code, its Arabic and English names and nationality words, its calling code and its web domain (`.iq`, and the exceptions such as `.uk` for GB).
-- **Flags** are worked out from the emoji (two regional-indicator letters). Nationality words ("عراقي", "Iraqi") are treated like flags.
+- **Flags** are worked out from the emoji (two regional-indicator letters, and England's, Scotland's and Wales's flags as GB). Nationality words ("عراقي", "Iraqi") are treated like flags. **In a bio, a country named without a cue counts like a flag too** ("Iraq | Germany" is two flags; "من العراق" or "📍 Germany" is a statement). In a display name, a country's name is a place ("Iraq News").
 - **A flag or a nationality word counts only when no other stated signal disagrees, and 🇵🇸 alone never counts.** It is widely used in solidarity (the master, 21 Dec).
 - **"Kurdistan" without a city doesn't count alone:** it can be Iraq, Turkey, Iran or Syria.
-- **Ambiguous place names need a cue:** a name that is also a common word ("العمارة", "the building"; "الكوت"; "الحلة") counts only next to a cue such as 📍, "من", "في", "ساكن", "based in" or "from". The list marks these names.
-- **Phone numbers** count by their calling code only, and only when they look like full numbers (with + or 00). The number itself is never stored.
-- **Web domains:** a country domain counts (`.iq`). Generic ones (`.com`, `.net`) don't.
+- **Ambiguous place names need a cue:** a name that is also a common word ("العمارة", "the building"; "الكوت"; "الحلة"; "الرمادي", "grey"), a given name (Soran, Rania, Maysan, Zubair) or a religious reference (Karbala, Najaf, Kufa) counts only next to a cue such as 📍, "من", "في", "ساكن", "based in" or "from", or an attached ب ("بالكوت"), or in an address. So do country names more often used in solidarity or politics than as a home: فلسطين/Palestine, امريكا, اسرائيل/Israel. The lists mark these names.
+- **What doesn't count:** streets, squares and hotels ("شارع فلسطين" in Baghdad, "Baghdad Street", "فندق بابل"); a country after "حي" (a Baghdad quarter); a product's origin ("صنع في الصين", "made in Turkey"); "عمان" alone (Oman or Amman); demonyms ("البغدادي", "Al-Basri"), which are family names.
+- **Phone numbers** count by their calling code only, and only when they look like full numbers (with + or 00): the contact phones, numbers in the bio, and WhatsApp links. A shared code gives its main country (+44 the UK), except +1 and +7, which need a valid number to tell the US from Canada, or Russia from Kazakhstan. The number itself is never stored.
+- **Web domains:** a country domain counts (`.iq`, `.uk` for GB). Generic ones (`.com`, `.net`), country domains used worldwide (`.tv`, `.io`, `.me`), link services (linktr.ee, bit.ly) and links to platforms don't.
 - **City** is the places list's standard English name ("Baghdad", "Erbil"), never the account's own text.
 
 ### Stated signals, the decision
@@ -106,8 +107,9 @@ Signal 8 must cover every item, not only those the AI reads, with no AI spend.
 
 | PR | What | State |
 |---|---|---|
-| L0 | This note | this PR |
-| L1 | Stated signals and `AccountLocation` (stated or unknown): the places and country lists, the account records, names at ingest, tables, the publish job, erasure, the `all`/`public` setting (default `all`) | next |
+| L0 | This note | merged (#113) |
+| L1a | The stated parser and decision (`internal/location`): the places and country lists, flags, phone codes, web domains, addresses; unit tests, nothing wired | open |
+| L1b | `AccountLocation` (stated or unknown): the account records, names at ingest, tables, the publish job, erasure, the `all`/`public` setting (default `all`) | next |
 | L2 | The local dialect detector: training command, model in the database, every item at ingest | |
 | L3 | Supporting signals: place tags, place mentions, dialect per account | |
 | L4 | Comment network and the estimated basis | |
