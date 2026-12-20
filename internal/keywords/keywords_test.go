@@ -294,10 +294,10 @@ func TestVariantsKeepTheirHistory(t *testing.T) {
 	a := store.KeywordVariant{ID: "zain:ar:zain", Spelling: "zain", Language: "ar", Script: "latin", Kind: "arabizi", Confidence: 0.7}
 	b := store.KeywordVariant{ID: "zain:ar:#زين", Spelling: "#زين", Language: "ar", Script: "arabic", Kind: "hashtag", Confidence: 0.9}
 	c := store.KeywordVariant{ID: "zain:en:zain iraq", Spelling: "Zain Iraq", Language: "en", Script: "latin", Kind: "other", Confidence: 0.8}
-	if v, err := st.WriteKeywordVariants(ctx, "kw1", "m", map[string][]store.KeywordVariant{"zain:ar:زين": {a, b}}); err != nil || v["zain:ar:زين"] != 1 {
+	if v, err := st.WriteKeywordVariants(ctx, "kw1", "p", "m", map[string][]store.KeywordVariant{"zain:ar:زين": {a, b}}); err != nil || v["zain:ar:زين"] != 1 {
 		t.Fatalf("first: %v %v", v, err)
 	}
-	if v, err := st.WriteKeywordVariants(ctx, "kw1", "m", map[string][]store.KeywordVariant{"zain:ar:زين": {b, c}}); err != nil || v["zain:ar:زين"] != 2 {
+	if v, err := st.WriteKeywordVariants(ctx, "kw1", "p", "m", map[string][]store.KeywordVariant{"zain:ar:زين": {b, c}}); err != nil || v["zain:ar:زين"] != 2 {
 		t.Fatalf("second: %v %v", v, err)
 	}
 	vs, err := st.CurrentKeywordVariants(ctx, "zain:ar:زين")

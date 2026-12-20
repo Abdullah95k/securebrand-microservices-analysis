@@ -16,3 +16,6 @@ topics:
   - {name: analysis.media.v1,          partitions: 24, retention: 168h}
   - {name: analysis.author.v1,         partitions: 12, retention: 720h}
   - {name: analysis.topic.v1,          partitions: 3,  retention: 720h}
+  # Compacted, keyed by keyword ID (contracts v1.3.0): the latest set per
+  # keyword is kept; a tombstone when a keyword leaves the list.
+  - {name: analysis.keyword_variants.v1, partitions: 3, cleanup: compact}

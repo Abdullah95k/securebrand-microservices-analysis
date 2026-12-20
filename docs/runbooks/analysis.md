@@ -338,7 +338,9 @@ Since 20 Dec 2026 (the owner), each keyword of the owner's list gets the other w
 - **Failures:** a failed request, or a keyword left out of the answer, waits 10 minutes, then doubling up to a day. The budget reached, or the provider's circuit open, defers the rest to the next run without counting a try.
 - **Budget:** `analysis.keywords.route.daily_usd` ($1), inside `analysis.budget.daily_usd`. Requests are logged in `analysis.provider_requests` on route `keywords`, with `keywords:<n>` for each keyword, never the keyword itself.
 - **Watch:** `sb_analysis_keywords{state}` (listed; pending: listed and still to run; skipped: lines left out), `sb_analysis_keyword_runs_total{outcome}` (expanded, failed), `sb_analysis_cost_usd_total{route="keywords"}`.
-- **For the collectors:** the variants go out on `analysis.keyword_variants.v1` once contracts v1.3.0 has its message (a later change). A variant marked `ambiguous` (also a common word or another name) should be matched only together with other evidence.
+- **For the collectors:** each run's variants go out on `analysis.keyword_variants.v1` (contracts' `KeywordVariants`), a compacted topic keyed by the keyword ID. Each record is the keyword's whole current set, with its `version` (keep the highest); the latest record per key is the one that counts. When a keyword leaves the list, its key gets a tombstone (no value). When it comes back, its current set is published again without a new run. The records go through the outbox, in the same transaction as the tables (an outbox row without a payload is a tombstone, migration 00017). A variant marked `ambiguous` (also a common word or another name) should be matched only together with other evidence.
+  - **The topic:** the platform creates it, compacted. Until it exists, the relay holds these records and retries (`sb_analysis_outbox_held`); other topics are not held up. On a local broker, `sb-analysis kafka-topics` creates it compacted.
+  - **Watch:** the log line `keyword list changed` counts `republished` and `tombstoned`; `sb_analysis_published_total{topic="analysis.keyword_variants.v1"}`.
 
 ## Erasure
 

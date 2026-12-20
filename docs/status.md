@@ -553,5 +553,11 @@
   - **Budget:** its own line, `analysis.keywords.route.daily_usd: 1`, inside the $60. About $0.004 a request of 10 keywords at Haiku's prices.
   - **Keyword IDs:** `contracts.KeywordID(group, language, keyword)`. The list is read with the shared reader `contracts.ParseKeywordLine` (contracts v1.5.0; the master decided 20 Dec: the services derive the group, the bootstrap and the owner's list stay as they are). The group is the third column or the keyword, through `contracts.KeywordGroup`: an ASCII term becomes a slug (`zain-iraq`), any other a stable `k-` hash. A variant takes its keyword's group, so it counts for the same group. No line is left out for its group any more; only a line without a keyword or language, or with a language that isn't a code, is left out and counted (line numbers only).
   - **Languages:** variants carry the contract's (v1.3.0): `ar`, `ar-Latn` for Arabizi, `ckb`, `kmr`, `en`.
-  - **Not yet:** publishing on `analysis.keyword_variants.v1` (contracts v1.3.0 and v1.4.0 are out) follows in its own PR, with the names on `analysis.*`. The chart's `keywords.enabled` mounts the Secret; off until the master turns it on.
+  - **Merged:** #79 as `8a4c8de` (sent to the master to pin). The chart's `keywords.enabled` mounts the Secret; off until the master turns it on.
+- **20 Dec, 12:30 Iraq time: publishing keyword variants (in review).**
+  - **The topic:** `analysis.keyword_variants.v1` (compacted, keyed by keyword ID), contracts' `KeywordVariants`. Each run publishes the keyword's whole current set with its version. A keyword that leaves the list gets a tombstone; one that comes back is published again without a new run.
+  - **How:** through the outbox, in the same transaction as the tables. Migration 00017 lets an outbox row have no payload (a tombstone, sent with no value) and keeps each keyword's provider for the record's provenance. Additions only.
+  - **Checked:** the records pass the contract's conformance check (`conformance.KeywordVariants`).
+  - **Local brokers:** `configs/topics.yaml` lists the topic, and `kafka-topics` can now create a compacted topic. The platform creates it on the shared Kafka.
+  - **Next:** the names on `analysis.result.v1`, `analysis.media.v1` (with `author_id`) and `analysis.author.v1` (contracts v1.3.0/v1.4.0).
   - **Privacy:** the list goes to the AI provider (the owner's decision: Haiku makes the variants). Logs and the request log carry counts only, never the keywords.

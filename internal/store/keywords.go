@@ -2,9 +2,18 @@ package store
 
 import (
 	"context"
+	"encoding/hex"
+	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
+
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/topics"
 )
 
 // Keyword is one keyword of the owner's list (analysis.keywords).
@@ -27,9 +36,12 @@ type KeywordVariant struct {
 	Ambiguous  bool
 }
 
-// KeywordSync counts what a sync changed.
+// KeywordSync counts what a sync changed. Republished: keywords back on
+// the list whose variants were published again; Tombstoned: keywords off
+// the list whose published variants were withdrawn (a tombstone).
 type KeywordSync struct {
 	Added, Relisted, Unlisted int
+	Republished, Tombstoned   int
 }
 
 // keywordInputHash is the SQL expression of a keyword's input hash for
@@ -41,6 +53,11 @@ const keywordInputHash = `sha256(convert_to(k.keyword || E'\t' || k.grp || E'\t'
 // keywords are added, keywords back on the list are listed again (a
 // changed spelling of the same ID is kept), and keywords no longer on it
 // are marked unlisted. Nothing is deleted.
+//
+// On analysis.keyword_variants.v1 (compacted, keyed by keyword ID), a
+// keyword that leaves the list after its variants were published gets a
+// tombstone, and one that comes back has its current variants published
+// again, in the same transaction (the outbox).
 func (s *Store) SyncKeywords(ctx context.Context, list []Keyword) (KeywordSync, error) {
 	var out KeywordSync
 	ids := make([]string, len(list))
@@ -51,6 +68,12 @@ func (s *Store) SyncKeywords(ctx context.Context, list []Keyword) (KeywordSync, 
 		ids[i], kws[i], groups[i], langs[i] = k.ID, k.Keyword, k.Group, k.Language
 	}
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		// Published before and back on the list now.
+		back, err := keywordIDs(ctx, tx, `SELECT keyword_id FROM analysis.keywords
+			WHERE NOT listed AND version > 0 AND keyword_id = ANY($1) ORDER BY keyword_id`, ids)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `INSERT INTO analysis.keywords AS k (keyword_id, keyword, grp, language)
 			SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[])
 			ON CONFLICT (keyword_id) DO UPDATE SET listed = true, keyword = EXCLUDED.keyword, updated_at = now()
@@ -75,12 +98,105 @@ func (s *Store) SyncKeywords(ctx context.Context, list []Keyword) (KeywordSync, 
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `UPDATE analysis.keywords SET listed = false, updated_at = now()
-			WHERE listed AND NOT (keyword_id = ANY($1))`, ids)
-		out.Unlisted = int(tag.RowsAffected())
-		return err
+		rows, err = tx.Query(ctx, `UPDATE analysis.keywords SET listed = false, updated_at = now()
+			WHERE listed AND NOT (keyword_id = ANY($1)) RETURNING keyword_id, version > 0`, ids)
+		if err != nil {
+			return err
+		}
+		var gone []string
+		for rows.Next() {
+			var id string
+			var published bool
+			if err := rows.Scan(&id, &published); err != nil {
+				rows.Close()
+				return err
+			}
+			out.Unlisted++
+			if published {
+				gone = append(gone, id)
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, id := range back {
+			if err := publishKeywordVariants(ctx, tx, id); err != nil {
+				return err
+			}
+		}
+		for _, id := range gone {
+			if _, err := tx.Exec(ctx, `INSERT INTO analysis.outbox (topic, key, type, payload) VALUES ($1, $2, $3, NULL)`,
+				topics.AnalysisKeywordVariants, id, keywordVariantsType); err != nil {
+				return err
+			}
+		}
+		out.Republished, out.Tombstoned = len(back), len(gone)
+		return nil
 	})
 	return out, err
+}
+
+// keywordVariantsType is the message type of analysis.keyword_variants.v1.
+var keywordVariantsType = string((&analysisv1.KeywordVariants{}).ProtoReflect().Descriptor().FullName())
+
+func keywordIDs(ctx context.Context, tx pgx.Tx, sql string, args ...any) ([]string, error) {
+	rows, err := tx.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// publishKeywordVariants writes a keyword's current variants (its latest
+// run) to the outbox for analysis.keyword_variants.v1: the whole set, the
+// latest record per keyword being the one that counts.
+func publishKeywordVariants(ctx context.Context, tx pgx.Tx, id string) error {
+	ev := &analysisv1.KeywordVariants{KeywordId: id}
+	var hash []byte
+	var version int
+	var provider, model, pv string
+	var at time.Time
+	if err := tx.QueryRow(ctx, `SELECT keyword, grp, language, input_hash, version, coalesce(provider, ''), coalesce(model, ''),
+			coalesce(prompt_version, ''), expanded_at
+		FROM analysis.keywords WHERE keyword_id = $1`, id).Scan(&ev.Spelling, &ev.Group, &ev.Language, &hash, &version,
+		&provider, &model, &pv, &at); err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, `SELECT v.variant_id, v.spelling, v.language, v.script, v.kind, v.confidence, v.ambiguous
+		FROM analysis.keyword_variants v
+		WHERE v.keyword_id = $1 AND v.last_version = $2
+		ORDER BY v.confidence DESC, v.variant_id`, id, version)
+	if err != nil {
+		return err
+	}
+	ev.Variants, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (*analysisv1.KeywordVariant, error) {
+		var v analysisv1.KeywordVariant
+		var kind string
+		err := r.Scan(&v.KeywordId, &v.Spelling, &v.Language, &v.Script, &kind, &v.Confidence, &v.Ambiguous)
+		v.Kind = variantKind(kind)
+		return &v, err
+	})
+	if err != nil {
+		return err
+	}
+	ev.EventId = uuid.Must(uuid.NewV7()).String()
+	ev.InputHash = hex.EncodeToString(hash)
+	ev.Version = uint32(version) // #nosec G115 -- a keyword's run count
+	ev.GeneratedAt = timestamppb.New(at)
+	ev.Provenance = &analysisv1.Provenance{Producer: Producer, ProducerVersion: ProducerVersion, Provider: provider,
+		Model: model, PromptVersion: pv, Route: core.RouteKeywords, Lane: core.LaneRealtime,
+		AnalyzedAt: ev.GeneratedAt, InputHash: ev.InputHash, AnalysisVersion: ev.Version, Purpose: "current"}
+	return outbox(ctx, tx, topics.AnalysisKeywordVariants, id, ev)
+}
+
+// variantKind is a stored kind (dialect, arabizi, ...) as the contract's
+// enum; a kind it doesn't know is OTHER.
+func variantKind(kind string) analysisv1.VariantKind {
+	if k, ok := analysisv1.VariantKind_value["VARIANT_KIND_"+strings.ToUpper(kind)]; ok && k != 0 {
+		return analysisv1.VariantKind(k)
+	}
+	return analysisv1.VariantKind_VARIANT_KIND_OTHER
 }
 
 // ClaimKeywords leases up to limit listed keywords that need a run for
@@ -106,18 +222,20 @@ func (s *Store) ClaimKeywords(ctx context.Context, pv string, limit int, lease t
 
 // WriteKeywordVariants stores one run's variants for each keyword in
 // variants (by keyword ID; an empty list is a run that found none): the
-// keyword's version grows, its input hash, model and prompt version are
-// kept, and its lease and failures are cleared. A variant given again
-// keeps its row and takes the new version; one no longer given keeps its
-// last version. It returns the keywords' new versions.
-func (s *Store) WriteKeywordVariants(ctx context.Context, pv, model string, variants map[string][]KeywordVariant) (map[string]int, error) {
+// keyword's version grows, its input hash, provider, model and prompt
+// version are kept, and its lease and failures are cleared. A variant
+// given again keeps its row and takes the new version; one no longer
+// given keeps its last version. Each keyword's new set is published on
+// analysis.keyword_variants.v1 in the same transaction (the outbox). It
+// returns the keywords' new versions.
+func (s *Store) WriteKeywordVariants(ctx context.Context, pv, provider, model string, variants map[string][]KeywordVariant) (map[string]int, error) {
 	versions := make(map[string]int, len(variants))
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		for id, vs := range variants {
 			var v int
 			if err := tx.QueryRow(ctx, `UPDATE analysis.keywords k SET version = k.version + 1, input_hash = `+keywordInputHash+`,
-					model = $3, prompt_version = $1, expanded_at = now(), lease_until = NULL, tries = 0, next_try_at = NULL
-				WHERE k.keyword_id = $2 RETURNING k.version`, pv, id, model).Scan(&v); err != nil {
+					provider = $4, model = $3, prompt_version = $1, expanded_at = now(), lease_until = NULL, tries = 0, next_try_at = NULL
+				WHERE k.keyword_id = $2 RETURNING k.version`, pv, id, model, provider).Scan(&v); err != nil {
 				return err
 			}
 			versions[id] = v
@@ -132,6 +250,9 @@ func (s *Store) WriteKeywordVariants(ctx context.Context, pv, model string, vari
 					id, x.ID, x.Spelling, x.Language, x.Script, x.Kind, x.Confidence, x.Ambiguous, v)
 			}
 			if err := tx.SendBatch(ctx, b).Close(); err != nil {
+				return err
+			}
+			if err := publishKeywordVariants(ctx, tx, id); err != nil {
 				return err
 			}
 		}

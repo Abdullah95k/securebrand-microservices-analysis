@@ -16,6 +16,10 @@ type TopicSpec struct {
 	Partitions int32         `yaml:"partitions"`
 	Retention  time.Duration `yaml:"retention"`
 	Replicas   int16         `yaml:"replicas"`
+	// Cleanup is the topic's cleanup.policy when it is created: delete
+	// (the default) or compact (a topic keyed by ID, the latest record per
+	// key kept). An existing topic's policy is left as it is.
+	Cleanup string `yaml:"cleanup"`
 }
 
 // EnsureTopics creates missing topics and raises partition counts and
@@ -36,8 +40,12 @@ func EnsureTopics(ctx context.Context, cl *kgo.Client, prefix string, specs []To
 		if repl == 0 {
 			repl = defaultReplicas
 		}
+		cleanup := "delete"
+		if s.Cleanup != "" {
+			cleanup = s.Cleanup
+		}
 		cfgs := map[string]*string{
-			"cleanup.policy":   ptr("delete"),
+			"cleanup.policy":   ptr(cleanup),
 			"compression.type": ptr("producer"),
 		}
 		if s.Retention > 0 {
