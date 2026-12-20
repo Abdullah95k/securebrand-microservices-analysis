@@ -270,8 +270,8 @@ func eraseItems(ctx context.Context, tx pgx.Tx, s *Store, keys []itemKey, keepRo
 	var tag interface{ RowsAffected() int64 }
 	var err error
 	if keepRow {
-		tag, err = tx.Exec(ctx, `UPDATE analysis.content_items t SET text = NULL, tag_spans = NULL, author_key = NULL, hashtags = NULL, media_ids = NULL,
-			status = 'redacted' FROM unnest($1::timestamptz[], $2::text[]) AS k(created_at, content_id)
+		tag, err = tx.Exec(ctx, `UPDATE analysis.content_items t SET text = NULL, tag_spans = NULL, author_key = NULL, author_id = NULL,
+			hashtags = NULL, media_ids = NULL, status = 'redacted' FROM unnest($1::timestamptz[], $2::text[]) AS k(created_at, content_id)
 			WHERE t.created_at = k.created_at AND t.content_id = k.content_id`, ats, ids)
 	} else {
 		tag, err = tx.Exec(ctx, `DELETE FROM analysis.content_items t `+using, ats, ids)

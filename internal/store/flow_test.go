@@ -223,6 +223,7 @@ func TestEraseAuthorAndSource(t *testing.T) {
 	b := comment("fb:comment:2", "اسياسيل سيء", at, "author-y")
 	a.Accounts = []core.Account{{ID: "author-x", Platform: "facebook", Handle: "x"}, {ID: "fb:page:1", Platform: "facebook", DisplayName: "Page 1"}}
 	b.Accounts = []core.Account{{ID: "author-y", Platform: "facebook", Handle: "y"}}
+	a.AuthorID, b.AuthorID = "author-x", "author-y"
 	if _, err := s.Ingest(ctx, []*core.Item{a, b}, plan); err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +241,7 @@ func TestEraseAuthorAndSource(t *testing.T) {
 	if stats["mentions"] != 1 || stats["analyses"] != 1 {
 		t.Fatalf("stats %v", stats)
 	}
-	if n := count(t, s, `SELECT count(*) FROM analysis.content_items WHERE author_key IS NULL AND text IS NULL AND status = 'redacted'`); n != 1 {
+	if n := count(t, s, `SELECT count(*) FROM analysis.content_items WHERE author_key IS NULL AND author_id IS NULL AND text IS NULL AND status = 'redacted'`); n != 1 {
 		t.Fatal("author's item not redacted")
 	}
 	// Idempotent; and the author's re-scraped comment is suppressed.
