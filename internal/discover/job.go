@@ -134,7 +134,7 @@ func (j *Job) Run(ctx context.Context) (Run, error) {
 	}
 	st := run.Settled
 	for change, n := range map[string]int{"activated": st.Activated, "deactivated": st.Deactivated, "expired": st.Expired,
-		"blocked": st.Blocked, "published": st.Published, "withdrawn": st.Withdrawn} {
+		"blocked": st.Blocked, "published": st.Published, "withdrawn": st.Withdrawn, "overrides": st.Overrides} {
 		if n > 0 {
 			ametrics.DiscoveryChanges.WithLabelValues(change).Add(float64(n))
 		}

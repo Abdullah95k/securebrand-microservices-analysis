@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 20:45 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 20:57 (Iraq time).*
 
 ## Where it stands
 
@@ -765,3 +765,9 @@
   - Each face: its box as fractions of the picture, group, match, crop key, and its own person only when linked apart from its group. A video's face carries its frame among the frames checked (new column `analysis.faces.frame`). Faces marked "not a face" are counted in `skipped.not_face`.
   - New: a trigger on `analysis.media_jobs`, made at start with the face tables (migration 00031 removes it on the way down). The faces end-to-end test now runs the relay: the media item and its group come off Redpanda with the contract's headers and pass its checks. Faces are off in production, so nothing goes out there until they're switched on. No topic, field or schema others use changed. No AI cost.
   - Next: the v1.10.0 keyword actions and `analysis.keyword_overrides.v1` (once the master tags it), then F5 (`portal.face_actions.v1`).
+- **20 Dec, 20:51 Iraq time: REQ-028 F4 part 2 merged** (`74689ab`, pull request #107) and sent to the master to pin.
+- **20 Dec, 20:57 Iraq time: pins and blocks published on `analysis.keyword_overrides.v1` (contracts v1.10.0; pull request open).**
+  - New topic we produce (the platform creates it): `analysis.keyword_overrides.v1`, compacted, key `kwo:<n>`, through the outbox. One record per pin or block, sent again at its next version when it is lifted. Every record passes the contract's checks in the tests.
+  - Migration 00032 adds each override's language, the portal action that set or lifted it, and a version. Overrides set before it take their term's language from the terms we found; one with no such term waits (counted, not sent) until it has one.
+  - `sb-analysis keywords block` now needs `--language`, as pins already did. A block lifts a pin on the same term, and the lifted pin goes out again with the block's action.
+  - The portal's actions themselves (`portal.keyword_actions.v1`) come next, in their own pull request. No topic, field or schema others use changed. No AI cost.

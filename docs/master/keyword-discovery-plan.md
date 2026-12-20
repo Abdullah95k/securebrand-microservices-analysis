@@ -204,3 +204,11 @@ All three are additions only. Off by default (`analysis.keywords.discover.enable
 3. **Thresholds:** are the defaults acceptable as a start (15 items, 5 authors, 2 sources, ×3 lift, ×3 rising, relevance 0.7, 20 per group, 14 days, 500 in all)? All are config.
 4. **Pins and blocks from the portal, later:** a compacted topic from the platform, for example `platform.keyword_overrides.v1`, that analysis reads? Or rows written to analysis's database? Until then, the CLI.
 5. **Legal point, for the owner to decide:** discovered terms come from public posts and comments, and the model rejects private persons' names. Collectors will search for terms nobody on the team chose, within the caps and the block list. Is a human review needed before a term goes live? If so, we would publish only after a person's approval: a `pending_review` state, and the portal approves.
+
+## 9. Built: pins and blocks published (contracts v1.10.0)
+
+Contracts v1.10.0 (tagged 20 Dec, `f9be1d6`) adds the portal's keyword actions (`portal.keyword_actions.v1`) and asks analysis to publish its pins and blocks, so the portal can list live blocks (blocked terms never reach `analysis.discovered_keywords.v1`) and offer to lift them.
+- **Topic:** `analysis.keyword_overrides.v1`, compacted, key `kwo:<n>`, written in the lifecycle pass's transaction with `analysis.keywords.discover.publish`. Each override goes out when set (version 1) and once more when lifted (version 2, `lifted_at` set); the row stays, as before.
+- **New columns** (migration 00032): the language an override was set in, the portal actions that set and lifted it (empty from the CLI), and its version and published version. The CLI's block now needs `--language`, like a pin. The language is kept and published; it doesn't narrow the block, since terms and overrides are per group and folded spelling.
+- **Before 20 Dec:** overrides without a language take that of their term's keyword ID; one whose term was never found stays off the topic (counted in the log line).
+- **Next:** reading `portal.keyword_actions.v1` (add, pin, unpin, block, unblock, remove; our admin and team only for now; refusals logged with the action ID only).

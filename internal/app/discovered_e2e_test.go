@@ -116,4 +116,22 @@ func TestDiscoveredKeywordEndToEnd(t *testing.T) {
 	if r := next(); string(r.Key) != key || r.Value != nil {
 		t.Fatalf("after the last record: key %q, value %d bytes, want a tombstone", r.Key, len(r.Value))
 	}
+
+	// The pin and the block, on analysis.keyword_overrides.v1 (contracts
+	// v1.10.0); the block, set without a language, takes its term's.
+	kinds := map[analysisv1.KeywordOverrideKind]*analysisv1.KeywordOverride{}
+	for _, r := range consume(t, ctx, e.brokers, e.cfg.Kafka.TopicPrefix+topics.AnalysisKeywordOverrides, 2) {
+		var o analysisv1.KeywordOverride
+		decode(t, r, &o)
+		if err := conformance.KeywordOverride(&o, conformance.Options{Production: true}); err != nil {
+			t.Errorf("override %s: %v", r.Key, err)
+		}
+		kinds[o.GetKind()] = &o
+	}
+	if p := kinds[analysisv1.KeywordOverrideKind_KEYWORD_OVERRIDE_KIND_PIN]; p == nil || p.GetKeywordId() != key || p.GetVersion() != 1 {
+		t.Errorf("pin override: %v", p)
+	}
+	if b := kinds[analysisv1.KeywordOverrideKind_KEYWORD_OVERRIDE_KIND_BLOCK]; b == nil || b.GetGroup() != "" || b.GetLanguage() != "ar" {
+		t.Errorf("block override: %v", b)
+	}
 }
