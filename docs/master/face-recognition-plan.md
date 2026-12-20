@@ -409,6 +409,7 @@ Contracts v1.9.0 (tagged 20 Dec, `54ad9e9`) took this note's review: `Face.frame
   - a merge proposal's direction as accepting does it (the smaller group into the larger);
   - a confirm_link proposal's entity and a seed proposal's account, now kept on the proposal (new columns), a fbs page as `fb:account:<id>`;
   - `decided_at` only when accepted or rejected; `decided_by_action_id` when the deciding action's ID is a UUID (the portal's).
+- **Proposals wait until they can be judged** (the master's answer, 20 Dec, 20:10): a proposal goes out only once its face, or every face of its groups, is in a media item announced through the contract, so the team's queue in the portal never shows something it can't look at. A trigger on `analysis.face_media` queues a file's groups and the open proposals about its faces when the file gets a new media item; a proposal decided or stale before then is never sent. Faces in fbs's media appear as fbs moves those media to the contract.
 - **Erasure:** an erased person's record and proposals get tombstones.
 - **Part 2** publishes `analysis.media_faces.v1` (the faces of each media item, with the frame index) and adds the end-to-end test through Kafka.
 

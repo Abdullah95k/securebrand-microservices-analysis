@@ -48,6 +48,7 @@ type FacePublishStats struct {
 	Records    map[string]int // records written, by topic name (person, group, proposal)
 	Tombstones int            // keys whose row is gone (an erased person, its proposals)
 	Unchanged  int            // keys whose record is as last sent
+	Waiting    int            // proposals held back: a face they name isn't in a published media item yet
 }
 
 // PublishFaces reads up to limit queued keys (oldest first) and writes
@@ -96,19 +97,20 @@ func (s *Store) PublishFaces(ctx context.Context, limit int) (FacePublishStats, 
 			}
 			st.Keys += len(ids)
 			var recs map[int64]proto.Message
+			var held map[int64]bool
 			switch topic {
 			case facePubPerson:
 				recs, err = personRecords(ctx, tx, ids)
 			case facePubGroup:
 				recs, err = groupRecords(ctx, tx, ids)
 			case facePubProposal:
-				recs, err = proposalRecords(ctx, tx, ids)
+				recs, held, err = proposalRecords(ctx, tx, ids)
 			}
 			if err != nil {
 				return fmt.Errorf("%s records: %w", topic, err)
 			}
 			for _, id := range ids {
-				if err := sendFaceRecord(ctx, tx, topic, id, recs[id], now, &st); err != nil {
+				if err := sendFaceRecord(ctx, tx, topic, id, recs[id], held[id], now, &st); err != nil {
 					return err
 				}
 			}
@@ -126,8 +128,11 @@ func (s *Store) FacePublishBacklog(ctx context.Context) (int64, error) {
 }
 
 // sendFaceRecord writes one key's record (nil: its row is gone) to the
-// outbox if it changed since it was last sent.
-func sendFaceRecord(ctx context.Context, tx pgx.Tx, topic string, id int64, msg proto.Message, now time.Time, st *FacePublishStats) error {
+// outbox if it changed since it was last sent. A held record (a proposal
+// readers can't judge yet) that was never sent stays back: a new media
+// item of its faces' files queues it again.
+func sendFaceRecord(ctx context.Context, tx pgx.Tx, topic string, id int64, msg proto.Message, hold bool, now time.Time,
+	st *FacePublishStats) error {
 	t := facePubTopics[topic]
 	key := strconv.FormatInt(id, 10)
 	var version int
@@ -139,6 +144,10 @@ func sendFaceRecord(ctx context.Context, tx pgx.Tx, topic string, id int64, msg 
 		sent = false
 	} else if err != nil {
 		return err
+	}
+	if hold && !sent {
+		st.Waiting++
+		return nil
 	}
 	if msg == nil {
 		if !sent || last == nil {
@@ -337,7 +346,12 @@ func contractAccount(id string) string {
 //   - decided_at only once accepted or rejected (a stale proposal has
 //     none), and decided_by_action_id when the action that decided it came
 //     from the portal (a UUID; the CLI's actions have none).
-func proposalRecords(ctx context.Context, tx pgx.Tx, ids []int64) (map[int64]proto.Message, error) {
+//
+// held: the proposals readers can't judge yet (the master, 20 Dec): its
+// face, or a face of its groups, isn't in a media item announced through
+// the contract. They wait off the topic until they can be judged; one that
+// is decided or goes stale first never needs sending.
+func proposalRecords(ctx context.Context, tx pgx.Tx, ids []int64) (map[int64]proto.Message, map[int64]bool, error) {
 	rows, err := tx.Query(ctx, `SELECT p.proposal_id, p.kind, p.state, p.group_id, p.other_group_id, p.face_id, p.person_id, p.score,
 			p.created_at, p.decided_at,
 			coalesce(g.faces, 0), coalesce(o.faces, 0),
@@ -348,27 +362,34 @@ func proposalRecords(ctx context.Context, tx pgx.Tx, ids []int64) (map[int64]pro
 				(SELECT min(m.source_id) FROM analysis.faces f JOIN analysis.face_media m ON m.sha256 = f.sha256 WHERE f.face_id = p.face_id), '')
 				ELSE '' END,
 			coalesce((SELECT a.action_id FROM analysis.face_actions a WHERE a.kind IN ('accept', 'reject') AND a.undone_by IS NULL
-				AND a.targets->>'proposal' = p.proposal_id::text ORDER BY a.created_at DESC LIMIT 1), '')
+				AND a.targets->>'proposal' = p.proposal_id::text ORDER BY a.created_at DESC LIMIT 1), ''),
+			CASE WHEN p.face_id IS NOT NULL THEN EXISTS (SELECT 1 FROM analysis.faces f WHERE f.face_id = p.face_id AND `+faceInPublishedMedia+`)
+				ELSE EXISTS (SELECT 1 FROM analysis.faces f WHERE f.group_id IN (p.group_id, p.other_group_id))
+					AND NOT EXISTS (SELECT 1 FROM analysis.faces f WHERE f.group_id IN (p.group_id, p.other_group_id)
+						AND NOT `+faceInPublishedMedia+`) END
 		FROM analysis.face_proposals p
 			LEFT JOIN analysis.face_groups g ON g.group_id = p.group_id
 			LEFT JOIN analysis.face_groups o ON o.group_id = p.other_group_id
 		WHERE p.proposal_id = ANY($1)`, ids, faceConfirmLink)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := map[int64]proto.Message{}
+	held := map[int64]bool{}
 	for rows.Next() {
 		var id, gf, of int64
 		var kind, state, entity, account, action string
+		var visible bool
 		var group, other, face, person *int64
 		var score float32
 		var created time.Time
 		var decided *time.Time
 		if err := rows.Scan(&id, &kind, &state, &group, &other, &face, &person, &score, &created, &decided,
-			&gf, &of, &entity, &account, &action); err != nil {
+			&gf, &of, &entity, &account, &action, &visible); err != nil {
 			rows.Close()
-			return nil, err
+			return nil, nil, err
 		}
+		held[id] = !visible
 		m := &analysisv1.FaceProposal{ProposalId: idStr("prop:", &id), Kind: faceProposalKinds[kind], State: faceProposalStates[state],
 			FaceId: idStr("face:", face), PersonId: idStr("person:", person), Score: min(max(score, 0), 1),
 			LinkEntityId: entity, AccountId: contractAccount(account), CreatedAt: timestamppb.New(created)}
@@ -390,5 +411,5 @@ func proposalRecords(ctx context.Context, tx pgx.Tx, ids []int64) (map[int64]pro
 		out[id] = m
 	}
 	rows.Close()
-	return out, rows.Err()
+	return out, held, rows.Err()
 }

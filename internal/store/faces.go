@@ -150,7 +150,9 @@ func (s *Store) EnsureFaces(ctx context.Context) error {
 // every person, group and proposal a statement changes, for the publish job
 // (F4): whatever changes them (the matcher, an action, the proposals job,
 // an erasure) is covered. A person is queued too when what its record
-// counts changes: a group's link, a face's reference or link.
+// counts changes: a group's link, a face's reference or link. A file's new
+// media item queues its faces' groups and open proposals (they may have
+// just become visible to readers).
 func facePublishTriggers() []string {
 	fns := map[string]string{
 		"persons": `IF TG_OP = 'DELETE' THEN
@@ -180,6 +182,18 @@ func facePublishTriggers() []string {
 					SELECT 'person', v.p::text FROM new_rows n JOIN old_rows o USING (group_id), LATERAL (VALUES (n.person_id), (o.person_id)) v(p)
 					WHERE v.p IS NOT NULL AND (n.state, n.person_id, n.link_entity, n.link_rejected) IS DISTINCT FROM (o.state, o.person_id, o.link_entity, o.link_rejected);
 			END IF;`,
+		// A file's new media item: when it is announced through the
+		// contract, its faces become visible to readers, so their groups'
+		// counts and the open proposals waiting for them go again.
+		"face_media": `INSERT INTO analysis.face_publish_queue (topic, key)
+				SELECT 'group', f.group_id::text FROM analysis.faces f
+				WHERE f.sha256 IN (SELECT sha256 FROM new_rows) AND f.group_id IS NOT NULL
+				UNION SELECT 'proposal', p.proposal_id::text FROM analysis.face_proposals p JOIN analysis.faces f ON f.face_id = p.face_id
+				WHERE p.state = 'open' AND f.sha256 IN (SELECT sha256 FROM new_rows)
+				UNION SELECT 'proposal', p.proposal_id::text FROM analysis.face_proposals p JOIN analysis.faces f ON f.group_id = p.group_id
+				WHERE p.state = 'open' AND f.sha256 IN (SELECT sha256 FROM new_rows)
+				UNION SELECT 'proposal', p.proposal_id::text FROM analysis.face_proposals p JOIN analysis.faces f ON f.group_id = p.other_group_id
+				WHERE p.state = 'open' AND f.sha256 IN (SELECT sha256 FROM new_rows);`,
 		"faces": `IF TG_OP = 'DELETE' THEN
 				INSERT INTO analysis.face_publish_queue (topic, key)
 					SELECT 'person', person_id::text FROM old_rows WHERE person_id IS NOT NULL
@@ -194,7 +208,7 @@ func facePublishTriggers() []string {
 			END IF;`,
 	}
 	var qs []string
-	for _, table := range []string{"persons", "face_proposals", "face_groups", "faces"} {
+	for _, table := range []string{"persons", "face_proposals", "face_groups", "faces", "face_media"} {
 		fn := "analysis.face_publish_" + table
 		qs = append(qs, `CREATE OR REPLACE FUNCTION `+fn+`() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
@@ -202,9 +216,12 @@ func facePublishTriggers() []string {
 			RETURN NULL;
 			END $$`)
 		events := []string{"INSERT", "UPDATE", "DELETE"}
-		if table == "faces" {
+		switch table {
+		case "faces":
 			// A new face has no person or group yet.
 			events = events[1:]
+		case "face_media":
+			events = events[:1]
 		}
 		for _, ev := range events {
 			ref := map[string]string{"INSERT": "NEW TABLE AS new_rows", "UPDATE": "OLD TABLE AS old_rows NEW TABLE AS new_rows",

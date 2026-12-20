@@ -40,12 +40,23 @@ ALTER TABLE analysis.persons ADD COLUMN defined_entity text;
 ALTER TABLE analysis.face_proposals ADD COLUMN link_entity text,
     ADD COLUMN account_id text;
 
+-- A proposal waits off the topic until every face it names is in a media
+-- item announced through the contract (the master, 20 Dec): a new media
+-- item of a file queues the open proposals about its faces.
+CREATE INDEX face_proposals_open_face ON analysis.face_proposals (face_id) WHERE state = 'open';
+CREATE INDEX face_proposals_open_group ON analysis.face_proposals (group_id) WHERE state = 'open';
+CREATE INDEX face_proposals_open_other ON analysis.face_proposals (other_group_id) WHERE state = 'open';
+
 -- +goose Down
 -- The triggers EnsureFaces made go with their functions.
 DROP FUNCTION IF EXISTS analysis.face_publish_persons() CASCADE;
 DROP FUNCTION IF EXISTS analysis.face_publish_face_proposals() CASCADE;
 DROP FUNCTION IF EXISTS analysis.face_publish_face_groups() CASCADE;
 DROP FUNCTION IF EXISTS analysis.face_publish_faces() CASCADE;
+DROP FUNCTION IF EXISTS analysis.face_publish_face_media() CASCADE;
+DROP INDEX IF EXISTS analysis.face_proposals_open_other;
+DROP INDEX IF EXISTS analysis.face_proposals_open_group;
+DROP INDEX IF EXISTS analysis.face_proposals_open_face;
 ALTER TABLE analysis.face_proposals DROP COLUMN IF EXISTS account_id,
     DROP COLUMN IF EXISTS link_entity;
 ALTER TABLE analysis.persons DROP COLUMN IF EXISTS defined_entity;

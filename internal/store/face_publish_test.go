@@ -120,8 +120,9 @@ func contractMedia(t *testing.T, s *Store, sha string) {
 // it changed, and every record passes the contract's checks. A group's
 // media and cover count only media published through the contract; a
 // person an entity's user defined names that entity until our team
-// confirms the link; an erased person gets a tombstone, and so do their
-// proposals.
+// confirms the link; a proposal about a face readers can't look at waits
+// until its file is announced through the contract; an erased person gets
+// a tombstone.
 func TestPublishFaces(t *testing.T) {
 	s := facesStore(t)
 	ctx := context.Background()
@@ -216,6 +217,41 @@ func TestPublishFaces(t *testing.T) {
 		t.Fatalf("confirm_link after accepting: %v", m)
 	}
 
+	// A new face of person two in fbs's own media joins group B as a
+	// possible match: the proposal waits off the topic (readers couldn't
+	// look at the face) until the file is announced through the contract.
+	late := storeAt(t, s, "fb:page:1", 2)
+	if _, err := s.MatchFaces(ctx, testMatch, 100); err != nil {
+		t.Fatal(err)
+	}
+	lateProp := openProposal(t, s, "possible_match", faceID(t, s, late), 0, p2)
+	if lateProp == 0 {
+		t.Fatal("no possible match for the new face")
+	}
+	keyL := fmt.Sprintf("prop:%d", lateProp)
+	ps = takeFacePubs(t, s)
+	if pub := lastPub(ps, topics.AnalysisFaceProposals, keyL); pub != nil {
+		t.Fatalf("a proposal about a face only in fbs's media went out: %v", pub.msg)
+	}
+	if g := lastPub(ps, topics.AnalysisFaceGroups, keyB).msg.(*analysisv1.FaceGroup); g.GetFaces() != 2 || g.GetMedia() != 1 {
+		t.Fatalf("group B with the new face: %v, want 2 faces in 1 published media", g)
+	}
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.media_jobs (media_id, platform, source_id, kind, bucket, key, ack_format, state)
+		VALUES ('c-late', 'facebook', 'fb:page:1', 'photo', 'b', 'c-late', 'contract', 'done')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LinkFaceMedia(ctx, late, faceJob("c-late", "fb:post:y", "fb:page:1")); err != nil {
+		t.Fatal(err)
+	}
+	ps = takeFacePubs(t, s)
+	if pub := lastPub(ps, topics.AnalysisFaceProposals, keyL); pub == nil ||
+		pub.msg.(*analysisv1.FaceProposal).GetState() != analysisv1.FaceProposalState_FACE_PROPOSAL_STATE_OPEN {
+		t.Fatalf("the possible match after its file was announced: %+v", pub)
+	}
+	if g := lastPub(ps, topics.AnalysisFaceGroups, keyB).msg.(*analysisv1.FaceGroup); g.GetMedia() != 2 {
+		t.Fatalf("group B after the file was announced: %v, want 2 published media", g)
+	}
+
 	// A seed from a fbs page goes out in the contract's account form.
 	testFileN++
 	pic := fmt.Sprintf("%064x", testFileN)
@@ -224,6 +260,7 @@ func TestPublishFaces(t *testing.T) {
 		Quality: 0.7, Embedder: "sface-2021dec", Vector: personFace(7, 1), CropKey: pic + "/0.jpg"}}, faceJob("pp7", "fb:page:7", "fb:page:7")); err != nil {
 		t.Fatal(err)
 	}
+	contractMedia(t, s, pic)
 	if _, err := s.MatchFaces(ctx, testMatch, 100); err != nil {
 		t.Fatal(err)
 	}
