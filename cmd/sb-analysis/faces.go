@@ -17,16 +17,22 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/faces"
 )
 
-// facesCmd: the face server (REQ-028). It needs only the server, not the
-// database or Kafka.
+// facesCmd: the face server (REQ-028), which needs only the server, not
+// the database or Kafka; and the actions on faces, groups and known people
+// (F3b, face_actions.go), which need the database.
 //
 //	faces health [--url U]
 //	faces bench --dir D [--url U] [--repeat N] [--concurrency C]
+//	faces person-add|link|define|merge|move|not-a-face|unlink|accept|reject|seed|erase-person|undo ... --by NAME
+//	faces proposals|show|log ...
 func facesCmd(args []string) error {
 	if len(args) == 0 {
-		return errors.New("faces: health or bench")
+		return errors.New("faces: health, bench, " + faceActionsUsage)
 	}
 	sub, args := args[0], args[1:]
+	if sub != "health" && sub != "bench" {
+		return faceActionsCmd(sub, args)
+	}
 	fs := flag.NewFlagSet("faces "+sub, flag.ExitOnError)
 	u := fs.String("url", "", "the face server (default analysis.faces.url)")
 	var dir *string

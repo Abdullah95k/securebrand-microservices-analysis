@@ -369,8 +369,9 @@ The owner's D-095: every face is checked, linked to a known person or grouped as
 - **F2a (built):** the media worker sends the server every image it analyses and keeps the faces found (below, "Faces kept").
 - **F2b (built):** videos too: their frames go to the server, and each video keeps the best face of each person it shows, with the frame's time (below, "Videos").
 - **F2c (built):** commenters' profile pictures get the face check only, with no vision description (the owner's D-097).
-- **F3a (built):** every face kept gets its unknown group ("Unknown person #N"), and a possible match when it looks like a known person (below, "Groups and possible matches"). Nothing is decided without a person: the actions come in F3b.
-- **To come:** people and unknown groups (F3).
+- **F3a (built):** every face kept gets its unknown group ("Unknown person #N"), and a possible match when it looks like a known person (below, "Groups and possible matches"). Nothing is decided without a person.
+- **F3b part 1 (built):** the actions that decide them, kept with who took them, and undo (below, "Face actions").
+- **To come:** F3b part 2, `faces calibrate` (the ~500 labelled pairs); F4, publishing (contracts v1.9.0).
 - **The server:** the chart's `faces` component, built from this repository (`deploy/docker/Dockerfile --target analysis-faces`; the platform builds it and sets `faces.image`). Python with OpenCV 4.12:
   - YuNet (`face_detection_yunet_2023mar`, MIT) finds the faces;
   - SFace (`face_recognition_sface_2021dec`, Apache 2.0) turns each into 128 numbers.
@@ -427,7 +428,20 @@ The owner's D-095: every face is checked, linked to a known person or grouped as
     - Every `propose_every` (6 hours), the groups changed since are compared: a merge proposal for two groups whose centres are `merge` (0.55) alike, and a possible match for a group like a known person. Proposals sit in `analysis.face_proposals` (open, accepted, rejected, stale) until F3b's actions decide them; none is made twice.
     - One-face groups unseen for `single_days` (90) leave the search index, so it stays small; they are still found by their centre.
     - **Tables:** `analysis.persons`, `analysis.face_proposals` (migration 00026), and `analysis.face_groups`, made at start like `analysis.faces`, which gains each face's group, person, outcome and scores.
-    - The thresholds are first guesses (SFace's own line is 0.363): the calibration in F3b sets them.
+    - A face joining a group a person linked to someone is that person's possible match (linked with `auto_link`).
+    - The thresholds are first guesses (SFace's own line is 0.363): the calibration (F3b part 2) sets them.
+  - **Face actions (F3b).** A person decides, with `sb-analysis faces ...` (the portal later sends the same actions). Each takes `--by NAME` (kept with it, as our team) and `--note`, and prints its id:
+    - `person-add --name N [--entity E]`; `define --group G --name N` (a new person from a group); `link --group G --person P`; `unlink --group G`;
+    - `merge --group G --into H` (G stays, pointing to H; the kept group takes the person either was linked to; two groups linked to different people are refused);
+    - `move --face F (--into H | --new)` (a face put in a linked group takes its person; elsewhere it is no one's); `not-a-face --face F` (out of its group and the search, never matched again);
+    - `proposals [--kind merge|possible_match|seed]`, then `accept|reject --proposal X`. Accepting a merge puts the smaller group into the larger; a possible match of a face links that face, of a group links the group;
+    - `seed --account A (--person P | --name N)`: a person from a monitored account; the account's profile-picture faces become `seed` proposals to confirm (score 0: from the account, not a likeness);
+    - `erase-person --person P --yes-delete`: their faces, crops, links, proposals and record, as a lifecycle `person:<n>` erasure; it can't be undone, and the kept actions about them lose the name and notes;
+    - `show (--group G | --person P)`: counts and crop keys, never a vector; `log`: the actions, newest first, with who and whether each can still be undone;
+    - **undo:** `undo --action ID` puts back what the action decided, if nothing has changed those faces, groups, proposals or people since (otherwise it says which, so the later action is undone first). Undoing an undo does the action again. A person created by mistake is withdrawn, kept, not deleted.
+    - **Reference faces:** a known person's best 50 linked faces by quality (per model), worked out again after every action; the matcher compares new faces with them.
+    - **Who:** our admin and team act on everything. An entity's user (the portal, later) acts only on faces in its entity's media (files carried by items of accounts the entity monitors), undoes only its own actions, and can't seed or erase. The CLI acts as our team.
+    - **Kept:** `analysis.face_actions` (migration 00029; who, role, entity, targets, note, and the decisions changed, before and after, for undo). A replayed action id changes nothing. With faces off (no face tables yet), the actions refuse and say so.
   - **Erasure (D-098):** applying an account's erasure unlinks its profile pictures and banners. A file no other media carries goes with its faces, and its crops are deleted from the bucket by the media role, within a minute (they wait in `analysis.face_crop_deletes`). The faces leave their groups, whose counts and centres are worked out again. Faces in its posts' photos stay, under its replacement ID. A person's erasure (`person:<n>`) deletes the faces linked to them and their person record; their groups open again. In record mode, production's mode today, nothing changes. See [Erasure](#erasure).
 - **Watch:**
   - `sb_analysis_face_files_total{outcome}`, the files looked at:

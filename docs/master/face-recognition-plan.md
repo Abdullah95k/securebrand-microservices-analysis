@@ -360,3 +360,18 @@ F3 is in two parts. **F3a** (this one) gives every stored face its unknown group
 - **Counts:** `sb_analysis_faces_matched_total{group, person}`, `sb_analysis_face_proposals_total{kind}` and the gauge `sb_analysis_faces_unmatched`.
 - **Not yet (F3b):** the actions (link, confirm or reject, merge, move out, not a face, create, seed from an account, erase a person), `face_actions` with who did what, undo, the entity check, the CLI, the reference faces (a confirmed person's best 50), and `faces calibrate`. A face joining a linked group isn't linked to its person until F3b decides how.
 
+
+## 16. Built: F3b part 1 (the actions)
+
+The actions of section 14, with the CLI of section 5. The portal's actions on a topic come later (F5), through the same code. **Part 2** is `faces calibrate`.
+- **Actions:** create a person; define a group as a new person; link and unlink a group; merge two groups; move a face out (to another group or a new one); mark not a face; accept or reject a proposal; seed a person from a monitored account; erase a person. Each one is kept in `analysis.face_actions` (migration 00029) with who took it (id, role, entity), its targets and note. An action ID taken before changes nothing, so the portal's topic can be replayed.
+- **Undo, for any action but an erasure:** each action keeps the decisions it changed, before and after. These are a face's group, person and match; a group's state and person; a proposal's state; and whether a person is withdrawn. Undo puts the before back, but only if nothing has changed those rows since; otherwise it names the row, so the later action is undone first. Undoing an undo does the action again. Counts, centres, covers and reference faces follow from the decisions, so they are worked out again rather than kept. A person created by mistake is withdrawn, not deleted (`persons.withdrawn_at`).
+- **Decisions I took within the plan (for the master to confirm or change):**
+  - **A face joining a group linked to a person** becomes that person's possible match. It is linked only with `auto_link`, which stays off until the calibration.
+  - **Merge:** the kept group takes the person either group was linked to. Two groups linked to different people can't be merged until one is unlinked. Accepting a merge proposal puts the smaller group into the larger.
+  - **Move:** a face moved into a linked group takes that group's person; moved anywhere else, it is no one's. **Not a face** takes it out of its group and the search for good.
+  - **Seed:** only from an account a client monitors. Its profile-picture faces become `seed` proposals (score 0, since they come from the account, not from a likeness) for a person to confirm.
+  - **Erase a person:** our team only, with `--yes-delete`. It works as a lifecycle `person:<n>` erasure, and also clears the person's name and the notes from the kept actions about them.
+  - **Who:** our admin and team act on everything. An entity's user acts only when every face the action touches is in its entity's media (a file carried by an item whose source the entity monitors, from `client_sources`). They undo only their own actions and can't seed or erase. Linking still sets reference faces used for every entity's media, since known people are shared.
+  - **Reference faces:** a person's best 50 linked faces by quality, per model, worked out again after every action.
+- **With faces off** (production today), the face tables don't exist yet, so the actions refuse and say so.

@@ -219,6 +219,32 @@ func matchFace(ctx context.Context, tx pgx.Tx, p FaceMatchParams, id int64, embe
 			group, groups[g] = g, faceGroupInfo{Faces: 1, Centre: sim}
 		}
 	}
+	if group != 0 && match != FaceLinked {
+		// A group a person linked to someone (F3b): the face is that
+		// person's possible match, or linked with auto_link, as for a
+		// reference face. Calibration first: auto_link stays off.
+		var gp *int64
+		if err := tx.QueryRow(ctx, `SELECT person_id FROM analysis.face_groups WHERE group_id = $1`, group).Scan(&gp); err != nil {
+			return err
+		}
+		if gp != nil {
+			score := groups[group].Centre
+			switch {
+			case p.AutoLink:
+				match, personID, personScore = FaceLinked, gp, &score
+				st.Linked++
+			default:
+				if match != FacePossible {
+					match, personScore = FacePossible, &score
+					st.Possible++
+				}
+				if _, err := proposeFace(ctx, tx, `INSERT INTO analysis.face_proposals (kind, face_id, person_id, score)
+					VALUES ('possible_match', $1, $2, $3) ON CONFLICT DO NOTHING`, id, *gp, score); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	person := "none"
 	if match == FaceLinked || match == FacePossible {
 		person = match

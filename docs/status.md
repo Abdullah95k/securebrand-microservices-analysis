@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 18:48 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 19:13 (Iraq time).*
 
 ## Where it stands
 
@@ -714,3 +714,11 @@
   - **Redactions:** a `redacted` comment keeps its stored text, media and results in every mode, and is still counted as redacted. fbs's comments carry no author name, handle or picture here (only a hashed key), so nothing else is cleared.
   - **One change to note for consumers:** a file's `analysis.media.v1` record now carries a growing `analysis_version` (migration 00028 adds `media_analyses.version`). Before, it was always 1, even when a file was analysed again. A re-analysis's record now gets its own event ID (`<media id>:<version>`). No topic, field or schema changed.
   - In the tests, the republished records pass the contract's conformance checks. No AI cost. After this is pinned, and with the hash key set, the master can switch `analysis.erasure.mode` to `apply`. F3b (face actions) is next.
+- **20 Dec, 18:54 Iraq time: D-098 E2 merged (#101, `96099a5`) and sent to the master to pin**, with the two notes: media versions now grow on re-analysis, and fbs redactions have no author fields to clear. After the pin, with the hash key in place, the master can switch `analysis.erasure.mode` to `apply`.
+- **20 Dec, 19:00 Iraq time: the master pinned E2 (`96099a5`, platform #261, merged as `1b19494`).** The growing media versions are fine: the platform's `media_analysis_latest` view keeps the highest. The master switches `analysis.erasure.mode` to `apply` together with every other service in one change, once fbs, the client service and the yts follow-up are pinned. Until then it stays `record` (no requests come before the client service sends them).
+- **20 Dec, 19:13 Iraq time: REQ-028 F3b part 1 built (the face actions; pull request open).** Faces stay off in production; with faces off, the actions refuse and say so.
+  - **Actions** (`sb-analysis faces ...`, as our team, `--by NAME`): create a person, define a group as a person, link and unlink a group, merge groups, move a face out, mark not a face, accept or reject a proposal, seed a person from a monitored account, erase a person. Plus `proposals`, `show` (counts and crop keys, never a vector) and `log`.
+  - **Kept and undoable:** every action is kept in `analysis.face_actions` (migration 00029) with who took it and the decisions it changed. Undo puts them back if nothing has changed them since; undoing an undo redoes the action. Nothing is deleted: a person created by mistake is withdrawn, kept. Only "erase a person" deletes, can't be undone, and clears the person's name from the kept actions.
+  - **Who:** our admin and team act on everything. An entity's user (the portal, later) acts only on faces in its entity's media, undoes only its own actions, and can't seed or erase.
+  - **Reference faces:** a known person's best 50 linked faces, worked out again after every action. A new face joining a group linked to a person is that person's possible match (linked only with `auto_link`, off until the calibration).
+  - The choices I made within the plan are listed in section 16 of the face plan, for the master to confirm. No topic, field or schema changed. No AI cost. Next: F3b part 2 (`faces calibrate`).
