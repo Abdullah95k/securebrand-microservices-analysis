@@ -559,5 +559,9 @@
   - **How:** through the outbox, in the same transaction as the tables. Migration 00017 lets an outbox row have no payload (a tombstone, sent with no value) and keeps each keyword's provider for the record's provenance. Additions only.
   - **Checked:** the records pass the contract's conformance check (`conformance.KeywordVariants`).
   - **Local brokers:** `configs/topics.yaml` lists the topic, and `kafka-topics` can now create a compacted topic. The platform creates it on the shared Kafka.
-  - **Next:** the names on `analysis.result.v1`, `analysis.media.v1` (with `author_id`) and `analysis.author.v1` (contracts v1.3.0/v1.4.0).
+  - **Merged:** #80 as `f8dbb8b` (sent to the master to pin; asked them to check the topic exists, compacted, on the new server).
+- **20 Dec, 12:40 Iraq time: names on the published records (in review).**
+  - **What:** `analysis.result.v1` gets the account's and the author's handle and display name; `analysis.media.v1` the account's and, for a comment's file, the comment's author (`author_id`, handle, name; contracts v1.4.0); `analysis.author.v1` the author's. From `analysis.accounts` (#77), the latest known names; one read per batch of results. No schema change; additions to the records only.
+  - **Legal point for the owner (not decided here):** commenters' handles and names now travel on `analysis.*` to every consumer of those topics (the owner's decision D-092 asks for names). A record already published keeps a name until the topic's retention ends (set by the platform), even after an erasure.
+  - **Next:** how each item was found (`matched_by`: keyword, AI tag, embedding; `topic_matches`), then candidate scores.
   - **Privacy:** the list goes to the AI provider (the owner's decision: Haiku makes the variants). Logs and the request log carry counts only, never the keywords.

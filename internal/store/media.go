@@ -224,7 +224,11 @@ func (s *Store) FinishMedia(ctx context.Context, r MediaResult) error {
 		// Published only for media announced through the contract; results
 		// of fbs's own media stay in Postgres.
 		if j.AckFormat == core.AckContract {
-			if err := outbox(ctx, tx, topics.AnalysisMedia, j.MediaID, mediaEvent(&r)); err != nil {
+			ev := mediaEvent(&r)
+			if err := mediaNames(ctx, tx, ev, r.OwnerTime); err != nil {
+				return err
+			}
+			if err := outbox(ctx, tx, topics.AnalysisMedia, j.MediaID, ev); err != nil {
 				return err
 			}
 		}
