@@ -54,9 +54,11 @@ wc AS MATERIALIZED (
   SELECT w.*, (ct.th IS NOT NULL) AS coord FROM w LEFT JOIN ct USING (platform, th, day)),
 -- Scored: authors with at least $2 items, and low-volume accounts (2+
 -- items) that took part in coordination (networks of accounts that each
--- post a little).
+-- post a little). An erased account's replacement is never scored: its
+-- flags went with its erasure (D-098), and none are made again.
 act AS (
-  SELECT platform, author_key FROM wc GROUP BY 1, 2
+  SELECT platform, author_key FROM wc WHERE position('\x3a6163636f756e743a6572617365643a'::bytea IN author_key) = 0
+  GROUP BY 1, 2
   HAVING count(*) >= $2 OR (count(*) >= 2 AND bool_or(coord))),
 aw AS MATERIALIZED (SELECT wc.* FROM wc JOIN act USING (platform, author_key)),
 base AS (

@@ -74,6 +74,8 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	}
 	st := store.New(db, loc)
 	st.ErasureMode = cfg.Analysis.Erasure.Mode
+	st.ErasureKey = []byte(cfg.Analysis.Erasure.HashKey)
+	st.Replaced = func(kind string, n int) { ametrics.ErasureReplaced.WithLabelValues(kind).Add(float64(n)) }
 	st.CommentShare = cfg.Analysis.Comments.SampleShare
 	st.CommentTop = cfg.Analysis.Comments.AlwaysTop
 	st.EmbedEnabled = cfg.Analysis.Embed.Enabled
@@ -258,6 +260,9 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 				return nil, err
 			}
 			fns = append(fns, c.Run)
+			if cfg.Erasure.Lifecycle {
+				fns = append(fns, a.personalErasures()...)
+			}
 			if cfg.Comments.AlwaysBrand {
 				// The keywords tied to a brand, resolved again every minute
 				// against the registry (owner D-093). Counts only: the
@@ -628,4 +633,47 @@ func countFaceMatches(st store.FaceMatchStats) {
 	}
 	ametrics.FaceProposals.WithLabelValues("merge").Add(float64(st.MergeProposals))
 	ametrics.FaceProposals.WithLabelValues("possible_match").Add(float64(st.Possible))
+}
+
+// personalErasures reads lifecycle.erasure.v1 (the owner's D-098) in its
+// own consumer group, and every minute counts the requests waiting and, in
+// apply mode, applies those record mode kept (oldest first, once
+// analysis.erasure.hash_key is set). Applying is
+// idempotent, so replicas may share it. Never logs a subject's ID.
+func (a *App) personalErasures() []func(context.Context) error {
+	cfg := a.Cfg.Analysis
+	consume := func(ctx context.Context) error {
+		c, err := ingest.NewErasures(ingest.ErasuresConfig{Kafka: a.Kafka, Group: cfg.Erasure.ConsumerGroup, Store: a.Store,
+			Consumer: cfg.Media.Consumer})
+		if err != nil {
+			return err
+		}
+		return c.Run(ctx)
+	}
+	if cfg.Erasure.HashKey == "" {
+		slog.Warn("analysis: analysis.erasure.hash_key is not set: personal-data erasures (D-098) are kept, not applied, until it is")
+	}
+	pending := func(ctx context.Context) error {
+		return Every(ctx, "erasure-pending", time.Minute, func(ctx context.Context) error {
+			if cfg.Erasure.Mode == config.ErasureApply {
+				n, err := a.Store.ApplyPendingErasures(ctx, 20, cfg.Media.Consumer)
+				if n > 0 {
+					slog.Info("analysis: waiting personal-data erasures applied", "requests", n)
+				}
+				if err != nil {
+					return err
+				}
+			}
+			n, err := a.Store.PendingErasures(ctx)
+			if err != nil {
+				return err
+			}
+			ametrics.ErasuresPending.Set(float64(n))
+			if n > 0 && cfg.Erasure.Mode == config.ErasureApply && cfg.Erasure.HashKey == "" {
+				slog.Error("analysis: personal-data erasures wait for analysis.erasure.hash_key", "requests", n)
+			}
+			return nil
+		})
+	}
+	return []func(context.Context) error{consume, pending}
 }

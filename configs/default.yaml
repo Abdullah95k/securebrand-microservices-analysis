@@ -456,6 +456,13 @@ analysis:
   # nothing; "apply" deletes the subject's analysis data; "off" ignores it.
   erasure:
     mode: record
+    # lifecycle.erasure.v1 (contracts v1.8.0, the owner's D-098): a
+    # person's personal data goes, their content stays under a replacement
+    # ID. In record mode requests wait; in apply mode they're applied.
+    lifecycle: true
+    consumer_group: analysis-erasure
+    # hash_key: secret, at least 32 bytes, from platform-credentials
+    # (ANALYSIS_ERASURE_HASH_KEY); never in a file.
   rollups:
     every: 5m
   limits:

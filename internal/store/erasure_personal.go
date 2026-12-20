@@ -1,0 +1,572 @@
+package store
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+)
+
+// Erasure of personal data (lifecycle.erasure.v1, contracts v1.8.0, the
+// owner's D-098: "Yes but not delete the posts and their data just delete
+// the personal information"). For an account, what describes it goes: its
+// names and profile, its profile pictures and banners with their analysis
+// and faces, its author flags, and discovery's candidates and scores. Its
+// posts, comments and media stay, with their analysis and text as written,
+// under the replacement ID the sender chose; content it publishes later is
+// stored under that ID too (the suppression list, by a keyed hash). For a
+// person known by their face, their person record and faces go; the media
+// stays. Applying is idempotent: after a restore, the same records erase
+// the same data again. Subject IDs are never logged.
+
+// ErrNoErasureKey: no erasure is applied without analysis.erasure.hash_key,
+// which keys the suppression list (owner D-098: record works without it).
+var ErrNoErasureKey = errors.New("erasure: analysis.erasure.hash_key is not set")
+
+// SubjectHash is the keyed hash of an erased subject's ID (HMAC-SHA256 with
+// analysis.erasure.hash_key): the only trace of the subject kept once its
+// erasure is applied.
+func (s *Store) SubjectHash(id string) []byte {
+	m := hmac.New(sha256.New, s.ErasureKey)
+	m.Write([]byte(id))
+	return m.Sum(nil)
+}
+
+// suppressions maps the IDs given that belong to erased accounts to their
+// replacement. It takes the erasure lock shared, within tx, so a write that
+// checks it either finishes before an erasure records its subject (and is
+// rewritten by that erasure) or sees it. Without a hash key nothing can have
+// been erased, and nothing is looked up.
+func (s *Store) suppressions(ctx context.Context, tx pgx.Tx, ids []string) (map[string]string, error) {
+	if len(s.ErasureKey) == 0 {
+		return nil, nil
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtext('analysis.erasure'))`); err != nil {
+		return nil, err
+	}
+	var some bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.erasure_suppressions)`).Scan(&some); err != nil || !some {
+		return nil, err
+	}
+	byHash := map[string]string{}
+	hashes := make([][]byte, 0, len(ids))
+	for _, id := range ids {
+		if id == "" || core.IsReplacementID(id) {
+			continue
+		}
+		h := s.SubjectHash(id)
+		if _, seen := byHash[string(h)]; !seen {
+			byHash[string(h)] = id
+			hashes = append(hashes, h)
+		}
+	}
+	if len(hashes) == 0 {
+		return nil, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT subject_hash, replacement_id FROM analysis.erasure_suppressions WHERE subject_hash = ANY($1)`, hashes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var h []byte
+		var rep string
+		if err := rows.Scan(&h, &rep); err != nil {
+			return nil, err
+		}
+		out[byHash[string(h)]] = rep
+	}
+	return out, rows.Err()
+}
+
+// countReplaced reports n records of kind that named an erased account.
+func (s *Store) countReplaced(kind string, n int) {
+	if s.Replaced != nil && n > 0 {
+		s.Replaced(kind, n)
+	}
+}
+
+// suppressItems puts the replacement of each erased account an item names
+// in its place, and returns how many items changed.
+func (s *Store) suppressItems(ctx context.Context, tx pgx.Tx, items []*core.Item) (int, error) {
+	if len(s.ErasureKey) == 0 || len(items) == 0 {
+		return 0, nil
+	}
+	var ids []string
+	for _, it := range items {
+		ids = append(ids, it.AccountIDs()...)
+	}
+	sup, err := s.suppressions(ctx, tx, ids)
+	if err != nil || len(sup) == 0 {
+		return 0, err
+	}
+	n := 0
+	for _, it := range items {
+		changed := false
+		for _, id := range it.AccountIDs() {
+			if rep, ok := sup[id]; ok && it.ReplaceAccount(id, rep) {
+				changed = true
+			}
+		}
+		if changed {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// ErasePersonal handles a lifecycle.erasure.v1 request as
+// analysis.erasure.mode says: "record" (the default) keeps it, waiting,
+// and changes nothing; "apply" applies it (only with
+// analysis.erasure.hash_key; without it, it waits); "off" ignores it.
+// consumer names this service in the acknowledgements of the files it
+// drops.
+func (s *Store) ErasePersonal(ctx context.Context, e core.PersonalErasure, consumer string) (map[string]int64, error) {
+	switch {
+	case s.ErasureMode == config.ErasureApply && len(s.ErasureKey) > 0:
+		return s.applyPersonal(ctx, e, consumer)
+	case s.ErasureMode == config.ErasureOff:
+		return map[string]int64{"ignored": 1}, nil
+	default:
+		// Record mode, or apply mode without the hash key: it waits, and
+		// is applied once both are there.
+		_, err := s.DB.Exec(ctx, `INSERT INTO analysis.erasures (request_id, subject, subject_key, mode, stats, event_id, platform,
+				replacement_id, order_ref, received_at)
+			VALUES ($1, $2, $3, 'record', '{"recorded": 1}', $4, $5, $6, $7, now()) ON CONFLICT (request_id) DO NOTHING`,
+			e.RequestID, e.Subject, e.SubjectID, e.EventID, e.Platform, nilIfEmpty(e.ReplacementID), e.OrderRef)
+		return map[string]int64{"recorded": 1}, err
+	}
+}
+
+// PendingErasures counts the lifecycle requests kept by record mode and not
+// applied yet.
+func (s *Store) PendingErasures(ctx context.Context) (int, error) {
+	var n int
+	err := s.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.erasures
+		WHERE done_at IS NULL AND subject IN ('account', 'person') AND subject_key IS NOT NULL`).Scan(&n)
+	return n, err
+}
+
+// ApplyPendingErasures applies up to limit requests that record mode kept,
+// oldest first, once analysis.erasure.mode is "apply". Without
+// analysis.erasure.hash_key they wait. It returns how many were applied.
+func (s *Store) ApplyPendingErasures(ctx context.Context, limit int, consumer string) (int, error) {
+	if len(s.ErasureKey) == 0 {
+		return 0, nil
+	}
+	rows, err := s.DB.Query(ctx, `SELECT request_id, coalesce(event_id, ''), subject, coalesce(platform, ''), subject_key,
+			coalesce(replacement_id, ''), coalesce(order_ref, '')
+		FROM analysis.erasures WHERE done_at IS NULL AND subject IN ('account', 'person') AND subject_key IS NOT NULL
+		ORDER BY received_at LIMIT $1`, limit)
+	if err != nil {
+		return 0, err
+	}
+	pending, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (core.PersonalErasure, error) {
+		var e core.PersonalErasure
+		err := r.Scan(&e.RequestID, &e.EventID, &e.Subject, &e.Platform, &e.SubjectID, &e.ReplacementID, &e.OrderRef)
+		return e, err
+	})
+	if err != nil {
+		return 0, err
+	}
+	for i, e := range pending {
+		if _, err := s.applyPersonal(ctx, e, consumer); err != nil {
+			return i, fmt.Errorf("erasure %s: %w", e.RequestID, err)
+		}
+	}
+	return len(pending), nil
+}
+
+// ApplyErasureRequest applies one request that record mode kept, by its
+// request ID: the owner's explicit order, whatever the mode.
+func (s *Store) ApplyErasureRequest(ctx context.Context, requestID, consumer string) (map[string]int64, error) {
+	var e core.PersonalErasure
+	err := s.DB.QueryRow(ctx, `SELECT request_id, coalesce(event_id, ''), subject, coalesce(platform, ''), coalesce(subject_key, ''),
+			coalesce(replacement_id, ''), coalesce(order_ref, '')
+		FROM analysis.erasures WHERE request_id = $1 AND subject IN ('account', 'person')`, requestID).
+		Scan(&e.RequestID, &e.EventID, &e.Subject, &e.Platform, &e.SubjectID, &e.ReplacementID, &e.OrderRef)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("no personal-data erasure request %q", requestID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if e.SubjectID == "" {
+		return map[string]int64{"already_done": 1}, nil
+	}
+	return s.applyPersonal(ctx, e, consumer)
+}
+
+// applyPersonal applies one request. An account's suppression entry is
+// recorded first, alone under the erasure lock; then its data is erased
+// and replaced. A failure between the two leaves the request waiting, to
+// be applied again.
+func (s *Store) applyPersonal(ctx context.Context, e core.PersonalErasure, consumer string) (map[string]int64, error) {
+	if len(s.ErasureKey) == 0 {
+		return nil, ErrNoErasureKey
+	}
+	var stats map[string]int64
+	hash := s.SubjectHash(e.SubjectID)
+	switch e.Subject {
+	case core.ErasureAccount:
+		if e.SubjectID == "" || core.IsReplacementID(e.SubjectID) || !core.IsReplacementID(e.ReplacementID) {
+			return nil, fmt.Errorf("erasure %s: an account needs its ID and a replacement ID", e.RequestID)
+		}
+		err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('analysis.erasure'))`); err != nil {
+				return err
+			}
+			// The first replacement recorded for a subject stays: content
+			// already stored under it must keep matching later content.
+			if err := tx.QueryRow(ctx, `WITH ins AS (
+					INSERT INTO analysis.erasure_suppressions (subject_hash, replacement_id, request_id) VALUES ($1, $2, $3)
+					ON CONFLICT (subject_hash) DO NOTHING RETURNING replacement_id)
+				SELECT replacement_id FROM ins UNION ALL
+				SELECT replacement_id FROM analysis.erasure_suppressions WHERE subject_hash = $1 LIMIT 1`,
+				hash, e.ReplacementID, e.RequestID).Scan(&e.ReplacementID); err != nil {
+				return err
+			}
+			return upsertErasure(ctx, tx, e, hash, nil)
+		})
+		if err != nil {
+			return nil, err
+		}
+		err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+			var err error
+			if stats, err = s.eraseAccount(ctx, tx, e.SubjectID, e.ReplacementID, consumer); err != nil {
+				return err
+			}
+			return upsertErasure(ctx, tx, e, hash, stats)
+		})
+		return stats, err
+	case core.ErasurePerson:
+		n, err := strconv.ParseInt(strings.TrimPrefix(e.SubjectID, "person:"), 10, 64)
+		if err != nil || !strings.HasPrefix(e.SubjectID, "person:") || n <= 0 {
+			return nil, fmt.Errorf("erasure %s: a person subject is person:<n>", e.RequestID)
+		}
+		err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+			var err error
+			if stats, err = erasePerson(ctx, tx, n); err != nil {
+				return err
+			}
+			return upsertErasure(ctx, tx, e, hash, stats)
+		})
+		return stats, err
+	}
+	return nil, fmt.Errorf("erasure %s: unknown subject %q", e.RequestID, e.Subject)
+}
+
+// upsertErasure records a request as applied (stats set) or being applied
+// (stats nil: the subject stays, and the request waits, until its data is
+// erased).
+func upsertErasure(ctx context.Context, tx pgx.Tx, e core.PersonalErasure, hash []byte, stats map[string]int64) error {
+	var sb []byte
+	var done *time.Time
+	subject := &e.SubjectID
+	if stats != nil {
+		var err error
+		if sb, err = json.Marshal(stats); err != nil {
+			return err
+		}
+		now := time.Now()
+		done, subject = &now, nil
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO analysis.erasures (request_id, subject, subject_key, mode, stats, event_id, platform,
+			replacement_id, order_ref, subject_hash, done_at, received_at)
+		VALUES ($1, $2, $3, 'apply', coalesce($4, '{}'::jsonb), $5, $6, $7, $8, $9, $10, now())
+		ON CONFLICT (request_id) DO UPDATE SET subject_key = EXCLUDED.subject_key, mode = 'apply',
+			stats = coalesce($4, analysis.erasures.stats), replacement_id = EXCLUDED.replacement_id,
+			subject_hash = EXCLUDED.subject_hash, done_at = EXCLUDED.done_at`,
+		e.RequestID, e.Subject, subject, sb, nilIfEmpty(e.EventID), nilIfEmpty(e.Platform), nilIfEmpty(e.ReplacementID),
+		nilIfEmpty(e.OrderRef), hash, done)
+	return err
+}
+
+// eraseAccount deletes what describes the account id and puts rep in its
+// place in the content kept. Running it again changes nothing.
+func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer string) (map[string]int64, error) {
+	stats := map[string]int64{}
+	key, rkey := []byte(id), []byte(rep)
+	exec := func(name, q string, args ...any) error {
+		tag, err := tx.Exec(ctx, q, args...)
+		if err != nil {
+			return fmt.Errorf("erase %s: %w", name, err)
+		}
+		if name != "" {
+			stats[name] += tag.RowsAffected()
+		}
+		return nil
+	}
+	// What describes the account: its names and profile, its author flags
+	// and the team's overrides of them, a person's link to it.
+	for _, q := range []struct {
+		name, sql string
+		arg       any
+	}{
+		{"accounts", `DELETE FROM analysis.accounts WHERE account_id = $1`, id},
+		{"author_flags", `DELETE FROM analysis.authors WHERE author_key = $1`, key},
+		{"author_overrides", `DELETE FROM analysis.author_overrides WHERE author_key = $1`, key},
+		{"person_links", `UPDATE analysis.persons SET account_id = NULL, updated_at = now() WHERE account_id = $1`, id},
+	} {
+		if err := exec(q.name, q.sql, q.arg); err != nil {
+			return nil, err
+		}
+	}
+	n, err := eraseCandidates(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	stats["candidates"] = n
+	// Its profile pictures and banners: the files' jobs (pending ones are
+	// acknowledged, so the collector deletes them), their analysis and
+	// their faces. Only these media are owned by an account (a content
+	// file's owner is its item), so their analysis and faces are found
+	// even without the job.
+	rows, err := tx.Query(ctx, `SELECT media_id FROM analysis.media_jobs
+			WHERE owner_content_id = $1 AND role IN ('profile_picture', 'banner')
+		UNION SELECT media_id FROM analysis.media_analyses WHERE owner_content_id = $1
+		UNION SELECT media_id FROM analysis.face_media WHERE owner_content_id = $1`, id)
+	if err != nil {
+		return nil, err
+	}
+	pics, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	if len(pics) > 0 {
+		if err := s.ackPendingMedia(ctx, tx, `media_id = ANY($1)`, pics, consumer); err != nil {
+			return nil, err
+		}
+		if err := exec("picture_mentions", `DELETE FROM analysis.entity_mentions WHERE content_id = ANY(
+			SELECT 'media:' || m FROM unnest($1::text[]) AS m)`, pics); err != nil {
+			return nil, err
+		}
+		if err := exec("picture_analyses", `DELETE FROM analysis.media_analyses WHERE media_id = ANY($1)`, pics); err != nil {
+			return nil, err
+		}
+		fs, err := eraseFaces(ctx, tx, `media_id = ANY($1)`, pics)
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range fs {
+			stats["picture_"+k] += v
+		}
+		if err := exec("pictures", `DELETE FROM analysis.media_jobs WHERE media_id = ANY($1)`, pics); err != nil {
+			return nil, err
+		}
+	}
+	// The content stays, under rep. The items first: their keys find their
+	// analyses (every version) and their rollup days.
+	rows, err = tx.Query(ctx, `UPDATE analysis.content_items SET
+			source_id = CASE WHEN source_id = $1 THEN $3 ELSE source_id END,
+			source_name = CASE WHEN source_id = $1 THEN NULL ELSE source_name END,
+			author_id = CASE WHEN author_id = $1 THEN $3 ELSE author_id END,
+			author_key = CASE WHEN author_key = $2 THEN $4 ELSE author_key END
+		WHERE source_id = $1 OR author_key = $2 RETURNING created_at, content_id`, id, key, rep, rkey)
+	if err != nil {
+		return nil, fmt.Errorf("erase items: %w", err)
+	}
+	var keys []itemKey
+	for rows.Next() {
+		var k itemKey
+		if err := rows.Scan(&k.createdAt, &k.contentID); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		keys = append(keys, k)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	stats["items"] = int64(len(keys))
+	ats := make([]time.Time, len(keys))
+	ids := make([]string, len(keys))
+	days := map[time.Time]bool{}
+	for i, k := range keys {
+		ats[i], ids[i] = k.createdAt, k.contentID
+		days[s.Day(k.createdAt)] = true
+	}
+	if len(keys) > 0 {
+		if err := exec("analyses", `UPDATE analysis.analyses t SET
+				source_id = CASE WHEN t.source_id = $3 THEN $5 ELSE t.source_id END,
+				author_key = CASE WHEN t.author_key = $4 THEN $6 ELSE t.author_key END
+			FROM unnest($1::timestamptz[], $2::text[]) AS k(created_at, content_id)
+			WHERE t.created_at = k.created_at AND t.content_id = k.content_id AND (t.source_id = $3 OR t.author_key = $4)`,
+			ats, ids, id, key, rep, rkey); err != nil {
+			return nil, err
+		}
+		var hasEmbeddings bool
+		if err := tx.QueryRow(ctx, `SELECT to_regclass('analysis.embeddings') IS NOT NULL`).Scan(&hasEmbeddings); err != nil {
+			return nil, err
+		}
+		if hasEmbeddings {
+			if err := exec("embeddings", `UPDATE analysis.embeddings SET source_id = $3 WHERE content_id = ANY($1) AND source_id = $2`,
+				ids, id, rep); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err := exec("mentions", `UPDATE analysis.entity_mentions SET author_key = $2 WHERE author_key = $1`, key, rkey); err != nil {
+		return nil, err
+	}
+	for _, q := range []struct{ name, sql string }{
+		{"mentions", `UPDATE analysis.entity_mentions SET source_id = $2 WHERE source_id = $1`},
+		{"", `UPDATE analysis.analysis_queue SET source_id = $2 WHERE source_id = $1`},
+		{"media", `UPDATE analysis.media_jobs SET source_id = $2 WHERE source_id = $1`},
+		{"media", `UPDATE analysis.media_jobs SET owner_content_id = $2 WHERE owner_content_id = $1`},
+		{"media_analyses", `UPDATE analysis.media_analyses SET source_id = $2 WHERE source_id = $1`},
+		{"media_analyses", `UPDATE analysis.media_analyses SET owner_content_id = $2 WHERE owner_content_id = $1`},
+		{"face_links", `UPDATE analysis.face_media SET source_id = $2 WHERE source_id = $1`},
+		{"face_links", `UPDATE analysis.face_media SET owner_content_id = $2 WHERE owner_content_id = $1`},
+		{"", `INSERT INTO analysis.client_sources (client_id, source_id) SELECT client_id, $2 FROM analysis.client_sources
+			WHERE source_id = $1 ON CONFLICT DO NOTHING`},
+	} {
+		if err := exec(q.name, q.sql, id, rep); err != nil {
+			return nil, err
+		}
+	}
+	if err := exec("client_sources", `DELETE FROM analysis.client_sources WHERE source_id = $1`, id); err != nil {
+		return nil, err
+	}
+	held, err := replaceHolds(ctx, tx, id, rep)
+	if err != nil {
+		return nil, err
+	}
+	stats["held_comments"] = held
+	// The rollups of every day the account appears in are worked out
+	// again from the rows above, now under rep.
+	for d := range days {
+		if err := exec("", `INSERT INTO analysis.rollup_dirty (day) VALUES ($1) ON CONFLICT (day) DO UPDATE SET marked_at = now()`, d); err != nil {
+			return nil, err
+		}
+	}
+	if err := exec("", `INSERT INTO analysis.rollup_dirty (day)
+		SELECT day FROM analysis.rollup_source_daily WHERE source_id = $1
+		UNION SELECT day FROM analysis.rollup_topic_daily WHERE source_id = $1
+		UNION SELECT day FROM analysis.rollup_entity_daily WHERE source_id = $1
+		UNION SELECT day FROM analysis.rollup_flag_daily WHERE source_id = $1
+		ON CONFLICT (day) DO UPDATE SET marked_at = now()`, id); err != nil {
+		return nil, err
+	}
+	return stats, nil
+}
+
+// replaceHolds rewrites the held comments (D-093) that name the account id,
+// as their source, author or an account they mention: rep takes its place,
+// and its names go.
+func replaceHolds(ctx context.Context, tx pgx.Tx, id, rep string) (int64, error) {
+	rows, err := tx.Query(ctx, `SELECT content_id, item FROM analysis.comment_holds
+		WHERE source_id = $1 OR author_key = $2::bytea OR item->'Accounts' @> jsonb_build_array(jsonb_build_object('ID', $1::text))
+		FOR UPDATE`, id, []byte(id))
+	if err != nil {
+		return 0, err
+	}
+	type hold struct {
+		id   string
+		item []byte
+	}
+	holds, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (hold, error) {
+		var h hold
+		err := r.Scan(&h.id, &h.item)
+		return h, err
+	})
+	if err != nil {
+		return 0, err
+	}
+	for _, h := range holds {
+		var it core.Item
+		if err := json.Unmarshal(h.item, &it); err != nil {
+			return 0, fmt.Errorf("held comment: %w", err)
+		}
+		it.ReplaceAccount(id, rep)
+		rec, err := json.Marshal(&it)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE analysis.comment_holds SET source_id = $2, author_key = $3, item = $4, updated_at = now()
+			WHERE content_id = $1`, h.id, it.SourceID, nilIfEmptyBytes(it.AuthorKey), rec); err != nil {
+			return 0, err
+		}
+	}
+	return int64(len(holds)), nil
+}
+
+// erasePerson deletes a person (person:<n>) known by their face: their
+// faces, wherever they were seen (linked to them, or in a group linked to
+// them), with the crops; the groups' links to them; their proposals; and
+// the person record. The media files stay.
+func erasePerson(ctx context.Context, tx pgx.Tx, person int64) (map[string]int64, error) {
+	stats := map[string]int64{}
+	var hasGroups bool
+	if err := tx.QueryRow(ctx, `SELECT to_regclass('analysis.face_groups') IS NOT NULL`).Scan(&hasGroups); err != nil {
+		return nil, err
+	}
+	if hasGroups {
+		rows, err := tx.Query(ctx, `SELECT face_id, group_id FROM analysis.faces
+			WHERE person_id = $1 OR group_id IN (SELECT group_id FROM analysis.face_groups WHERE person_id = $1)`, person)
+		if err != nil {
+			return nil, err
+		}
+		var faces []int64
+		groupSet := map[int64]bool{}
+		for rows.Next() {
+			var f int64
+			var g *int64
+			if err := rows.Scan(&f, &g); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			faces = append(faces, f)
+			if g != nil {
+				groupSet[*g] = true
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO analysis.face_crop_deletes (crop_key)
+			SELECT crop_key FROM analysis.faces WHERE face_id = ANY($1) ON CONFLICT (crop_key) DO NOTHING`, faces); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM analysis.face_proposals WHERE face_id = ANY($1)`, faces); err != nil {
+			return nil, err
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM analysis.faces WHERE face_id = ANY($1)`, faces)
+		if err != nil {
+			return nil, err
+		}
+		stats["faces"] = tag.RowsAffected()
+		tag, err = tx.Exec(ctx, `UPDATE analysis.face_groups SET person_id = NULL, state = 'open', changed_at = now() WHERE person_id = $1`, person)
+		if err != nil {
+			return nil, err
+		}
+		stats["face_groups"] = tag.RowsAffected()
+		groups := make([]int64, 0, len(groupSet))
+		for g := range groupSet {
+			groups = append(groups, g)
+		}
+		if err := refreshFaceGroups(ctx, tx, groups); err != nil {
+			return nil, err
+		}
+	}
+	// Its proposals go with it (ON DELETE CASCADE).
+	tag, err := tx.Exec(ctx, `DELETE FROM analysis.persons WHERE person_id = $1`, person)
+	if err != nil {
+		return nil, err
+	}
+	stats["persons"] = tag.RowsAffected()
+	return stats, nil
+}

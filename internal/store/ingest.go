@@ -29,6 +29,9 @@ type Planner func(it *core.Item) Plan
 // IngestStats counts what an ingest batch did.
 type IngestStats struct {
 	New, Edited, Unchanged, Skipped, Deleted, Redacted, Suppressed int
+	// Replaced counts items naming an erased account (D-098), stored with
+	// its replacement ID in its place.
+	Replaced int
 	// RedactedKept counts redactions not applied: analysis.erasure.mode is
 	// not "apply", so the stored text and results are kept.
 	RedactedKept int
@@ -89,6 +92,13 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 	}
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		st = IngestStats{Reads: map[string]int{}}
+		// An erased account's content is stored under its replacement.
+		replaced, err := s.suppressItems(ctx, tx, items)
+		if err != nil {
+			return err
+		}
+		st.Replaced = replaced
+		s.countReplaced("items", replaced)
 		erased, err := erasedSubjects(ctx, tx, items)
 		if err != nil {
 			return err

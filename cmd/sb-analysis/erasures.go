@@ -8,11 +8,13 @@ import (
 	"text/tabwriter"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/app"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 )
 
-// erasuresCmd lists the erasure requests received, or applies one that
-// analysis.erasure.mode "record" stored: deletion only on the owner's
-// explicit order.
+// erasuresCmd lists the erasure requests received, or applies a
+// lifecycle.erasure.v1 request that analysis.erasure.mode "record" kept:
+// the owner's explicit order. fb.erasure.v1 requests are only recorded
+// (owner D-098).
 func erasuresCmd(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("erasures: want list or apply")
@@ -21,7 +23,7 @@ func erasuresCmd(args []string) error {
 	fs := flag.NewFlagSet("erasures "+sub, flag.ExitOnError)
 	limit := fs.Int("limit", 100, "list: at most this many")
 	request := fs.String("request", "", "apply: the request id, as list prints it")
-	confirm := fs.Bool("yes-delete", false, "apply: confirm that the subject's analysis data is deleted for good")
+	confirm := fs.Bool("yes-delete", false, "apply: confirm that the subject's data is deleted for good (D-098: an account's personal data; its content stays under its replacement ID)")
 	return withApp("erasures", args, fs, func(ctx context.Context, a *app.App) error {
 		switch sub {
 		case "list":
@@ -30,7 +32,7 @@ func erasuresCmd(args []string) error {
 				return err
 			}
 			w := tabwriter.NewWriter(os.Stdout, 2, 4, 2, ' ', 0)
-			_, _ = fmt.Fprintln(w, "RECEIVED (Iraq time)\tREQUEST\tSUBJECT\tMODE\tDELETED")
+			_, _ = fmt.Fprintln(w, "RECEIVED (Iraq time)\tREQUEST\tSUBJECT\tMODE\tAPPLIED")
 			for _, r := range rows {
 				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%v\n", r.ReceivedAt.In(a.Store.Loc).Format("2006-01-02 15:04"), r.RequestID,
 					r.Subject, r.Mode, r.Done)
@@ -41,9 +43,18 @@ func erasuresCmd(args []string) error {
 				return fmt.Errorf("apply: --request is required")
 			}
 			if !*confirm {
-				return fmt.Errorf("apply deletes the subject's analysis data for good: add --yes-delete to confirm")
+				return fmt.Errorf("apply deletes the subject's personal data for good: add --yes-delete to confirm")
 			}
-			stats, err := a.Store.ApplyRecordedErasure(ctx, *request, a.Cfg.Analysis.Media.Consumer)
+			r, err := a.Store.RecordedErasure(ctx, *request)
+			if err != nil {
+				return err
+			}
+			if r.Subject != core.ErasureAccount && r.Subject != core.ErasurePerson {
+				return fmt.Errorf("erasure %s is an fb.erasure.v1 request: those are recorded, never applied (owner D-098)", *request)
+			}
+			// lifecycle.erasure.v1 (D-098): personal data goes, the content
+			// stays under the replacement ID.
+			stats, err := a.Store.ApplyErasureRequest(ctx, *request, a.Cfg.Analysis.Media.Consumer)
 			if err != nil {
 				return err
 			}

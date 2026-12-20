@@ -42,4 +42,9 @@ const (
 	// rank them among their post's comments, when
 	// analysis.comments.metrics_topic (owner D-093).
 	ContentMetrics = "content.metrics.v1"
+	// A person's request to have their personal data deleted (contracts
+	// v1.8.0, the owner's D-098): compacted, keyed by the subject, kept
+	// for good. Read by its own consumer group
+	// (analysis.erasure.consumer_group).
+	LifecycleErasure = "lifecycle.erasure.v1"
 )

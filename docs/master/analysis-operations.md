@@ -97,7 +97,8 @@ curl -s http://127.0.0.1:18081/subjects
 |---|---|---|---|---|---|---|
 | `fb.post.v1` | consume | fbs's | `securebrand.fb.v1.Post` | fbs's | fbs's | `sb-analysis` |
 | `fb.comment.v1` | consume | fbs's (post ID) | `securebrand.fb.v1.Comment` | fbs's | fbs's | `sb-analysis` |
-| `fb.erasure.v1` | consume | fbs's | `securebrand.fb.v1.ErasureEvent` | fbs's | fbs's | `sb-analysis` |
+| `fb.erasure.v1` | consume (recorded only, D-098) | fbs's | `securebrand.fb.v1.ErasureEvent` | fbs's | fbs's | `sb-analysis` |
+| `lifecycle.erasure.v1` | consume (ingest role; D-098, 20 Dec) | subject ID | `securebrand.lifecycle.v1.Erasure` (contracts v1.8.0) | platform's (compacted) | platform's | `analysis-erasure` |
 | `fb.media.ready.v1` | consume (media role) | fbs's | `securebrand.fb.v1.MediaReady` | fbs's | fbs's | `sb-analysis` |
 | `fb.media.processed.v1` | **produce** (acknowledgements, consumer `analysis`) | media ID | `securebrand.fb.v1.MediaProcessed` | fbs's | fbs's | — |
 | `analysis.result.v1` | produce | content ID | `securebrand.analysis.v1.ItemAnalysis` | 96 (pilot: 3) | 7 days | — |
@@ -142,7 +143,7 @@ All tables are empty today.
 | `topics`, `topic_aliases`, `taxonomy_versions` | The growing topic list and its versions | Small |
 | `authors`, `author_overrides` | Bot scores, and the log of people's corrections | ~1 per active author |
 | `rollup_*` (source, entity, entity-topic, topic, flags; per Iraq day), `rollup_dirty` | Daily aggregates for dashboards | Small |
-| `model_changes`, `erasures`, `erased_subjects` | Model-change log; the dormant erasure path | Small |
+| `model_changes`, `erasures`, `erased_subjects`, `erasure_suppressions` | Model-change log; erasure requests; subjects erased before D-098; keyed hashes of erased accounts with their replacement (D-098, migration 00027) | Small |
 
 There are also read-only `agent.*` views filtered per client (row-level, by login role).
 
@@ -201,7 +202,8 @@ There are also read-only `agent.*` views filtered per client (row-level, by logi
   - `analysis.urgent.tracked_entities: true`;
   - `analysis.privacy.mask_pii: true` (phone numbers and e-mails are masked before text leaves);
   - `analysis.privacy.mask_tagged_users: true` (tagged people's names become `@user` before text leaves; added 6 Nov);
-  - `analysis.erasure.mode: record` (an erasure request is stored and deletes nothing until the owner applies it; added 6 Nov);
+  - `analysis.erasure.mode: record` (an erasure request is stored and deletes nothing until the owner applies it; added 6 Nov). In `apply`, `lifecycle.erasure.v1` requests are applied (D-098), only with the hash key; `fb.erasure.v1` is recorded only;
+  - `analysis.erasure.lifecycle: true`, `analysis.erasure.consumer_group: analysis-erasure` (D-098, 20 Dec);
   - `media.kinds`;
   - `media.video.stt_provider: ""` (no speech-to-text by default);
   - `topics.dynamic: true`; `entities.auto: true`; `bots.min_items: 5`.
@@ -216,6 +218,7 @@ There are also read-only `agent.*` views filtered per client (row-level, by logi
 | `SB_ANALYSIS_POSTGRES__DSN` (or `SB_ANALYSIS_ANALYSIS__POSTGRES__DSN`) | Always |
 | `SB_ANALYSIS_KAFKA__SASL__USERNAME` / `PASSWORD` | When the cluster needs them |
 | `SB_ANALYSIS_S3__ACCESS_KEY` / `SECRET_KEY` | Media role |
+| `SB_ANALYSIS_ANALYSIS__ERASURE__HASH_KEY` (in Kubernetes from `platform-credentials` key `ANALYSIS_ERASURE_HASH_KEY`, optional) | To apply erasures (D-098); 32 random bytes or more, made by the platform |
 | One password file per read-only client role | `sb-analysis agent-role --password-file` |
 
 **Logging of secrets:** none are logged. A keyless hosted provider is skipped, with its name logged, never a key.

@@ -701,6 +701,17 @@ const (
 // "apply".
 type AnalysisErasure struct {
 	Mode string `koanf:"mode"`
+	// Lifecycle reads lifecycle.erasure.v1 (contracts v1.8.0, the owner's
+	// D-098: an account's personal data goes, its content stays under a
+	// replacement ID), in its own consumer group, ConsumerGroup.
+	Lifecycle     bool   `koanf:"lifecycle"`
+	ConsumerGroup string `koanf:"consumer_group"`
+	// HashKey keys the hash an erased account is remembered by, so its
+	// later content gets the same replacement: at least 32 bytes, secret
+	// (the chart reads it from platform-credentials), and kept for good.
+	// Never logged. Without it, account erasures wait (counted in
+	// sb_analysis_erasures_pending) and nothing is looked up.
+	HashKey string `koanf:"hash_key"`
 }
 
 // Rollups recomputes the daily rollups of days marked dirty.
@@ -721,6 +732,12 @@ var RouteNames = []string{"comment", "post", "image", "video", "escalation", "au
 // Validate rejects analysis configs that would misbehave at runtime.
 func (a *Analysis) Validate() error {
 	var errs []error
+	if a.Erasure.HashKey != "" && len(a.Erasure.HashKey) < 32 {
+		errs = append(errs, errors.New("analysis.erasure.hash_key must be at least 32 bytes"))
+	}
+	if a.Erasure.Lifecycle && a.Erasure.ConsumerGroup == "" {
+		errs = append(errs, errors.New("analysis.erasure.consumer_group is required with analysis.erasure.lifecycle"))
+	}
 	switch a.Erasure.Mode {
 	case ErasureApply, ErasureRecord, ErasureOff:
 	default:

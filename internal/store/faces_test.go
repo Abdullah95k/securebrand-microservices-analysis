@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
@@ -125,79 +124,88 @@ func TestStoreFaces(t *testing.T) {
 	}
 }
 
-// TestEraseFaces: an erasure in apply mode unlinks the subject's media; a
-// file no other media carries goes with its faces, and its crops wait to
-// be deleted. A file someone else's media carries stays. Record mode
+// TestEraseFaces: applying an account's erasure (owner D-098) unlinks its
+// profile pictures and banners, found by their job or, without one, by
+// their owner; a file no other media carries goes with its faces, and
+// their crops wait to be deleted. A file other media carry stays, and so
+// do the faces in its posts' photos, under its replacement ID. Record mode
 // changes nothing.
 func TestEraseFaces(t *testing.T) {
 	s := facesStore(t)
+	s.ErasureKey = []byte(strings.Repeat("k", 32))
 	ctx := context.Background()
-	at := time.Now().UTC().Add(-time.Hour)
-	x := comment("fb:comment:1", "صورة", at, "author-x")
-	y := comment("fb:comment:2", "صورة", at, "author-y")
-	if _, err := s.Ingest(ctx, []*core.Item{x, y}, plan); err != nil {
+	const acct, rep = "fb:account:7", "fb:account:erased:x7"
+	pic := func(media, role string) core.MediaJob {
+		return core.MediaJob{MediaID: media, OwnerContentID: acct, Platform: "facebook", SourceID: acct, Kind: "image", Role: role,
+			Bucket: "b", Key: media, AckFormat: core.AckContract}
+	}
+	pp1 := pic("pp1", "profile_picture")
+	if _, err := s.InsertMediaJobs(ctx, []*core.MediaJob{&pp1}, ContractConsumer); err != nil {
 		t.Fatal(err)
 	}
-	own, shared, page := strings.Repeat("01", 32), strings.Repeat("02", 32), strings.Repeat("03", 32)
+	own, shared, banner, photo := strings.Repeat("01", 32), strings.Repeat("02", 32), strings.Repeat("03", 32), strings.Repeat("04", 32)
 	for _, c := range []struct {
 		sha string
 		job core.MediaJob
 	}{
-		{own, faceJob("mx1", x.ContentID, "fb:page:1")},
-		{shared, faceJob("mx2", x.ContentID, "fb:page:1")},
-		{shared, faceJob("my1", y.ContentID, "fb:page:1")},
-		{page, faceJob("mp1", "fb:post:9", "fb:page:9")},
+		{own, pp1},
+		{banner, pic("bn1", "banner")},
+		{shared, pic("pp2", "profile_picture")},
+		{shared, faceJob("my1", "fb:comment:2", "fb:page:1")},
+		{photo, faceJob("mc1", "fb:post:1", acct)},
 	} {
 		f, faces := testFaces(c.sha, 2)
 		if _, err := s.StoreFaces(ctx, f, faces, c.job); err != nil {
 			t.Fatal(err)
 		}
 	}
+	e := core.PersonalErasure{RequestID: "r1", Subject: core.ErasureAccount, Platform: "fb", SubjectID: acct, ReplacementID: rep}
 
 	// Record mode: nothing goes.
 	s.ErasureMode = config.ErasureRecord
-	if _, err := s.Erase(ctx, core.Erasure{RequestID: "r0", Subject: "author", AuthorKey: []byte("author-x")}, "analysis"); err != nil {
+	if _, err := s.ErasePersonal(ctx, e, ContractConsumer); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, s, `SELECT count(*) FROM analysis.face_media`); n != 4 {
-		t.Fatalf("record mode: %d links left, want 4", n)
+	if n := count(t, s, `SELECT count(*) FROM analysis.face_media`); n != 5 {
+		t.Fatalf("record mode: %d links left, want 5", n)
 	}
 
-	s.ErasureMode = config.ErasureApply
-	stats, err := s.Erase(ctx, core.Erasure{RequestID: "r1", Subject: "author", AuthorKey: []byte("author-x")}, "analysis")
+	stats, err := s.ApplyErasureRequest(ctx, "r1", ContractConsumer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stats["face_links"] != 2 || stats["face_files"] != 1 || stats["faces"] != 2 {
+	if stats["picture_face_links"] != 3 || stats["picture_face_files"] != 2 || stats["picture_faces"] != 4 {
 		t.Fatalf("stats %v", stats)
 	}
-	if n := count(t, s, `SELECT count(*) FROM analysis.face_files WHERE sha256 = $1`, own); n != 0 {
-		t.Fatal("the erased author's own file remains")
+	if n := count(t, s, `SELECT count(*) FROM analysis.face_files WHERE sha256 IN ($1, $2)`, own, banner); n != 0 {
+		t.Fatal("the erased account's own pictures remain")
 	}
-	if n := count(t, s, `SELECT count(*) FROM analysis.faces WHERE sha256 = $1`, own); n != 0 {
-		t.Fatal("its faces remain")
+	if n := count(t, s, `SELECT count(*) FROM analysis.faces WHERE sha256 IN ($1, $2)`, own, banner); n != 0 {
+		t.Fatal("their faces remain")
 	}
 	if n := count(t, s, `SELECT count(*) FROM analysis.faces WHERE sha256 = $1`, shared); n != 2 {
-		t.Fatal("a file another author's media carries lost its faces")
+		t.Fatal("a file another account's media carries lost its faces")
 	}
-	if n := count(t, s, `SELECT count(*) FROM analysis.face_media WHERE media_id IN ('mx1', 'mx2')`); n != 0 {
-		t.Fatal("the erased author's links remain")
+	if n := count(t, s, `SELECT count(*) FROM analysis.face_media WHERE media_id IN ('pp1', 'pp2', 'bn1')`); n != 0 {
+		t.Fatal("the erased account's picture links remain")
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.media_jobs WHERE media_id = 'pp1'`); n != 0 {
+		t.Fatal("the picture's job remains")
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.faces WHERE sha256 = $1`, photo); n != 2 {
+		t.Fatal("the faces in its post's photo went")
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.face_media WHERE media_id = 'mc1' AND source_id = $1`, rep); n != 1 {
+		t.Fatal("its post's photo is not under the replacement ID")
 	}
 	keys, err := s.FaceCropDeletes(ctx, 10)
-	if err != nil || len(keys) != 2 || !strings.HasPrefix(keys[0], own+"/") || !strings.HasPrefix(keys[1], own+"/") {
+	if err != nil || len(keys) != 4 {
 		t.Fatalf("crops to delete %v %v", keys, err)
 	}
-
-	// A source erasure: its media's files go.
-	stats, err = s.Erase(ctx, core.Erasure{RequestID: "r2", Subject: "source", SourceID: "fb:page:9"}, "analysis")
-	if err != nil || stats["face_files"] != 1 {
-		t.Fatalf("source: %v %v", stats, err)
-	}
-	if n := count(t, s, `SELECT count(*) FROM analysis.face_files WHERE sha256 = $1`, page); n != 0 {
-		t.Fatal("the erased source's file remains")
-	}
-	if n := count(t, s, `SELECT count(*) FROM analysis.face_crop_deletes`); n != 4 {
-		t.Fatalf("crops to delete %d, want 4", n)
+	for _, k := range keys {
+		if !strings.HasPrefix(k, own+"/") && !strings.HasPrefix(k, banner+"/") {
+			t.Fatalf("crop %s is not the erased pictures'", k)
+		}
 	}
 
 	// Deleting them: a failure is tried again after the others.

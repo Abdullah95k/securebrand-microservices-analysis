@@ -27,6 +27,13 @@ type Store struct {
 	// ErasureMode is analysis.erasure.mode: "apply", "record" or "off".
 	// Anything but "apply" deletes nothing (empty acts as "record").
 	ErasureMode string
+	// ErasureKey is analysis.erasure.hash_key: it keys the hash an erased
+	// account is remembered by (SubjectHash). Without it no account can be
+	// erased (D-098), and none is looked up.
+	ErasureKey []byte
+	// Replaced, when set, counts records that named an erased account
+	// as they arrived, by kind (items, pictures, profiles, candidates).
+	Replaced func(kind string, n int)
 	// CommentShare is analysis.comments.sample_share: the share of new
 	// comments stored and analysed (0 = all).
 	CommentShare float64

@@ -25,7 +25,7 @@ func TestFacebookToAnalysisEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	e := newE2E(t, ctx, []string{"fb"})
-	a, cfg, prod := e.app, e.cfg, e.prod
+	a, prod := e.app, e.prod
 	now := time.Now().UTC().Add(-time.Hour)
 	obs := &fbv1.Observation{ObservedAt: timestamppb.New(now)}
 	send := func(topic, key string, m proto.Message) {
@@ -61,25 +61,15 @@ func TestFacebookToAnalysisEndToEnd(t *testing.T) {
 	if n := count(t, a, `SELECT count(*) FROM analysis.outbox WHERE topic = 'analysis.result.v1'`); n != 0 {
 		t.Fatalf("%d results of fbs's own items queued for the contract's topic", n)
 	}
-	// An erasure of author-1 is only recorded by default (the owner keeps
-	// all data): nothing is deleted until the owner applies it.
+	// An fb.erasure.v1 request for author-1 is only recorded (owner
+	// D-098): nothing is deleted.
 	send(topics.Erasure, "r1", &fbv1.ErasureEvent{EventId: "r1", RequestId: "r1", SubjectType: fbv1.SubjectType_SUBJECT_TYPE_AUTHOR,
 		AuthorKey: []byte("author-1")})
 	waitFor(t, ctx, func() bool {
 		return count(t, a, `SELECT count(*) FROM analysis.erasures WHERE request_id = 'r1' AND mode = 'record' AND done_at IS NULL`) == 1
 	})
-	if n := count(t, a, `SELECT count(*) FROM analysis.analyses WHERE content_id = 'fb:comment:11'`); n != 1 {
-		t.Fatal("a recorded erasure deleted the analysis")
-	}
-	// Applied on the owner's order, it removes their comment's analysis.
-	if _, err := a.Store.ApplyRecordedErasure(ctx, "r1", cfg.Analysis.Media.Consumer); err != nil {
-		t.Fatal(err)
-	}
-	if n := count(t, a, `SELECT count(*) FROM analysis.analyses WHERE content_id = 'fb:comment:11'`); n != 0 {
-		t.Fatal("erased author's analysis remains")
-	}
-	if n := count(t, a, `SELECT count(*) FROM analysis.analyses WHERE content_id = 'fb:comment:12'`); n != 1 {
-		t.Fatal("other author's analysis removed")
+	if n := count(t, a, `SELECT count(*) FROM analysis.analyses WHERE content_id IN ('fb:comment:11', 'fb:comment:12')`); n != 2 {
+		t.Fatal("a recorded erasure deleted an analysis")
 	}
 }
 

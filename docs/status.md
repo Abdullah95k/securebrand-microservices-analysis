@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 17:50 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 18:28 (Iraq time).*
 
 ## Where it stands
 
@@ -35,7 +35,7 @@
 - Don't create or change topics on a Kafka shared with another service.
 - Nothing on the shared server (201.79.36.209) without the owner's approval.
 - ~~What goes to an AI provider doesn't change: phone numbers, e-mails and author names never leave (D-010).~~ Replaced by the owner's D-094 (20 Dec): names, phone numbers and e-mails may go to the AI providers; the platform turns `privacy.mask_pii` and `privacy.mask_tagged_users` off in production (config only).
-- Erasure stays as it is (it records, deletes nothing); don't remove it, and don't apply it without the owner's written order.
+- ~~Erasure stays as it is (it records, deletes nothing); don't remove it, and don't apply it without the owner's written order.~~ Replaced by the owner's D-098 (20 Dec): personal data is erased from `lifecycle.erasure.v1` requests, keeping the content under a replacement ID; the master switches `analysis.erasure.mode` to `apply` after E2. `fb.erasure.v1` is recorded only, never applied.
 - Every analysis result is kept, every version.
 - Keep this document current.
 
@@ -685,3 +685,22 @@
   - Every face kept gets its unknown group ("Unknown person #N"): it joins the group most of its nearest faces are in, if the group's centre is close too, or starts a new one. A face or a group like a known person gets a **possible match** for a person to confirm. Two alike groups get a **merge proposal**. Nothing is linked or merged without a person: the actions come in F3b. `auto_link` stays off (the master: possible matches only until the calibration).
   - **New:** migration 00026 (`analysis.persons`, `analysis.face_proposals`), the table `analysis.face_groups` (made at start), settings under `analysis.faces.match`, and the metrics `sb_analysis_faces_matched_total`, `sb_analysis_face_proposals_total` and `sb_analysis_faces_unmatched`.
   - Erasure: an erased file's faces leave their groups, whose centres are worked out again. No topic, field or schema changed, and no AI cost.
+- **20 Dec, 17:51 Iraq time: the owner's D-098, through the master: erasing personal data.** "Not delete the posts and their data, just delete the personal information."
+  - **Deleted:** an account's profile fields, profile pictures and banners (with their analysis), faces, labels and notes, author flags and candidate scores.
+  - **Kept:** its content and the content's analysis, with the text as written, under a replacement ID (`<platform>:account:erased:<random>`) everywhere. Affected records are republished with a higher version; compacted account-keyed topics get tombstones.
+  - **Suppression:** a keyed hash of the subject maps to its replacement, so later content gets the same one. Applying is idempotent on replay.
+  - Requests come on `lifecycle.erasure.v1` (contracts v1.8.0, compacted, keyed by subject). A person subject (`person:<n>`) is the "erase a person" action. The mode starts as `record`; the master switches it to `apply` after the pin.
+- **20 Dec, 17:55 Iraq time: F3a merged (#99, `f9888a5`) and sent to the master to pin.**
+- **20 Dec, 18:03 Iraq time: the master approved the D-098 plan (E1 the erasure, E2 republishing, then F3b).**
+  - **Hash key:** `ANALYSIS_ERASURE_HASH_KEY`, 32 random bytes made by the platform, in the analysis namespace's `platform-credentials`, backed up with the other secrets, never printed. Apply refuses without it; record works without it.
+  - **`fb.erasure.v1`:** recorded only, never applied. The old delete-everything path and its `erasures apply` go; `erasures list` stays.
+  - **Data kept until the switch to apply:** fine; applying removes it.
+  - **E2:** no tombstone on `analysis.author.v1` (not compacted); it is just no longer sent for the subject.
+- **20 Dec, 18:28 Iraq time: D-098 E1 built (erasing personal data; pull request open).** Production stays in record mode: requests are kept and nothing changes until the master switches to apply, after E2.
+  - **`lifecycle.erasure.v1`** is read by the ingest role in its own consumer group `analysis-erasure` (`analysis.erasure.lifecycle`, `consumer_group`). A record that isn't a valid personal-data erasure is skipped and counted (`invalid`). Subject IDs are never logged.
+  - **An account's erasure** deletes its profile, flags, candidates and scores (with tombstones), and its profile pictures and banners with their analysis, faces and crops. Its posts, comments, media, faces in its photos and all their analysis stay under the replacement ID. Later records naming it are stored under the same replacement; a later profile, candidate or picture is dropped.
+  - **A person's erasure** deletes the faces linked to them and their person record; their groups open again.
+  - **`fb.erasure.v1`** (and the switched-off `content.erasure.v1`) are now recorded only, in apply mode too. `erasures apply` takes only `lifecycle.erasure.v1` requests and needs the hash key.
+  - **New:** migration 00027 (`analysis.erasure_suppressions`, columns on `analysis.erasures`), setting `analysis.erasure.hash_key` (from `platform-credentials` key `ANALYSIS_ERASURE_HASH_KEY`, optional in the chart), metrics `sb_analysis_erasures_pending` and `sb_analysis_erasure_replaced_total`. Contracts v1.8.0.
+  - **Question for the master:** in apply mode, a collector's redaction (an item published as `redacted`) still blanks the item's stored text, as before D-098. Should redactions keep the text too, now that apply mode is for D-098?
+  - No topic, field or schema changed. No AI cost. Republishing (E2) is next.

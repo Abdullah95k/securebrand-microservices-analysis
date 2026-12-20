@@ -3,6 +3,7 @@ package candidates
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -178,9 +179,12 @@ func TestCandidateScoresPublished(t *testing.T) {
 		t.Errorf("outbox %d after an unchanged rescore, want %d", got, before)
 	}
 
-	// Erasing the account removes its candidate and scores, and a
-	// tombstone forgets its score on the compacted topic.
-	stats, err := s.Erase(ctx, core.Erasure{RequestID: "req-cand-1", Subject: "author", AuthorKey: []byte("fb:account:9001")}, "sb-analysis")
+	// Erasing the account's personal data (owner D-098) removes its
+	// candidate and scores, and a tombstone forgets its score on the
+	// compacted topic.
+	s.ErasureKey = []byte(strings.Repeat("k", 32))
+	stats, err := s.ErasePersonal(ctx, core.PersonalErasure{RequestID: "req-cand-1", Subject: core.ErasureAccount, Platform: "fb",
+		SubjectID: "fb:account:9001", ReplacementID: "fb:account:erased:c1"}, "sb-analysis")
 	if err != nil || stats["candidates"] != 1 {
 		t.Fatalf("erasure %v, %v", stats, err)
 	}

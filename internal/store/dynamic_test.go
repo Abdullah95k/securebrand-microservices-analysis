@@ -348,8 +348,11 @@ func TestAdsLegalAndBotScoring(t *testing.T) {
 	if err != nil || len(rows) != 6 || rows[len(rows)-1].Bot != "confirmed" || string(rows[len(rows)-1].Key) != "human-1" {
 		t.Fatalf("flagged authors %+v %v", rows, err)
 	}
-	// Erasing the author removes the profile.
-	if _, err := s.Erase(ctx, core.Erasure{RequestID: "e1", Subject: "author", AuthorKey: []byte(bot)}, "analysis"); err != nil {
+	// Erasing the account's personal data (owner D-098) removes the
+	// profile and the log.
+	s.ErasureKey = []byte(strings.Repeat("k", 32))
+	if _, err := s.ErasePersonal(ctx, core.PersonalErasure{RequestID: "e1", Subject: core.ErasureAccount, Platform: "fb",
+		SubjectID: bot, ReplacementID: "fb:account:erased:e1"}, "analysis"); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, s, `SELECT count(*) FROM analysis.authors WHERE author_key = $1`, []byte(bot)); n != 0 {

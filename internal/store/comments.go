@@ -222,23 +222,3 @@ func groupByPlatform(items []*core.Item) [][]*core.Item {
 	}
 	return out
 }
-
-// eraseHolds removes the held comments of an erased author (author_key)
-// or source (source_id), and their counts (erasure mode apply).
-func eraseHolds(ctx context.Context, tx pgx.Tx, col string, arg any) (int64, error) {
-	if col != "author_key" && col != "source_id" {
-		return 0, fmt.Errorf("erase holds by %q", col)
-	}
-	rows, err := tx.Query(ctx, `DELETE FROM analysis.comment_holds WHERE `+col+` = $1 RETURNING content_id`, arg)
-	if err != nil {
-		return 0, err
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil || len(ids) == 0 {
-		return 0, err
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM analysis.comment_ranks WHERE content_id = ANY($1)`, ids); err != nil {
-		return 0, err
-	}
-	return int64(len(ids)), nil
-}
