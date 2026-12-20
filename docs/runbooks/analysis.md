@@ -652,7 +652,7 @@ Since 21 Dec 2026 (the owner's D-101; contracts v1.12.0; design note `docs/maste
   - reads every post's and comment's author's display name, as the record carries it, before the comment sample (D-093), so unread comments count too;
   - decides waiting accounts every `analysis.location.every` (1 minute), `batch` (500) per transaction; replicas share it (row locks, `SKIP LOCKED`);
   - publishes changed locations at the same pace, one pod at a time (an advisory lock).
-- **Kafka:** read on `content.account.v1` (the `content.` prefix) and write on `analysis.account_location.v1` (the `analysis.` prefix; the platform made the topic, platform #276). The group `analysis-location` needs read access for the analysis user.
+- **Kafka:** read on `content.account.v1` (the `content.` prefix) and write on `analysis.account_location.v1` (the `analysis.` prefix; the platform made the topic, platform #276). The group `analysis-location` needs no platform change: the analysis user's group ACL is on `*` (the master, 21 Dec).
 - **What is kept** (migration 00036), never the text a signal came from:
   - `analysis.location_inputs`: per account, the observations (kind, country, governorate, city, flag-like) from its own record and from its display name; whether it has a record of its own (`own_record`, also set by a record that states nothing); when it waits for the decision (`decide_after`). The highest `envelope.version` wins; a partial record only fills an account with nothing from a record.
   - `analysis.account_locations`: the decision per account with a stated location, kept as `UNKNOWN` when one it had is lost.
@@ -706,6 +706,7 @@ Personal data is erased from **`lifecycle.erasure.v1`** requests (contracts v1.8
 ## Entities: brand list and review
 
 - **Import the owner's brand list** (same format as `configs/analysis/entities.seed.yaml`): `sb-analysis entities import --file brands.yaml`.
+- **A client's ID is its portal organisation ID** (the master, 21 Dec): every organisation's client here (`analysis.clients.client_id`, as given to `agent-role --client`, `entities track --client` and `sources monitor --client`) uses the portal's organisation ID. The portal sends that ID as a face action's `actor_entity_id` and compares it directly with `defined_by_entity_id` and `link_entity_id`, so any other ID breaks the faces' organisation checks.
 - **Track a client's brands:** `sb-analysis entities track --client acme --entity-id asiacell --role own` (own, competitor, watch). Tracked entities make items urgent (real-time lane) and eligible for escalation.
 - **New entities are added automatically** (`analysis.entities.auto`): every 6 hours the curation model decides the names seen 5+ times (merge a spelling, approve a new entity, reject a private person or generic word). Run it now with `sb-analysis entities curate`. Decisions record who made them (`entity_candidates.resolved_by`).
 - **Review names yourself** (optional): `sb-analysis entities review --min-seen 5`, then for each candidate:
@@ -811,7 +812,7 @@ Filters: `--platform`, `--source`, `--entity`, `--taxonomy-not tax-v1`, `--sampl
 ```bash
 sb-analysis agent-role --client acme --name "Acme" --role sb_agent_acme --password-file /run/secrets/sb_agent_acme
 ```
-This creates a login role that:
+`--client` is the portal's organisation ID (see [Entities](#entities-brand-list-and-review)). This creates a login role that:
 - can read only the `agent` views, scoped to the client's tracked entities (`client_entities`) and monitored sources (`sb-analysis sources monitor --client acme --source fb:page:123`);
 - runs read-only, with a 15 s statement timeout, a 1 GB temp-file limit and 5 connections.
 

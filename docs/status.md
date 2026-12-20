@@ -824,4 +824,5 @@
   - `analysis.location.publish`: `all` (the default, every record) or `public` (only accounts with a record of their own on `content.account.v1`).
   - Erasure: the account's rows go, and a tombstone follows a record that went out.
   - New: migration 00036 (four tables and a trigger on `analysis.accounts`), metrics `sb_analysis_location_*`, and the topic in the outputs list (`docs/master/analysis-outputs.yaml`). No topic, field or schema others use changed. No AI cost.
-  - Asked the master: does the analysis user's group ACL cover `analysis-location`?
+  - The consumer group needs no platform change: the analysis user's group ACL is on `*` (the master, 01:28). The master approved the L1b plan and switches it on through GitOps after pinning.
+  - Also in this pull request, docs only (the master, 01:28): a client's ID here must be the portal's organisation ID, since the portal compares it directly with the faces' `defined_by_entity_id` and `link_entity_id` (runbook, Entities).
