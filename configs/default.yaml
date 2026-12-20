@@ -372,10 +372,10 @@ analysis:
       # The portal's keyword actions (portal.keyword_actions.v1, contracts
       # v1.10.0): add, pin, unpin, block, unblock, remove; read by the
       # ingest role in its own consumer group. Our admin and team only for
-      # now; an organisation's users are refused. Switch on once the
-      # platform has made the topic and given analysis read access.
+      # now; an organisation's users are refused. The platform made the
+      # topic and gave analysis read access on 20 Dec (#266).
       actions:
-        enabled: false
+        enabled: true
         consumer_group: analysis-keyword-actions
   # Candidate scores (the owner, 20 Dec 2026): a relevance score for every
   # account discovery finds (discovery.candidate.v1), on

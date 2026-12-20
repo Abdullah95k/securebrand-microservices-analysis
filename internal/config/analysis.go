@@ -310,8 +310,9 @@ type AnalysisDiscover struct {
 // the ingest role reads portal.keyword_actions.v1 in its own consumer
 // group, ConsumerGroup, from the start, and applies each action once
 // (with the discovery settings above: expire_after, ask_again_after, the
-// caps and publish), whether or not the daily discovery runs. Off until
-// the platform has made the topic and given analysis read access.
+// caps and publish), whether or not the daily discovery runs. On by
+// default: the platform made the topic and gave analysis read access on
+// 20 Dec 2026 (platform #266).
 type AnalysisKeywordActions struct {
 	Enabled       bool   `koanf:"enabled"`
 	ConsumerGroup string `koanf:"consumer_group"`
