@@ -590,6 +590,10 @@ func erasePerson(ctx context.Context, tx pgx.Tx, person int64) (map[string]int64
 			return nil, err
 		}
 	}
+	// The kept face actions about them lose the name and notes (F3b).
+	if err := scrubFaceActions(ctx, tx, person); err != nil {
+		return nil, err
+	}
 	// Its proposals go with it (ON DELETE CASCADE).
 	tag, err := tx.Exec(ctx, `DELETE FROM analysis.persons WHERE person_id = $1`, person)
 	if err != nil {

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/faces"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
 
 // The benchmark reads a directory's images only, and prints timings and
@@ -69,5 +71,50 @@ func TestFacesBench(t *testing.T) {
 	}
 	if pct([]float64{1, 2, 3, 4, 5}, 0.5) != 3 || pct([]float64{1, 2, 3, 4, 5}, 0.95) != 5 {
 		t.Error("pct")
+	}
+}
+
+// TestFaceActionFlags: each action's flags make its action, as our team,
+// with a new id unless one is given; --by is required, and erase-person
+// needs --yes-delete.
+func TestFaceActionFlags(t *testing.T) {
+	parse := func(sub string, args ...string) (store.FaceAction, error) {
+		fs := flag.NewFlagSet(sub, flag.ContinueOnError)
+		read, err := faceActionFlags(sub, fs, args)
+		if err != nil {
+			return store.FaceAction{}, err
+		}
+		if err := fs.Parse(args); err != nil {
+			return store.FaceAction{}, err
+		}
+		return read()
+	}
+	a, err := parse("move", "--face", "7", "--new", "--by", "Sara", "--note", "not them")
+	if err != nil || a.Kind != store.FaceActMove || a.Face != 7 || !a.NewGroup || a.Actor.ID != "Sara" || a.Actor.Role != store.FaceRoleTeam ||
+		a.Note != "not them" || !strings.HasPrefix(a.ID, "cli:") {
+		t.Fatalf("move: %+v %v", a, err)
+	}
+	b, _ := parse("move", "--face", "7", "--new", "--by", "Sara")
+	if b.ID == a.ID {
+		t.Fatal("two actions got the same id")
+	}
+	if a, err := parse("undo", "--action", "cli:ab", "--by", "Sara", "--id", "mine"); err != nil || a.Undo != "cli:ab" || a.ID != "mine" {
+		t.Fatalf("undo: %+v %v", a, err)
+	}
+	if a, err := parse("seed", "--account", "fb:page:7", "--name", "Page Owner", "--by", "Sara"); err != nil || a.Kind != store.FaceActSeed ||
+		a.Account != "fb:page:7" || a.Name != "Page Owner" {
+		t.Fatalf("seed: %+v %v", a, err)
+	}
+	if _, err := parse("link", "--group", "1", "--person", "2"); err == nil {
+		t.Fatal("an action without --by was taken")
+	}
+	if _, err := parse("erase-person", "--person", "2", "--by", "Sara"); err == nil {
+		t.Fatal("erase-person without --yes-delete was taken")
+	}
+	if a, err := parse("erase-person", "--person", "2", "--by", "Sara", "--yes-delete"); err != nil || a.Kind != store.FaceActErasePerson {
+		t.Fatalf("erase-person: %+v %v", a, err)
+	}
+	if _, err := parse("explode", "--by", "Sara"); err == nil {
+		t.Fatal("an unknown action was taken")
 	}
 }

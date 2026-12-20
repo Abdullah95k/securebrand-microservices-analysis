@@ -115,7 +115,12 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
   keywords       discovered [--days 8] the keyword list that grows (REQ-027): days counted, discovered terms per group and state (counts only, read-only)
                  pin|block|unpin|unblock [--group G] [--language L] TERM: a person's override, which always wins over the model
   faces          health [--url U] | bench --dir D [--url U] [--repeat 3] [--concurrency 1]: the face server (REQ-028); timings and
-                 counts only (images read, never changed; nothing stored)`
+                 counts only (images read, never changed; nothing stored)
+                 | person-add --name N [--entity E] | link --group G --person P | define --group G --name N [--entity E]
+                 | merge --group G --into H | move --face F (--into H | --new) | not-a-face --face F | unlink --group G
+                 | accept|reject --proposal X | seed --account A (--person P | --name N) | erase-person --person P --yes-delete
+                 | undo --action ID: face actions (F3b), each with --by NAME [--note why] [--id ID], kept and undoable
+                 | proposals [--kind merge|possible_match|seed] | show (--group G | --person P) | log [--limit n]`
 
 // withApp loads the config (flags parsed into fs first), opens the
 // analysis database and runs fn.
