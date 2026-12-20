@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 21 December 2026, 02:35 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 21 December 2026, 02:42 (Iraq time).*
 
 ## Where it stands
 
@@ -858,3 +858,10 @@
   - Only changed records go out. An account with no comments in the window gets a tombstone; an erased one gets one at once.
   - New: migration 00039, config `analysis.audience.mix`, metrics `sb_analysis_audience_mix_total{outcome}` and `sb_analysis_audience_mix_window_end_seconds`. No topic, field or schema others use changed. No AI cost.
   - Next: L2, the local dialect detector (the master's request).
+- **21 Dec, 02:39 Iraq time: L5b merged** (pull request #118, `145a161`); sent to the master to pin. D-101 L5 is done. To switch it on, in order:
+  1. create `analysis.audience_mix.v1` (3 partitions, compacted);
+  2. set `analysis.audience.enabled` (the comment network);
+  3. set `analysis.audience.mix.enabled`.
+  - The first mix covers only the days since the network was switched on; a full 30-day window takes 30 days.
+  - CI's integration job ran the new end-to-end check (the mix reaches the topic and passes conformance). The local race run (34 ok) skipped the Kafka tests: the local Redpanda is still down until its old test topics are cleared.
+  - Next: L2, the local dialect detector; the plan goes to the master first.
