@@ -67,15 +67,16 @@ func (s *Store) InsertMediaJobs(ctx context.Context, jobs []*core.MediaJob, cons
 				continue
 			}
 			tag, err := tx.Exec(ctx, `INSERT INTO analysis.media_jobs (media_id, owner_content_id, platform, source_id, kind, bucket, key,
-				size_bytes, content_type, duration_ms, alt_text, delete_after, ack_format, state, role, sha256, attempt)
+				size_bytes, content_type, duration_ms, alt_text, delete_after, ack_format, state, role, sha256, attempt, owner_kind)
 				VALUES ($1, NULLIF($2,''), $3, NULLIF($4,''), $5, $6, $7, $8, NULLIF($9,''), $10, NULLIF($11,''), $12, $13, 'pending',
-					NULLIF($14,''), NULLIF($15,''), $16)
+					NULLIF($14,''), NULLIF($15,''), $16, NULLIF($17,''))
 				ON CONFLICT (media_id) DO UPDATE SET bucket = EXCLUDED.bucket, key = EXCLUDED.key, delete_after = EXCLUDED.delete_after,
 					sha256 = EXCLUDED.sha256, attempt = EXCLUDED.attempt,
+					owner_kind = coalesce(EXCLUDED.owner_kind, analysis.media_jobs.owner_kind),
 					state = 'pending', tries = 0, not_before = now(), lease_until = NULL
 				WHERE analysis.media_jobs.state = 'failed'`,
 				j.MediaID, j.OwnerContentID, j.Platform, j.SourceID, j.Kind, j.Bucket, j.Key, j.Size, j.ContentType, j.DurationMS,
-				j.AltText, nullTime(j.DeleteAfter), j.AckFormat, j.Role, j.Sha256, j.Attempt)
+				j.AltText, nullTime(j.DeleteAfter), j.AckFormat, j.Role, j.Sha256, j.Attempt, j.OwnerKind)
 			if err != nil {
 				return err
 			}
@@ -135,7 +136,7 @@ func (s *Store) ClaimMediaJobs(ctx context.Context, limit int, lease time.Durati
 		RETURNING m.media_id, coalesce(m.owner_content_id, ''), m.platform, coalesce(m.source_id, ''), m.kind, m.bucket, m.key,
 		          coalesce(m.size_bytes, 0), coalesce(m.content_type, ''), coalesce(m.duration_ms, 0), coalesce(m.alt_text, ''),
 		          m.delete_after, m.ack_format, m.tries, coalesce(m.role, ''), coalesce(m.sha256, ''),
-		          m.attempt, m.received_at`, args...)
+		          m.attempt, m.received_at, coalesce(m.owner_kind, '')`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +147,8 @@ func (s *Store) ClaimMediaJobs(ctx context.Context, limit int, lease time.Durati
 		// No deadline: NULL (pgx can't scan 'infinity' into a time.Time).
 		var del *time.Time
 		if err := rows.Scan(&j.MediaID, &j.OwnerContentID, &j.Platform, &j.SourceID, &j.Kind, &j.Bucket, &j.Key, &j.Size,
-			&j.ContentType, &j.DurationMS, &j.AltText, &del, &j.AckFormat, &j.Tries, &j.Role, &j.Sha256, &j.Attempt, &j.ReceivedAt); err != nil {
+			&j.ContentType, &j.DurationMS, &j.AltText, &del, &j.AckFormat, &j.Tries, &j.Role, &j.Sha256, &j.Attempt, &j.ReceivedAt,
+			&j.OwnerKind); err != nil {
 			return nil, err
 		}
 		if del != nil {

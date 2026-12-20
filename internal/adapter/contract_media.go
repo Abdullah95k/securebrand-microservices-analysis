@@ -51,6 +51,7 @@ func FromContractMediaReady(m *mediav1.MediaReady) *core.MediaJob {
 	return &core.MediaJob{
 		MediaID:        m.GetMediaId(),
 		OwnerContentID: m.GetOwnerId(),
+		OwnerKind:      m.GetOwnerKind(),
 		Platform:       PlatformName(m.GetPlatform()),
 		SourceID:       m.GetAccountId(),
 		Kind:           MediaTypeName(m.GetType()),

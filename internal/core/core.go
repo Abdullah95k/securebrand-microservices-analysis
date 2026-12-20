@@ -185,8 +185,11 @@ func (it *Item) InputHash() []byte { return textnorm.InputHash(it.Kind, it.Text,
 type MediaJob struct {
 	MediaID        string
 	OwnerContentID string
-	Platform       string
-	SourceID       string
+	// OwnerKind is the owner's entity kind (MediaReady.owner_kind: post,
+	// comment, account, audio, playlist); empty when not announced.
+	OwnerKind string
+	Platform  string
+	SourceID  string
 	// Kind: photo | video | reel | thumbnail | comment_photo | comment_gif |
 	// sticker | comment_video | cover | profile_pic | image | gif | audio.
 	Kind        string

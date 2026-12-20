@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 21 December 2026, 01:49 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 21 December 2026, 02:01 (Iraq time).*
 
 ## Where it stands
 
@@ -830,3 +830,11 @@
   - Scope: yes. Profile pictures and banners (commenters' avatars included) stay out of an organisation's scope. Comment photos are in scope already when the collector follows the contract: a media file's account is its item's account, and a comment's account is its post's. I suggested the contract say so in plain words, and that the collectors confirm what they send.
   - Organisations from the portal (`portal.client_sources.v1`): it fits, adding a role per account, and a marker of who manages each client. I asked whether the portal also manages the brands an organisation tracks. On removal I proposed keeping everything: the client is marked removed, its accounts stop counting and its agent logins are switched off, and the persons and links it made stay. Deleting them instead is the owner's call.
   - Outcomes (`analysis.face_action_outcomes.v1`): yes, one record per action (applied or refused), with a reason class (not found, out of scope, not permitted, conflict, invalid), no names or text. One small PR after the contract.
+- **21 Dec, 01:49 Iraq time: the master approved all three faces answers** (for contracts v1.13.0, which the master writes after the client's position, due about 03:00):
+  - Scope: comment photos are in an organisation's scope. Profile pictures and banners, a source's own included, are staff only. The master will spell out `MediaReady.account_id` in v1.13.0 and ask the collectors to confirm what they send.
+  - Organisations from the portal: the role column, the "managed by" marker, and `client_roles` stays ours. Removing an organisation keeps everything (the owner's "keep all data"). Whether the portal also manages tracked brands (`client_entities`) comes with the client's position.
+  - Outcomes: applied or refused, the five reason classes, and also undone (with `undone_by_action_id`). Built after v1.13.0.
+- **21 Dec, 01:51 Iraq time: the master fixed the faces scope rule, for the portal and for us.** An organisation's user may act on a face only when its media's account is one of the organisation's sources and the media belongs to a post or a comment (replies are comments). Media owned by an account (profile pictures, banners), an audio or a playlist stay staff only. Test the owner's kind, not the role: a post video's cover is a cover too. Our check looked only at the account, so a source's own profile picture was in scope; fixed in pull request #116 (below).
+- **21 Dec, 01:54 Iraq time: L1b merged** (pull request #115, `976456b`); sent to the master to pin. Off by default: to switch it on, create `analysis.account_location.v1`, then set `analysis.location.enabled`.
+- **21 Dec, 01:56 Iraq time: the master pinned L1b (`976456b`) with `analysis.location.enabled` true and `publish: all`** (platform #278, merged). The topic already existed (platform #276). Account locations are now on. Next for D-101, at the master's request: the audience mix (`analysis.audience_mix.v1`).
+- **21 Dec, 02:01 Iraq time: faces scope; pull request #116 open.** The media's owner kind (`MediaReady.owner_kind`) is now kept with each media job and in `face_media`. Without it, the owner ID's kind is used. Migration 00037 fills it for media stored before, from their owner IDs, and deletes nothing. An organisation's user acts on, and sees, only faces in its sources' posts and comments. Anything else is refused as out of scope, which the outcomes PR will report as `OUT_OF_SCOPE`. A media whose kind isn't known counts as staff only. Seeding a person from an account was already staff only.

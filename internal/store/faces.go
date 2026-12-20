@@ -276,12 +276,21 @@ func (s *Store) FacesChecked(ctx context.Context, sha256 string) (bool, error) {
 
 // LinkFaceMedia links a media item to a file whose faces were looked for.
 func (s *Store) LinkFaceMedia(ctx context.Context, sha256 string, j core.MediaJob) error {
-	_, err := s.DB.Exec(ctx, linkFaceMediaSQL, sha256, j.MediaID, j.Platform, j.SourceID, j.OwnerContentID, j.Kind)
+	_, err := s.DB.Exec(ctx, linkFaceMediaSQL, sha256, j.MediaID, j.Platform, j.SourceID, j.OwnerContentID, j.Kind, mediaOwnerKind(j))
 	return err
 }
 
-const linkFaceMediaSQL = `INSERT INTO analysis.face_media (sha256, media_id, platform, source_id, owner_content_id, kind)
-	VALUES ($1, $2, $3, nullif($4, ''), nullif($5, ''), $6) ON CONFLICT (sha256, media_id) DO NOTHING`
+const linkFaceMediaSQL = `INSERT INTO analysis.face_media (sha256, media_id, platform, source_id, owner_content_id, kind, owner_kind)
+	VALUES ($1, $2, $3, nullif($4, ''), nullif($5, ''), $6, nullif($7, '')) ON CONFLICT (sha256, media_id) DO NOTHING`
+
+// mediaOwnerKind is the entity kind of the item a media belongs to: as
+// announced (MediaReady.owner_kind), else the owner ID's (platform:kind:id).
+func mediaOwnerKind(j core.MediaJob) string {
+	if j.OwnerKind != "" {
+		return j.OwnerKind
+	}
+	return ownerKind(j.OwnerContentID)
+}
 
 // StoreFaces keeps a file's faces and links the media item to it, in one
 // transaction. A file stored meanwhile by another worker (the same file
@@ -317,7 +326,7 @@ func (s *Store) StoreFaces(ctx context.Context, f FaceFile, faces []StoredFace, 
 				return err
 			}
 		}
-		_, err = tx.Exec(ctx, linkFaceMediaSQL, f.SHA256, j.MediaID, j.Platform, j.SourceID, j.OwnerContentID, j.Kind)
+		_, err = tx.Exec(ctx, linkFaceMediaSQL, f.SHA256, j.MediaID, j.Platform, j.SourceID, j.OwnerContentID, j.Kind, mediaOwnerKind(j))
 		return err
 	})
 	return stored, err
