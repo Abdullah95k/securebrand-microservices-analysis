@@ -84,7 +84,48 @@ func (s *Store) EnsureFaces(ctx context.Context) error {
 			created_at timestamptz NOT NULL DEFAULT now(),
 			UNIQUE NULLS NOT DISTINCT (sha256, frame_ms, idx)
 		)`, FaceDims))
-		return err
+		if err != nil {
+			return err
+		}
+		// F3: the unknown groups ("Unknown person #N", N its group_id,
+		// never reused), and each face's group and person.
+		for _, q := range []string{
+			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS analysis.face_groups (
+				group_id      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+				state         text NOT NULL DEFAULT 'open', -- open | linked | merged | not_faces
+				person_id     bigint REFERENCES analysis.persons,
+				merged_into   bigint REFERENCES analysis.face_groups,
+				embedder      text NOT NULL,
+				faces         integer NOT NULL DEFAULT 0,
+				vsum          vector(%[1]d),     -- the sum of its faces' vectors
+				centre        halfvec(%[1]d),    -- vsum normalised; NULL with no faces
+				cover_face_id bigint,            -- its best face
+				cover_quality real NOT NULL DEFAULT 0,
+				first_seen_at timestamptz NOT NULL DEFAULT now(),
+				last_seen_at  timestamptz NOT NULL DEFAULT now(),
+				changed_at    timestamptz NOT NULL DEFAULT now(),
+				proposed_at   timestamptz        -- the proposals job's last look
+			)`, FaceDims),
+			`ALTER TABLE analysis.faces
+				ADD COLUMN IF NOT EXISTS group_id bigint REFERENCES analysis.face_groups,
+				ADD COLUMN IF NOT EXISTS person_id bigint REFERENCES analysis.persons,
+				ADD COLUMN IF NOT EXISTS match text,          -- NULL: not matched yet; linked | possible | unknown | not_face
+				ADD COLUMN IF NOT EXISTS match_score real,    -- the similarity to its person (linked, possible)
+				ADD COLUMN IF NOT EXISTS group_score real,    -- the similarity to its group's centre when it joined
+				ADD COLUMN IF NOT EXISTS searchable boolean NOT NULL DEFAULT true,
+				ADD COLUMN IF NOT EXISTS reference boolean NOT NULL DEFAULT false`,
+			`CREATE INDEX IF NOT EXISTS faces_unmatched ON analysis.faces (face_id) WHERE match IS NULL`,
+			`CREATE INDEX IF NOT EXISTS faces_group ON analysis.faces (group_id)`,
+			`CREATE INDEX IF NOT EXISTS faces_reference ON analysis.faces (embedder) WHERE reference`,
+			`CREATE INDEX IF NOT EXISTS faces_search ON analysis.faces USING hnsw (vector halfvec_cosine_ops) WHERE searchable AND group_id IS NOT NULL`,
+			`CREATE INDEX IF NOT EXISTS face_groups_centre ON analysis.face_groups USING hnsw (centre halfvec_cosine_ops) WHERE state IN ('open', 'linked')`,
+			`CREATE INDEX IF NOT EXISTS face_groups_changed ON analysis.face_groups (changed_at)`,
+		} {
+			if _, err := tx.Exec(ctx, q); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -199,6 +240,7 @@ func eraseFaces(ctx context.Context, tx pgx.Tx, where string, arg any) (map[stri
 	if err := tx.QueryRow(ctx, `SELECT to_regclass('analysis.faces') IS NOT NULL`).Scan(&hasFaces); err != nil {
 		return nil, err
 	}
+	var groups []int64
 	if hasFaces {
 		tag, err := tx.Exec(ctx, `INSERT INTO analysis.face_crop_deletes (crop_key)
 			SELECT crop_key FROM analysis.faces WHERE sha256 = ANY($1) ON CONFLICT (crop_key) DO NOTHING`, gone)
@@ -206,6 +248,25 @@ func eraseFaces(ctx context.Context, tx pgx.Tx, where string, arg any) (map[stri
 			return nil, fmt.Errorf("erase face crops: %w", err)
 		}
 		stats["faces"] = tag.RowsAffected()
+		// F3: their groups are recounted once they're gone, and
+		// proposals about these faces go with them.
+		var hasGroups bool
+		if err := tx.QueryRow(ctx, `SELECT to_regclass('analysis.face_groups') IS NOT NULL`).Scan(&hasGroups); err != nil {
+			return nil, err
+		}
+		if hasGroups {
+			rows, err := tx.Query(ctx, `SELECT DISTINCT group_id FROM analysis.faces WHERE sha256 = ANY($1) AND group_id IS NOT NULL`, gone)
+			if err != nil {
+				return nil, err
+			}
+			if groups, err = pgx.CollectRows(rows, pgx.RowTo[int64]); err != nil {
+				return nil, err
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM analysis.face_proposals
+				WHERE face_id IN (SELECT face_id FROM analysis.faces WHERE sha256 = ANY($1))`, gone); err != nil {
+				return nil, fmt.Errorf("erase face proposals: %w", err)
+			}
+		}
 	}
 	// Their faces go with them (ON DELETE CASCADE).
 	tag, err := tx.Exec(ctx, `DELETE FROM analysis.face_files WHERE sha256 = ANY($1)`, gone)
@@ -213,6 +274,10 @@ func eraseFaces(ctx context.Context, tx pgx.Tx, where string, arg any) (map[stri
 		return nil, fmt.Errorf("erase face files: %w", err)
 	}
 	stats["face_files"] = tag.RowsAffected()
+	if err := refreshFaceGroups(ctx, tx, groups); err != nil {
+		return nil, err
+	}
+	stats["face_groups"] = int64(len(groups))
 	return stats, nil
 }
 

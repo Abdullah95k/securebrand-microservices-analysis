@@ -158,6 +158,37 @@ type AnalysisFaces struct {
 	// safety valve for the first backlog. Over it, a picture waits for the
 	// next day. 0: commenters' pictures aren't checked.
 	AvatarDailyCap int `koanf:"avatar_daily_cap"`
+	// Match: known people and unknown groups (F3).
+	Match FaceMatch `koanf:"match"`
+}
+
+// FaceMatch configures how a stored face finds its person and its unknown
+// group (REQ-028 F3; design note section 4). Similarities are cosine,
+// within one embedder. The thresholds are a cautious start until the
+// calibration (about 500 labelled pairs) sets them.
+type FaceMatch struct {
+	// Link: a face at least this alike to a known person's reference face
+	// is linked to them, when AutoLink is on; until then (the master: the
+	// calibration first) it is a possible match, as from Possible up.
+	Link     float64 `koanf:"link"`
+	Possible float64 `koanf:"possible"`
+	AutoLink bool    `koanf:"auto_link"`
+	// Join: a face joins the unknown group of its nearest faces when at
+	// least two of its Neighbours nearest in that group (one, for a group
+	// of one face) and the group's centre are this alike; else it starts
+	// a new group. Two groups whose centres are Merge alike are proposed
+	// for a merge, never merged by themselves.
+	Join       float64 `koanf:"join"`
+	Merge      float64 `koanf:"merge"`
+	Neighbours int     `koanf:"neighbours"`
+	// SingleDays: a group of one face not seen for this long leaves the
+	// search index (the proposals job still finds it by its centre).
+	SingleDays int `koanf:"single_days"`
+	// Batch faces matched per round, a round every Every while faces wait;
+	// the proposals job every ProposeEvery.
+	Batch        int           `koanf:"batch"`
+	Every        time.Duration `koanf:"every"`
+	ProposeEvery time.Duration `koanf:"propose_every"`
 }
 
 // AnalysisKeywords configures the keyword variants (the owner, 20 Dec
@@ -808,6 +839,11 @@ func (a *Analysis) Validate() error {
 		f.MaxFaces > 1000 || f.DetectMaxSide < 160 || f.DetectMaxSide > 4096 || f.CropQuality < 10 || f.CropQuality > 100 ||
 		f.RetryAfter <= 0 || f.FrameSide < 160 || f.FrameSide > 4096 || f.VideoSame <= 0 || f.VideoSame > 1 || f.AvatarDailyCap < 0) {
 		errs = append(errs, errors.New("analysis.faces needs url, timeout > 0, min_face_px 1 to 10000, min_score 0 to 1, max_yaw 0 to 10, min_sharpness >= 0, max_faces 1 to 1000, detect_max_side 160 to 4096, crop_quality 10 to 100, retry_after > 0, frame_side 160 to 4096, video_same above 0 up to 1 and avatar_daily_cap >= 0 when enabled"))
+	}
+	if m := a.Faces.Match; a.Faces.Enabled && (m.Possible <= 0 || m.Possible > m.Link || m.Link > 1 || m.Join <= 0 || m.Join > 1 ||
+		m.Merge <= 0 || m.Merge > 1 || m.Neighbours < 1 || m.Neighbours > 100 || m.SingleDays < 1 || m.Batch < 1 || m.Batch > 10000 ||
+		m.Every <= 0 || m.ProposeEvery <= 0) {
+		errs = append(errs, errors.New("analysis.faces.match needs 0 < possible <= link <= 1, join and merge above 0 up to 1, neighbours 1 to 100, single_days >= 1, batch 1 to 10000, every > 0 and propose_every > 0 when faces are enabled"))
 	}
 	if k := a.Keywords; k.File != "" {
 		if _, ok := a.Providers[k.Route.Provider]; !ok {

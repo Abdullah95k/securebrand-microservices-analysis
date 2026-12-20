@@ -303,6 +303,21 @@ analysis:
     # next day (the master: about 1 million in the first backlog, then
     # tens of thousands a day). 0: commenters' pictures aren't checked.
     avatar_daily_cap: 200000
+    # Known people and unknown groups (F3, design note section 4).
+    # Cosine similarities between faces of one embedder; SFace's own
+    # "same person" line is 0.363, these start cautious until the
+    # calibration (about 500 labelled pairs) sets them.
+    match:
+      link: 0.50          # to a known person's reference face: linked (with auto_link)
+      possible: 0.40      # from here: a possible match for a person to confirm
+      auto_link: false    # the master: possible matches only until the calibration
+      join: 0.45          # an unknown group: 2 of its 10 nearest in it, and its centre
+      merge: 0.55         # two groups' centres: a merge proposed, never done alone
+      neighbours: 10
+      single_days: 90     # a one-face group unseen this long leaves the search index
+      batch: 200          # faces matched per round, a round every `every`
+      every: 10s
+      propose_every: 6h   # merge and possible-match proposals
   # Keyword variants (the owner, 20 Dec 2026): each keyword of the owner's
   # list goes to the model, which gives the other ways people write it
   # (Iraqi dialect, Arabizi, nicknames, misspellings, Kurdish, hashtags),

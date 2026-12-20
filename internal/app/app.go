@@ -334,6 +334,7 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 							return err
 						})
 					})
+					fns = append(fns, a.faceMatching(cfg.Faces.Match)...)
 				}
 			}
 			fns = append(fns, w.Run, func(ctx context.Context) error {
@@ -577,4 +578,54 @@ func (a *App) faceCrops(fc config.AnalysisFaces) media.Crops {
 	}
 	slog.Info("analysis: faces on", "url", fc.URL, "bucket", fc.Bucket)
 	return crops
+}
+
+// faceMatching runs the faces' matcher (their known person and unknown
+// group, REQ-028 F3) and the proposals job, in the media role with faces
+// on. Each runs on one pod at a time (advisory locks).
+func (a *App) faceMatching(m config.FaceMatch) []func(context.Context) error {
+	p := store.FaceMatchParams{Link: float32(m.Link), Possible: float32(m.Possible), Join: float32(m.Join), Merge: float32(m.Merge),
+		AutoLink: m.AutoLink, Neighbours: m.Neighbours, SingleDays: m.SingleDays}
+	match := func(ctx context.Context) error {
+		return Every(ctx, "face-match", m.Every, func(ctx context.Context) error {
+			// Round after round while a whole batch was waiting.
+			for ctx.Err() == nil {
+				st, err := a.Store.MatchFaces(ctx, p, m.Batch)
+				if err != nil {
+					return err
+				}
+				countFaceMatches(st)
+				if st.Faces < m.Batch {
+					break
+				}
+			}
+			n, err := a.Store.UnmatchedFaces(ctx)
+			if err == nil {
+				ametrics.FacesUnmatched.Set(float64(n))
+			}
+			return err
+		})
+	}
+	propose := func(ctx context.Context) error {
+		return Every(ctx, "face-proposals", m.ProposeEvery, func(ctx context.Context) error {
+			st, err := a.Store.ProposeFaces(ctx, p)
+			ametrics.FaceProposals.WithLabelValues("merge").Add(float64(st.Merge))
+			ametrics.FaceProposals.WithLabelValues("possible_match").Add(float64(st.Possible))
+			if st.Groups > 0 {
+				slog.Info("analysis: face groups looked at for proposals", "groups", st.Groups, "merge", st.Merge,
+					"possible", st.Possible, "left_index", st.Unsearchable)
+			}
+			return err
+		})
+	}
+	return []func(context.Context) error{match, propose}
+}
+
+// countFaceMatches adds a matcher round to the metrics.
+func countFaceMatches(st store.FaceMatchStats) {
+	for k, n := range st.Outcomes {
+		ametrics.FacesMatched.WithLabelValues(k[0], k[1]).Add(float64(n))
+	}
+	ametrics.FaceProposals.WithLabelValues("merge").Add(float64(st.MergeProposals))
+	ametrics.FaceProposals.WithLabelValues("possible_match").Add(float64(st.Possible))
 }
