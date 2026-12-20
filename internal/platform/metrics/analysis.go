@@ -72,6 +72,8 @@ var (
 	AnalysisFacesMatched     = analysisCounter("faces_matched_total", "Faces matched (F3), by their group (joined: an unknown group; new: a new one) and person (linked: to a known person, auto_link on; possible: a possible match proposed; none).", "group", "person")
 	AnalysisFaceProposals    = analysisCounter("face_proposals_total", "Proposals for a person to decide, by kind (merge: two unknown groups alike; possible_match: a face or group like a known person).", "kind")
 	AnalysisFacesUnmatched   = analysisGauge("faces_unmatched", "Stored faces waiting for their group and person.")
+	AnalysisFacesPublished   = analysisCounter("faces_published_total", "Face records written to the outbox, by topic (person, group, proposal; tombstone: an erased person or its proposals).", "topic")
+	AnalysisFacePublishQueue = analysisGauge("face_publish_queue", "Changed persons, groups and proposals waiting for the publish job (counted once per change).")
 	AnalysisFaceAvatars      = analysisCounter("face_avatars_total", "Commenters' profile pictures (D-097) by outcome (checked: sent for faces within the day's cap; reused: the same picture looked at before, no cap used; capped: over analysis.faces.avatar_daily_cap, waits for the next day; dropped: over the cap near its deadline, acknowledged without its faces).", "outcome")
 	AnalysisFaceCropDeletes  = analysisCounter("face_crop_deletes_total", "Face crops deleted from the bucket after an erasure, by outcome (deleted; failed: tried again later).", "outcome")
 	// Keyword variants (the owner, 20 Dec 2026).

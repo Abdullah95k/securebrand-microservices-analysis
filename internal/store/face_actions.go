@@ -750,11 +750,13 @@ func planFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope
 	return nil
 }
 
-// addPerson makes a known person.
+// addPerson makes a known person, noting the entity whose user made it
+// (none when our team did).
 func addPerson(ctx context.Context, tx pgx.Tx, a *FaceAction, account string) (int64, error) {
 	var id int64
-	err := tx.QueryRow(ctx, `INSERT INTO analysis.persons (name, entity_id, account_id, created_by) VALUES ($1, nullif($2, ''), nullif($3, ''), $4)
-		RETURNING person_id`, strings.TrimSpace(a.Name), a.Entity, account, a.Actor.ID).Scan(&id)
+	err := tx.QueryRow(ctx, `INSERT INTO analysis.persons (name, entity_id, account_id, created_by, defined_entity)
+		VALUES ($1, nullif($2, ''), nullif($3, ''), $4, $5) RETURNING person_id`,
+		strings.TrimSpace(a.Name), a.Entity, account, a.Actor.ID, actorLink(a.Actor)).Scan(&id)
 	return id, err
 }
 
@@ -874,16 +876,16 @@ func checkConfirmable(ctx context.Context, tx pgx.Tx, p faceProposalRow) error {
 // person) waits, and one per face linked apart from its group's person.
 // A link our team rejected isn't put again.
 func proposeConfirmations(ctx context.Context, tx pgx.Tx, sc *faceScope, entity string) error {
-	if _, err := tx.Exec(ctx, `INSERT INTO analysis.face_proposals (kind, group_id, person_id, score)
-		SELECT $3, g.group_id, g.person_id, 0 FROM analysis.face_groups g
+	if _, err := tx.Exec(ctx, `INSERT INTO analysis.face_proposals (kind, group_id, person_id, score, link_entity)
+		SELECT $3, g.group_id, g.person_id, 0, $4 FROM analysis.face_groups g
 		WHERE g.person_id IS NOT NULL AND (g.group_id = ANY($1) OR g.group_id IN (SELECT group_id FROM analysis.faces WHERE face_id = ANY($2)))
 		  AND (g.link_entity = $4 AND NOT g.link_rejected OR EXISTS (SELECT 1 FROM analysis.faces f
 			WHERE f.group_id = g.group_id AND f.person_id = g.person_id AND f.link_entity = $4 AND NOT f.link_rejected))
 		ON CONFLICT DO NOTHING`, sc.groups, sc.faces, faceConfirmLink, entity); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO analysis.face_proposals (kind, face_id, person_id, score)
-		SELECT $3, f.face_id, f.person_id, 0 FROM analysis.faces f LEFT JOIN analysis.face_groups g ON g.group_id = f.group_id
+	_, err := tx.Exec(ctx, `INSERT INTO analysis.face_proposals (kind, face_id, person_id, score, link_entity)
+		SELECT $3, f.face_id, f.person_id, 0, $4 FROM analysis.faces f LEFT JOIN analysis.face_groups g ON g.group_id = f.group_id
 		WHERE (f.face_id = ANY($1) OR f.group_id = ANY($2)) AND f.link_entity = $4 AND NOT f.link_rejected
 		  AND f.person_id IS DISTINCT FROM g.person_id
 		ON CONFLICT DO NOTHING`, sc.faces, sc.groups, faceConfirmLink, entity)
@@ -1077,8 +1079,8 @@ func doFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope, 
 		res.Person = a.Person
 		// The account's pictures' faces wait for a person to confirm
 		// them (score 0: they come from the account, not a likeness).
-		if _, err := tx.Exec(ctx, `INSERT INTO analysis.face_proposals (kind, face_id, person_id, score)
-			SELECT 'seed', f, $2, 0 FROM unnest($1::bigint[]) AS f ON CONFLICT DO NOTHING`, sc.faces, a.Person); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO analysis.face_proposals (kind, face_id, person_id, score, account_id)
+			SELECT 'seed', f, $2, 0, nullif($3, '') FROM unnest($1::bigint[]) AS f ON CONFLICT DO NOTHING`, sc.faces, a.Person, a.Account); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `UPDATE analysis.faces SET match = 'possible' WHERE face_id = ANY($1) AND match = 'unknown'`, sc.faces)

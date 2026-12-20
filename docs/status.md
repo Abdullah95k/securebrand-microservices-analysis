@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 20:03 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 20:20 (Iraq time).*
 
 ## Where it stands
 
@@ -749,3 +749,11 @@
   - Answers: the portal should see proposals on a compacted `analysis.face_proposals.v1` topic from us (kind, targets, score, state, `link_entity`, times, version), and decide them with `ACCEPT`/`REJECT` on `portal.face_actions.v1`; `proposal_id` is `prop:<n>`.
   - Our side for F4/F5: merging persons (staff only), defining from faces, linking and unlinking one face, moving by person, and keeping the portal's `person_ref` for each person.
 - **20 Dec, 20:03 Iraq time: the master put all of it into v1.9.0 (contracts #13 at `c91757d`; no v1.9.1).** `Face.frame` is the 0-based index among the frames checked; `FaceSkips` gains `not_face` and `duplicate`; `Person` gains `defined_by_entity_id` (the entity whose user defined the person, empty once our team confirms; readers show such a person to that entity and our team only); new compacted topic `analysis.face_proposals.v1` (key `prop:<n>`, message `FaceProposal`). Our F4 notes are agreed, including `person_id` only on direct links and seed accounts as `fb:account:<id>`. `decided_by_action_id` stays empty for decisions made from our CLI (allowed). The master merges on green and tags v1.9.0 at about 20:35; F4 starts then.
+- **20 Dec, 20:06 Iraq time: contracts v1.9.0 merged and tagged (`54ad9e9`)**; the topics and the writer's face tables arrive with platform #265. F4 can start.
+- **20 Dec, 20:20 Iraq time: REQ-028 F4 part 1 built (people, groups and proposals published; pull request open).** On contracts v1.9.0.
+  - New topics we produce (the platform creates them): `analysis.persons.v1`, `analysis.face_groups.v1`, `analysis.face_proposals.v1`, compacted, through the outbox. Every record passes the contract's checks in the tests.
+  - Triggers on the face tables queue every changed person, group and proposal (migration 00030); the job `face-publish` sends each record as it now stands, only when it changed, at its next version. Covers the matcher, actions and undo, the proposals job and erasures (an erased person: tombstones for them and their proposals).
+  - A group's media and cover count only media announced through the contract; a person an entity's user defined names that entity until our team confirms a link; a seed from a fbs page goes out as `fb:account:<id>`.
+  - The master's answer (20:10): a proposal waits off the topic until its face, or every face of its groups, is in a media item announced through the contract; a new media item of the file sends it then (added to the pull request).
+  - New: migration 00030 (`analysis.face_publish_queue`, `analysis.face_published`, `persons.defined_entity`, `face_proposals.link_entity` and `account_id`), the metrics `sb_analysis_faces_published_total{topic}` and `sb_analysis_face_publish_queue`. Faces are off in production, so nothing goes out there until they're switched on. No topic, field or schema others use changed. No AI cost.
+  - Next: part 2, `analysis.media_faces.v1` and the end-to-end test.

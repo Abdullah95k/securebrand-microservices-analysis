@@ -47,4 +47,12 @@ const (
 	// for good. Read by its own consumer group
 	// (analysis.erasure.consumer_group).
 	LifecycleErasure = "lifecycle.erasure.v1"
+	// Faces (REQ-028, contracts v1.9.0), all compacted: the faces of each
+	// media item (key: the media ID), the unknown groups (fg:<N>), the
+	// known people (person:<n>; a tombstone when erased) and the proposals
+	// a person decides (prop:<n>). Published when analysis.faces.enabled.
+	AnalysisMediaFaces    = "analysis.media_faces.v1"
+	AnalysisFaceGroups    = "analysis.face_groups.v1"
+	AnalysisPersons       = "analysis.persons.v1"
+	AnalysisFaceProposals = "analysis.face_proposals.v1"
 )
