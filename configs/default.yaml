@@ -277,6 +277,26 @@ analysis:
     route: {provider: anthropic, model: claude-haiku-5-5, thinking: "off", effort: low, max_tokens: 16000, daily_usd: 1}
     per_request: 10
     max_variants: 30
+    # The keyword list that grows (REQ-027, the owner's D-094): daily counts
+    # of the hashtags and phrases in items matched to a keyword group, and
+    # candidates from them. Off by default; counts only, no item text kept.
+    discover:
+      enabled: false
+      every: 1h
+      settle: 3h             # a day is counted at 03:00 Iraq time the next day
+      backfill_days: 7
+      min_items: 15          # over 7 days
+      min_authors: 5
+      min_sources: 2
+      min_lift: 3
+      rising_factor: 3
+      rising_min_items: 10
+      min_entity_items: 3
+      max_words: 3
+      min_daily_items: 2
+      max_daily_terms: 2000  # per group and day
+      max_candidates: 50     # per group and pass
+      max_terms_in_memory: 1000000
   # Candidate scores (the owner, 20 Dec 2026): a relevance score for every
   # account discovery finds (discovery.candidate.v1), on
   # analysis.candidate_score.v1; no model, no cost. Bands: high from 0.7,

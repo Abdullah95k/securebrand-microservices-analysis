@@ -375,3 +375,29 @@ func TestEmbedProvider(t *testing.T) {
 		t.Errorf("from the environment: provider %q, daily_usd %v", c.Analysis.Embed.Provider, c.Analysis.Embed.DailyUSD)
 	}
 }
+
+// analysis.keywords.discover (REQ-027): off by default with the agreed
+// thresholds; on, it needs the owner's list and sane numbers.
+func TestDiscoverDefaults(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := c.Analysis.Keywords.Discover
+	if d.Enabled || d.MinItems != 15 || d.MinAuthors != 5 || d.MinSources != 2 || d.MinLift != 3 || d.RisingFactor != 3 ||
+		d.RisingMinItems != 10 || d.MaxWords != 3 || d.Settle != 3*time.Hour || d.BackfillDays != 7 {
+		t.Fatalf("defaults %+v", d)
+	}
+	c.Analysis.Keywords.Discover.Enabled = true
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "discover needs keywords.file") {
+		t.Fatalf("on without the list: %v", err)
+	}
+	c.Analysis.Keywords.File = "/etc/sb-analysis-keywords/keywords.tsv"
+	if err := c.Validate(); err != nil {
+		t.Fatalf("on with the list: %v", err)
+	}
+	c.Analysis.Keywords.Discover.RisingFactor = 1
+	if c.Validate() == nil {
+		t.Error("rising_factor 1 accepted")
+	}
+}

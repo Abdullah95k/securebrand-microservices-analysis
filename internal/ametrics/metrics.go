@@ -40,6 +40,10 @@ var (
 	EmbedSecs         = metrics.AnalysisEmbedSecs
 	KeywordRuns       = metrics.AnalysisKeywordRuns
 	Keywords          = metrics.AnalysisKeywords
+	DiscoveryDays     = metrics.AnalysisDiscoveryDays
+	DiscoveryItems    = metrics.AnalysisDiscoveryItems
+	DiscoveryCands    = metrics.AnalysisDiscoveryCandidates
+	Discovered        = metrics.AnalysisDiscovered
 	CandidatesRecv    = metrics.AnalysisCandidatesReceived
 	CandidateScores   = metrics.AnalysisCandidateScores
 	CandidatesPending = metrics.AnalysisCandidatesPending

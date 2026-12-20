@@ -209,3 +209,15 @@ func trigrams(w string) map[string]bool {
 	}
 	return out
 }
+
+// IsStopword reports a function word (Arabic, Iraqi dialect, English), also
+// with a one-letter conjunction or preposition attached; norm is
+// normalised (Normalize).
+func IsStopword(norm string) bool { return isStopword(norm) }
+
+// Display returns a word as written without diacritics and tatweel, Latin
+// lower-cased, long runs of one letter shortened (as Keywords shows it).
+func Display(w string) string { return display(w) }
+
+// StripLinks replaces links with a space.
+func StripLinks(s string) string { return urlRe.ReplaceAllString(s, " ") }
