@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 19:43 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 20:01 (Iraq time).*
 
 ## Where it stands
 
@@ -742,3 +742,9 @@
   - what each viewer sees: our team everything, with unconfirmed links marked; an entity's user only faces in its own media, and another entity's unconfirmed link as no link (the rule the portal will use);
   - deciding a face's proposal touches that face only, so an entity's user can decide it even when the face's group also holds other entities' faces.
   - Kept in new `link_entity` and `link_rejected` columns on `analysis.faces` and `analysis.face_groups`, made at start with the face tables (faces are off in production, so nothing changes there). No topic, field or schema others use changed. No AI cost. Next: F4 waits for contracts v1.9.0.
+- **20 Dec, 19:56 Iraq time: REQ-028 F3b part 3 merged** (`0879bce`, pull request #104). The master pinned it at 19:57 in platform #265, which merges with the face tables after contracts v1.9.0. F3b is done: face actions with undo (#102), `faces calibrate` (#103), entity links waiting for our team (#104).
+- **20 Dec, 20:01 Iraq time: contracts v1.9.0 (contracts #13) reviewed against what F4 will publish; sent to the master.** No objection to `portal.face_actions.v1` or the face topics; merge on green.
+  - Three small suggestions: `Face.frame` should be the 0-based index among the frames checked (so `frame < frames` holds when a frame can't be read; F4 adds a column for it); a `not_face` count (and optionally `duplicate`) in `FaceSkips`, since faces our team marks "not a face" drop out of the list; `seed_account_id` must be the contract's `fb:account:<id>`, which we map to fbs's `fb:page:<id>`.
+  - Asked: should `Person` say which entity defined it, or should readers hide persons whose links all wait for confirmation from other entities?
+  - Answers: the portal should see proposals on a compacted `analysis.face_proposals.v1` topic from us (v1.9.1; kind, targets, score, state, `link_entity`, times, version), and decide them with `ACCEPT`/`REJECT` on `portal.face_actions.v1`; `proposal_id` is `prop:<n>`.
+  - Our side for F4/F5: merging persons (staff only), defining from faces, linking and unlinking one face, moving by person, and keeping the portal's `person_ref` for each person. Next: F4 once v1.9.0 is tagged.
