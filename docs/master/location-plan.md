@@ -1,0 +1,117 @@
+# D-101: where accounts and audiences are from — design note
+
+*sb-analysis, 21 December 2026, for the master session. The owner's D-101 (20 Dec, through the master). Contract: v1.12.0 (contracts PR 16), topics `analysis.account_location.v1` and `analysis.audience_mix.v1`, and `content.follow.v1` from tks. Plan agreed by the master on 21 Dec, 00:58 Iraq time.*
+
+> "I want 1, 2, 3, 4, 5, 6 but this should lower ranked since people could post more while traveling, 7 same as 6, 8, (6 to 8 are likely not evidence on their own but supporting), 10, 11, 13" (the owner)
+
+Not wanted: posting hours, and tagged or mentioned people. Everything is off by default, with no AI spend.
+
+## 1. What we publish
+
+- **`AccountLocation`** for an account, keyed by its ID: a country (ISO 3166-1), a subdivision when known (ISO 3166-2, such as `IQ-BG`), a city only from a stated signal, a confidence, and the signals behind it. A signal carries a kind, a country, a count and a weight, and never the text that gave it (no bio, address, phone number or post).
+- **`AudienceMix`** for an account whose posts get comments: over 30 days, the shares of its commenters by country and by dialect or language. A value with fewer than 5 commenters goes into "other".
+- **The basis** (enforced by the contract's conformance):
+  - **stated:** a stated signal gives the country;
+  - **estimated:** no stated signal at all, and a network signal gives the country, with supporting signals;
+  - **unknown:** otherwise. Supporting signals alone always give unknown.
+- **Only known locations are published** (stated or estimated), plus `UNKNOWN` when one we published falls back (the master, 21 Dec). Most commenters stay unknown; publishing them would be millions of empty records.
+
+## 2. The signals
+
+| # | Signal | Contract kind | Class | Where it comes from |
+|---|---|---|---|---|
+| 1 | YouTube channel country | `STATED_COUNTRY` | stated | `Account.stated_country_code` (yts will fill it), else `stated_country` matched to the country list |
+| 2 | Facebook page address | `CONTACT_ADDRESS` | stated | `Account.contact.addresses`, matched to the places and country lists |
+| 3 | Flags and place names | `BIO`, `NAME` | stated | the bio and the display name, in Arabic, Kurdish and English |
+| 4 | Calling codes, country domains | `PHONE_CODE`, `WEB_DOMAIN` | stated | `contact.phones` and phone numbers in the bio; `links[].domain` |
+| 5 | Instagram business city | `STATED_LOCATION` | stated | **not available**: logged-out Instagram shows no location (igs, 21 Dec). `Account.location` is read the same way for any platform that fills it |
+| 6 | Places tagged in posts | `PLACE_TAGS` | supporting, lowest | `Post.location` (country, city, name) |
+| 7 | Places mentioned | `PLACE_MENTIONS` | supporting, lowest | the place entities in the account's posts and comments |
+| 8 | Dialect and language | `DIALECT` | supporting | the local detector (section 4), on every item |
+| 10 | Comment network | `COMMENT_NETWORK` | network | where the pages a person comments on are from; for a page, where its commenters are from |
+| 11 | Follow network | `FOLLOW_NETWORK` | network | `content.follow.v1` (TikTok) |
+| 13 | Audience make-up | — | output | `AudienceMix` |
+
+### Stated signals, the rules
+
+- **Places list** (new, `configs/analysis/places.yaml`, public geography only): Iraq's 18 governorates with their ISO 3166-2 codes, and the main cities and districts under each, with their names and common spellings in Arabic, Kurdish (Sorani and Kurmanji) and English (Hawler, Slemani, Duhok, Halabja under `IQ-SU`). The entity seed's places are folded in.
+- **Country list** (new, `configs/analysis/countries.yaml`): every country's ISO code, its Arabic and English names and nationality words, its calling code and its web domain (`.iq`, and the exceptions such as `.uk` for GB).
+- **Flags** are worked out from the emoji (two regional-indicator letters). Nationality words ("عراقي", "Iraqi") are treated like flags.
+- **A flag or a nationality word counts only when no other stated signal disagrees, and 🇵🇸 alone never counts.** It is widely used in solidarity (the master, 21 Dec).
+- **"Kurdistan" without a city doesn't count alone:** it can be Iraq, Turkey, Iran or Syria.
+- **Ambiguous place names need a cue:** a name that is also a common word ("العمارة", "the building"; "الكوت"; "الحلة") counts only next to a cue such as 📍, "من", "في", "ساكن", "based in" or "from". The list marks these names.
+- **Phone numbers** count by their calling code only, and only when they look like full numbers (with + or 00). The number itself is never stored.
+- **Web domains:** a country domain counts (`.iq`). Generic ones (`.com`, `.net`) don't.
+- **City** is the places list's standard English name ("Baghdad", "Erbil"), never the account's own text.
+
+### Stated signals, the decision
+
+Each stated signal points to a country, and sometimes a subdivision and a city. First weights, to be tuned on what we see:
+
+| Kind | Weight |
+|---|---|
+| `STATED_COUNTRY`, `CONTACT_ADDRESS`, `STATED_LOCATION` | 1.0 |
+| place name in the bio | 0.8 |
+| `PHONE_CODE` | 0.8 |
+| place name in the display name | 0.7 |
+| `WEB_DOMAIN` | 0.6 |
+| a flag or nationality word in the bio | 0.6 |
+| a flag or nationality word in the name | 0.5 |
+
+- **The country** is the one with the most stated weight, after the flag rules above.
+- **The subdivision and the city** come from stated signals for that country, the one with the most weight.
+- **Confidence** = 0.95 × min(1, agreeing weight) × agreeing ÷ all stated weight. A channel's own country gives 0.95; a lone flag gives 0.57 in the bio and 0.48 in the name. The signals' `weight` fields are their shares of the stated weight.
+
+## 3. Whom it covers, and the legal point
+
+- **Accounts with their own record** (`content.account.v1`: pages, channels, profiles the collectors read): every stated signal.
+- **Every commenter and poster**, whatever the comment sample (D-093): their display name, as the content record carries it, is checked for flags and place names at ingest, before the sample. Most comments are not stored (D-093), so the signal is taken there, and only the signal is kept.
+- **The legal point: decided, every record** (the owner, 21 Dec; D-101 point 8 in platform #276). Estimating where private people are from is profiling of personal data. The lawyer approved both options, and the owner chose that every account with a known location, private people included, gets its own `AccountLocation`, and also counts in the `AudienceMix` of the pages it comments on. A setting keeps the narrower option ready:
+  - `all` (the default, the owner's choice): an `AccountLocation` for every account with a known location.
+  - `public`: an `AccountLocation` only for pages, channels, organisations, verified accounts and monitored accounts. Private people's locations are then used only inside `AudienceMix`, in groups of 5 or more.
+- **Erasure (D-098):** an erased account's rows go: its location, its signals, its follow links. Both topics get a tombstone. Its comments still count in pages' `AudienceMix` under the replacement ID, with no location kept for it.
+
+## 4. The local dialect and language detector (L2)
+
+Signal 8 must cover every item, not only those the AI reads, with no AI spend.
+
+- **Languages by script and letters:**
+  - Sorani Kurdish (`ckb`): Arabic script with ڕ ڵ ۆ ێ ە;
+  - Kurmanji (`kmr`): mostly Latin script, with ç ş ê î û;
+  - Persian (`fa`): پ چ ژ گ with Persian words;
+  - Turkish and English: Latin script and common words;
+  - Arabizi: Latin script with the digits 2, 3, 5, 7.
+- **Arabic dialects** (iraqi, gulf, levantine, egyptian, msa, other_arabic) by a small character n-gram classifier written in Go: microseconds per item, CPU only.
+- **Training data:** our own stored items that the AI already labelled (`results.dialect`, since November), so no new spend. A share is held out to report accuracy per dialect. The training run is a command in a release (the master approved it, 21 Dec). It reads only, logs counts only, and keeps the model in our database, never in git (the repository is public).
+- **Not embeddings:** embedding millions of comments a day with bge-m3 on CPU is too heavy.
+- **Per account,** the counts of items in each dialect or language, kept by day: the account's main one gives the `DIALECT` signal when it points to one country: iraqi to IQ, egyptian to EG. Gulf, levantine, Kurdish and the rest span several countries, so they give no country signal (they still count in `AudienceMix`). It is supporting only.
+
+## 5. Networks and audience (L4 to L6)
+
+- **Comment edges:** at ingest, for every comment record (stored or not), +1 to (day, the page or account that owns the post, the commenter). Accounts get a number (a `bigint` map) to keep rows small. Kept by day for 30 days, then rolled into monthly totals (nothing is thrown away; the owner's "keep all data").
+- **No circles:** network evidence comes only from accounts with a **stated** location. Otherwise pages placed by their commenters, placed by the same pages, would confirm each other.
+- **A person (estimated):** the pages they commented on in 30 days that have a stated location. At least 3 such pages, and one country with at least 60% of them. Confidence grows with the number of pages and the top share; supporting signals that agree add a little.
+- **A page (estimated):** its commenters with a stated location. At least 10, and one country with at least 60%.
+- **Follow network (L6):** a link means "was on the list when observed" (tks reads lists incrementally and never sees departures; the master, 21 Dec). Recent links weigh more. The same thresholds as comments.
+- **AudienceMix (L5):** each day, for each account with comments in the last 30 days: comments and distinct commenters; commenters by country (from their `AccountLocation`, stated or estimated) and by their main language in the window. **A commenter counts in a page's mix only if their location holds without that page** (leave-one-out), or every page's audience would look like its own country.
+
+## 6. Size
+
+- **The worst day seen:** 8.5 million comments (CLIENT-REQ-081, November). The ingest-time work is string checks and the small classifier: well under a CPU core at that rate.
+- **Comment edges at that rate, kept for 30 days:** about 255 million rows of 4 numbers, roughly 20 GB with the index; about a third of that at today's usual 2.7 million a day. The monthly totals add about a third of that a month. To be checked when the master's counts-only measurement of distinct commenters exists.
+- **Locations:** one row per account with a signal, a small share of all accounts.
+- **Outbox:** only changes are published, as for the face topics.
+
+## 7. The PRs
+
+| PR | What | State |
+|---|---|---|
+| L0 | This note | this PR |
+| L1 | Stated signals and `AccountLocation` (stated or unknown): the places and country lists, the account records, names at ingest, tables, the publish job, erasure, the `all`/`public` setting (default `all`) | next |
+| L2 | The local dialect detector: training command, model in the database, every item at ingest | |
+| L3 | Supporting signals: place tags, place mentions, dialect per account | |
+| L4 | Comment network and the estimated basis | |
+| L5 | `AudienceMix` | |
+| L6 | Follow network, once tks publishes | |
+
+**Needs from the platform:** the two topics and `content.follow.v1` exist (platform #276; the `analysis.` prefix ACL gives Write, `content.` gives Read); still needed: the counts-only measurement of distinct commenters once collection resumes; yts filling `stated_country_code`; tks publishing `content.follow.v1`, with its cadence and list lengths.
