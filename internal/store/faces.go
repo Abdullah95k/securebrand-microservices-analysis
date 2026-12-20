@@ -117,8 +117,12 @@ func (s *Store) EnsureFaces(ctx context.Context) error {
 			// F3b part 3 (the master, 20 Dec): a link an entity's user made
 			// counts in that entity's own view only, until our team
 			// confirms it; NULL: made or confirmed by our team.
-			`ALTER TABLE analysis.faces ADD COLUMN IF NOT EXISTS link_entity text`,
-			`ALTER TABLE analysis.face_groups ADD COLUMN IF NOT EXISTS link_entity text`,
+			// Our team rejected that link: it stays in the entity's view,
+			// marked "not confirmed by SecureBrand" (the master, 20 Dec).
+			`ALTER TABLE analysis.faces ADD COLUMN IF NOT EXISTS link_entity text,
+				ADD COLUMN IF NOT EXISTS link_rejected boolean NOT NULL DEFAULT false`,
+			`ALTER TABLE analysis.face_groups ADD COLUMN IF NOT EXISTS link_entity text,
+				ADD COLUMN IF NOT EXISTS link_rejected boolean NOT NULL DEFAULT false`,
 			`CREATE INDEX IF NOT EXISTS faces_unmatched ON analysis.faces (face_id) WHERE match IS NULL`,
 			`CREATE INDEX IF NOT EXISTS faces_group ON analysis.faces (group_id)`,
 			`CREATE INDEX IF NOT EXISTS faces_reference ON analysis.faces (embedder) WHERE reference`,

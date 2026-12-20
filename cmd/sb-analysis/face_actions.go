@@ -123,7 +123,7 @@ func faceActionsCmd(sub string, args []string) error {
 				if x.Person != 0 {
 					fmt.Printf(", linked to %s", personLabel(x.Person, x.PersonName))
 					if x.LinkEntity != "" {
-						fmt.Printf(" (by entity %s, not yet confirmed)", x.LinkEntity)
+						fmt.Printf(" (%s)", linkMark(x.LinkEntity, x.Rejected))
 					}
 				}
 				if x.MergedInto != 0 {
@@ -131,15 +131,15 @@ func faceActionsCmd(sub string, args []string) error {
 				}
 				fmt.Println()
 			} else {
-				fmt.Printf("%s: %s, %d faces (%d linked, %d of them not yet confirmed; %d reference faces)\n", personLabel(x.Person, x.PersonName),
-					x.State, x.Faces, x.Linked, x.Unconfirmed, x.References)
+				fmt.Printf("%s: %s, %d faces (%d linked, %d of them by an entity: %d to confirm, %d not confirmed by SecureBrand; %d reference faces)\n",
+					personLabel(x.Person, x.PersonName), x.State, x.Faces, x.Linked, x.Unconfirmed, x.Unconfirmed-x.NotConfirmed, x.NotConfirmed, x.References)
 			}
 			w := tabwriter.NewWriter(os.Stdout, 2, 4, 2, ' ', 0)
 			_, _ = fmt.Fprintln(w, "FACE\tGROUP\tMATCH\tQUALITY\tCROP (faces bucket)")
 			for _, c := range x.Crops {
 				m := c.Match
 				if c.LinkEntity != "" {
-					m += " (by entity " + c.LinkEntity + ", to confirm)"
+					m += " (" + linkMark(c.LinkEntity, c.Rejected) + ")"
 				}
 				_, _ = fmt.Fprintf(w, "%d\t%s\t%s\t%.2f\t%s\n", c.Face, idOrDash(c.Group), m, c.Quality, c.CropKey)
 			}
@@ -301,4 +301,13 @@ func calibrationReport(c store.FaceCalibration, f config.AnalysisFaces) string {
 	}
 	b.WriteString("Nothing was changed. The thresholds are settings (analysis.faces.match); auto_link stays off until the master decides.\n")
 	return b.String()
+}
+
+// linkMark is how an entity's user's link is marked: waiting for our team,
+// or rejected by it ("not confirmed by SecureBrand", the master's words).
+func linkMark(entity string, rejected bool) string {
+	if rejected {
+		return "by entity " + entity + ", not confirmed by SecureBrand"
+	}
+	return "by entity " + entity + ", to confirm"
 }

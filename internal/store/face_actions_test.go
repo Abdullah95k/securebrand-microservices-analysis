@@ -519,6 +519,44 @@ func TestFaceEntityLinks(t *testing.T) {
 	if _, m, p := groupOf(t, s, b1, 0); m != FaceLinked || p == nil || *p != p1 || refs(p1) != 3 {
 		t.Fatalf("after our team's rejection: %q %v, %d reference faces: want still acme's link, 3", m, p, refs(p1))
 	}
+	// Acme sees it, marked "not confirmed by SecureBrand"; the rejection
+	// is kept with who made it, and can be undone.
+	rejectID := lastActionID()
+	notConfirmed := func(want bool) {
+		t.Helper()
+		x := show(acme, 0, p1)
+		for _, c := range x.Crops {
+			if c.Face == fb {
+				if c.Rejected != want || c.LinkEntity != "acme" || (x.NotConfirmed == 1) != want {
+					t.Fatalf("acme sees face %d as %+v (%d not confirmed): want rejected %v", fb, c, x.NotConfirmed, want)
+				}
+				return
+			}
+		}
+		t.Fatalf("acme doesn't see its face %d: %+v", fb, x)
+	}
+	notConfirmed(true)
+	if n := count(t, s, `SELECT count(*) FROM analysis.face_actions WHERE action_id = $1 AND kind = 'reject' AND actor_id = 'tester'`, rejectID); n != 1 {
+		t.Fatal("the rejection isn't kept with who made it")
+	}
+	mustAct(t, s, FaceAction{Kind: FaceActUndo, Undo: rejectID, Actor: team})
+	notConfirmed(false)
+	if openProposal(t, s, faceConfirmLink, fb, 0, p1) != confirm {
+		t.Fatal("undoing the rejection doesn't reopen its proposal")
+	}
+	mustAct(t, s, FaceAction{Kind: FaceActReject, Proposal: confirm, Actor: team})
+	notConfirmed(true)
+
+	// A group's link rejected: the group and its faces are marked.
+	gB, _, _ := groupOf(t, s, b1, 0)
+	p2 := mustAct(t, s, FaceAction{Kind: FaceActDefine, Group: gB, Name: "Person Two", Actor: acme}).Person
+	mustAct(t, s, FaceAction{Kind: FaceActReject, Proposal: openProposal(t, s, faceConfirmLink, 0, gB, p2), Actor: team})
+	if x := show(acme, gB, 0); x.Person != p2 || !x.Rejected || x.NotConfirmed != 1 || !x.Crops[0].Rejected {
+		t.Fatalf("acme sees its rejected group as %+v", x)
+	}
+	if refs(p2) != 0 {
+		t.Fatal("a rejected link made reference faces")
+	}
 
 	// The calibration takes only confirmed links and our team's
 	// rejections.
