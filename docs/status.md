@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 20:01 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 20:03 (Iraq time).*
 
 ## Where it stands
 
@@ -746,5 +746,6 @@
 - **20 Dec, 20:01 Iraq time: contracts v1.9.0 (contracts #13) reviewed against what F4 will publish; sent to the master.** No objection to `portal.face_actions.v1` or the face topics; merge on green.
   - Three small suggestions: `Face.frame` should be the 0-based index among the frames checked (so `frame < frames` holds when a frame can't be read; F4 adds a column for it); a `not_face` count (and optionally `duplicate`) in `FaceSkips`, since faces our team marks "not a face" drop out of the list; `seed_account_id` must be the contract's `fb:account:<id>`, which we map to fbs's `fb:page:<id>`.
   - Asked: should `Person` say which entity defined it, or should readers hide persons whose links all wait for confirmation from other entities?
-  - Answers: the portal should see proposals on a compacted `analysis.face_proposals.v1` topic from us (v1.9.1; kind, targets, score, state, `link_entity`, times, version), and decide them with `ACCEPT`/`REJECT` on `portal.face_actions.v1`; `proposal_id` is `prop:<n>`.
-  - Our side for F4/F5: merging persons (staff only), defining from faces, linking and unlinking one face, moving by person, and keeping the portal's `person_ref` for each person. Next: F4 once v1.9.0 is tagged.
+  - Answers: the portal should see proposals on a compacted `analysis.face_proposals.v1` topic from us (kind, targets, score, state, `link_entity`, times, version), and decide them with `ACCEPT`/`REJECT` on `portal.face_actions.v1`; `proposal_id` is `prop:<n>`.
+  - Our side for F4/F5: merging persons (staff only), defining from faces, linking and unlinking one face, moving by person, and keeping the portal's `person_ref` for each person.
+- **20 Dec, 20:03 Iraq time: the master put all of it into v1.9.0 (contracts #13 at `c91757d`; no v1.9.1).** `Face.frame` is the 0-based index among the frames checked; `FaceSkips` gains `not_face` and `duplicate`; `Person` gains `defined_by_entity_id` (the entity whose user defined the person, empty once our team confirms; readers show such a person to that entity and our team only); new compacted topic `analysis.face_proposals.v1` (key `prop:<n>`, message `FaceProposal`). Our F4 notes are agreed, including `person_id` only on direct links and seed accounts as `fb:account:<id>`. `decided_by_action_id` stays empty for decisions made from our CLI (allowed). The master merges on green and tags v1.9.0 at about 20:35; F4 starts then.
