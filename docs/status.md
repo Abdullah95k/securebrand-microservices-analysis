@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 20:57 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 21:16 (Iraq time).*
 
 ## Where it stands
 
@@ -771,3 +771,10 @@
   - Migration 00032 adds each override's language, the portal action that set or lifted it, and a version. Overrides set before it take their term's language from the terms we found; one with no such term waits (counted, not sent) until it has one.
   - `sb-analysis keywords block` now needs `--language`, as pins already did. A block lifts a pin on the same term, and the lifted pin goes out again with the block's action.
   - The portal's actions themselves (`portal.keyword_actions.v1`) come next, in their own pull request. No topic, field or schema others use changed. No AI cost.
+- **20 Dec, 21:06 Iraq time: pins and blocks on `analysis.keyword_overrides.v1` merged** (`bb612ea`, pull request #108) and sent to the master to pin.
+- **20 Dec, 21:16 Iraq time: the portal's keyword actions (`portal.keyword_actions.v1`, contracts v1.10.0) built; pull request open.**
+  - The ingest role reads the topic in its own consumer group, `analysis-keyword-actions`, from the start. It is on by default (`analysis.keywords.discover.actions.enabled`): the platform made the topic and gave analysis read access (platform #266, the master at 21:12).
+  - Add, pin, unpin, block, unblock and remove each apply once. Remove ends a term now, as a person's reject, and the term may be found again after 30 days. The changes go out at once on `analysis.discovered_keywords.v1` and `analysis.keyword_overrides.v1`, carrying the action's ID.
+  - Every action is kept, refused ones too, in a new table (migration 00033). The same action twice changes nothing. An action older than one already applied to the same term changes nothing either, since the topic's key (the action ID) doesn't keep one term's actions in order.
+  - Refused and only logged, with the action ID: an organisation's user (until keyword groups are linked to client entities), the owner's own keywords and their variants, unknown keyword IDs, groups not in the list, and adding or pinning a blocked term.
+  - No topic, field or schema others use changed. No AI cost.

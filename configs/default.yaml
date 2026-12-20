@@ -369,6 +369,14 @@ analysis:
       # Active terms go out on analysis.discovered_keywords.v1 (contracts
       # v1.7.0); false holds them back, and they go out once it is true.
       publish: true
+      # The portal's keyword actions (portal.keyword_actions.v1, contracts
+      # v1.10.0): add, pin, unpin, block, unblock, remove; read by the
+      # ingest role in its own consumer group. Our admin and team only for
+      # now; an organisation's users are refused. The platform made the
+      # topic and gave analysis read access on 20 Dec (#266).
+      actions:
+        enabled: true
+        consumer_group: analysis-keyword-actions
   # Candidate scores (the owner, 20 Dec 2026): a relevance score for every
   # account discovery finds (discovery.candidate.v1), on
   # analysis.candidate_score.v1; no model, no cost. Bands: high from 0.7,

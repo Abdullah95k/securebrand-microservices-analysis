@@ -58,46 +58,7 @@ func NewErasures(cfg ErasuresConfig) (*Erasures, error) {
 
 // Run consumes until ctx ends.
 func (c *Erasures) Run(ctx context.Context) error {
-	defer c.cl.Close()
-	for {
-		f := c.cl.PollRecords(ctx, 100)
-		if ctx.Err() != nil {
-			c.cl.AllowRebalance()
-			return nil
-		}
-		f.EachError(func(t string, p int32, err error) {
-			if !errors.Is(err, context.Canceled) {
-				slog.Warn("erasures: fetch error", "topic", t, "partition", p, "err", err)
-			}
-		})
-		recs := f.Records()
-		if len(recs) == 0 {
-			c.cl.AllowRebalance()
-			continue
-		}
-		for {
-			err := c.Handle(ctx, recs)
-			if err == nil {
-				break
-			}
-			if ctx.Err() != nil {
-				c.cl.AllowRebalance()
-				return nil
-			}
-			// Never commit past a request not handled: retry the batch.
-			slog.Error("erasures: batch failed; retrying", "records", len(recs), "err", err)
-			select {
-			case <-ctx.Done():
-				c.cl.AllowRebalance()
-				return nil
-			case <-time.After(5 * time.Second):
-			}
-		}
-		if err := c.cl.CommitRecords(ctx, recs...); err != nil {
-			slog.Warn("erasures: commit failed", "err", err)
-		}
-		c.cl.AllowRebalance()
-	}
+	return runBatches(ctx, c.cl, "erasures", c.Handle)
 }
 
 // Handle handles a batch of records in order. A record that isn't a valid

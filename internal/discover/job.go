@@ -132,14 +132,19 @@ func (j *Job) Run(ctx context.Context) (Run, error) {
 		MaxPerGroup: j.Cfg.MaxPerGroup, MaxActive: j.Cfg.MaxActive, Publish: j.Cfg.Publish}); err != nil {
 		return run, err
 	}
-	st := run.Settled
+	countSettled(run.Settled)
+	return run, j.gauge(ctx)
+}
+
+// countSettled adds a lifecycle pass's changes to
+// sb_analysis_discovered_keyword_changes_total.
+func countSettled(st store.Settled) {
 	for change, n := range map[string]int{"activated": st.Activated, "deactivated": st.Deactivated, "expired": st.Expired,
 		"blocked": st.Blocked, "published": st.Published, "withdrawn": st.Withdrawn, "overrides": st.Overrides} {
 		if n > 0 {
 			ametrics.DiscoveryChanges.WithLabelValues(change).Add(float64(n))
 		}
 	}
-	return run, j.gauge(ctx)
 }
 
 // matcher builds the matcher from the owner's list, its variants and the

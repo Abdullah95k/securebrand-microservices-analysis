@@ -41,6 +41,11 @@ const (
 	// The pins and blocks a person set on discovered terms (contracts
 	// v1.10.0), compacted, keyed kwo:<n>: each again when lifted.
 	AnalysisKeywordOverrides = "analysis.keyword_overrides.v1"
+	// What a person does on the portal's keywords page (contracts v1.10.0):
+	// add, pin, unpin, block, unblock, remove; kept for good, keyed by the
+	// action ID. Read by its own consumer group
+	// (analysis.keywords.discover.actions.consumer_group).
+	PortalKeywordActions = "portal.keyword_actions.v1"
 	// The posts' and comments' counts (key: the post ID); the comments'
 	// rank them among their post's comments, when
 	// analysis.comments.metrics_topic (owner D-093).

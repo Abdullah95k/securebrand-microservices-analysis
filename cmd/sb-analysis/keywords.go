@@ -10,12 +10,8 @@ import (
 	"strings"
 	"time"
 
-	contracts "github.com/abdullah95k/securebrand-contracts"
-
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/app"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/discover"
-	"github.com/abdullah95k/securebrand-microservices-analysis/internal/keywords"
-	"github.com/abdullah95k/securebrand-microservices-analysis/internal/prompt"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
 
@@ -133,50 +129,15 @@ func overrideCmd(action string, args []string) error {
 	})
 }
 
-// override checks a pin, block, unpin or unblock and gives the term its
-// key and kind; to pin or block, its language (kept with the override and
-// published on analysis.keyword_overrides.v1) and script; to pin, its
-// keyword ID.
+// override checks a pin, block, unpin or unblock (discover.NewOverride);
+// the CLI's are by "cli" when no one is named.
 func override(action, spelling, group, lang, by, note string) (store.Override, error) {
-	spelling = strings.Join(strings.Fields(spelling), " ")
-	o := store.Override{Group: group, Spelling: spelling, By: by, Note: note, Action: strings.TrimPrefix(action, "un")}
-	if o.By == "" {
-		o.By = "cli"
+	if by == "" {
+		by = "cli"
 	}
-	if strings.HasPrefix(spelling, "#") {
-		o.Kind, o.Term = discover.KindHashtag, discover.HashtagKey(spelling)
-	} else {
-		o.Kind, o.Term = discover.KindPhrase, discover.PhraseKey(spelling)
-	}
-	if o.Term == "" {
-		return o, errors.New("keywords " + action + ": a term is required (a hashtag with its #, or a phrase)")
-	}
-	if group != "" && contracts.KeywordGroup(group) != group {
-		return o, fmt.Errorf("keywords %s: --group must be a group of the list as it is written there (%s)", action, contracts.KeywordGroup(group))
-	}
-	if o.Action == "pin" && group == "" {
-		return o, errors.New("keywords " + action + ": --group is required")
-	}
-	if action != "pin" && action != "block" {
-		return o, nil
-	}
-	o.Language, o.Script = keywords.Language(lang), prompt.Script(spelling)
-	switch {
-	case o.Language == "ar" && o.Script == "latin":
-		o.Language = "ar-Latn"
-	case o.Language == "ar-Latn" && o.Script == "arabic":
-		o.Language = "ar"
-	}
-	switch o.Language {
-	case "ar", "ar-Latn", "ckb", "kmr", "en":
-	default:
-		return o, errors.New("keywords " + action + ": --language must be ar, ar-Latn, ckb, kmr or en")
-	}
-	if action == "block" {
-		return o, nil
-	}
-	if o.KeywordID = contracts.KeywordID(group, o.Language, spelling); !contracts.ValidKeywordID(o.KeywordID) {
-		return o, errors.New("keywords pin: the term gives no valid keyword ID")
+	o, err := discover.NewOverride(action, spelling, group, lang, by, note)
+	if err != nil {
+		return o, fmt.Errorf("keywords %s: %w", action, err)
 	}
 	return o, nil
 }
