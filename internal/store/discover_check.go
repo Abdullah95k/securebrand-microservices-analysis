@@ -188,8 +188,10 @@ type Settled struct {
 	// stopped (expired, blocked, pushed out of the caps, rechecked and
 	// rejected); Expired and Blocked: terms newly in those states.
 	Activated, Deactivated, Expired, Blocked, Changed int
-	// Published: records written for analysis.discovered_keywords.v1;
-	// Withdrawn: tombstones for terms no longer active.
+	// Published: records written for analysis.discovered_keywords.v1 for
+	// active terms; Withdrawn: tombstones for terms no longer active, each
+	// after a last record that has already expired (not counted in
+	// Published).
 	Published, Withdrawn int
 	// Skipped: another replica was settling.
 	Skipped bool
@@ -289,7 +291,7 @@ func (s *Store) SettleDiscovered(ctx context.Context, now time.Time, l Lifecycle
 			return nil
 		}
 		var err error
-		out.Published, out.Withdrawn, err = publishDiscovered(ctx, tx)
+		out.Published, out.Withdrawn, err = publishDiscovered(ctx, tx, now)
 		return err
 	})
 	return out, err

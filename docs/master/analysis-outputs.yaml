@@ -158,7 +158,7 @@ messages:
     key: keyword_id
     partitions: 3
     cleanup: compact
-    published_when: "analysis.keywords.discover.enabled and publish (REQ-027, contracts v1.7.0): a term becomes active, or an active term's score (by 0.01 or more), expiry, decision or pin changes; a tombstone (no value) when a published term stops being active (expired after expire_after, 45 days, without a matching item; blocked; rejected at its recheck; moved to another group; out of a cap, when one is set)"
+    published_when: "analysis.keywords.discover.enabled and publish (REQ-027, contracts v1.7.0): a term becomes active, or an active term's score (by 0.01 or more), expiry, decision or pin changes; when a published term stops being active (expired after expire_after, 45 days, without a matching item; blocked; rejected at its recheck; moved to another group; out of a cap, when one is set), a last record that has already expired (its new version, not pinned, expires_at = decided_at = the time it was withdrawn), then a tombstone (no value)"
     version_field: version   # also provenance.analysis_version; starts at 1, keep the highest
     fields:
       - {name: event_id, meaning: "a UUIDv7 per record", type: text, present: always}

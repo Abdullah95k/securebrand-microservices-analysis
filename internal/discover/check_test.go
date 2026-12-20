@@ -187,9 +187,11 @@ func TestDiscoveryCheck(t *testing.T) {
 		return st, k, sc
 	}
 	// What went out on analysis.discovered_keywords.v1 since the last look:
-	// records by key (nil for a tombstone), each passing the contract's
-	// conformance checks.
+	// each key's last record (nil for a tombstone), each passing the
+	// contract's conformance checks. Every key's versions rise, and every
+	// tombstone follows a last record that has already expired.
 	var seen int64
+	versions := map[string]uint32{}
 	published := func() map[string]*analysisv1.DiscoveredKeyword {
 		t.Helper()
 		rows, err := db.Query(ctx, `SELECT id, key, type, payload FROM analysis.outbox WHERE topic = $1 AND id > $2 ORDER BY id`,
@@ -209,6 +211,9 @@ func TestDiscoveryCheck(t *testing.T) {
 				t.Errorf("type %q", typ)
 			}
 			if b == nil {
+				if m := out[key]; m == nil || m.GetPinned() || !m.GetExpiresAt().AsTime().Equal(m.GetDecidedAt().AsTime()) {
+					t.Errorf("%s: tombstone not after an expired last record: %v", key, m)
+				}
 				out[key] = nil
 				continue
 			}
@@ -222,6 +227,10 @@ func TestDiscoveryCheck(t *testing.T) {
 			if m.GetKeywordId() != key {
 				t.Errorf("record keyed %q holds %q", key, m.GetKeywordId())
 			}
+			if m.GetVersion() <= versions[key] {
+				t.Errorf("%s: version %d after %d", key, m.GetVersion(), versions[key])
+			}
+			versions[key] = m.GetVersion()
 			out[key] = m
 		}
 		return out

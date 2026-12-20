@@ -30,6 +30,7 @@
 - The changes go out in the lifecycle pass's own transaction (the outbox); `published_version` and a new `live` column (migration 00022) say what went out, so a term that stops being active gets a tombstone only when the topic holds it.
 - A term's language stays the one its keyword ID was made with; a later decision in another language is kept in the decisions only, so a record always matches its key.
 - A pinned term the model never weighed has score 1, and its decision time is the pin's.
+- **Follow-up (the master's proposal, for the platform's ClickHouse table, which can't store tombstones):** before each tombstone, the term goes out one last time at its new version, not pinned, with `expires_at` = `decided_at` = the time it was withdrawn. A table keeping each term's highest version then shows it ended (live while `expires_at` is empty or later than now). The same change fixed a record that could break conformance: a term a pin added, once unpinned and accepted by the model, went out as `PINNED` with `pinned` false; it now goes out by its own form (entity, hashtag or phrase).
 - `analysis.keywords.discover.publish` (on) can hold the records back without losing any.
 - D-095 made two comments of v1.7.0 out of date (the top 20, and 7-day evidence). The master agreed: the evidence carries the totals over every day counted, and contracts v1.7.1 (comments only, same wire format) says so. PR 3 builds on v1.7.1.
 

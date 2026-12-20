@@ -20,7 +20,8 @@ import (
 // TestDiscoveredKeywordEndToEnd runs the relay against real Postgres and
 // Redpanda (REQ-027 PR 3): a term a person pins goes out on
 // analysis.discovered_keywords.v1 keyed by its keyword ID, passing the
-// contract's conformance checks, and blocking it puts a tombstone there.
+// contract's conformance checks, and blocking it puts a last, already
+// expired record and then a tombstone there.
 func TestDiscoveredKeywordEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -95,7 +96,24 @@ func TestDiscoveredKeywordEndToEnd(t *testing.T) {
 	if st, err := a.Store.SettleDiscovered(ctx, time.Now(), life); err != nil || st.Deactivated != 1 || st.Withdrawn != 1 {
 		t.Fatalf("block: %+v (%v)", st, err)
 	}
+	r = next()
+	if string(r.Key) != key || r.Value == nil {
+		t.Fatalf("after the block: key %q, value %d bytes, want the last record", r.Key, len(r.Value))
+	}
+	var last analysisv1.DiscoveredKeyword
+	if err := proto.Unmarshal(r.Value, &last); err != nil {
+		t.Fatal(err)
+	}
+	if err := conformance.DiscoveredKeyword(&last, conformance.Options{Production: true}); err != nil {
+		t.Fatalf("last record's conformance: %v", err)
+	}
+	// Still pinned in its group, but blocked everywhere: not pinned, and
+	// already expired; a hashtag, since PINNED needs the pin to hold.
+	if last.GetPinned() || last.GetSource() != analysisv1.DiscoverySource_DISCOVERY_SOURCE_HASHTAG || last.GetVersion() <= m.GetVersion() ||
+		!last.GetExpiresAt().AsTime().Equal(last.GetDecidedAt().AsTime()) || last.GetExpiresAt().AsTime().After(time.Now()) {
+		t.Errorf("last record: %v", &last)
+	}
 	if r := next(); string(r.Key) != key || r.Value != nil {
-		t.Fatalf("after the block: key %q, value %d bytes, want a tombstone", r.Key, len(r.Value))
+		t.Fatalf("after the last record: key %q, value %d bytes, want a tombstone", r.Key, len(r.Value))
 	}
 }

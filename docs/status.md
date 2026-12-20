@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 16:15 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 16:40 (Iraq time).*
 
 ## Where it stands
 
@@ -638,3 +638,8 @@
   - **Estimate:** at today's analysis rate, about 25k faces a day, 0.04 cores, about 9 GB a year in Postgres and 45 GB of crops; at all announced media, about 220k faces a day, 0.6 cores, 80 GB and 400 GB a year. No AI cost.
   - **Waiting on the master:** the planned volume, a bucket analysis can write crops to, commenters' avatars, video frames, the contract shape, and a calibration before the first links count.
   - **Legal points for the owner, not decided here:** face vectors and crops are biometric data; private people's faces are grouped; D-061's lawyer review; the models' training data; erasure in record mode keeps faces.
+- **20 Dec, 16:40 Iraq time: a follow-up to REQ-027 PR 3, at the master's request (pull request open).**
+  - **Why:** the platform's ClickHouse table for `analysis.discovered_keywords.v1` keeps each term's highest version and can't store tombstones, so a withdrawn term would keep looking live.
+  - **What:** before each tombstone, the term goes out one last time at its new version, not pinned, with `expires_at` and `decided_at` both the time it was withdrawn. A term is live while `expires_at` is empty (pinned) or later than now. Collectors behave the same.
+  - **Fix found on the way:** a term a pin added, once unpinned and accepted by the model, went out as `PINNED` with `pinned` false, which the contract's checks reject. It now goes out by its own form (entity, hashtag or phrase).
+  - No new setting, migration or topic.
