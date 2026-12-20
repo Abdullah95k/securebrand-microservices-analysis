@@ -84,6 +84,20 @@ type Item struct {
 	// provenance.mode CRAWL_MODE_BACKFILL), not as live work, so it is
 	// analysed behind live items (Pipeline.Plan). Not stored.
 	Backfill bool
+	// Accounts the record names, with their handles and display names: its
+	// account, its author, and the accounts it mentions, tags or has as
+	// co-authors (the owner, 20 Dec 2026: names, not only IDs). Kept in
+	// analysis.accounts, latest name first.
+	Accounts []Account
+}
+
+// Account is an account as a record names it, at the time.
+type Account struct {
+	ID          string // "<platform>:account:<native id>"; fbs's pages "fb:page:<id>"
+	Platform    string
+	Handle      string
+	DisplayName string
+	URL         string
 }
 
 // PlatformCode is the contract's platform code of a contract ID

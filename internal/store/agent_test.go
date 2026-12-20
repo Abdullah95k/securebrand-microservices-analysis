@@ -36,8 +36,11 @@ func TestAgentRolesAreScopedAndReadOnly(t *testing.T) {
 	}
 	at := time.Now().UTC().Add(-time.Hour)
 	mk := func(id, source, entity string) {
+		author := "fb:account:u-" + id
 		it := &core.Item{ContentID: id, Platform: "facebook", Kind: core.KindComment, SourceID: source, CreatedAt: at, ObservedAt: at,
-			Text: "text " + id + " 07701234567", Status: core.StatusVisible}
+			Text: "text " + id + " 07701234567", Status: core.StatusVisible, AuthorID: author, AuthorKey: []byte(author),
+			Accounts: []core.Account{{ID: source, Platform: "facebook", Handle: "page" + source[len(source)-1:], DisplayName: "Page " + source[len(source)-1:]},
+				{ID: author, Platform: "facebook", Handle: "user." + id, DisplayName: "User " + id}}}
 		if _, err := s.Ingest(ctx, []*core.Item{it}, plan); err != nil {
 			t.Fatal(err)
 		}
@@ -109,6 +112,17 @@ func TestAgentRolesAreScopedAndReadOnly(t *testing.T) {
 	}
 	if got := ids(a, `SELECT text FROM agent.texts WHERE content_id = 'c1'`); strings.Contains(got, "0770") || !strings.Contains(got, "[phone]") {
 		t.Fatalf("texts not masked: %q", got)
+	}
+	// Accounts by name (the owner, 20 Dec 2026): the source's and the
+	// author's handle and name, next to their IDs, in every view.
+	for _, q := range []string{
+		`SELECT concat_ws('|', source_handle, source_name, author_id, author_handle, author_name) FROM agent.items WHERE content_id = 'c1'`,
+		`SELECT concat_ws('|', source_handle, source_name, author_id, author_handle, author_name) FROM agent.texts WHERE content_id = 'c1'`,
+		`SELECT concat_ws('|', source_handle, source_name, author_id, author_handle, author_name) FROM agent.mentions WHERE content_id = 'c1'`,
+	} {
+		if got := ids(a, q); got != "page1|Page 1|fb:account:u-c1|user.c1|User c1" {
+			t.Fatalf("%s = %q", q, got)
+		}
 	}
 	// Search goes through the same normalisation as the index.
 	if got := ids(a, `SELECT content_id FROM agent.texts WHERE to_tsvector('simple', search_norm) @@ plainto_tsquery('simple', analysis.ar_normalize('TEXT c3'))`); got != "c3" {

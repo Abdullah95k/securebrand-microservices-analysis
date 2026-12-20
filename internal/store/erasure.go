@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -167,6 +168,13 @@ func (s *Store) applyErasure(ctx context.Context, e core.Erasure, consumer strin
 			if _, err := tx.Exec(ctx, `DELETE FROM analysis.author_overrides WHERE author_key = $1`, e.AuthorKey); err != nil {
 				return err
 			}
+			// Their handle and name (a contract author's key is their
+			// account ID; fbs's hashed keys name no account).
+			if id := string(e.AuthorKey); utf8.ValidString(id) {
+				if _, err := tx.Exec(ctx, `DELETE FROM analysis.accounts WHERE account_id = $1`, id); err != nil {
+					return err
+				}
+			}
 		}
 		for k, v := range n {
 			stats[k] = v
@@ -194,6 +202,9 @@ func (s *Store) applyErasure(ctx context.Context, e core.Erasure, consumer strin
 				stats[t] = tag.RowsAffected()
 			}
 			if _, err := tx.Exec(ctx, `DELETE FROM analysis.client_sources WHERE source_id = $1`, e.SourceID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM analysis.accounts WHERE account_id = $1`, e.SourceID); err != nil {
 				return err
 			}
 		} else {
@@ -259,8 +270,8 @@ func eraseItems(ctx context.Context, tx pgx.Tx, s *Store, keys []itemKey, keepRo
 	var tag interface{ RowsAffected() int64 }
 	var err error
 	if keepRow {
-		tag, err = tx.Exec(ctx, `UPDATE analysis.content_items t SET text = NULL, tag_spans = NULL, author_key = NULL, hashtags = NULL, media_ids = NULL,
-			status = 'redacted' FROM unnest($1::timestamptz[], $2::text[]) AS k(created_at, content_id)
+		tag, err = tx.Exec(ctx, `UPDATE analysis.content_items t SET text = NULL, tag_spans = NULL, author_key = NULL, author_id = NULL,
+			hashtags = NULL, media_ids = NULL, status = 'redacted' FROM unnest($1::timestamptz[], $2::text[]) AS k(created_at, content_id)
 			WHERE t.created_at = k.created_at AND t.content_id = k.content_id`, ats, ids)
 	} else {
 		tag, err = tx.Exec(ctx, `DELETE FROM analysis.content_items t `+using, ats, ids)

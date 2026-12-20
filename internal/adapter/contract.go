@@ -76,6 +76,13 @@ func FromContractPost(m *contentv1.Post) *core.Item {
 	}
 	it.AuthorKey = []byte(it.AuthorID)
 	it.AuthorIsSource = it.AuthorID == it.SourceID
+	addAccount(it, m.GetAccount(), m.GetAccountId())
+	addAccount(it, m.GetAuthor(), "")
+	for _, refs := range [][]*contentv1.AccountRef{m.GetMentions(), m.GetTagged(), m.GetCoauthors()} {
+		for _, r := range refs {
+			addAccount(it, r, "")
+		}
+	}
 	if env.GetPartial() {
 		return partial(it)
 	}
@@ -122,11 +129,13 @@ func FromContractComment(m *contentv1.Comment) *core.Item {
 			it.ParentID = p
 		}
 	}
-	// A hidden author stays unknown: no ID, and no author for bot scoring.
+	// A hidden author stays unknown: no ID, no name, and no author for bot
+	// scoring.
 	if a := m.GetAuthor(); a != nil && !a.GetHidden() {
 		it.AuthorID = a.GetAccount().GetId()
 		it.AuthorKey = []byte(it.AuthorID)
 		it.AuthorIsSource = it.AuthorID != "" && it.AuthorID == it.SourceID
+		addAccount(it, a.GetAccount(), "")
 	}
 	if len(it.AuthorKey) == 0 {
 		it.AuthorKey = nil
@@ -170,6 +179,34 @@ func status(s *contentv1.Status) string {
 		return core.StatusVisible
 	}
 	return core.StatusDeleted
+}
+
+// addAccount notes an account the record names, with its handle and name
+// (id is used when the reference carries none). One without an ID, or with
+// nothing to say about it, is left out.
+func addAccount(it *core.Item, r *contentv1.AccountRef, id string) {
+	if r == nil {
+		return
+	}
+	if r.GetId() != "" {
+		id = r.GetId()
+	}
+	if id == "" || r.GetHandle() == "" && r.GetDisplayName() == "" && r.GetUrl() == "" {
+		return
+	}
+	platform := it.Platform
+	if p := r.GetPlatform(); p != "" {
+		platform = PlatformName(p)
+	}
+	for i, a := range it.Accounts {
+		if a.ID == id { // the same account twice (the post's account and its author)
+			it.Accounts[i] = core.Account{ID: id, Platform: platform, Handle: firstNonEmpty(r.GetHandle(), a.Handle),
+				DisplayName: firstNonEmpty(r.GetDisplayName(), a.DisplayName), URL: firstNonEmpty(r.GetUrl(), a.URL)}
+			return
+		}
+	}
+	it.Accounts = append(it.Accounts, core.Account{ID: id, Platform: platform, Handle: r.GetHandle(),
+		DisplayName: r.GetDisplayName(), URL: r.GetUrl()})
 }
 
 func accountName(a *contentv1.AccountRef) string {

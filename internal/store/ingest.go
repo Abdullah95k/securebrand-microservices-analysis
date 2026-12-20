@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -118,6 +119,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 			platform string
 		}
 		counts := map[dayPlatform]*sampleCount{}
+		accounts := map[string]core.Account{}
 		for _, it := range items {
 			if erased["author:"+hex.EncodeToString(it.AuthorKey)] && len(it.AuthorKey) > 0 || erased["source:"+it.SourceID] {
 				st.Suppressed++
@@ -174,6 +176,18 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 					st.NotSampled++
 					continue
 				}
+			}
+			// The accounts it names, by their latest name (a stored item's
+			// only: a comment outside the sample isn't kept, nor are its
+			// accounts).
+			for _, a := range it.Accounts {
+				if erased["source:"+a.ID] || erased["author:"+hex.EncodeToString([]byte(a.ID))] {
+					continue // an erased account isn't named again (erasure mode apply)
+				}
+				if old, ok := accounts[a.ID]; ok {
+					a.Handle, a.DisplayName, a.URL = firstOf(a.Handle, old.Handle), firstOf(a.DisplayName, old.DisplayName), firstOf(a.URL, old.URL)
+				}
+				accounts[a.ID] = a
 			}
 			hash := it.InputHash()
 			analyzable := it.Analyzable()
@@ -290,6 +304,26 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 					source_id = EXCLUDED.source_id`,
 				it.ContentID, p.Route, it.CreatedAt, nilIfEmpty(it.ThreadID), p.Lane, p.Priority, reason, QueueSource(*it, p.Route))
 		}
+		accountIDs := make([]string, 0, len(accounts))
+		for id := range accounts {
+			accountIDs = append(accountIDs, id)
+		}
+		// In ID order, so two batches naming the same accounts lock them in
+		// the same order.
+		sort.Strings(accountIDs)
+		for _, id := range accountIDs {
+			a := accounts[id]
+			// A new account, or a changed handle, name or link; unchanged
+			// ones write nothing.
+			b.Queue(`INSERT INTO analysis.accounts (account_id, platform, handle, display_name, url) VALUES ($1, $2, $3, $4, $5)
+				ON CONFLICT (account_id) DO UPDATE SET handle = coalesce(EXCLUDED.handle, analysis.accounts.handle),
+					display_name = coalesce(EXCLUDED.display_name, analysis.accounts.display_name),
+					url = coalesce(EXCLUDED.url, analysis.accounts.url), updated_at = now()
+				WHERE EXCLUDED.handle IS DISTINCT FROM analysis.accounts.handle AND EXCLUDED.handle IS NOT NULL
+				   OR EXCLUDED.display_name IS DISTINCT FROM analysis.accounts.display_name AND EXCLUDED.display_name IS NOT NULL
+				   OR EXCLUDED.url IS DISTINCT FROM analysis.accounts.url AND EXCLUDED.url IS NOT NULL`,
+				a.ID, a.Platform, nilIfEmpty(a.Handle), nilIfEmpty(a.DisplayName), nilIfEmpty(a.URL))
+		}
 		for k, c := range counts {
 			b.Queue(`INSERT INTO analysis.comment_sample_daily (day, platform, received, sampled, urgent, share)
 				VALUES ($1::date, $2, $3, $4, $5, $6)
@@ -362,6 +396,11 @@ func erasedSubjects(ctx context.Context, tx pgx.Tx, items []*core.Item) (map[str
 			keys = append(keys, hex.EncodeToString(it.AuthorKey))
 		}
 		sources = append(sources, it.SourceID)
+		// The accounts it names, so an erased one isn't named again.
+		for _, a := range it.Accounts {
+			keys = append(keys, hex.EncodeToString([]byte(a.ID)))
+			sources = append(sources, a.ID)
+		}
 	}
 	rows, err := tx.Query(ctx, `SELECT subject_type, subject_key FROM analysis.erased_subjects
 		WHERE (subject_type = 'author' AND subject_key = ANY($1)) OR (subject_type = 'source' AND subject_key = ANY($2))`, keys, sources)
@@ -397,4 +436,14 @@ func nilIfEmptyBytes(b []byte) []byte {
 		return nil
 	}
 	return b
+}
+
+// firstOf is the first non-empty string.
+func firstOf(ss ...string) string {
+	for _, s := range ss {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
 }

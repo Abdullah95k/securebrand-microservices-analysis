@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -238,5 +239,39 @@ func TestContractBackfillMode(t *testing.T) {
 	env := &contentv1.Envelope{Id: "fb:comment:8", Platform: "fb", Version: 1, ObservedAt: timestamppb.Now()}
 	if c := FromContractComment(&contentv1.Comment{Envelope: env, PostId: "fb:post:1", AccountId: "fb:account:1", Text: text("hi")}); c == nil || c.Backfill {
 		t.Errorf("no provenance: %+v", c)
+	}
+}
+
+// TestContractAccountsByName: a record's accounts keep their handles and
+// names (the owner, 20 Dec 2026): a post's account and author, the accounts
+// it mentions, tags or has as co-authors, and a comment's author. A hidden
+// author, or a reference that says nothing but an ID, adds none.
+func TestContractAccountsByName(t *testing.T) {
+	env := &contentv1.Envelope{Id: "ig:post:1", Platform: "ig", Version: 1, ObservedAt: timestamppb.Now()}
+	p := FromContractPost(&contentv1.Post{Envelope: env, AccountId: "ig:account:1", Text: text("hello"),
+		Account:  &contentv1.AccountRef{Handle: "page.one", DisplayName: "Page One", Url: "https://example.invalid/page.one"},
+		Author:   &contentv1.AccountRef{Id: "ig:account:1", DisplayName: "Page One (new)"},
+		Mentions: []*contentv1.AccountRef{{Id: "ig:account:2", Handle: "mentioned"}, {Id: "ig:account:3"}},
+		Tagged:   []*contentv1.AccountRef{{Id: "tt:account:4", Platform: "tt", Handle: "tagged"}},
+	})
+	want := []core.Account{
+		{ID: "ig:account:1", Platform: "instagram", Handle: "page.one", DisplayName: "Page One (new)", URL: "https://example.invalid/page.one"},
+		{ID: "ig:account:2", Platform: "instagram", Handle: "mentioned"},
+		{ID: "tt:account:4", Platform: "tiktok", Handle: "tagged"},
+	}
+	if !slices.Equal(p.Accounts, want) {
+		t.Fatalf("post accounts:\n%+v\nwant\n%+v", p.Accounts, want)
+	}
+	cenv := &contentv1.Envelope{Id: "ig:comment:5", Platform: "ig", Version: 1, ObservedAt: timestamppb.Now()}
+	c := FromContractComment(&contentv1.Comment{Envelope: cenv, PostId: "ig:post:1", AccountId: "ig:account:1", Text: text("hi"),
+		Author: &contentv1.Author{Account: &contentv1.AccountRef{Id: "ig:account:6", Handle: "commenter", DisplayName: "A Commenter"}}})
+	if !slices.Equal(c.Accounts, []core.Account{{ID: "ig:account:6", Platform: "instagram", Handle: "commenter", DisplayName: "A Commenter"}}) {
+		t.Fatalf("comment accounts: %+v", c.Accounts)
+	}
+	cenv.Id = "ig:comment:7"
+	h := FromContractComment(&contentv1.Comment{Envelope: cenv, PostId: "ig:post:1", AccountId: "ig:account:1", Text: text("hi"),
+		Author: &contentv1.Author{Hidden: true, Account: &contentv1.AccountRef{Id: "ig:account:8", Handle: "hidden"}}})
+	if len(h.Accounts) != 0 {
+		t.Fatalf("a hidden author's account kept: %+v", h.Accounts)
 	}
 }
