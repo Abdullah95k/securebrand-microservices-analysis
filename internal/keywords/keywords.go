@@ -111,14 +111,14 @@ func Language(tag string) string {
 
 // Load reads the list file; ErrNoList when it doesn't exist.
 func Load(path string) ([]store.Keyword, []int, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- operator-named file (analysis.keywords.file)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, ErrNoList
 	}
 	if err != nil {
 		return nil, nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return Parse(f)
 }
 
