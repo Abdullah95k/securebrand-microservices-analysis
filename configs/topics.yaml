@@ -11,6 +11,10 @@ topics:
   - {name: content.media.ready.v1,     partitions: 24, retention: 168h}
   - {name: content.media.processed.v1, partitions: 24, retention: 168h}
   - {name: content.media.deleted.v1,   partitions: 24, retention: 168h}
+  # Read when analysis.candidates.enabled: accounts' profiles (bios) and
+  # discovery's candidates.
+  - {name: content.account.v1,         partitions: 12, retention: 168h}
+  - {name: discovery.candidate.v1,     partitions: 12, retention: 168h}
   # Analysis results (the contract's securebrand.analysis.v1).
   - {name: analysis.result.v1,         partitions: 96, retention: 168h}
   - {name: analysis.media.v1,          partitions: 24, retention: 168h}
@@ -19,3 +23,6 @@ topics:
   # Compacted, keyed by keyword ID (contracts v1.3.0): the latest set per
   # keyword is kept; a tombstone when a keyword leaves the list.
   - {name: analysis.keyword_variants.v1, partitions: 3, cleanup: compact}
+  # Compacted, keyed as the discovery candidate (contracts v1.4.0): the
+  # latest score per account; a tombstone when the account is erased.
+  - {name: analysis.candidate_score.v1, partitions: 3, cleanup: compact}

@@ -18,6 +18,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/adapter"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ametrics"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/bots"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/candidates"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/curate"
@@ -165,6 +166,11 @@ func (a *App) KeywordJob() *keywords.Job {
 		Allow: a.budgetAllow}
 }
 
+// CandidateJob returns the candidate scores job.
+func (a *App) CandidateJob() *candidates.Job {
+	return &candidates.Job{Store: a.Store, Entities: a.Pipeline.Entities, Cfg: a.Cfg.Analysis.Candidates}
+}
+
 // ScoreBots scores the authors active in the window.
 func (a *App) ScoreBots(ctx context.Context) (store.BotRun, error) {
 	b := a.Cfg.Analysis.Bots
@@ -199,12 +205,28 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 			if bp.MaxQueuePosts > 0 {
 				postGate = &ingest.Gate{Max: bp.MaxQueuePosts, Resume: bp.ResumeQueuePosts, Every: bp.CheckEvery, Depth: depth}
 			}
-			c, err := ingest.New(ingest.Config{Kafka: a.Kafka, Group: cfg.ConsumerGroup, Decoder: adapter.NewDecoder(cfg.Inputs),
+			dec := adapter.NewDecoder(cfg.Inputs)
+			dec.Candidates = cfg.Candidates.Enabled
+			c, err := ingest.New(ingest.Config{Kafka: a.Kafka, Group: cfg.ConsumerGroup, Decoder: dec,
 				Store: a.Store, Plan: a.Pipeline.Plan, Media: cfg.Media.Enabled, Consumer: cfg.Media.Consumer, Gate: gate, PostGate: postGate})
 			if err != nil {
 				return nil, err
 			}
 			fns = append(fns, c.Run)
+			if cfg.Candidates.Enabled {
+				// Scoring takes row locks (SKIP LOCKED): replicas share it.
+				job := a.CandidateJob()
+				fns = append(fns, func(ctx context.Context) error {
+					return Every(ctx, "candidate-scores", cfg.Candidates.Every, func(ctx context.Context) error {
+						run, err := job.Run(ctx)
+						if run.Published > 0 || run.Undecodable > 0 {
+							slog.Info("analysis: candidate scores", "scored", run.Scored, "published", run.Published,
+								"unchanged", run.Unchanged, "undecodable", run.Undecodable)
+						}
+						return err
+					})
+				})
+			}
 		case "pipeline":
 			if err := a.Pipeline.RecordModels(context.Background()); err != nil {
 				return nil, err

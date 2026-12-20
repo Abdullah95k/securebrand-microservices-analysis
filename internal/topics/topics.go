@@ -28,4 +28,10 @@ const (
 	// Compacted, keyed by keyword ID; a tombstone when a keyword leaves
 	// the list (contracts v1.3.0).
 	AnalysisKeywordVariants = "analysis.keyword_variants.v1"
+	// Discovery's candidates and the accounts' profiles (bios), read when
+	// analysis.candidates.enabled; each candidate's score goes out
+	// compacted, keyed as the candidate record (contracts v1.4.0).
+	ContentAccount         = "content.account.v1"
+	DiscoveryCandidate     = "discovery.candidate.v1"
+	AnalysisCandidateScore = "analysis.candidate_score.v1"
 )
