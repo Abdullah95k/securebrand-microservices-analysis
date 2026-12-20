@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 14:20 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 14:25 (Iraq time).*
 
 ## Where it stands
 
@@ -592,6 +592,7 @@
   - **Watch:** `sb_analysis_comment_reads_total{platform,reason}`, `sb_analysis_comment_counts_total`; `sb-analysis stats` prints reads by reason per day. Runbook: "Reading the loud comments".
   - **Topic list:** `content.metrics.v1` is added to `configs/topics.yaml` (for local brokers only; the platform creates it in production).
   - **Merged:** #85 as `f60f212` (14:17 Iraq time). Sent to the master to pin with `config.analysis.comments.metrics_topic: "true"`; the other defaults take effect with the image.
-- **20 Dec, 14:20 Iraq time: publishing why each item was read (contracts v1.6.0; pull request open).**
+- **20 Dec, 14:20 Iraq time: publishing why each item was read (contracts v1.6.0; merged as `7976f84`, sent to the master to pin).**
   - **What:** every result on `analysis.result.v1` carries `read_reason` (`post`, `brand`, `top`, `sample`, `hot`; empty for items stored before 20 Dec), from `content_items.read_reason`. The master tagged contracts v1.6.0 (securebrand-contracts PR #8); the platform's ClickHouse writer adds the column next.
   - **Checked:** every result passes the v1.6.0 conformance checks (production mode) in the end-to-end test, which now checks each item's reason; an adopted item publishes its stored reason.
+  - **Merged:** #86 as `7976f84` (14:24 Iraq time); it includes #85, so pinning it covers both. Sent to the master; the only setting asked is `config.analysis.comments.metrics_topic: "true"`. D-093 item 6 is done on this side.
