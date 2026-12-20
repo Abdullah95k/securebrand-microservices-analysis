@@ -67,5 +67,7 @@ var (
 	PublishFailed     = metrics.AnalysisPublishFailed
 	OutboxHeld        = metrics.AnalysisOutboxHeld
 	Erasures          = metrics.AnalysisErasures
+	ErasuresPending   = metrics.AnalysisErasuresWait
+	ErasureReplaced   = metrics.AnalysisErasureRepl
 	RollupDays        = metrics.AnalysisRollupDays
 )

@@ -54,8 +54,17 @@ func (s *Store) UpsertAccountProfiles(ctx context.Context, ps []core.AccountProf
 	sort.Strings(ids)
 	var written []string
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		// An erased account's profile is never stored again (D-098).
+		sup, err := s.suppressions(ctx, tx, ids)
+		if err != nil {
+			return err
+		}
 		b := &pgx.Batch{}
 		for _, id := range ids {
+			if _, erased := sup[id]; erased {
+				s.countReplaced("profiles", 1)
+				continue
+			}
 			p := latest[id]
 			b.Queue(`INSERT INTO analysis.accounts (account_id, platform, handle, display_name, url, bio, bio_language, profile_version)
 				VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -71,7 +80,7 @@ func (s *Store) UpsertAccountProfiles(ctx context.Context, ps []core.AccountProf
 				nilIfEmpty(p.BioLanguage), p.Version, p.Partial)
 		}
 		br := tx.SendBatch(ctx, b)
-		for range ids {
+		for range b.Len() {
 			var id string
 			err := br.QueryRow().Scan(&id)
 			switch {
@@ -89,7 +98,7 @@ func (s *Store) UpsertAccountProfiles(ctx context.Context, ps []core.AccountProf
 		if len(written) == 0 {
 			return nil
 		}
-		_, err := tx.Exec(ctx, `UPDATE analysis.candidates SET dirty = true
+		_, err = tx.Exec(ctx, `UPDATE analysis.candidates SET dirty = true
 			WHERE NOT dirty AND (account_id = ANY($1) OR resolved_account_id = ANY($1))`, written)
 		return err
 	})
@@ -114,9 +123,22 @@ func (s *Store) UpsertCandidates(ctx context.Context, cs []core.Candidate) (int,
 	sort.Strings(keys)
 	n := 0
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		// Nor is an erased account a candidate again (D-098).
+		ids := make([]string, 0, len(keys))
+		for _, k := range keys {
+			ids = append(ids, latest[k].AccountID)
+		}
+		sup, err := s.suppressions(ctx, tx, ids)
+		if err != nil {
+			return err
+		}
 		b := &pgx.Batch{}
 		for _, k := range keys {
 			c := latest[k]
+			if _, erased := sup[c.AccountID]; erased {
+				s.countReplaced("candidates", 1)
+				continue
+			}
 			var found *time.Time
 			if !c.FoundAt.IsZero() {
 				found = &c.FoundAt
@@ -131,7 +153,7 @@ func (s *Store) UpsertCandidates(ctx context.Context, cs []core.Candidate) (int,
 				k, c.TargetPlatform, nilIfEmpty(c.AccountID), nilIfEmpty(c.Handle), c.EventID, found, c.Record)
 		}
 		br := tx.SendBatch(ctx, b)
-		for range keys {
+		for range b.Len() {
 			tag, err := br.Exec()
 			if err != nil {
 				_ = br.Close()

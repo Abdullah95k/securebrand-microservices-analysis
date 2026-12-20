@@ -215,7 +215,9 @@ func TestFailuresBackoffAndDeadLetters(t *testing.T) {
 	}
 }
 
-func TestEraseAuthorAndSource(t *testing.T) {
+// TestFbErasureOnlyRecorded: owner D-098. fb.erasure.v1 requests are
+// recorded, never applied, in apply mode too.
+func TestFbErasureOnlyRecorded(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	at := time.Now().UTC().Add(-2 * time.Hour)
@@ -234,51 +236,41 @@ func TestEraseAuthorAndSource(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	stats, err := s.Erase(ctx, core.Erasure{RequestID: "r1", Subject: "author", AuthorKey: []byte("author-x")}, "analysis")
-	if err != nil {
-		t.Fatal(err)
+	// Recorded only: the author's and the page's items, results and names
+	// stay, and the author's later comment is kept.
+	for _, e := range []core.Erasure{{RequestID: "r1", Subject: "author", AuthorKey: []byte("author-x")},
+		{RequestID: "r2", Subject: "source", SourceID: "fb:page:1"}} {
+		stats, err := s.Erase(ctx, e, "analysis")
+		if err != nil || stats["recorded"] != 1 {
+			t.Fatalf("%s: %v %v", e.RequestID, stats, err)
+		}
 	}
-	if stats["mentions"] != 1 || stats["analyses"] != 1 {
-		t.Fatalf("stats %v", stats)
+	if n := count(t, s, `SELECT count(*) FROM analysis.content_items WHERE text IS NOT NULL AND author_key IS NOT NULL AND status = 'visible'`); n != 2 {
+		t.Fatal("an fb.erasure.v1 request redacted items")
 	}
-	if n := count(t, s, `SELECT count(*) FROM analysis.content_items WHERE author_key IS NULL AND author_id IS NULL AND text IS NULL AND status = 'redacted'`); n != 1 {
-		t.Fatal("author's item not redacted")
+	for tbl, want := range map[string]int{"analyses": 2, "entity_mentions": 2, "accounts": 3} {
+		if n := count(t, s, `SELECT count(*) FROM analysis.`+tbl); n != want {
+			t.Fatalf("%s: %d rows, want %d", tbl, n, want)
+		}
 	}
-	// Idempotent; and the author's re-scraped comment is suppressed.
-	if st, _ := s.Erase(ctx, core.Erasure{RequestID: "r1", Subject: "author", AuthorKey: []byte("author-x")}, "analysis"); st["already_done"] != 1 {
-		t.Fatal("erasure repeated")
+	if n := count(t, s, `SELECT count(*) FROM analysis.erasures WHERE mode = 'record' AND done_at IS NULL`); n != 2 {
+		t.Fatal("requests not recorded")
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.erased_subjects`); n != 0 {
+		t.Fatal("an fb.erasure.v1 request suppresses the subject")
 	}
 	st, err := s.Ingest(ctx, []*core.Item{comment("fb:comment:3", "نص جديد", at, "author-x")}, plan)
+	if err != nil || st.Suppressed != 0 || st.New != 1 {
+		t.Fatalf("later comment: %+v %v", st, err)
+	}
+	// A subject erased before D-098 stays suppressed.
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.erased_subjects (subject_type, subject_key) VALUES ('author', $1)`,
+		hex.EncodeToString([]byte("author-old"))); err != nil {
+		t.Fatal(err)
+	}
+	st, err = s.Ingest(ctx, []*core.Item{comment("fb:comment:4", "نص اخر", at, "author-old")}, plan)
 	if err != nil || st.Suppressed != 1 {
 		t.Fatalf("suppression: %+v %v", st, err)
-	}
-	if n := count(t, s, `SELECT count(*) FROM analysis.erased_subjects WHERE subject_key = $1`, hex.EncodeToString([]byte("author-x"))); n != 1 {
-		t.Fatal("subject not recorded")
-	}
-	// Their name goes too, and a later record naming them doesn't bring it
-	// back; another author's stays.
-	mention := comment("fb:comment:4", "نص اخر", at, "author-z")
-	mention.Accounts = []core.Account{{ID: "author-x", Platform: "facebook", Handle: "x again"}}
-	if _, err := s.Ingest(ctx, []*core.Item{mention}, plan); err != nil {
-		t.Fatal(err)
-	}
-	if n := count(t, s, `SELECT count(*) FROM analysis.accounts WHERE account_id = 'author-x'`); n != 0 {
-		t.Fatal("the erased author's name was kept")
-	}
-	if n := count(t, s, `SELECT count(*) FROM analysis.accounts WHERE account_id IN ('author-y', 'fb:page:1')`); n != 2 {
-		t.Fatal("other accounts' names were deleted")
-	}
-	// Source erasure removes the rest.
-	if _, err := s.Erase(ctx, core.Erasure{RequestID: "r2", Subject: "source", SourceID: "fb:page:1"}, "analysis"); err != nil {
-		t.Fatal(err)
-	}
-	if n := count(t, s, `SELECT count(*) FROM analysis.accounts WHERE account_id = 'fb:page:1'`); n != 0 {
-		t.Fatal("the erased page's name was kept")
-	}
-	for _, tbl := range []string{"content_items", "analyses", "entity_mentions", "content_index", "analysis_queue"} {
-		if n := count(t, s, `SELECT count(*) FROM analysis.`+tbl); n != 0 {
-			t.Fatalf("%s: %d rows left", tbl, n)
-		}
 	}
 }
 
@@ -392,7 +384,9 @@ func TestReanalysisAndEscalationVersions(t *testing.T) {
 	}
 }
 
-func TestAuthorErasureRemovesMediaMentions(t *testing.T) {
+// TestMediaMentionsReanalysed: a media file analysed again replaces its
+// mentions.
+func TestMediaMentionsReanalysed(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	at := time.Now().UTC().Add(-time.Hour)
@@ -419,16 +413,10 @@ func TestAuthorErasureRemovesMediaMentions(t *testing.T) {
 	if n := count(t, s, `SELECT count(*) FROM analysis.entity_mentions WHERE content_id = 'media:m7'`); n != 1 {
 		t.Fatalf("media mentions %d, want 1", n)
 	}
-	if _, err := s.Erase(ctx, core.Erasure{RequestID: "r7", Subject: "author", AuthorKey: []byte("author-z")}, "analysis"); err != nil {
-		t.Fatal(err)
-	}
-	if n := count(t, s, `SELECT count(*) FROM analysis.entity_mentions WHERE content_id = 'media:m7'`); n != 0 {
-		t.Fatal("erased author's media mentions remain")
-	}
 }
 
 // analysis.erasure.mode: "record" stores the request and deletes, redacts
-// and suppresses nothing; the owner can apply it later. "off" ignores it.
+// and suppresses nothing. "off" ignores it.
 func TestErasureModes(t *testing.T) {
 	s := testStore(t)
 	s.ErasureMode = config.ErasureRecord
@@ -475,19 +463,11 @@ func TestErasureModes(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].RequestID != "r1" || rows[0].Done || rows[0].Mode != config.ErasureRecord {
 		t.Fatalf("list %+v %v", rows, err)
 	}
-	// The owner's explicit order applies it, once.
-	stats, err = s.ApplyRecordedErasure(ctx, "r1", "analysis")
-	if err != nil || stats["analyses"] != 1 {
-		t.Fatalf("apply: %v %v", stats, err)
+	if r, err := s.RecordedErasure(ctx, "r1"); err != nil || r.Subject != "author" || r.Done {
+		t.Fatalf("read back %+v %v", r, err)
 	}
-	if n := count(t, s, `SELECT count(*) FROM analysis.content_items WHERE author_key IS NULL AND text IS NULL`); n != 2 {
-		t.Fatal("applied erasure left the author's items")
-	}
-	if st, _ := s.ApplyRecordedErasure(ctx, "r1", "analysis"); st["already_done"] != 1 {
-		t.Fatal("erasure applied twice")
-	}
-	if _, err := s.ApplyRecordedErasure(ctx, "missing", "analysis"); err == nil {
-		t.Fatal("unknown request applied")
+	if _, err := s.RecordedErasure(ctx, "missing"); err == nil {
+		t.Fatal("unknown request found")
 	}
 	// "off": nothing is stored or deleted.
 	s.ErasureMode = config.ErasureOff

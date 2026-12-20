@@ -171,7 +171,7 @@ A comment stored before (or by an older version) keeps its stored reason, or non
   - moves a sample comment still waiting in the queue up to normal priority, with reason `top`.
   A comment once read stays read: dropping out of the top later changes nothing.
 - **The budget:** the caps stay (`analysis.budget.daily_usd`, $60; each route's `daily_usd`, the comment route $40 in production). When the day's spend reaches `sample_budget_share` (0.8) of the day's cap, or a route's spend that share of its own cap (the comment route at $32), only that route's live items are claimed (urgent and normal priority: brand, hot, top and posts); sample comments (background priority) wait for the next day. At a cap everything on it stops, as before.
-- **Erasure (apply mode):** an erased author's or source's held comments and counts are deleted with the rest.
+- **Erasure (D-098):** an erased account's held comments stay, with their counts, under its replacement ID (the account is replaced in the held copy too). See [Erasure](#erasure).
 - **To read it:** `sb-analysis stats` prints per platform and Iraq day the new comments read by reason and those held. Only the sample scales to all comments (×1/share); brand, hot and top reads are chosen, not random.
 - **Watch:** `sb_analysis_comment_reads_total{platform,reason}` (new comments queued to be read, by reason), `sb_analysis_comment_counts_total` (comment counts received without their text); the log line `analysis: comments ranked`.
 - **Off:** `always_top: 0` stops holding, ranking and reading `content.metrics.v1`; `always_brand: false` stops the brand reason for keywords (tracked entities named in a comment still make it urgent, as before, while `analysis.urgent.tracked_entities` is on).
@@ -360,7 +360,7 @@ Since the owner's D-094 (20 Dec 2026), the vectors can come from OpenAI's embedd
 - **Budget:** its own line, `analysis.embed.daily_usd` (3), inside `analysis.budget.daily_usd`. When the line or the day's total is reached, batches wait in the queue: the role logs `analysis: embeddings wait, budget reached` at most every 10 minutes and checks again after 10 minutes. Nothing is lost; the queue (`sb_analysis_embed_pending`) grows until the next day.
 - **Watch:** `sb_analysis_embeddings_total{outcome="deferred"}` (waiting for budget) and `{outcome="failed"}` (an error from the API, logged as `analysis: embed` with OpenAI's message; the batch goes back for a minute). Tokens and cost also show in `sb_analysis_tokens_total{route="embed"}` and `sb_analysis_cost_usd_total{route="embed"}`.
 - **Off:** `config.analysis.embed.enabled: false`. The queue and the vectors stay.
-- **Erasure (apply mode):** an erased item's vector and queue place are deleted.
+- **Erasure (D-098):** an erased account's items keep their vectors (their text stays), under its replacement ID. A collector's redaction in apply mode deletes the item's vector and queue place.
 
 ## Faces (REQ-028)
 
@@ -428,7 +428,7 @@ The owner's D-095: every face is checked, linked to a known person or grouped as
     - One-face groups unseen for `single_days` (90) leave the search index, so it stays small; they are still found by their centre.
     - **Tables:** `analysis.persons`, `analysis.face_proposals` (migration 00026), and `analysis.face_groups`, made at start like `analysis.faces`, which gains each face's group, person, outcome and scores.
     - The thresholds are first guesses (SFace's own line is 0.363): the calibration in F3b sets them.
-  - **Erasure:** in apply mode, the erased subject's media are unlinked. A file no other media carries goes with its faces, and its crops are deleted from the bucket by the media role, within a minute (they wait in `analysis.face_crop_deletes`). The faces leave their groups, whose counts and centres are worked out again. In record mode, production's mode today, nothing changes.
+  - **Erasure (D-098):** applying an account's erasure unlinks its profile pictures and banners. A file no other media carries goes with its faces, and its crops are deleted from the bucket by the media role, within a minute (they wait in `analysis.face_crop_deletes`). The faces leave their groups, whose counts and centres are worked out again. Faces in its posts' photos stay, under its replacement ID. A person's erasure (`person:<n>`) deletes the faces linked to them and their person record; their groups open again. In record mode, production's mode today, nothing changes. See [Erasure](#erasure).
 - **Watch:**
   - `sb_analysis_face_files_total{outcome}`, the files looked at:
     - checked: sent and kept;
@@ -451,9 +451,9 @@ The owner's D-095: every face is checked, linked to a known person or grouped as
 Since 20 Dec 2026 (the owner: "Show the names and all information of all accounts/pages not just codes"), every account a contract record names is kept in `analysis.accounts` by its latest handle, display name and link. That covers a post's account and author, a comment's author, and the accounts a post mentions, tags or has as co-authors; fbs's posts give their page's name. An unchanged name writes nothing. A comment whose author the platform hides has no name: the platform never sends it.
 - The agent views `agent.items`, `agent.texts` and `agent.mentions` show `source_handle`, `source_name`, `author_id`, `author_handle` and `author_name` next to the IDs.
 - **On the published records** (contracts v1.3.0/v1.4.0): `analysis.result.v1` carries `account_handle`, `account_name`, `author_handle` and `author_name`; `analysis.media.v1` carries the account's and, for a file whose item has another author (a comment's photo), `author_id`, `author_handle` and `author_name`; `analysis.author.v1` carries `author_handle` and `author_name`. They are the latest known names from `analysis.accounts`, read when the record is written (one read for a whole batch of results); an account with no stored name falls back to the item's source name. A hidden author has none.
-  - **Erasure:** a record already published keeps the name until the topic's retention ends (the platform sets it; `configs/topics.yaml` has 7 days for `analysis.result.v1` and `analysis.media.v1`, 30 for `analysis.author.v1`); records written after the erasure have none (its `analysis.accounts` row is gone).
+  - **Erasure:** a record already published keeps the name until the topic's retention ends (the platform sets it; `configs/topics.yaml` has 7 days for `analysis.result.v1` and `analysis.media.v1`, 30 for `analysis.author.v1`); records written after the erasure have none (its `analysis.accounts` row is gone). Republishing them under the replacement ID is D-098 E2.
 - Unchanged: tagged people's names are still hidden in text sent to the AI provider, and phones and emails are masked in `agent.texts`, until the owner decides otherwise (a legal point put to the owner).
-- With `analysis.erasure.mode: apply`, an author's or source's erasure deletes its row, and records naming it later don't add it back.
+- With `analysis.erasure.mode: apply`, an account's personal-data erasure (D-098) deletes its row, and records naming it later don't add it back.
 
 ## How a match was found
 
@@ -578,31 +578,41 @@ Since 20 Dec 2026 (the owner; contracts v1.4.0; the master confirmed the design)
 - **The record** (`CandidateScore`): `relevance.score` is analysis's own score, 0 to 1 (the candidate's own score, on the collector's scale, is not carried); `matched_keyword_ids` are the list's IDs (a variant's hit counts as its keyword; the candidate's own valid IDs are kept); `matched_rules` keeps the candidate's rules and adds `place-<id>`, `script-arabic` and `lang-ckb` (Kurdish letters in the name or bio); `matched_entity_ids` are the tracked entities in the name, bio or evidence; `topic_matches` are the topics of its analysed posts, `matched_by: ai`, the score being the share of posts with that topic (the 10 closest, closest first, also in `topics`); `inputs` lists what was read; `candidate_event_id` is the candidate event scored; `provenance.analysis_version` counts the account's scores (keep the highest).
 - **When it is scored again:** a new or changed candidate record, a new profile for its account, and every `rescore_every` (24 hours: its posts, the keyword list and the tracked entities change). A score is published only when it differs from the last one (its hash covers what was read and found, the rules' version and the bands); a candidate republished with only its outcome changed scores the same and is not sent again, so `candidate_event_id` stays the event first scored that way.
 - **The topic:** the platform creates `analysis.candidate_score.v1`, compacted, with write for the analysis user. Until it exists, the relay holds these records and retries (`sb_analysis_outbox_held`); other topics are not held up. On a local broker, `sb-analysis kafka-topics` creates it compacted (and the two input topics).
-- **Erasure (apply mode):** an erased author's or source's candidates and scores are deleted, and each published score gets a tombstone, so the compacted topic forgets it.
+- **Erasure (D-098):** an erased account's candidates and scores are deleted, and each published score gets a tombstone, so the compacted topic forgets it. A later candidate or profile for the account is dropped.
 - **Watch:** `sb_analysis_candidates_received_total{kind}` (candidate, account), `sb_analysis_candidate_scores_total{outcome}` (published, unchanged, undecodable), `sb_analysis_candidates_pending` (should stay near 0), `sb_analysis_published_total{topic="analysis.candidate_score.v1"}`; the log line `analysis: candidate scores`.
 - **Later, not now** (the master, 20 Dec): Haiku for the medium band, and embedding topic matches, once the new server runs and the budget is back on.
 
 ## Erasure
 
-`fb.erasure.v1` and `content.erasure.v1` reach the ingest role. **What happens is set by `analysis.erasure.mode`:**
+Personal data is erased from **`lifecycle.erasure.v1`** requests (contracts v1.8.0, the owner's D-098): "not delete the posts and their data, just delete the personal information". The ingest role reads the topic in its own consumer group, `analysis-erasure` (`analysis.erasure.consumer_group`; the platform grants it Read). `fb.erasure.v1` and `content.erasure.v1` requests are **recorded only, never applied** (D-098), whatever the mode.
+
+**What happens is set by `analysis.erasure.mode`:**
 
 | Mode | Effect |
 |---|---|
-| **`record`** (default; the owner keeps all data) | The request is stored in `analysis.erasures` (subject type and key, `mode = record`) and **nothing is deleted, redacted or suppressed**. A comment the collector later publishes as `redacted` keeps its text and results here (counted as `RedactedKept`). |
+| **`record`** (default; production today) | The request is stored in `analysis.erasures` (`mode = record`) and **nothing is deleted, replaced or suppressed**. A `lifecycle.erasure.v1` request waits, with its subject, until apply mode applies it. A comment the collector later publishes as `redacted` keeps its text and results here (counted as `RedactedKept`). |
 | `off` | The event is counted and logged, nothing else. |
-| `apply` | The data is deleted (below). |
+| `apply` | `lifecycle.erasure.v1` requests are applied as they arrive, and those record mode kept within a minute (oldest first, 20 at a time). **Only with the hash key** (below); without it they wait. The master switches to apply after D-098 E2 is merged and pinned. A collector's redaction then deletes the item's text, as before. |
 
-**What a deletion does** (in `apply` mode, or with `sb-analysis erasures apply`):
-- **author:** their items are redacted and their analyses, mentions, media analyses, bot state and correction log deleted;
-- **source:** everything of the page is deleted;
-- the subject goes into `analysis.erased_subjects`, so later items and late batch results are dropped;
-- pending media jobs are acknowledged.
+**What applying an account's erasure does** (`<platform>:account:<id>`, with its `replacement_id` `<platform>:account:erased:<random>`):
+- **Deleted:** its profile (handle, name, bio in `analysis.accounts`), its author flags and their correction log (`analysis.authors`, `analysis.author_overrides`), its candidates and scores (with a tombstone on the compacted topic), its profile pictures and banners (jobs, analysis, logo mentions, faces and crops; pending files are acknowledged so the collector deletes them). A person seeded from it loses the link.
+- **Kept, under the replacement ID:** its posts, comments and replies with their text as written, their analyses (every version), mentions, embeddings, queue places, media files and their analysis, faces in those files, held comments, client source lists and rollups. Where it was the source, the source name is cleared. Rollup days are worked out again.
+- **Suppressed:** a keyed hash of its ID (HMAC-SHA256 with the hash key) is kept in `analysis.erasure_suppressions` with its replacement. Content arriving later is stored under the same replacement; a later profile, candidate, profile picture or banner is dropped. The first replacement recorded for an account stays.
+- Once applied, the request keeps the hash, not the ID (`subject_key` is cleared). Subject IDs are never logged, only request IDs and counts.
+
+**A person's erasure** (`person:<n>`, the "erase a person" action): the faces linked to them, their person record and their possible matches are deleted, and their crops are deleted from the bucket. Their groups lose the link and open again. The media stay.
+
+**Applying again** changes nothing new, and finds rows a restore brought back. Requests replayed from the topic are applied again the same way.
+
+**Hash key:** `ANALYSIS_ERASURE_HASH_KEY`, 64 hex characters (32 bytes, decoded as hex) derived by the platform from its seed, so it never changes and comes back with the seed after a restore (platform PR #256), in the analysis namespace's `platform-credentials` (the chart reads it into `SB_ANALYSIS_ANALYSIS__ERASURE__HASH_KEY`; key name `erasure.hashKey`). Never printed or logged. Record mode works without it; apply refuses without it, and the requests wait (`sb_analysis_erasures_pending` and an error log each minute).
+
+**Metrics:** `sb_analysis_erasures_total{subject}` (`account` and `person` from `lifecycle.erasure.v1`; `author` and `source` from `fb.erasure.v1`; `invalid` counts records that aren't a valid personal-data erasure: skipped, with a warning naming the offset), `sb_analysis_erasures_pending` (requests waiting), `sb_analysis_erasure_replaced_total{kind}` (later records naming an erased account: `items` stored under its replacement; `pictures`, `profiles` and `candidates` dropped).
 
 **Commands:**
-- `sb-analysis erasures list`: the requests received, their mode and whether they were applied (no content).
-- `sb-analysis erasures apply --request <id> --yes-delete`: applies one recorded request, **on the owner's written order only**. It can't be undone. On the pilot: `make analysis-cmd ARGS='erasures apply --request <id> --yes-delete'`.
+- `sb-analysis erasures list`: the requests received, their mode and whether they were applied (no subject IDs).
+- `sb-analysis erasures apply --request <id> --yes-delete`: applies one waiting `lifecycle.erasure.v1` request, **on the owner's written order only**, whatever the mode. It needs the hash key and can't be undone. `fb.erasure.v1` requests are refused. On the pilot: `make analysis-cmd ARGS='erasures apply --request <id> --yes-delete'`.
 
-Only fbs creates these requests, through its admin-only API (`POST /erasure-requests`, `DELETE /pages/{id}?purge=true`).
+**Not yet (D-098 E2):** republishing the affected `analysis.result.v1` and `analysis.media.v1` records with the replacement ID and a higher version, and stopping `analysis.author.v1` for the subject.
 
 ## Entities: brand list and review
 

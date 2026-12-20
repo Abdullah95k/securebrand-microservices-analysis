@@ -76,7 +76,8 @@ future normalisers ──content.item.v1────────┤
                                                      └──► fb.media.processed.v1 (acks)
 fb.media.ready.v1 ──► media worker: S3 → resize / ffmpeg key frames + STT → vision model
                        → media_analyses (+ logo mentions) → ack via outbox
-fb.erasure.v1, content.erasure.v1 ──► erasure handler: delete analysis data, suppress subject
+lifecycle.erasure.v1 ──► erasure handler: delete personal data, replace the subject, suppress it
+fb.erasure.v1, content.erasure.v1 ──► recorded only (D-098)
 rollup job (dirty days) ──► rollup_* tables            future: ClickHouse ◄── analysis.result.v1
 ```
 
@@ -582,12 +583,14 @@ Example retrieval returns at most 20 texts per call, with phones and e-mails mas
 
 ## 13. Erasure and privacy
 
-- **Erasure mode** (`analysis.erasure.mode`, default **`record`**): the owner keeps all data. An erasure event is stored with its subject and **deletes nothing**: no deletion, no redaction of later redacted comments, no suppression. The owner can apply a recorded request later (`sb-analysis erasures apply --request <id> --yes-delete`). `off` ignores events. `apply` deletes as below.
-- **Erasure** (`fb.erasure.v1` via the adapter, `content.erasure.v1` natively), in `apply` mode or when the owner applies a request, idempotent and logged in `erasures`:
-  - **author:** delete the author's items' text, analyses, mentions, media analyses and behaviour profile (`authors`), then mark the affected rollup days dirty;
-  - **source:** delete everything from that source (items, analyses, mentions, media), plus its rows in the per-source rollups;
-  - **both:** record the subject in `erased_subjects`, so late items and in-flight batch results for it are dropped at write time; delete pending queue and media rows.
-  - **ClickHouse (later):** consumes the same erasure topics and runs lightweight deletes.
+- **Erasure mode** (`analysis.erasure.mode`, default **`record`**): the owner keeps all data. An erasure request is stored with its subject and **changes nothing**: no deletion, no replacement, no redaction of later redacted comments, no suppression. `off` ignores requests. `apply` applies `lifecycle.erasure.v1` requests as below, only with the hash key (`analysis.erasure.hash_key`); record-mode requests then apply within a minute. The owner can apply one waiting request (`sb-analysis erasures apply --request <id> --yes-delete`).
+- **Erasure of personal data** (owner D-098, 20 Dec: "not delete the posts and their data just delete the personal information"; `lifecycle.erasure.v1`, contracts v1.8.0, compacted, keyed by subject; own consumer group `analysis-erasure`). Idempotent and logged in `erasures`; replaying the topic applies the same requests again:
+  - **account** (`<platform>:account:<id>`, with `replacement_id` `<platform>:account:erased:<random>`): delete its profile fields, author flags and their log, candidates and scores (tombstones on the compacted topic), and its profile pictures and banners (rows, analysis, mentions, faces and crops). Keep its content and the content's analysis, with the text as written, and replace the ID with the replacement everywhere (items, analyses, mentions, embeddings, queue, media, faces in content, held comments, client sources, rollups). Rollup days are marked dirty;
+  - **person** (`person:<n>`, the "erase a person" action): delete the faces linked to the person, their person record and proposals; their groups open again. Media stay;
+  - **suppression:** a keyed hash of an erased account's ID (HMAC-SHA256, `ANALYSIS_ERASURE_HASH_KEY`) maps to its replacement in `erasure_suppressions`. Later content is stored under the same replacement; a later profile, candidate, picture or banner is dropped. Writes take the erasure lock shared and an apply records its suppression under it exclusively first, so nothing written in between escapes. The request keeps the hash, not the ID, once applied;
+  - **republishing (E2):** the affected `analysis.result.v1` and `analysis.media.v1` records are published again with the replacement and a higher version; `analysis.author.v1` is no longer sent for the subject (not compacted, so no tombstone);
+  - **`fb.erasure.v1`, `content.erasure.v1`:** recorded only, never applied (D-098). Subjects erased before D-098 in `erased_subjects` stay suppressed;
+  - **ClickHouse:** the platform rewrites its copy from the same topic.
 - **Data minimisation:**
   - LLMs receive only text (with phones and e-mails masked), post context and media. They never receive author names, ids or keys;
   - **tagged people are hidden** (`analysis.privacy.mask_tagged_users`, default on). The names of accounts tagged in a text are replaced with `@user` in everything sent: items, the post shown as context, a parent comment, a media owner's text, entity-curation examples and the evaluation sample. Tagged names that are unambiguous registry entities (brands, public figures) stay readable. The stored text stays exactly as received; the tag positions are kept beside it (`content_items.tag_spans`). Facebook gives tag positions in UTF-16 units, and they are converted exactly; a position that misses the name falls back to the name itself. Names people type without tagging can't be found reliably and are still sent;

@@ -49,6 +49,11 @@ still start, and the media worker says so and finds no faces. */}}
   valueFrom:
     secretKeyRef: {name: {{ .Values.platformCredentials.secret }}, key: {{ .Values.faces.bucketKey | default "S3_BUCKET_FACES" }}, optional: true}
 {{- end }}
+{{- /* The key of erased accounts' hashes (D-098). Optional: without it the
+pods start, and account erasures wait (sb_analysis_erasures_pending). */}}
+- name: SB_ANALYSIS_ANALYSIS__ERASURE__HASH_KEY
+  valueFrom:
+    secretKeyRef: {name: {{ .Values.platformCredentials.secret }}, key: {{ .Values.erasure.hashKey | default "ANALYSIS_ERASURE_HASH_KEY" }}, optional: true}
 {{- end }}
 {{- if .Values.aiProvider.enabled }}
 - name: SB_ANALYSIS_ANALYSIS__PROVIDERS__{{ .Values.aiProvider.provider | upper }}__API_KEY

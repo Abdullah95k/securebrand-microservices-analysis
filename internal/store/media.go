@@ -29,9 +29,31 @@ func (s *Store) InsertMediaJobs(ctx context.Context, jobs []*core.MediaJob, cons
 	n := 0
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		n = 0
+		// An erased account's pictures aren't kept; its other files are,
+		// under its replacement (D-098).
+		var ids []string
+		for _, j := range jobs {
+			ids = append(ids, j.SourceID, j.OwnerContentID)
+		}
+		sup, err := s.suppressions(ctx, tx, ids)
+		if err != nil {
+			return err
+		}
 		for _, j := range jobs {
 			if j.MediaID == "" || j.Bucket == "" || j.Key == "" {
 				continue
+			}
+			if rep, ok := sup[j.OwnerContentID]; ok && j.Describes(j.OwnerContentID) {
+				if err := ackTx(ctx, tx, j, consumer, "skipped", "erased_subject", "erased subject"); err != nil {
+					return err
+				}
+				s.countReplaced("pictures", 1)
+				continue
+			} else if ok {
+				j.ReplaceAccount(j.OwnerContentID, rep)
+			}
+			if rep, ok := sup[j.SourceID]; ok {
+				j.ReplaceAccount(j.SourceID, rep)
 			}
 			var erased bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.erased_subjects WHERE subject_type = 'source' AND subject_key = $1)`,

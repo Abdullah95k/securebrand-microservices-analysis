@@ -129,7 +129,7 @@ func TestWorkerEmbedsAnalysedItems(t *testing.T) {
 	ctx := context.Background()
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	mk := func(id, text string) *core.Item {
-		return &core.Item{ContentID: id, Platform: "facebook", Kind: core.KindComment, SourceID: "fb:page:1", ThreadID: "fb:post:1",
+		return &core.Item{ContentID: id, Platform: "facebook", Kind: core.KindComment, SourceID: "fb:account:1", ThreadID: "fb:post:1",
 			ParentID: "fb:post:1", CreatedAt: at, ObservedAt: at, Text: text, Status: core.StatusVisible}
 	}
 	analyse(t, s, mk("fb:comment:1", "بغداد اليوم"))
@@ -199,15 +199,18 @@ func TestWorkerEmbedsAnalysedItems(t *testing.T) {
 	if err := s.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.embeddings WHERE content_id = 'fb:comment:3'`).Scan(&left); err != nil || left != 0 {
 		t.Fatalf("a failed batch stored a vector (%d, %v)", left, err)
 	}
-	// An erased source's items lose their vectors and queue places.
+	// An erased account's items keep their vectors (owner D-098: the text
+	// stays), under its replacement ID.
 	s.ErasureMode = config.ErasureApply
-	if _, err := s.Erase(ctx, core.Erasure{RequestID: "r1", Subject: "source", SourceID: "fb:page:1"}, "analysis"); err != nil {
+	s.ErasureKey = []byte(strings.Repeat("k", 32))
+	if _, err := s.ErasePersonal(ctx, core.PersonalErasure{RequestID: "r1", Subject: core.ErasureAccount, Platform: "fb",
+		SubjectID: "fb:account:1", ReplacementID: "fb:account:erased:r1"}, "analysis"); err != nil {
 		t.Fatal(err)
 	}
-	var vecs, queued int
-	if err := s.DB.QueryRow(ctx, `SELECT (SELECT count(*) FROM analysis.embeddings), (SELECT count(*) FROM analysis.embed_queue)`).Scan(&vecs, &queued); err != nil ||
-		vecs != 0 || queued != 0 {
-		t.Fatalf("after the source's erasure: %d vectors, %d queued (%v)", vecs, queued, err)
+	var vecs, under int
+	if err := s.DB.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE source_id = 'fb:account:erased:r1') FROM analysis.embeddings`).
+		Scan(&vecs, &under); err != nil || vecs == 0 || under != vecs {
+		t.Fatalf("after the account's erasure: %d vectors, %d under the replacement ID (%v)", vecs, under, err)
 	}
 }
 

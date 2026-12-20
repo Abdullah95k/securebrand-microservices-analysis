@@ -2,12 +2,9 @@ package store
 
 import (
 	"context"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -16,34 +13,22 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 )
 
-// Erase handles an erasure event as analysis.erasure.mode says:
-//   - "record" (the default, and what an unset or unknown mode does) stores
-//     the request and deletes nothing, so the owner can apply it later
-//     (ApplyRecordedErasure);
-//   - "off" ignores it;
-//   - "apply" deletes everything the analysis service holds about the
-//     author or source: the text of their items, analyses, entity
-//     mentions, media analyses, faces found in their media (with the
-//     crops), queue entries and media jobs. The subject is remembered so
-//     their later items are dropped. Idempotent: an erasure already done is
-//     not repeated. Media files still pending are acknowledged so the
-//     collector deletes them.
-func (s *Store) Erase(ctx context.Context, e core.Erasure, consumer string) (map[string]int64, error) {
-	switch s.ErasureMode {
-	case config.ErasureApply:
-		return s.applyErasure(ctx, e, consumer)
-	case config.ErasureOff:
+// Erase handles an fb.erasure.v1 event. Owner D-098: these are recorded,
+// never applied. In "record" and "apply" modes (and an unset or unknown
+// one) the request is stored, deleting nothing; "off" ignores it. Personal
+// data is erased from lifecycle.erasure.v1 requests (ErasePersonal).
+func (s *Store) Erase(ctx context.Context, e core.Erasure, _ string) (map[string]int64, error) {
+	if s.ErasureMode == config.ErasureOff {
 		return map[string]int64{"ignored": 1}, nil
-	default: // record, and any unset or unknown mode: never delete by default
-		_, err := s.DB.Exec(ctx, `INSERT INTO analysis.erasures (request_id, subject, subject_key, mode, stats)
-			VALUES ($1, $2, $3, 'record', '{"recorded": 1}') ON CONFLICT (request_id) DO NOTHING`,
-			e.RequestID, e.Subject, adapter.SubjectKey(&e))
-		return map[string]int64{"recorded": 1}, err
 	}
+	_, err := s.DB.Exec(ctx, `INSERT INTO analysis.erasures (request_id, subject, subject_key, mode, stats)
+		VALUES ($1, $2, $3, 'record', '{"recorded": 1}') ON CONFLICT (request_id) DO NOTHING`,
+		e.RequestID, e.Subject, adapter.SubjectKey(&e))
+	return map[string]int64{"recorded": 1}, err
 }
 
-// DeletesOnErasure reports whether erasures and redactions delete data:
-// only in "apply" mode.
+// DeletesOnErasure reports whether a collector's redaction deletes the
+// item's text: only in "apply" mode.
 func (s *Store) DeletesOnErasure() bool { return s.ErasureMode == config.ErasureApply }
 
 // RecordedErasure is an erasure request stored by "record" mode.
@@ -72,211 +57,15 @@ func (s *Store) RecordedErasures(ctx context.Context, limit int) ([]RecordedEras
 	return out, rows.Err()
 }
 
-// ApplyRecordedErasure deletes the data of an erasure request that
-// "record" mode stored: the owner's explicit order, whatever the mode.
-// consumer names this service in the acknowledgements of the subject's
-// pending media.
-func (s *Store) ApplyRecordedErasure(ctx context.Context, requestID, consumer string) (map[string]int64, error) {
-	var r RecordedErasure
-	err := s.DB.QueryRow(ctx, `SELECT subject, coalesce(subject_key, '') FROM analysis.erasures WHERE request_id = $1`,
-		requestID).Scan(&r.Subject, &r.SubjectKey)
+// RecordedErasure reads one erasure request by its ID.
+func (s *Store) RecordedErasure(ctx context.Context, requestID string) (RecordedErasure, error) {
+	r := RecordedErasure{RequestID: requestID}
+	err := s.DB.QueryRow(ctx, `SELECT subject, mode, received_at, done_at IS NOT NULL FROM analysis.erasures WHERE request_id = $1`,
+		requestID).Scan(&r.Subject, &r.Mode, &r.ReceivedAt, &r.Done)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("no erasure request %q", requestID)
+		return r, fmt.Errorf("no erasure request %q", requestID)
 	}
-	if err != nil {
-		return nil, err
-	}
-	// applyErasure itself skips a request already done.
-	e := core.Erasure{RequestID: requestID, Subject: r.Subject}
-	switch r.Subject {
-	case "author":
-		k, err := hex.DecodeString(r.SubjectKey)
-		if err != nil || len(k) == 0 {
-			return nil, fmt.Errorf("erasure %q: no author key recorded", requestID)
-		}
-		e.AuthorKey = k
-	case "source":
-		if r.SubjectKey == "" {
-			return nil, fmt.Errorf("erasure %q: no source recorded", requestID)
-		}
-		e.SourceID = r.SubjectKey
-	default:
-		return nil, fmt.Errorf("erasure %q: unknown subject %q", requestID, r.Subject)
-	}
-	return s.applyErasure(ctx, e, consumer)
-}
-
-// applyErasure deletes the subject's analysis data and remembers the
-// subject, so its later items are dropped at ingest.
-func (s *Store) applyErasure(ctx context.Context, e core.Erasure, consumer string) (map[string]int64, error) {
-	stats := map[string]int64{}
-	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		var done bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.erasures WHERE request_id = $1 AND done_at IS NOT NULL)`,
-			e.RequestID).Scan(&done); err != nil {
-			return err
-		}
-		if done {
-			stats["already_done"] = 1
-			return nil
-		}
-		key := adapter.SubjectKey(&e)
-		if _, err := tx.Exec(ctx, `INSERT INTO analysis.erased_subjects (subject_type, subject_key) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-			e.Subject, key); err != nil {
-			return err
-		}
-		var where string
-		var arg any
-		switch e.Subject {
-		case "author":
-			where, arg = "author_key = $1", e.AuthorKey
-		case "source":
-			where, arg = "source_id = $1", e.SourceID
-		default:
-			return fmt.Errorf("erasure: unknown subject %q", e.Subject)
-		}
-		rows, err := tx.Query(ctx, `SELECT created_at, content_id FROM analysis.content_items WHERE `+where, arg)
-		if err != nil {
-			return err
-		}
-		var keys []itemKey
-		for rows.Next() {
-			var k itemKey
-			if err := rows.Scan(&k.createdAt, &k.contentID); err != nil {
-				rows.Close()
-				return err
-			}
-			keys = append(keys, k)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		// A source erasure deletes the items; an author erasure keeps an
-		// empty row (redacted) so a re-scrape cannot bring the text back
-		// even before the suppression list is checked.
-		n, err := eraseItems(ctx, tx, s, keys, e.Subject == "author")
-		if err != nil {
-			return err
-		}
-		// Their held comments (owner D-093), never read, go as well.
-		col := "author_key"
-		if e.Subject == "source" {
-			col = "source_id"
-		}
-		held, err := eraseHolds(ctx, tx, col, arg)
-		if err != nil {
-			return err
-		}
-		stats["held_comments"] = held
-		if e.Subject == "author" {
-			// The author's behaviour profile (bot detection) goes too.
-			tag, err := tx.Exec(ctx, `DELETE FROM analysis.authors WHERE author_key = $1`, e.AuthorKey)
-			if err != nil {
-				return err
-			}
-			stats["authors"] = tag.RowsAffected()
-			if _, err := tx.Exec(ctx, `DELETE FROM analysis.author_overrides WHERE author_key = $1`, e.AuthorKey); err != nil {
-				return err
-			}
-			// Their handle and name (a contract author's key is their
-			// account ID; fbs's hashed keys name no account).
-			if id := string(e.AuthorKey); utf8.ValidString(id) {
-				if _, err := tx.Exec(ctx, `DELETE FROM analysis.accounts WHERE account_id = $1`, id); err != nil {
-					return err
-				}
-				// Their discovery candidates and scores (a tombstone on
-				// the compacted topic for each published one).
-				n, err := eraseCandidates(ctx, tx, id)
-				if err != nil {
-					return err
-				}
-				stats["candidates"] = n
-			}
-		}
-		for k, v := range n {
-			stats[k] = v
-		}
-		if e.Subject == "source" {
-			// Media of the source: analyses, mention rows and pending jobs.
-			tag, err := tx.Exec(ctx, `DELETE FROM analysis.entity_mentions WHERE source_id = $1 AND content_id LIKE 'media:%'`, e.SourceID)
-			if err != nil {
-				return err
-			}
-			stats["media_mentions"] = tag.RowsAffected()
-			tag, err = tx.Exec(ctx, `DELETE FROM analysis.media_analyses WHERE source_id = $1`, e.SourceID)
-			if err != nil {
-				return err
-			}
-			stats["media_analyses"] = tag.RowsAffected()
-			if err := s.ackPendingMedia(ctx, tx, `source_id = $1`, e.SourceID, consumer); err != nil {
-				return err
-			}
-			// Faces in the source's media (REQ-028), and their crops.
-			fs, err := eraseFaces(ctx, tx, `source_id = $1`, e.SourceID)
-			if err != nil {
-				return err
-			}
-			for k, v := range fs {
-				stats[k] = v
-			}
-			for _, t := range []string{"rollup_topic_daily", "rollup_source_daily", "rollup_entity_daily"} {
-				tag, err := tx.Exec(ctx, `DELETE FROM analysis.`+t+` WHERE source_id = $1`, e.SourceID)
-				if err != nil {
-					return err
-				}
-				stats[t] = tag.RowsAffected()
-			}
-			if _, err := tx.Exec(ctx, `DELETE FROM analysis.client_sources WHERE source_id = $1`, e.SourceID); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `DELETE FROM analysis.accounts WHERE account_id = $1`, e.SourceID); err != nil {
-				return err
-			}
-			n, err := eraseCandidates(ctx, tx, e.SourceID)
-			if err != nil {
-				return err
-			}
-			stats["candidates"] = n
-		} else {
-			ids := make([]string, len(keys))
-			for i, k := range keys {
-				ids[i] = k.contentID
-			}
-			// Logos and entities seen in the author's media are stored as
-			// mentions of "media:<id>": remove them too.
-			tag, err := tx.Exec(ctx, `DELETE FROM analysis.entity_mentions WHERE content_id IN (
-				SELECT 'media:' || media_id FROM analysis.media_analyses WHERE owner_content_id = ANY($1)
-				UNION SELECT 'media:' || media_id FROM analysis.media_jobs WHERE owner_content_id = ANY($1))`, ids)
-			if err != nil {
-				return err
-			}
-			stats["media_mentions"] = tag.RowsAffected()
-			tag, err = tx.Exec(ctx, `DELETE FROM analysis.media_analyses WHERE owner_content_id = ANY($1)`, ids)
-			if err != nil {
-				return err
-			}
-			stats["media_analyses"] = tag.RowsAffected()
-			if err := s.ackPendingMedia(ctx, tx, `owner_content_id = ANY($1)`, ids, consumer); err != nil {
-				return err
-			}
-			// Faces in the author's media (REQ-028), and their crops.
-			fs, err := eraseFaces(ctx, tx, `owner_content_id = ANY($1)`, ids)
-			if err != nil {
-				return err
-			}
-			for k, v := range fs {
-				stats[k] = v
-			}
-		}
-		sb, _ := json.Marshal(stats)
-		_, err = tx.Exec(ctx, `INSERT INTO analysis.erasures (request_id, subject, subject_key, mode, done_at, stats)
-			VALUES ($1, $2, $3, 'apply', now(), $4)
-			ON CONFLICT (request_id) DO UPDATE SET done_at = now(), stats = EXCLUDED.stats, mode = 'apply'`,
-			e.RequestID, e.Subject, adapter.SubjectKey(&e), sb)
-		return err
-	})
-	return stats, err
+	return r, err
 }
 
 // eraseItems removes the analysis data of items. With keepRow the content

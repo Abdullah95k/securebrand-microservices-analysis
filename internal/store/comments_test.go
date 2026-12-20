@@ -157,15 +157,16 @@ func TestCommentReading(t *testing.T) {
 		t.Fatalf("unchanged counts put the post on the work list (%d)", n)
 	}
 
-	// An erased author's held comment goes, with its counts.
+	// An fb.erasure.v1 request for its author is only recorded (owner
+	// D-098): the held comment and its counts stay.
 	if _, err := s.Erase(ctx, core.Erasure{RequestID: "e-hold", Subject: "author", AuthorKey: []byte("u0")}, "analysis"); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, s, `SELECT count(*) FROM analysis.comment_holds WHERE content_id = $1`, ids[0]); n != 0 {
-		t.Fatal("an erased author's held comment was kept")
+	if n := count(t, s, `SELECT count(*) FROM analysis.comment_holds WHERE content_id = $1`, ids[0]); n != 1 {
+		t.Fatal("an fb.erasure.v1 request deleted a held comment")
 	}
-	if n := count(t, s, `SELECT count(*) FROM analysis.comment_ranks WHERE content_id = $1`, ids[0]); n != 0 {
-		t.Fatal("an erased author's comment counts were kept")
+	if n := count(t, s, `SELECT count(*) FROM analysis.comment_ranks WHERE content_id = $1`, ids[0]); n != 1 {
+		t.Fatal("an fb.erasure.v1 request deleted comment counts")
 	}
 }
 
