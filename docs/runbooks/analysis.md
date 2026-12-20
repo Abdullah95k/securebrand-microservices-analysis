@@ -367,7 +367,8 @@ Since the owner's D-094 (20 Dec 2026), the vectors can come from OpenAI's embedd
 The owner's D-095: every face is checked, linked to a known person or grouped as "Unknown person #N". Design: [`face-recognition-plan.md`](../master/face-recognition-plan.md).
 - **F1 (built):** the face server, its client, the settings and a benchmark.
 - **F2a (built):** the media worker sends the server every image it analyses and keeps the faces found (below, "Faces kept").
-- **To come:** video frames (F2b), then people and unknown groups (F3).
+- **F2b (built):** videos too: their frames go to the server, and each video keeps the best face of each person it shows, with the frame's time (below, "Videos").
+- **To come:** people and unknown groups (F3).
 - **The server:** the chart's `faces` component, built from this repository (`deploy/docker/Dockerfile --target analysis-faces`; the platform builds it and sets `faces.image`). Python with OpenCV 4.12:
   - YuNet (`face_detection_yunet_2023mar`, MIT) finds the faces;
   - SFace (`face_recognition_sface_2021dec`, Apache 2.0) turns each into 128 numbers.
@@ -399,16 +400,21 @@ The owner's D-095: every face is checked, linked to a known person or grouped as
     2. Run the bench against a folder of sample images on your own machine: `sb-analysis faces bench --url http://localhost:8080 --dir ./sample --repeat 5`.
     
     Keep the images off the repository.
-- **Faces kept (F2a).** With faces on, the media worker sends every image it analyses to the server: post images, comment images, covers, monitored accounts' profile pictures and banners, YouTube thumbnails (at full size). Commenters' avatars, GIFs and stickers are still skipped (D-061), and videos wait for F2b.
+- **Faces kept (F2a, F2b).** With faces on, the media worker sends every image it analyses to the server: post images, comment images, covers, monitored accounts' profile pictures and banners, YouTube thumbnails (at full size). Videos' frames go too (below). Commenters' avatars, GIFs and stickers are still skipped (D-061).
   - **The bucket:** `analysis.faces.bucket`, which the chart reads from `S3_BUCKET_FACES` in `platform-credentials` (the master: `securebrand-prod-faces`, no expiry, in the nightly copy to B2). analysis's S3 key must read and write it. The key is optional in the chart: without it, or with the bucket missing, the pods start and the media role logs `analysis: faces off, ...` and analyses as before. A restart picks the bucket up.
   - **Postgres:** the media role makes `analysis.faces` at start. Its vectors need pgvector, already there for the embeddings. Without it the role logs `faces off` and goes on without faces.
   - **What is stored**, per file (its SHA-256):
-    - `analysis.face_files`: the image size, the models, and faces found, kept and skipped (too small, turned, over the limit, blurred). A file the server can't read is kept as `unreadable`, so it isn't sent again.
-    - `analysis.faces`: per kept face, its box, landmarks, score, yaw, roll, sharpness, quality, vector (`halfvec(128)`) and crop key.
+    - `analysis.face_files`: the image size (a video's frames, as taken), the models, the pictures looked at (`frames`: 1 for an image), and faces found, kept and skipped (too small, turned, over the limit, blurred, or a video's `duplicate`). A file the server can't read is kept as `unreadable`, so it isn't sent again.
+    - `analysis.faces`: per kept face, its box, landmarks, score, yaw, roll, sharpness, quality, vector (`halfvec(128)`) and crop key; for a video, `frame_ms`, the frame's time (empty for an image).
     - `analysis.face_media`: every media item that carries the file, with its source and owning item.
-    - The crops in the bucket, as `<sha256>/<n>.jpg` (about 5 KB each).
+    - The crops in the bucket, as `<sha256>/<n>.jpg` for an image and `<sha256>/f<frame>-<n>.jpg` for a video (about 5 KB each).
     
     Nothing face-related is published or shown in the agent views yet (F4).
+  - **Videos (F2b).** The worker already takes up to `media.video.max_frames` (8) evenly spaced frames from a video for its vision call. With faces on it takes them at `analysis.faces.frame_side` (1024) pixels on the long side, but no larger than the video itself, sends each to the face server, and shrinks them to `media.video.frame_side` (512) for the vision call. ffmpeg still runs once, and the vision call's cost doesn't change.
+    - **The best face of each person** (the master, 20 Dec): two faces of one video are the same person when their similarity is `analysis.faces.video_same` (0.6) or more. Of each person, the face with the best quality is kept with its frame's time; the others are counted as `duplicate`. `analysis.faces.video_dedupe: false` keeps every frame's faces instead. 0.6 is a first guess, to be set by the calibration in F3.
+    - Boxes and landmarks are in the frame's pixels (`face_files.width` and `height`), not the video's.
+    - A frame the server can't read or refuses is passed over. A video none of whose frames it reads is kept as `unreadable`.
+    - While the vision budget is spent, a video is fetched once and its frames taken (without the audio) for its faces alone.
   - **Duplicates:** a file with the same SHA-256 as one looked at before is only linked, not sent again; that includes a file whose vision result is reused.
   - **Before the budget:** faces cost nothing. While the vision budget is spent, a file is fetched once for its faces and goes back to wait for the budget. When it comes back, its faces are known and it isn't sent again.
   - **When the server fails** (unreachable, an error, or a crop not written), the file goes back to the queue for `analysis.faces.retry_after` (2 minutes) without losing a try, and before its vision call. Within `media.video.frames_only_within` of its deadline (at least an hour), it is analysed without its faces. An image the server refuses (too large) is analysed without faces.
@@ -422,7 +428,7 @@ The owner's D-095: every face is checked, linked to a known person or grouped as
     - missed: near its deadline, analysed without its faces. Steady `unavailable` or any `missed` means the server or the bucket needs a look.
   - `sb_analysis_face_requests_total{outcome}`: ok; unreadable (an image OpenCV can't read); refused (too large, or a setting out of range); error (may pass on a retry).
   - `sb_analysis_face_request_seconds`, per image.
-  - `sb_analysis_faces_total{outcome}`: kept, small, turned, over_limit, blurred.
+  - `sb_analysis_faces_total{outcome}`: kept, small, turned, over_limit, blurred; duplicate (a video's same person, a better face of them kept; also counted in kept, which is per frame).
   - `sb_analysis_face_crop_deletes_total{outcome}`: deleted, failed (tried again).
 - **Legal points for the owner (not decided here):** face vectors and crops are biometric data, and private people's faces will be grouped. See section 10 of the design note.
 

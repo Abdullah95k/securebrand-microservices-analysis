@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,7 +20,10 @@ var ErrNoFFmpeg = errors.New("media: ffmpeg not found (build the image with --ta
 type Frames struct {
 	Dir    string
 	Images [][]byte
-	Audio  []byte // mono 16 kHz MP3, nil when the video has no audio
+	// TimesMS: each frame's time in the video, in milliseconds (about: the
+	// frame nearest each step of the interval).
+	TimesMS []int64
+	Audio   []byte // mono 16 kHz MP3, nil when the video has no audio
 }
 
 // Close removes the temporary files.
@@ -34,6 +38,14 @@ func (f *Frames) Close() error {
 // frames scaled to side pixels on the longer side, and the first
 // maxSeconds of audio.
 func ExtractFrames(ctx context.Context, ffmpeg, video, tempDir string, durationMS int64, maxFrames, side, maxSeconds int) (*Frames, error) {
+	return extractFrames(ctx, ffmpeg, video, tempDir, durationMS, maxFrames, side, side, maxSeconds, true)
+}
+
+// extractFrames is ExtractFrames with the frames' longer side between
+// floor and side: the video's own when it falls between (frames for faces
+// aren't enlarged past the video), and the audio only withAudio. floor ==
+// side scales every frame to side.
+func extractFrames(ctx context.Context, ffmpeg, video, tempDir string, durationMS int64, maxFrames, side, floor, maxSeconds int, withAudio bool) (*Frames, error) {
 	if _, err := exec.LookPath(ffmpeg); err != nil {
 		return nil, ErrNoFFmpeg
 	}
@@ -53,7 +65,8 @@ func ExtractFrames(ctx context.Context, ffmpeg, video, tempDir string, durationM
 	if interval < 1 {
 		interval = 1
 	}
-	scale := fmt.Sprintf("scale='if(gt(iw,ih),%d,-2)':'if(gt(iw,ih),-2,%d)'", side, side)
+	floor = min(floor, side)
+	scale := fmt.Sprintf("scale='if(gt(iw,ih),min(%d,max(%d,iw)),-2)':'if(gt(iw,ih),-2,min(%d,max(%d,ih)))'", side, floor, side, floor)
 	// Two decoding threads: ffmpeg's memory grows with its threads, and it
 	// counts against the container's limit (analysis.media.worker_memory_mib).
 	frameArgs := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "2", "-t", strconv.Itoa(int(dur) + 1), "-i", video,
@@ -66,13 +79,23 @@ func ExtractFrames(ctx context.Context, ffmpeg, video, tempDir string, durationM
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "f*.jpg"))
 	sort.Strings(files)
-	for _, p := range files {
+	for i, p := range files {
 		b, err := os.ReadFile(p) // #nosec G304 -- our temp dir
 		if err != nil {
 			_ = f.Close()
 			return nil, err
 		}
 		f.Images = append(f.Images, b)
+		// The fps filter's first frame is at the start, then one each
+		// interval.
+		f.TimesMS = append(f.TimesMS, int64(math.Round(float64(i)*interval*1000)))
+	}
+	if len(f.Images) == 0 {
+		_ = f.Close()
+		return nil, fmt.Errorf("%w: no frames extracted", ErrUndecodable)
+	}
+	if !withAudio {
+		return f, nil
 	}
 	audio := filepath.Join(dir, "audio.mp3")
 	audioArgs := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "2", "-i", video, "-vn", "-ac", "1", "-ar", "16000",
@@ -82,10 +105,6 @@ func ExtractFrames(ctx context.Context, ffmpeg, video, tempDir string, durationM
 		if b, err := os.ReadFile(audio); err == nil && len(b) > 1024 { // #nosec G304
 			f.Audio = b
 		}
-	}
-	if len(f.Images) == 0 {
-		_ = f.Close()
-		return nil, fmt.Errorf("%w: no frames extracted", ErrUndecodable)
 	}
 	return f, nil
 }

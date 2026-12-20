@@ -4,7 +4,7 @@
 
 > "I want all faces to be checked and ones we know we connect them to the person, while the ones we dont know we keep all the photos of the same person groups as unknown person with id number which we can either connect to another defined person or define them as a new person." (the owner)
 
-This note proposes the design, the contract shape, a CPU and storage estimate and a PR plan. The master's answers to section 9 are under it. **F1 is built** (section 11), and so is **F2a**, the faces of images (section 12); F2b (video frames) to F5 are not.
+This note proposes the design, the contract shape, a CPU and storage estimate and a PR plan. The master's answers to section 9 are under it. **F1 is built** (section 11), and so are **F2a**, the faces of images (section 12), and **F2b**, the faces of videos (section 13); F3 to F5 are not.
 
 ## In one paragraph
 
@@ -313,4 +313,14 @@ F2 is split in two: F2a (images) and F2b (video frames at 1024 px, the best face
   - A file another person's media still carries (a repost) stays.
   - Record mode changes nothing.
 - **Off by default.** With `faces.enabled`, the pods still start without `S3_BUCKET_FACES` or pgvector: the media role logs `faces off` and analyses as before.
-- **Not yet:** video frames (F2b); the sharpness floor (`min_sharpness` stays 0 until the stored faces of a first day are measured); matching, groups and actions (F3); publishing (F4).
+- **Not yet:** video frames (F2b, section 13); the sharpness floor (`min_sharpness` stays 0 until the stored faces of a first day are measured); matching, groups and actions (F3); publishing (F4).
+
+## 13. Built: F2b (faces of videos)
+
+- **Frames:** the worker already takes up to `media.video.max_frames` (8) evenly spaced frames for a video's vision call, with one ffmpeg run. With faces on, it takes them at `analysis.faces.frame_side` (1024) on the long side, never larger than the video itself (and never below `media.video.frame_side`, so the vision input doesn't change). Each frame goes to the face server; the vision call gets them shrunk to `media.video.frame_side` (512), so its cost is unchanged.
+- **Each frame's time** (`frame_ms`) is the step of the even spacing: frame *i* at about *i* × interval (the length, capped at `media.video.max_seconds`, divided by `max_frames`, at least a second).
+- **The best face per person per video** (the master's answer 4): the faces of all the frames, best quality first; a face whose similarity to one kept already is `analysis.faces.video_same` (0.6) or more is the same person and is counted as a `duplicate` (new column `analysis.face_files.duplicate`, migration 00024; `sb_analysis_faces_total{outcome="duplicate"}`). `analysis.faces.video_dedupe: false` keeps every frame's faces. 0.6 is a first guess, above SFace's usual 0.363 line because faces of one video are more alike than faces across files; the F3 calibration sets it.
+- **Stored** as for images, plus `frame_ms`. `face_files.frames` counts the frames read, and its width and height are the frames', which the boxes use. Crops as `<sha256>/f<frame>-<n>.jpg`. A video without an announced SHA-256 is keyed by its file's.
+- **Failures:** a frame the server can't read or refuses is passed over. A video none of whose frames it reads is kept as `unreadable`, unless it refused one (then nothing is kept, as for an image). The server unreachable, or a crop not written, sends the video back to the queue as for an image; the STT slot it held is freed.
+- **Before the budget, and on reuse:** a video is fetched and its frames taken (without the audio) for its faces alone, once, as for an image.
+- **Not yet:** the sharpness floor; matching, groups and actions (F3); publishing (F4).

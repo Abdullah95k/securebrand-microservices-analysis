@@ -1,10 +1,13 @@
 package media_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"image"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -16,27 +19,38 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
 
-// finder stands in for the face server: n faces per image, or err.
+// finder stands in for the face server: n faces per image (face i the
+// same person in every image), or err. sharp, when set, gives the faces'
+// sharpness by call (1, 2...); widths are the images' as sent.
 type finder struct {
-	mu    sync.Mutex
-	n     int
-	err   error
-	calls int
+	mu     sync.Mutex
+	n      int
+	err    error
+	calls  int
+	sharp  func(call int) float32
+	widths []int
 }
 
 func (f *finder) Detect(_ context.Context, img []byte) (*faces.Result, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
+	if c, _, err := image.DecodeConfig(bytes.NewReader(img)); err == nil {
+		f.widths = append(f.widths, c.Width)
+	}
 	if f.err != nil {
 		return nil, f.err
+	}
+	sharp := float32(200)
+	if f.sharp != nil {
+		sharp = f.sharp(f.calls)
 	}
 	r := &faces.Result{Detector: faces.Detector, Embedder: faces.Embedder, Width: 100, Height: 100, Found: f.n + 1}
 	r.Skipped.Small = 1
 	for i := 0; i < f.n; i++ {
 		v := make([]float32, faces.Dims)
 		v[i%faces.Dims] = 1
-		r.Faces = append(r.Faces, faces.Face{Box: [4]float32{10, 10, 50, 60}, Score: 0.9, Sharpness: 200, Vector: v,
+		r.Faces = append(r.Faces, faces.Face{Box: [4]float32{10, 10, 50, 60}, Score: 0.9, Sharpness: sharp, Vector: v,
 			Crop: []byte{0xFF, 0xD8, 0xFF, byte(i)}})
 	}
 	return r, nil
@@ -337,5 +351,171 @@ func TestWorkerFacesOfReusedFile(t *testing.T) {
 	_ = st.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.face_media WHERE sha256 = $1`, p.Sha256).Scan(&n)
 	if n != 1 {
 		t.Fatalf("file linked to %d media, want q only (p was analysed with faces off)", n)
+	}
+}
+
+// faceFile reads a file's face_files row: status, frames, found, kept,
+// small, duplicate.
+func faceFile(t *testing.T, st *store.Store, sha string) (status string, n [5]int) {
+	t.Helper()
+	if err := st.DB.QueryRow(context.Background(), `SELECT status, frames, found, kept, small, duplicate FROM analysis.face_files WHERE sha256 = $1`, sha).
+		Scan(&status, &n[0], &n[1], &n[2], &n[3], &n[4]); err != nil {
+		t.Fatal(err)
+	}
+	return status, n
+}
+
+func readVideo(t *testing.T) []byte {
+	t.Helper()
+	b, err := os.ReadFile(testVideo(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// TestWorkerVideoFaces: a video's frames go to the face server at their
+// own size (640 px: not enlarged to faces.frame_side), and the best face
+// of each person is kept with its frame's time, the others counted as
+// duplicates; the same file under another media ID is only linked; the
+// server down sends a video back without losing a try; frames the server
+// can't read leave the video kept as looked at (unreadable), and analysed.
+func TestWorkerVideoFaces(t *testing.T) {
+	st, w, f, c, objs, calls := facesSetup(t, 2, nil)
+	ctx := context.Background()
+	f.sharp = func(call int) float32 { return float32(30 * call) } // the third frame the sharpest
+	b := readVideo(t)
+	objs["b/v"], objs["b/v2"], objs["b/u"] = b, b, b
+	v, v2, u := job("v", "video"), job("v2", "video"), job("u", "video")
+	v.Sha256, v2.Sha256, u.Sha256 = sum(b), sum(b), strings.Repeat("cd", 32)
+	if _, err := st.InsertMediaJobs(ctx, []*core.MediaJob{v}, "analysis"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Once(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s, _, _ := jobState(t, st, "v"); s != "done" || calls() != 1 || f.count() != 3 {
+		t.Fatalf("v %s: %d vision calls, %d face calls: want done, 1, 3 (media.video.max_frames)", s, calls(), f.count())
+	}
+	for _, wd := range f.widths {
+		if wd != 640 {
+			t.Fatalf("frames sent at %v px, want the video's own 640", f.widths)
+		}
+	}
+	if s, n := faceFile(t, st, v.Sha256); s != store.FacesChecked || n != [5]int{3, 9, 2, 3, 4} {
+		t.Fatalf("face_files %s %v: want checked, 3 frames, 9 found, 2 kept, 3 small, 4 duplicates", s, n)
+	}
+	rows, err := st.DB.Query(ctx, `SELECT frame_ms, idx, crop_key, quality FROM analysis.faces WHERE sha256 = $1 ORDER BY idx`, v.Sha256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for rows.Next() {
+		var ms *int64
+		var idx int
+		var key string
+		var q float32
+		if err := rows.Scan(&ms, &idx, &key, &q); err != nil {
+			t.Fatal(err)
+		}
+		if ms == nil || *ms != 4000 || q < 0.80 || q > 0.82 {
+			t.Fatalf("face %d at %v ms, quality %v: want the third frame's (4000 ms, 0.81)", idx, ms, q)
+		}
+		got = append(got, key)
+	}
+	rows.Close()
+	if len(got) != 2 || got[0] != v.Sha256+"/f2-0.jpg" || got[1] != v.Sha256+"/f2-1.jpg" || len(c.put) != 2 {
+		t.Fatalf("crops %v, %d written", got, len(c.put))
+	}
+	// The same file again: its vision result reused, its faces linked.
+	if _, err := st.InsertMediaJobs(ctx, []*core.MediaJob{v2}, "analysis"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Once(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var links int
+	_ = st.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.face_media WHERE sha256 = $1`, v.Sha256).Scan(&links)
+	if s, _, _ := jobState(t, st, "v2"); s != "done" || links != 2 || f.count() != 3 || calls() != 1 {
+		t.Fatalf("v2 %s: %d links, %d face calls, %d vision calls: want done, 2, 3, 1", s, links, f.count(), calls())
+	}
+	// The server down: back to the queue, no try lost.
+	f.err = errors.New("connection refused")
+	if _, err := st.InsertMediaJobs(ctx, []*core.MediaJob{u}, "analysis"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Once(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s, tries, later := jobState(t, st, "u"); s != "pending" || tries != 0 || !later || calls() != 1 {
+		t.Fatalf("server down: %s, %d tries, later %v, %d vision calls", s, tries, later, calls())
+	}
+	// No frame readable: kept as looked at, and analysed.
+	f.err = faces.ErrUnreadable
+	if _, err := st.DB.Exec(ctx, `UPDATE analysis.media_jobs SET not_before = now()`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Once(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s, _, _ := jobState(t, st, "u"); s != "done" || calls() != 2 {
+		t.Fatalf("unreadable frames: %s, %d vision calls", s, calls())
+	}
+	if s, n := faceFile(t, st, u.Sha256); s != store.FacesUnreadable || n[0] != 0 {
+		t.Fatalf("face_files %s %v: want unreadable, 0 frames", s, n)
+	}
+}
+
+// TestWorkerVideoFacesEveryFrame: with faces.video_dedupe off, every
+// frame's faces are kept, each with its frame's time.
+func TestWorkerVideoFacesEveryFrame(t *testing.T) {
+	st, w, _, c, objs, _ := facesSetup(t, 2, func(c *config.Analysis) { c.Faces.VideoDedupe = false })
+	ctx := context.Background()
+	b := readVideo(t)
+	objs["b/v"] = b
+	if _, err := st.InsertMediaJobs(ctx, []*core.MediaJob{job("v", "video")}, "analysis"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Once(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sha := sum(b) // no SHA-256 announced: the file's own
+	if s, n := faceFile(t, st, sha); s != store.FacesChecked || n[2] != 6 || n[4] != 0 {
+		t.Fatalf("face_files %s %v: want 6 kept, no duplicates", s, n)
+	}
+	var times []int64
+	if err := st.DB.QueryRow(ctx, `SELECT array_agg(DISTINCT frame_ms ORDER BY frame_ms) FROM analysis.faces WHERE sha256 = $1`, sha).Scan(&times); err != nil {
+		t.Fatal(err)
+	}
+	if len(times) != 3 || times[0] != 0 || times[1] != 2000 || times[2] != 4000 || len(c.put) != 6 {
+		t.Fatalf("frame times %v, %d crops: want 0, 2000, 4000 and 6", times, len(c.put))
+	}
+}
+
+// TestWorkerVideoFacesBeforeBudget: with the vision budget spent, a
+// video's frames are taken for its faces alone, and it goes back to wait
+// for the budget without losing a try.
+func TestWorkerVideoFacesBeforeBudget(t *testing.T) {
+	st, w, f, _, objs, calls := facesSetup(t, 1, func(c *config.Analysis) { c.Budget.DailyUSD = 1 })
+	ctx := context.Background()
+	b := readVideo(t)
+	objs["b/v"] = b
+	j := job("v", "video")
+	j.Sha256 = sum(b)
+	if _, err := st.InsertMediaJobs(ctx, []*core.MediaJob{j}, "analysis"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(ctx, `INSERT INTO analysis.provider_requests (request_id, route, lane, provider, model, items, status, cost_usd)
+		VALUES (gen_random_uuid(), 'comment', 'batch', 'fake', 'm', 1, 'done', 2)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Once(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s, tries, later := jobState(t, st, "v"); s != "pending" || tries != 0 || !later || calls() != 0 || f.count() != 3 {
+		t.Fatalf("budget spent: %s, %d tries, later %v, %d vision calls, %d face calls: want pending, 0, later, 0, 3", s, tries, later, calls(), f.count())
+	}
+	if s, n := faceFile(t, st, j.Sha256); s != store.FacesChecked || n[2] != 1 || n[4] != 2 {
+		t.Fatalf("face_files %s %v: want 1 kept, 2 duplicates", s, n)
 	}
 }

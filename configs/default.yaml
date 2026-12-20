@@ -268,8 +268,8 @@ analysis:
   # images and video frames and gives each a 128-number vector (SFace) and
   # a 112x112 crop. F1 adds the server (the chart's faces.enabled sets
   # enabled and url) and `sb-analysis faces bench`. From F2 the media
-  # worker sends it every image it analyses (video frames follow) and keeps
-  # the faces in analysis.faces, their crops in bucket. No AI cost.
+  # worker sends it every image and video frame it analyses and keeps the
+  # faces in analysis.faces, their crops in bucket. No AI cost.
   faces:
     enabled: false
     url: ""
@@ -289,6 +289,14 @@ analysis:
     # back after this, without losing a try; near its deadline it goes on
     # without its faces.
     retry_after: 2m
+    # Videos: frames taken at frame_side for faces (shrunk to
+    # media.video.frame_side for the vision call), and only the best face
+    # of each person in a video kept (the master, 20 Dec), two faces being
+    # one person at video_same or above. video_dedupe false keeps every
+    # frame's faces.
+    frame_side: 1024
+    video_dedupe: true
+    video_same: 0.6
   # Keyword variants (the owner, 20 Dec 2026): each keyword of the owner's
   # list goes to the model, which gives the other ways people write it
   # (Iraqi dialect, Arabizi, nicknames, misspellings, Kurdish, hashtags),

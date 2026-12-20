@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 20 December 2026, 17:15 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 20 December 2026, 17:25 (Iraq time).*
 
 ## Where it stands
 
@@ -663,3 +663,9 @@
   - **New settings:** `analysis.faces.bucket` and `retry_after`.
   - **New metrics:** `sb_analysis_face_files_total` and `sb_analysis_face_crop_deletes_total`.
   - Nothing is published and no agent view shows faces (F4). No topic, field or schema changed, and no AI cost.
+- **20 Dec, 17:20 Iraq time: F2a merged (#96, `898d108`) and sent to the master to pin.**
+- **20 Dec, 17:25 Iraq time: REQ-028 F2b built (faces of videos; pull request open).** Off until `faces.enabled`.
+  - **Videos' frames** go to the face server too, taken at 1024 pixels (no larger than the video) and shrunk to 512 for the vision call, whose cost doesn't change. ffmpeg still runs once.
+  - **The best face of each person per video** is kept, with its frame's time (`analysis.faces.frame_ms`); the other faces of the same person are counted as duplicates. Two faces are the same person at similarity `analysis.faces.video_same` (0.6, a first guess for the F3 calibration). `video_dedupe: false` keeps every frame's faces.
+  - **New:** migration 00024 (column `analysis.face_files.duplicate`), settings `analysis.faces.frame_side`, `video_dedupe` and `video_same`, and the outcome `duplicate` on `sb_analysis_faces_total`.
+  - Failures and the budget work as for images. Nothing is published (F4). No topic, field or schema changed, and no AI cost.

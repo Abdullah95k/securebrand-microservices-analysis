@@ -25,11 +25,13 @@ type FaceFile struct {
 	Status             string
 	Detector, Embedder string
 	// Width and Height as read (its EXIF orientation applied): the boxes'
-	// frame. Frames: the pictures looked at (1 for an image).
+	// frame (a video's frames, as taken). Frames: the pictures looked at
+	// (1 for an image).
 	Width, Height, Frames int
 	// Found at the detector's min_score; Kept, or counted as too small,
-	// turned too far, over max_faces or blurred.
-	Found, Kept, Small, Turned, OverLimit, Blurred int
+	// turned too far, over max_faces or blurred, or (a video) as a
+	// duplicate of a person whose better face is kept.
+	Found, Kept, Small, Turned, OverLimit, Blurred, Duplicate int
 }
 
 // StoredFace is one kept face, its crop already in the faces bucket.
@@ -108,10 +110,10 @@ const linkFaceMediaSQL = `INSERT INTO analysis.face_media (sha256, media_id, pla
 func (s *Store) StoreFaces(ctx context.Context, f FaceFile, faces []StoredFace, j core.MediaJob) (stored bool, err error) {
 	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `INSERT INTO analysis.face_files (sha256, status, detector, embedder, width, height, frames,
-			found, kept, small, turned, over_limit, blurred)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT (sha256) DO NOTHING`,
+			found, kept, small, turned, over_limit, blurred, duplicate)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) ON CONFLICT (sha256) DO NOTHING`,
 			f.SHA256, f.Status, f.Detector, f.Embedder, f.Width, f.Height, f.Frames,
-			f.Found, f.Kept, f.Small, f.Turned, f.OverLimit, f.Blurred)
+			f.Found, f.Kept, f.Small, f.Turned, f.OverLimit, f.Blurred, f.Duplicate)
 		if err != nil {
 			return err
 		}

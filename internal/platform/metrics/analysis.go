@@ -67,7 +67,7 @@ var (
 	// Faces (REQ-028).
 	AnalysisFacesRequests    = analysisCounter("face_requests_total", "Requests to the face server by outcome (ok; unreadable: an image it can't read; refused: too large or a setting out of range; error: failed, may pass on a retry).", "outcome")
 	AnalysisFacesRequestSecs = analysisHist("face_request_seconds", "Face server request latency, per image.", prometheus.ExponentialBuckets(0.01, 2, 12))
-	AnalysisFaces            = analysisCounter("faces_total", "Faces the face server found, by outcome (kept; small, turned, over_limit, blurred: found but not kept).", "outcome")
+	AnalysisFaces            = analysisCounter("faces_total", "Faces the face server found, by outcome (kept; small, turned, over_limit, blurred: found but not kept; duplicate: kept by the server in a video frame, but the same person's better face from another frame is kept instead).", "outcome")
 	AnalysisFaceFiles        = analysisCounter("face_files_total", "Files the media worker looked at for faces, by outcome (checked: sent and kept; reused: the same file looked at before; unreadable: the server can't read it; refused: the server refused it; unavailable: the server or the crops' bucket failed, the file comes back; missed: near its deadline, analysed without its faces).", "outcome")
 	AnalysisFaceCropDeletes  = analysisCounter("face_crop_deletes_total", "Face crops deleted from the bucket after an erasure, by outcome (deleted; failed: tried again later).", "outcome")
 	// Keyword variants (the owner, 20 Dec 2026).
