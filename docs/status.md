@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 01:40 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 02:06 (Iraq time).*
 
 ## Where it stands
 
@@ -1010,3 +1010,18 @@
   - The start is conservative: this version's first rows, not when the network was turned on, so a run before the first covered day is complete prints "not yet measured". I proposed running run "2" later (no code change) or a setting for the known start time.
 - **22 Dec, 01:40 Iraq time: the master pinned `056c179`** in platform PR 292 (`e3bd3ff`), **and corrected the earlier notes: no cluster is running anywhere.** The DigitalOcean account has been locked since 17 Dec and the Hetzner server isn't active yet. So platform PR 281 never synced, the comment network hasn't started, and every pin since 17 Dec is configuration waiting for the new server. Report run "1" will run once, when that server comes up.
   - The master took the later run (no code change, no start-time setting) and cancelled the 23 Dec re-run. Run "2" is set only after the server is up, collection is running, and `sb_analysis_client_sources_comment_days` shows at least 3 days. Collection stays paused until the owner decides.
+- **22 Dec, 01:46 Iraq time: this document's entries from 05:27 (21 Dec) to 01:40 merged** (pull request #129, `f05d048`).
+- **22 Dec, 01:55 Iraq time: the master passed on the owner's decisions D-104 and D-106** (platform `docs/decisions.md`). What they mean here:
+  - **No more dialect work:** `dialectTrain` stays off, and the per-account dialect (D-101 L3) is dropped for now. Kurdish is postponed too. The free local language label stays on, by letters only (`model_id` 0; the master agreed at 01:56).
+  - **Collection and faces go live before the first sale**, once the new server is up. The owner sets the daily AI budget then. Only SecureBrand's team can undo face actions, as a setting that can change later.
+- **22 Dec, 01:56 Iraq time: AI costs given for two proposals; neither starts yet.** Both wait for the owner's yes, and for the data and the AI key to be on the new server.
+  - **An accuracy test** on 500 Arabic items from November, labelled by two people: under $1 of AI, to run all 500 through today's prompt. `sb-eval` draws its sample from fbs's Postgres, so this sample has to come from the ClickHouse export instead.
+  - **One-page brand snapshots** for three brands and their competitors: about $5, $10 at most, on a random 3,000 comments a brand plus every post naming it. Volume and top posts need no AI.
+  - Open: whether ClickHouse holds November's analysis results. The master's export check will show it.
+  - A GPU server and new AI models wait for the accuracy figure.
+- **22 Dec, 02:01 Iraq time: the build is ready for fbs's repository going private** (pull request #130, `1e362bb`, opened 01:54). With the repository secret `GO_MODULES_TOKEN`, CI, releases and image builds fetch that module from GitHub; without it nothing changes. The token path hasn't run yet: it needs the secret. Steps and order: the runbook's "Building if fbs's repository goes private".
+- **22 Dec, 02:06 Iraq time: a customer who pastes a shared complaint twice is no longer flagged as a suspected bot** (pull request #131, `5aae4d4`, opened 02:01); sent to the master to pin.
+  - Two comments, each the same text as four or more other people's that day, scored 35 + 15 = 50 from the same evidence (45 is `suspected`).
+  - The coordination share now counts only from `min_items` (5) items up. Smaller accounts are scored on their different coordinated texts: three or more are `suspected` on their own; one text pasted twice is only noted (`network`, 15 points). Authors with 5 or more items are scored as before.
+  - The trade-off: an account with fewer than 5 items that posts only one or two campaign texts is no longer flagged by coordination alone.
+  - No migration and no configuration change.
