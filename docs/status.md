@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 21 December 2026, 03:28 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 21 December 2026, 03:30 (Iraq time).*
 
 ## Where it stands
 
@@ -918,5 +918,16 @@
   - Also raised:
     - erased account IDs are mapped to their replacements on the way in;
     - older Facebook items use `fb:page:<id>` where the contract uses `fb:account:<id>`; I asked the master to confirm the portal sends the contract form.
-  - Proposed: one consumer and one migration (`managed_by`, `removed_at`) after the contract. Waiting for the master.
+  - Proposed: one consumer and one migration (`managed_by`, `removed_at`) after the contract.
+- **21 Dec, 03:25 Iraq time: the master settled the shape of `portal.client_sources.v1`** (contracts v1.13.0):
+  - The key is the portal's organisation ID. No name is sent; `clients.name` gets the ID.
+  - The record carries the whole list of account IDs in contract form (`fb:account:<id>`, and each platform's contract form). We keep matching both forms.
+  - A role per account, stored only. The portal sends only OWN at first.
+  - A tombstone marks the client removed, with no deletes and no cascades: its sources stop counting, its agent login is turned off, and the rows stay.
+  - On our side:
+    - `managed_by` on rows, so a portal record replaces only the rows the portal manages;
+    - `removed_at`;
+    - erased IDs mapped to their replacements on the way in;
+    - one consumer, modelled on the keyword-actions consumer.
+  - Still open, for the owner: which of the client's lists count as sources (AI cost and the faces scope). The master writes the contract after the owner answers and the client's full text arrives.
 - **21 Dec, 03:25 Iraq time: L2a merged** (pull request #120, `d7b6fff`); sent to the master to pin with `dialectTrain.enabled: false`. Checks: CI green (the ClickHouse test ran against the service), lint clean, and the local race run (36 packages ok).
