@@ -98,3 +98,6 @@ var (
 	ClientSourcesBehind = metrics.AnalysisClientSourcesBehind
 	ClientSourcesSync   = metrics.AnalysisClientSourcesSync
 )
+
+// The portal's face actions refused, by class (contracts v1.13.0).
+var FaceRefusals = metrics.AnalysisFaceRefusals
