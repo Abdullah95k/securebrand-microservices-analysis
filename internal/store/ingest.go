@@ -452,6 +452,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 			}
 		}
 		if len(edges) > 0 {
+			s.noteAudienceSince(ctx)
 			n, filled, err := insertAudienceEdges(ctx, tx, edges)
 			if err != nil {
 				return fmt.Errorf("comment network: %w", err)

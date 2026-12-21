@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -54,6 +55,8 @@ type Store struct {
 	// comment row's text with the local detector, as a number of
 	// analysis.language_values. nil: rows aren't labelled.
 	DialectLabel func(text string) int16
+
+	audienceSince atomic.Bool // analysis.audience_since is set (once per process)
 
 	mu     sync.Mutex
 	months map[string]bool // partitions known to exist

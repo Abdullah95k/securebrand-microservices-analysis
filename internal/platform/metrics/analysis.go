@@ -124,8 +124,9 @@ var (
 
 	// The portal's sets totals, refreshed daily (D-102): no organisation in the labels.
 	AnalysisClientSourcesPages    = analysisGauge("client_sources_pages", "Pages the portal's organisations list now (a page listed by several counts once), refreshed daily.")
-	AnalysisClientSourcesComments = analysisGauge("client_sources_comments_per_day", "Comments a day on the pages the portal's organisations list, over the last 30 whole days, from the comment network (every comment, read or not), refreshed daily.")
-	AnalysisClientSourcesUSD      = analysisGauge("client_sources_est_usd_per_day", "The estimated AI cost a day of reading every post and comment of the pages the portal's organisations list, at real-time prices (the last 7 days' real-time cost per item for each route, else twice the batch figure), refreshed daily.")
+	AnalysisClientSourcesComments = analysisGauge("client_sources_comments_per_day", "Comments a day on the pages the portal's organisations list, averaged over the whole days of the last 30 the comment network covers (client_sources_comment_days), from the comment network (every comment, read or not), refreshed daily; NaN while it covers none.")
+	AnalysisClientSourcesUSD      = analysisGauge("client_sources_est_usd_per_day", "The estimated AI cost a day of reading every post and comment of the pages the portal's organisations list, at real-time prices (the last 7 days' real-time cost per item for each route, else twice the batch figure), refreshed daily; posts only while client_sources_comment_days is 0.")
+	AnalysisClientSourcesDays     = analysisGauge("client_sources_comment_days", "The whole days of the last 30 the comment network covers, which client_sources_comments_per_day is averaged over; 0: comments not measured yet.")
 
 	// Reading the loud comments (owner D-093).
 	AnalysisCommentReads  = analysisCounter("comment_reads_total", "Comments stored to be read, by platform and reason (brand: names a tracked entity or a keyword tied to one; hot: on a hot-tier account's post; top: among its post's top comments by likes plus replies; sample: the fixed share of the rest).", "platform", "reason")

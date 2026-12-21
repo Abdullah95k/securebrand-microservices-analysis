@@ -86,6 +86,12 @@ func TestAudienceEdges(t *testing.T) {
 	if st.Audience != (AudienceStats{Counted: 3, Old: 1}) {
 		t.Fatalf("stats %+v", st.Audience)
 	}
+	// The first rows set when the network started; it never changes after.
+	var since time.Time
+	if err := s.DB.QueryRow(ctx, `SELECT since FROM analysis.audience_since`).Scan(&since); err != nil ||
+		time.Since(since) > time.Minute {
+		t.Fatalf("since %v %v", since, err)
+	}
 	want := map[string]int{page + ">tt:account:1@" + day: 1, page + ">tt:account:2@" + day: 1, other + ">tt:account:1@" + day: 1}
 	if got := audienceRows(t, s); len(got) != len(want) || got[page+">tt:account:1@"+day] != 1 || got[page+">tt:account:2@"+day] != 1 ||
 		got[other+">tt:account:1@"+day] != 1 {
@@ -106,6 +112,10 @@ func TestAudienceEdges(t *testing.T) {
 	}
 	if n := count(t, s, `SELECT count(*) FROM analysis.account_numbers`); n != 4 {
 		t.Fatalf("%d accounts numbered, want 4", n)
+	}
+	var again2 time.Time
+	if err := s.DB.QueryRow(ctx, `SELECT since FROM analysis.audience_since`).Scan(&again2); err != nil || !again2.Equal(since) {
+		t.Fatalf("since moved: %v, was %v (%v)", again2, since, err)
 	}
 	// Off: nothing is added.
 	s.AudienceEdges = false
