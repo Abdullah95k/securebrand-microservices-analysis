@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 21 December 2026, 03:27 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 21 December 2026, 03:48 (Iraq time).*
 
 ## Where it stands
 
@@ -931,3 +931,21 @@
     - one consumer, modelled on the keyword-actions consumer.
   - Still open, for the owner: which of the client's lists count as sources (AI cost and the faces scope). The master writes the contract after the owner answers and the client's full text arrives.
 - **21 Dec, 03:25 Iraq time: L2a merged** (pull request #120, `d7b6fff`); sent to the master to pin with `dialectTrain.enabled: false`. Checks: CI green (the ClickHouse test ran against the service), lint clean, and the local race run (36 packages ok).
+- **21 Dec, 03:33 Iraq time: status doc merged** (pull request #121, `ffeb950`, docs only, nothing to pin).
+- **21 Dec, 03:35 Iraq time: the master approved the L2b plan.**
+  - `min_confidence` stays 0.6 until the first evaluation. The real value is picked from that model's coverage and agreement figures, in the same reviewed change that sets `model_id`.
+  - The comment network is on in production: `analysis.audience.enabled` and `audience.mix.enabled` have been pinned true since platform PR #281.
+  - Asked: raise the memory of every pod that loads the model in the production values, by its size plus a margin, and say how many pods load it.
+- **21 Dec, 03:48 Iraq time: D-101 L2b in draft PR #122: every comment labelled at ingest by the local detector, off by default** (`analysis.dialect`).
+  - Each comment record, stored or not, gets its text's label on its comment network row, as a number (migration 00041). Never the text. The label is:
+    - a dialect when the model's confidence is at least `min_confidence`;
+    - otherwise `ar`;
+    - or ckb, kmr, fa, tr, en, other;
+    - or none (no words).
+  - A row counted before gets a label when its comment is read again.
+  - The model is chosen by `model_id` through a reviewed change. 0 means no model: languages by their letters, Arabic as `ar`. A model that is missing, unreadable or over `max_model_mib` (128) isn't loaded, and the log says why.
+  - The model is now stored compactly: about 28 bytes a kept n-gram, at most 128 MiB for 2^22 buckets. Labelling is unchanged at about 40 µs a comment.
+  - The audience mix's languages: the detector's most common value per commenter in the window, with the AI's dialect winning over a plain `ar`; the AI's value alone without labels.
+  - Labels roll into monthly counts per commenter with the rows. Erasure deletes them.
+  - Memory: only the `analysis` pod loads the model (1 replica, the ingest role). The production values give it 384Mi requested (was 256Mi) and 1280Mi allowed (was 1Gi): the model's 128 MiB cap, and twice that while it loads.
+  - New metrics `sb_analysis_dialect_*`. No topic, field or schema changed. No AI cost.

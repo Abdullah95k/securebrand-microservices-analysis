@@ -686,7 +686,9 @@ Who comments on each account's posts, by country and by language, on `analysis.a
 - **What:** for each account whose posts had comments in the 30 Iraq days before today:
   - `comments` (each comment once, read or not) and distinct `commenters`;
   - `countries`: commenters by their stated location (L1), as shares of `commenters_located`. Estimated locations join with L4, which leaves out the page itself;
-  - `languages`: commenters by their main language: the one most of their comments the AI read in the window are in, on any page. Values: an Arabic dialect (iraqi, gulf, levantine, egyptian, msa), other_arabic, `ar` (Arabic too short to tell the dialect), another language's code (ckb, kmr, en, tr, fa) or other. They are shares of `commenters_with_language`, which is small while the AI budget is small; L2, the local dialect detector, fills it.
+  - `languages`: commenters by their main language: the one most of their comments in the window are in, on any page. Values: an Arabic dialect (iraqi, gulf, levantine, egyptian, msa), other_arabic, `ar` (Arabic whose dialect isn't known), another language's code (ckb, kmr, en, tr, fa) or other. They are shares of `commenters_with_language`.
+    - With the local detector on (`analysis.dialect`, below), it comes from every comment's label: the detector's most common value, except that the AI's dialect wins over a plain `ar`. A commenter without labelled rows in the window keeps the AI's value. Texts without words don't count.
+    - Without it, only the comments the AI read count, so `commenters_with_language` stays small while the AI budget is small.
 - **Only changes go out:** a record the same as the day before isn't sent again, so `window_end` is the window it was worked out for. An account with no comments in a finished window gets a tombstone; its version is kept, so an event ID (`<account>:<version>`) is never used twice. IDs that aren't accounts are skipped.
 - **What is kept** (migration 00039): `analysis.audience_mix_runs` (one row per window: how far it got, when it finished), `analysis.audience_languages` (each commenter's main language, rebuilt each run; unlogged) and `analysis.audience_mix_published` (what each account last went out as).
 - **Erasure (D-098):** an erased account's mix is withdrawn at once (a tombstone, `audience_mix` in the erasure's counts) and what was sent is forgotten. An erased commenter's rows are gone from the network, so the next day's mixes leave them out.
@@ -696,7 +698,7 @@ Who comments on each account's posts, by country and by language, on `analysis.a
 
 ## Dialect detector (D-101 L2)
 
-A local detector of each text's language and Arabic dialect, so every comment can have one without the AI (L2b labels them at ingest; until then nothing uses it). Languages come from script and letters (Sorani, Kurmanji, Persian, Turkish, English, Arabizi); Arabic dialects (iraqi, gulf, levantine, egyptian, msa, other_arabic) from a small classifier trained on the AI's own labels.
+A local detector of each text's language and Arabic dialect, so every comment can have one without the AI (L2b, below, labels them at ingest). Languages come from script and letters (Sorani, Kurmanji, Persian, Turkish, English, Arabizi); Arabic dialects (iraqi, gulf, levantine, egyptian, msa, other_arabic) from a small classifier trained on the AI's own labels.
 - **Training:** `sb-analysis dialect train`, run as the chart's Job (`dialectTrain`, off), never by hand. It reads the platform's ClickHouse with analysis's own login, from the Secret `clickhouse-ro` (keys `CLICKHOUSE_HOST`, `_PORT`, `_SECURE`, `_DATABASE`, `_USER`, `_PASSWORD`; the host is read from the Secret, never written down):
   - the labels: each post's or comment's latest analysis observed in the last `--days` (90) days (`item_analysis`, audits and refusals left out), the Arabic ones with a dialect;
   - then their texts (`comments`, or `posts` with `--kinds comment,post`): one read per kind, platform and month, only `platform`, `id`, `version` and `text`, filtered by the labelled IDs (sent with the query); an item's text is looked for in the month of its analysis, then the month before. The text the AI read (its `content_version`) is taken when there.
@@ -709,6 +711,28 @@ A local detector of each text's language and Arabic dialect, so every comment ca
 - **Accuracy is agreement with the AI's labels, not with people:** about 5% of items (by ID) set the model's confidence scale and another 5% measure it; duplicates (the same letters) are dropped first so a copied comment can't be in both. The run prints, per dialect, how many the AI and the model gave and agreed on, and for each minimum confidence the share covered and the agreement.
 - **A run:** set `dialectTrain.enabled: true`, a new `dialectTrain.run` (the Job's name; a finished Job is kept, never changed or pruned, and Argo ignores it once it leaves the chart) and `args` (e.g. `["--days", "90", "--estimate"]`, then without `--estimate`). Memory: about 120 MB for the counts plus the held-out texts; the Job's limit is 1Gi. A failed run isn't retried by itself (it would read its rows again).
 - **Logs (counts only):** `dialect-train: labels read` (items by dialect, rows read), `texts to read` (reads, rows estimate), `texts read` (per kind, platform and month: asked, found, rows read), `waiting for the hourly read allowance`, `texts taken`, `done` (model ID, agreement, rows read). Never a text, an ID or an account.
+
+### Labels at ingest (L2b)
+
+- **On:** `analysis.dialect.enabled: true` (off by default), with `analysis.audience.enabled` (the rows it labels).
+- **What:** every comment record, stored or not, gets its text's label on its row in the comment network (`analysis.audience_comments.lang`). Only the label is kept, never the text. The label is one of:
+  - an Arabic dialect, when the model's confidence is at least `min_confidence` (0.6);
+  - `ar`, for Arabic whose dialect isn't known, and for Arabizi;
+  - ckb, kmr, fa, tr, en or other, from the letters;
+  - none (0), for a text with no words (emoji, a link).
+- **The model:** `analysis.dialect.model_id`, an ID from `sb-analysis dialect models`. It is chosen by a reviewed change, with `min_confidence` picked from that model's evaluation (coverage and agreement at each threshold). A newly trained model never goes live on its own.
+  - 0 means no model: languages by their letters, Arabic as `ar`. That already gives Kurdish, Persian, Turkish and English commenters a language.
+  - The ingest role loads the model once, at start. A model that is missing, unreadable or over `max_model_mib` (128) isn't loaded: the rows are labelled without one, and the log says why (`analysis: dialect model not found`, `... over analysis.dialect.max_model_mib`, `... unreadable`). A database error stops the role, so a restart tries again.
+  - Memory: about 28 bytes a kept n-gram, so at most 128 MiB for a model of 2^22 buckets, and twice that while it loads. The production overlay gives the `analysis` pod (one replica, the only one that loads it) 128 MiB more requested and 256 MiB more allowed for it.
+- **Cost:** no AI spend; about 40 µs of CPU a comment.
+- **Old rows:** a row counted before the detector gets a label when its comment is read again; otherwise it stays without one (its text wasn't kept). The audience mix's window fills with labels over `window_days`.
+- **What is kept** (migration 00041):
+  - `analysis.language_values`: the label numbers, never changed or reused;
+  - the `lang` column;
+  - `analysis.audience_languages_monthly`: when rows roll into monthly totals, their labels roll into counts per commenter, month and label.
+  - Erasure deletes an erased account's labels with its rows and its monthly counts.
+- **Off again:** `false` stops labelling. The labels kept stay, and the audience mix goes on using them while they are in its window.
+- **Watch:** `sb_analysis_dialect_labels_total{value}` (labels by value: their mix should look like the AI's), `sb_analysis_dialect_filled_total`, `sb_analysis_dialect_label_seconds_total` (divided by the labels: the time a label), `sb_analysis_dialect_model_id` (should be the configured `model_id` after a rollout; 0 means no model) and `sb_analysis_dialect_model_bytes`; the log line `analysis: dialect model loaded` (model ID, buckets, bytes).
 
 ## Erasure
 
@@ -886,6 +910,8 @@ The password file is created by the operator. Never pass passwords on the comman
 | `sb_analysis_audience_comments_total{outcome}`, `sb_analysis_audience_rolled_total` | the comment network ([Comment network](#comment-network-d-101-l5a)): comment records counted, repeated or too old; rows rolled into monthly totals |
 | `sb_analysis_audience_rows{table}`, `sb_analysis_audience_bytes` | the comment network's rows (estimates) and disk use |
 | `sb_analysis_audience_mix_total{outcome}`, `sb_analysis_audience_mix_window_end_seconds` | the audience mix ([Audience mix](#audience-mix-d-101-l5b)): mixes written, unchanged, withdrawn or skipped; the last finished window's end |
+| `sb_analysis_dialect_labels_total{value}`, `sb_analysis_dialect_filled_total`, `sb_analysis_dialect_label_seconds_total` | the local detector at ingest ([Labels at ingest](#labels-at-ingest-l2b)): comment records by label, old rows labelled when read again, time spent |
+| `sb_analysis_dialect_model_id`, `sb_analysis_dialect_model_bytes` | the dialect model the ingest role loaded (0: none) and its memory |
 | `sb_analysis_queue_depth`, `sb_analysis_queue_oldest_seconds` | queue by lane and route |
 | `sb_analysis_spent_today_usd`, `sb_analysis_budget_paused` | budget |
 | `sb_analysis_media_total`, `sb_analysis_media_ttl_at_risk` | media outcomes and deadlines |

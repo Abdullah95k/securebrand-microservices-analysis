@@ -1,6 +1,7 @@
 package dialect
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math/rand/v2"
 	"strings"
@@ -156,6 +157,22 @@ func TestModel(t *testing.T) {
 	}
 	if _, err := Decode([]byte{1}); err == nil {
 		t.Fatal("garbage decoded")
+	}
+	// 4 bytes a bucket's hash and 4 a class.
+	if want := m.Features() * 4 * (1 + len(m.Classes)); m.Bytes() != want || m2.Bytes() != want {
+		t.Fatalf("bytes %d and %d, want %d", m.Bytes(), m2.Bytes(), want)
+	}
+	// Buckets out of order are refused: the first two swapped.
+	hl := int(binary.LittleEndian.Uint32(b))
+	step := 4 + 4*len(m.Classes)
+	bad := append([]byte(nil), b...)
+	first := bad[4+hl : 4+hl+step]
+	second := bad[4+hl+step : 4+hl+2*step]
+	tmp := append([]byte(nil), first...)
+	copy(first, second)
+	copy(second, tmp)
+	if _, err := Decode(bad); err == nil || !strings.Contains(err.Error(), "out of order") {
+		t.Fatalf("swapped buckets: %v", err)
 	}
 }
 

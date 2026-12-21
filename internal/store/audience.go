@@ -23,15 +23,17 @@ import (
 
 // AudienceStats counts an ingest batch's comment records for the network:
 // counted (a row added), repeated (counted before) and old (published
-// before analysis.audience.keep_days).
+// before analysis.audience.keep_days). With the detector on (D-101 L2b),
+// filled: rows counted before without a label that got one.
 type AudienceStats struct {
-	Counted, Repeated, Old int
+	Counted, Repeated, Old, Filled int
 }
 
 type audienceEdge struct {
 	key              int64
 	day              string
 	owner, commenter string
+	lang             int16 // -1: not labelled
 }
 
 // commentKey is a comment ID's 64-bit key. Two IDs sharing one count as one
@@ -62,7 +64,11 @@ func (s *Store) audienceEdgeOf(it *core.Item, now time.Time) (e audienceEdge, ol
 	if day < audienceCutoff(now, s.Loc, s.AudienceKeepDays) {
 		return e, true, true
 	}
-	return audienceEdge{key: commentKey(it.ContentID), day: day, owner: it.SourceID, commenter: it.AuthorID}, false, true
+	e = audienceEdge{key: commentKey(it.ContentID), day: day, owner: it.SourceID, commenter: it.AuthorID, lang: -1}
+	if s.DialectLabel != nil {
+		e.lang = s.DialectLabel(it.Text)
+	}
+	return e, false, true
 }
 
 // audienceCutoff is the first Iraq day whose comments are kept as rows.
@@ -71,22 +77,37 @@ func audienceCutoff(now time.Time, loc *time.Location, keepDays int) string {
 }
 
 // insertAudienceEdges numbers the accounts and adds the comments' rows,
-// reporting how many were new.
-func insertAudienceEdges(ctx context.Context, tx pgx.Tx, edges []audienceEdge) (int, error) {
+// reporting how many were new, and how many rows counted before without a
+// label got one.
+func insertAudienceEdges(ctx context.Context, tx pgx.Tx, edges []audienceEdge) (added, filled int, err error) {
+	// One row per comment, in key order, so two batches lock the same rows
+	// in the same order; of a comment twice, a labelled reading first.
+	edges = append([]audienceEdge(nil), edges...)
+	sort.SliceStable(edges, func(i, j int) bool {
+		if edges[i].key != edges[j].key {
+			return edges[i].key < edges[j].key
+		}
+		return edges[i].lang >= 0 && edges[j].lang < 0
+	})
 	seen := map[string]bool{}
 	ids := make([]string, 0, 2*len(edges))
-	keys := make([]int64, len(edges))
-	days := make([]string, len(edges))
-	owners := make([]string, len(edges))
-	commenters := make([]string, len(edges))
+	keys := make([]int64, 0, len(edges))
+	days := make([]string, 0, len(edges))
+	owners := make([]string, 0, len(edges))
+	commenters := make([]string, 0, len(edges))
+	langs := make([]int16, 0, len(edges))
 	for i, e := range edges {
+		if i > 0 && e.key == edges[i-1].key {
+			continue
+		}
 		for _, id := range []string{e.owner, e.commenter} {
 			if !seen[id] {
 				seen[id] = true
 				ids = append(ids, id)
 			}
 		}
-		keys[i], days[i], owners[i], commenters[i] = e.key, e.day, e.owner, e.commenter
+		keys, days, owners, commenters, langs = append(keys, e.key), append(days, e.day), append(owners, e.owner),
+			append(commenters, e.commenter), append(langs, e.lang)
 	}
 	// In ID order, so two batches lock the same accounts in the same
 	// order. Only missing accounts are inserted: a conflict would use up a
@@ -95,17 +116,23 @@ func insertAudienceEdges(ctx context.Context, tx pgx.Tx, edges []audienceEdge) (
 	if _, err := tx.Exec(ctx, `INSERT INTO analysis.account_numbers (account_id)
 		SELECT x FROM unnest($1::text[]) x WHERE NOT EXISTS (SELECT 1 FROM analysis.account_numbers n WHERE n.account_id = x)
 		ORDER BY x ON CONFLICT (account_id) DO NOTHING`, ids); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO analysis.audience_comments (comment_key, day, owner, commenter)
-		SELECT c.k, c.d::date, o.num, a.num FROM unnest($1::bigint[], $2::text[], $3::text[], $4::text[]) AS c(k, d, o, a)
-		JOIN analysis.account_numbers o ON o.account_id = c.o
-		JOIN analysis.account_numbers a ON a.account_id = c.a
-		ON CONFLICT (comment_key) DO NOTHING`, keys, days, owners, commenters)
-	if err != nil {
-		return 0, err
-	}
-	return int(tag.RowsAffected()), nil
+	// A comment counted before keeps its row; one without a label gets
+	// this reading's (xmax is 0 on a row just inserted).
+	err = tx.QueryRow(ctx, `WITH up AS (
+			INSERT INTO analysis.audience_comments (comment_key, day, owner, commenter, lang)
+			SELECT c.k, c.d::date, o.num, a.num, nullif(c.l, -1)
+			FROM unnest($1::bigint[], $2::text[], $3::text[], $4::text[], $5::smallint[]) WITH ORDINALITY AS c(k, d, o, a, l, i)
+			JOIN analysis.account_numbers o ON o.account_id = c.o
+			JOIN analysis.account_numbers a ON a.account_id = c.a
+			ORDER BY c.i
+			ON CONFLICT (comment_key) DO UPDATE SET lang = EXCLUDED.lang
+				WHERE analysis.audience_comments.lang IS NULL AND EXCLUDED.lang IS NOT NULL
+			RETURNING xmax = 0 AS added)
+		SELECT count(*) FILTER (WHERE added), count(*) FILTER (WHERE NOT added) FROM up`,
+		keys, days, owners, commenters, langs).Scan(&added, &filled)
+	return added, filled, err
 }
 
 // RollupAudience moves the comments' rows older than keep days into the
@@ -122,11 +149,15 @@ func (s *Store) RollupAudience(ctx context.Context, keepDays, batch int) (int, e
 		return tx.QueryRow(ctx, `WITH moved AS (
 				DELETE FROM analysis.audience_comments WHERE comment_key IN (
 					SELECT comment_key FROM analysis.audience_comments WHERE day < $1::date LIMIT $2)
-				RETURNING owner, day, commenter),
+				RETURNING owner, day, commenter, lang),
 			totals AS (
 				INSERT INTO analysis.audience_monthly (owner, month, commenter, comments)
 				SELECT owner, date_trunc('month', day)::date, commenter, count(*) FROM moved GROUP BY 1, 2, 3
-				ON CONFLICT (owner, month, commenter) DO UPDATE SET comments = analysis.audience_monthly.comments + EXCLUDED.comments)
+				ON CONFLICT (owner, month, commenter) DO UPDATE SET comments = analysis.audience_monthly.comments + EXCLUDED.comments),
+			labels AS (
+				INSERT INTO analysis.audience_languages_monthly (commenter, month, lang, comments)
+				SELECT commenter, date_trunc('month', day)::date, lang, count(*) FROM moved WHERE lang IS NOT NULL GROUP BY 1, 2, 3
+				ON CONFLICT (commenter, month, lang) DO UPDATE SET comments = analysis.audience_languages_monthly.comments + EXCLUDED.comments)
 			SELECT count(*) FROM moved`, cutoff, batch).Scan(&moved)
 	})
 	return moved, err
@@ -134,7 +165,7 @@ func (s *Store) RollupAudience(ctx context.Context, keepDays, batch int) (int, e
 
 // AudienceSize is what the comment network holds, counts only: rows
 // (Postgres's estimates, refreshed as it analyses the tables) and bytes on
-// disk, indexes included.
+// disk, indexes included (the monthly labels too).
 type AudienceSize struct {
 	CommentRows, MonthlyRows, Accounts int64
 	Bytes                              int64
@@ -148,14 +179,14 @@ func (s *Store) AudienceSizes(ctx context.Context) (AudienceSize, error) {
 			greatest((SELECT reltuples FROM pg_class WHERE oid = 'analysis.audience_monthly'::regclass), 0)::bigint,
 			greatest((SELECT reltuples FROM pg_class WHERE oid = 'analysis.account_numbers'::regclass), 0)::bigint,
 			pg_total_relation_size('analysis.audience_comments') + pg_total_relation_size('analysis.audience_monthly')
-				+ pg_total_relation_size('analysis.account_numbers')`).
+				+ pg_total_relation_size('analysis.account_numbers') + pg_total_relation_size('analysis.audience_languages_monthly')`).
 		Scan(&z.CommentRows, &z.MonthlyRows, &z.Accounts, &z.Bytes)
 	return z, err
 }
 
 // eraseAudience deletes an erased account's place in the network: the
 // comments on its posts, its own comments, their monthly totals and its
-// number (D-098).
+// number, and its comments' monthly labels (D-098).
 func eraseAudience(ctx context.Context, tx pgx.Tx, id string) (int64, error) {
 	var num int32
 	err := tx.QueryRow(ctx, `DELETE FROM analysis.account_numbers WHERE account_id = $1 RETURNING num`, id).Scan(&num)
@@ -171,6 +202,7 @@ func eraseAudience(ctx context.Context, tx pgx.Tx, id string) (int64, error) {
 		`DELETE FROM analysis.audience_comments WHERE commenter = $1`,
 		`DELETE FROM analysis.audience_monthly WHERE owner = $1`,
 		`DELETE FROM analysis.audience_monthly WHERE commenter = $1`,
+		`DELETE FROM analysis.audience_languages_monthly WHERE commenter = $1`,
 	} {
 		tag, err := tx.Exec(ctx, q, num)
 		if err != nil {

@@ -87,3 +87,14 @@ func (s *Store) DialectModelByID(ctx context.Context, id int64) (DialectModel, e
 	}
 	return m, err
 }
+
+// DialectModelSize gives a kept model's encoded size in bytes, without
+// reading it.
+func (s *Store) DialectModelSize(ctx context.Context, id int64) (int64, error) {
+	var n int64
+	err := s.DB.QueryRow(ctx, `SELECT octet_length(model) FROM analysis.dialect_models WHERE id = $1`, id).Scan(&n)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrNoDialectModel
+	}
+	return n, err
+}

@@ -550,3 +550,35 @@ func TestAudienceDefaults(t *testing.T) {
 		}
 	}
 }
+
+// analysis.dialect (owner D-101, L2b): off by default, no model, 0.6 and
+// 128 MiB; on, it needs the comment network and sane values.
+func TestDialectDefaults(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := c.Analysis.Dialect; d != (AnalysisDialect{MinConfidence: 0.6, MaxModelMiB: 128}) {
+		t.Fatalf("defaults %+v", d)
+	}
+	c.Analysis.Dialect.Enabled = true
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "analysis.dialect") {
+		t.Fatalf("the detector without the network: %v", err)
+	}
+	c.Analysis.Audience.Enabled = true
+	if err := c.Validate(); err != nil {
+		t.Fatalf("on with the defaults: %v", err)
+	}
+	for name, bad := range map[string]func(*AnalysisDialect){
+		"model_id":       func(d *AnalysisDialect) { d.ModelID = -1 },
+		"min_confidence": func(d *AnalysisDialect) { d.MinConfidence = 1.5 },
+		"negative":       func(d *AnalysisDialect) { d.MinConfidence = -0.1 },
+		"max_model_mib":  func(d *AnalysisDialect) { d.MaxModelMiB = 0 },
+	} {
+		cc := *c
+		bad(&cc.Analysis.Dialect)
+		if err := cc.Validate(); err == nil || !strings.Contains(err.Error(), "analysis.dialect") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
