@@ -139,8 +139,14 @@ func TestErasePersonalAccount(t *testing.T) {
 	// Who comments on whose posts (D-101 L5a): it and another account on
 	// the page's posts.
 	if err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		_, err := insertAudienceEdges(ctx, tx, []audienceEdge{{key: 1, day: "2026-12-20", owner: erPage, commenter: erSubject},
-			{key: 2, day: "2026-12-20", owner: erPage, commenter: erOther}})
+		if _, _, err := insertAudienceEdges(ctx, tx, []audienceEdge{{key: 1, day: "2026-12-20", owner: erPage, commenter: erSubject, lang: 1},
+			{key: 2, day: "2026-12-20", owner: erPage, commenter: erOther, lang: -1}}); err != nil {
+			return err
+		}
+		// Its comments' labels rolled into a month (D-101 L2b), and the
+		// other account's.
+		_, err := tx.Exec(ctx, `INSERT INTO analysis.audience_languages_monthly (commenter, month, lang, comments)
+			SELECT num, '2026-10-01', 1, 3 FROM analysis.account_numbers WHERE account_id IN ($1, $2)`, erSubject, erOther)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -187,6 +193,7 @@ func TestErasePersonalAccount(t *testing.T) {
 		`SELECT count(*) FROM analysis.account_numbers WHERE account_id = $1`:                                       0,
 		`SELECT count(*) FROM analysis.audience_comments WHERE comment_key = 1 AND $1 <> ''`:                        0,
 		`SELECT count(*) FROM analysis.audience_comments WHERE comment_key = 2 AND $1 <> ''`:                        1,
+		`SELECT count(*) FROM analysis.audience_languages_monthly WHERE $1 <> ''`:                                   1,
 	} {
 		if n := count(t, s, q, erSubject); n != want {
 			t.Fatalf("%s: %d, want %d", q, n, want)

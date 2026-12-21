@@ -426,6 +426,17 @@ analysis:
       after: 30m
       every: 5m
       batch: 500
+  # The local language and dialect detector (D-101 L2b): each comment row
+  # above gets its text's label (never the text), and the audience mix's
+  # languages come from all of them. Needs audience.enabled. model_id: a
+  # kept model (sb-analysis dialect models), chosen by a reviewed change; 0
+  # labels languages by their letters only, Arabic as "ar". Below
+  # min_confidence, Arabic is "ar". A model over max_model_mib isn't loaded.
+  dialect:
+    enabled: false
+    model_id: 0
+    min_confidence: 0.6
+    max_model_mib: 128
   media:
     enabled: true
     consumer: analysis     # fbs's acks (fb.media.processed.v1); the contract's carry "sb-analysis"

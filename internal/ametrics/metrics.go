@@ -73,6 +73,11 @@ var (
 	AudienceBytes     = metrics.AnalysisAudienceBytes
 	AudienceMix       = metrics.AnalysisAudienceMix
 	AudienceMixWindow = metrics.AnalysisAudienceMixWindow
+	DialectLabels     = metrics.AnalysisDialectLabels
+	DialectFilled     = metrics.AnalysisDialectFilled
+	DialectSeconds    = metrics.AnalysisDialectLabelSeconds
+	DialectModelID    = metrics.AnalysisDialectModelID
+	DialectModelBytes = metrics.AnalysisDialectModelBytes
 	CommentReads      = metrics.AnalysisCommentReads
 	CommentCounts     = metrics.AnalysisCommentCounts
 	Transcribed       = metrics.AnalysisTranscriptions

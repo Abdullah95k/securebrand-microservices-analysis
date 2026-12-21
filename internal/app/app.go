@@ -255,6 +255,15 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 			if bp.MaxQueuePosts > 0 {
 				postGate = &ingest.Gate{Max: bp.MaxQueuePosts, Resume: bp.ResumeQueuePosts, Every: bp.CheckEvery, Depth: depth}
 			}
+			if cfg.Dialect.Enabled {
+				lctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				d, err := loadDialect(lctx, a.Store, cfg.Dialect)
+				cancel()
+				if err != nil {
+					return nil, err
+				}
+				a.Store.DialectLabel = dialectLabel(d)
+			}
 			dec := adapter.NewDecoder(cfg.Inputs)
 			dec.Candidates = cfg.Candidates.Enabled
 			dec.CommentMetrics = cfg.Comments.MetricsTopic && cfg.Comments.AlwaysTop > 0

@@ -28,8 +28,9 @@ import (
 // A commenter's country is their stated location (L1). Estimated ones join
 // with L4, which must leave out the page itself, or every page's audience
 // would look like its own country. A commenter's language is the one most
-// of their comments the AI read in the window are in, on any page; until
-// L2 that's few commenters, and commenters_with_language says how many.
+// of their comments in the window are in, on any page: from the local
+// detector's labels (L2b, when on) and the comments the AI read
+// (audienceLanguages); commenters_with_language says how many have one.
 
 const audienceMinShare = 5
 
@@ -134,29 +135,48 @@ func (s *Store) AudienceMixStep(ctx context.Context, now time.Time, windowDays, 
 }
 
 // audienceLanguages works out each commenter's main language in the
-// window, from the comments the AI read (their current analysis): an
-// Arabic dialect, other_arabic, "ar" when too short to tell the dialect,
-// another language's code, or "other". A tie goes to a dialect, then to
-// the first value.
+// window: an Arabic dialect, other_arabic, "ar" when the dialect isn't
+// known, another language's code, or "other". A tie goes to a dialect,
+// then to the first value.
+//
+// It comes from the local detector's labels on the commenter's rows in the
+// window, on any page (D-101 L2b), and from the comments the AI read
+// (their current analysis): the detector's value, except that the AI's
+// dialect wins over a plain "ar"; the AI's value alone for a commenter
+// without labelled rows.
 func audienceLanguages(ctx context.Context, tx pgx.Tx, from, to time.Time) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM analysis.audience_languages`); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO analysis.audience_languages (commenter, value)
-		SELECT DISTINCT ON (n.num) n.num, v.value
-		FROM (SELECT c.author_id, CASE
-				WHEN a.lang = 'ar' AND a.dialect IN ('iraqi', 'gulf', 'levantine', 'egyptian', 'msa') THEN a.dialect
-				WHEN a.lang = 'ar' AND a.dialect = 'other' THEN 'other_arabic'
-				WHEN a.lang = 'other' THEN 'other'
-				WHEN a.lang ~ '^[a-z]{2,3}$' THEN a.lang
-			END AS value, count(*) AS n
-			FROM analysis.analyses a
-			JOIN analysis.content_items c ON c.created_at = a.created_at AND c.content_id = a.content_id
-			WHERE a.is_current AND a.kind <> 'post' AND a.created_at >= $1 AND a.created_at < $2 AND c.author_id IS NOT NULL
-			GROUP BY 1, 2) v
-		JOIN analysis.account_numbers n ON n.account_id = v.author_id
-		WHERE v.value IS NOT NULL
-		ORDER BY n.num, v.n DESC, v.value IN ('ar', 'other'), v.value`, from, to)
+		WITH detected AS (
+			SELECT DISTINCT ON (c.commenter) c.commenter, v.value
+			FROM (SELECT commenter, lang, count(*) AS n FROM analysis.audience_comments
+				WHERE day >= $3::date AND day < $4::date AND lang > 0 GROUP BY 1, 2) c
+			JOIN analysis.language_values v ON v.code = c.lang
+			ORDER BY c.commenter, c.n DESC, v.value IN ('ar', 'other'), v.value),
+		read AS (
+			SELECT DISTINCT ON (n.num) n.num AS commenter, v.value
+			FROM (SELECT c.author_id, CASE
+					WHEN a.lang = 'ar' AND a.dialect IN ('iraqi', 'gulf', 'levantine', 'egyptian', 'msa') THEN a.dialect
+					WHEN a.lang = 'ar' AND a.dialect = 'other' THEN 'other_arabic'
+					WHEN a.lang = 'other' THEN 'other'
+					WHEN a.lang ~ '^[a-z]{2,3}$' THEN a.lang
+				END AS value, count(*) AS n
+				FROM analysis.analyses a
+				JOIN analysis.content_items c ON c.created_at = a.created_at AND c.content_id = a.content_id
+				WHERE a.is_current AND a.kind <> 'post' AND a.created_at >= $1 AND a.created_at < $2 AND c.author_id IS NOT NULL
+				GROUP BY 1, 2) v
+			JOIN analysis.account_numbers n ON n.account_id = v.author_id
+			WHERE v.value IS NOT NULL
+			ORDER BY n.num, v.n DESC, v.value IN ('ar', 'other'), v.value)
+		SELECT coalesce(d.commenter, r.commenter), CASE
+				WHEN d.value IS NULL THEN r.value
+				WHEN d.value = 'ar' AND r.value IN ('iraqi', 'gulf', 'levantine', 'egyptian', 'msa', 'other_arabic') THEN r.value
+				ELSE d.value
+			END
+		FROM detected d FULL JOIN read r ON r.commenter = d.commenter`,
+		from, to, from.Format(time.DateOnly), to.Format(time.DateOnly))
 	return err
 }
 

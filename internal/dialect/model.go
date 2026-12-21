@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
-	"sort"
 	"strings"
 	"unicode"
 
@@ -138,11 +137,36 @@ type Model struct {
 	Bits        int
 	Temperature float64
 	prior       []float32
-	feats       map[uint32][]float32 // log P(bucket | class)
+	// The kept n-gram buckets in order, and for each its classes' log
+	// P(bucket | class), len(Classes) to a bucket: about 28 bytes a bucket
+	// for six classes, so a model of 2^22 buckets stays under 128 MiB.
+	keys []uint32
+	rows []float32
 }
 
 // Features gives how many n-gram buckets the model keeps.
-func (m *Model) Features() int { return len(m.feats) }
+func (m *Model) Features() int { return len(m.keys) }
+
+// Bytes gives the memory the model's buckets take.
+func (m *Model) Bytes() int { return 4 * (len(m.keys) + len(m.rows)) }
+
+// row gives a bucket's log probabilities, by binary search.
+func (m *Model) row(g uint32) ([]float32, bool) {
+	lo, hi := 0, len(m.keys)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if m.keys[mid] < g {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo == len(m.keys) || m.keys[lo] != g {
+		return nil, false
+	}
+	c := len(m.Classes)
+	return m.rows[lo*c : lo*c+c], true
+}
 
 // Model builds the classifier from what was counted: the dialects with at
 // least one text, and the n-grams seen in at least MinDF texts.
@@ -158,7 +182,7 @@ func (t *Trainer) Model() (*Model, error) {
 	if len(keep) < 2 {
 		return nil, errors.New("dialect: fewer than two dialects to tell apart")
 	}
-	m := &Model{MaxN: t.MaxN, MinDF: t.MinDF, Bits: t.Bits, Temperature: 1, feats: map[uint32][]float32{}}
+	m := &Model{MaxN: t.MaxN, MinDF: t.MinDF, Bits: t.Bits, Temperature: 1}
 	for _, i := range keep {
 		m.Classes = append(m.Classes, Dialects[i])
 		m.prior = append(m.prior, float32(math.Log(float64(t.docs[i])/float64(total))))
@@ -179,12 +203,12 @@ func (t *Trainer) Model() (*Model, error) {
 	}
 	const alpha = 0.5
 	v := float64(len(kept))
+	m.keys = kept // in order: t.df is walked by bucket
+	m.rows = make([]float32, 0, len(kept)*len(keep))
 	for _, g := range kept {
-		row := make([]float32, len(keep))
 		for k, i := range keep {
-			row[k] = float32(math.Log((float64(t.counts[int(g)*len(Dialects)+i]) + alpha) / (sums[k] + alpha*v)))
+			m.rows = append(m.rows, float32(math.Log((float64(t.counts[int(g)*len(Dialects)+i])+alpha)/(sums[k]+alpha*v))))
 		}
-		m.feats[g] = row
 	}
 	return m, nil
 }
@@ -198,7 +222,7 @@ func (m *Model) scores(text string) ([]float64, bool) {
 	}
 	known := 0
 	for g, n := range grams(text, m.MaxN, m.Bits) {
-		row, ok := m.feats[g]
+		row, ok := m.row(g)
 		if !ok {
 			continue
 		}
@@ -393,22 +417,18 @@ type modelHeader struct {
 // each n-gram's hash and its classes' log probabilities, by hash.
 func (m *Model) Encode() ([]byte, error) {
 	h, err := json.Marshal(modelHeader{Version: 1, Classes: m.Classes, MaxN: m.MaxN, MinDF: m.MinDF, Bits: m.Bits,
-		Temperature: m.Temperature, Prior: m.prior, Features: len(m.feats)})
+		Temperature: m.Temperature, Prior: m.prior, Features: len(m.keys)})
 	if err != nil {
 		return nil, err
 	}
-	keys := make([]uint32, 0, len(m.feats))
-	for g := range m.feats {
-		keys = append(keys, g)
-	}
-	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+	c := len(m.Classes)
 	var b bytes.Buffer
-	b.Grow(4 + len(h) + len(keys)*(4+4*len(m.Classes)))
+	b.Grow(4 + len(h) + len(m.keys)*(4+4*c))
 	_ = binary.Write(&b, binary.LittleEndian, uint32(len(h))) // #nosec G115 -- a small header
 	b.Write(h)
-	for _, g := range keys {
+	for i, g := range m.keys {
 		_ = binary.Write(&b, binary.LittleEndian, g)
-		_ = binary.Write(&b, binary.LittleEndian, m.feats[g])
+		_ = binary.Write(&b, binary.LittleEndian, m.rows[i*c:i*c+c])
 	}
 	return b.Bytes(), nil
 }
@@ -434,17 +454,20 @@ func Decode(data []byte) (*Model, error) {
 		return nil, errors.New("dialect: model doesn't match its header")
 	}
 	m := &Model{Classes: h.Classes, MaxN: h.MaxN, MinDF: h.MinDF, Bits: h.Bits, Temperature: h.Temperature, prior: h.Prior,
-		feats: make(map[uint32][]float32, h.Features)}
-	for i := 0; i < h.Features; i++ {
-		var g uint32
-		row := make([]float32, c)
-		if err := binary.Read(r, binary.LittleEndian, &g); err != nil {
-			return nil, err
+		keys: make([]uint32, h.Features), rows: make([]float32, h.Features*c)}
+	// Read straight from the bytes: binary.Read would allocate per bucket.
+	rest := data[len(data)-r.Len():]
+	step := 4 + 4*c
+	for i := range m.keys {
+		at := rest[i*step:]
+		g := binary.LittleEndian.Uint32(at)
+		if i > 0 && g <= m.keys[i-1] {
+			return nil, errors.New("dialect: model buckets out of order")
 		}
-		if err := binary.Read(r, binary.LittleEndian, row); err != nil {
-			return nil, err
+		m.keys[i] = g
+		for k := 0; k < c; k++ {
+			m.rows[i*c+k] = math.Float32frombits(binary.LittleEndian.Uint32(at[4+4*k:]))
 		}
-		m.feats[g] = row
 	}
 	return m, nil
 }

@@ -50,6 +50,10 @@ type Store struct {
 	// AudienceKeepDays (analysis.audience.keep_days).
 	AudienceEdges    bool
 	AudienceKeepDays int
+	// DialectLabel is analysis.dialect.enabled (D-101 L2b): it labels each
+	// comment row's text with the local detector, as a number of
+	// analysis.language_values. nil: rows aren't labelled.
+	DialectLabel func(text string) int16
 
 	mu     sync.Mutex
 	months map[string]bool // partitions known to exist

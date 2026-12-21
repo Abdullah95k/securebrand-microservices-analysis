@@ -58,6 +58,10 @@ type IngestStats struct {
 	// Audience counts the comment records for the comment network (D-101
 	// L5a, analysis.audience.enabled).
 	Audience AudienceStats
+	// Labels counts the comment records' labels from the local detector,
+	// by number of analysis.language_values (D-101 L2b,
+	// analysis.dialect.enabled).
+	Labels map[int16]int
 }
 
 // sampleCount is one Iraq day and platform's comment records: received,
@@ -448,11 +452,17 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 			}
 		}
 		if len(edges) > 0 {
-			n, err := insertAudienceEdges(ctx, tx, edges)
+			n, filled, err := insertAudienceEdges(ctx, tx, edges)
 			if err != nil {
 				return fmt.Errorf("comment network: %w", err)
 			}
-			st.Audience.Counted, st.Audience.Repeated = n, len(edges)-n
+			st.Audience.Counted, st.Audience.Repeated, st.Audience.Filled = n, len(edges)-n, filled
+			if s.DialectLabel != nil {
+				st.Labels = map[int16]int{}
+				for _, e := range edges {
+					st.Labels[e.lang]++
+				}
+			}
 		}
 		for _, it := range adopt {
 			published, err := publishCurrent(ctx, tx, it)

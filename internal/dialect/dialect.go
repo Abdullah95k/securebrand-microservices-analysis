@@ -232,3 +232,33 @@ func countWords(text string, words map[string]bool) int {
 	}
 	return n
 }
+
+// codes number the label values as analysis.language_values does
+// (migration 00041), by position: a number is never changed or reused, so
+// a new value goes at the end. 0 is a text with no words to tell.
+var codes = []string{"", Iraqi, Gulf, Levantine, Egyptian, MSA, OtherArabic, Arabic, Sorani, Kurmanji, Persian, Turkish, English, Other}
+
+// Code gives a label value's number (Other for a value it doesn't know).
+func Code(value string) int16 {
+	for i, v := range codes {
+		if v == value {
+			return int16(i) // #nosec G115 -- a short list
+		}
+	}
+	return Code(Other)
+}
+
+// Values lists the label values by number.
+func Values() []string { return append([]string(nil), codes...) }
+
+// ValueName gives a label number's value as metrics name it: "none" for a
+// text with no words, "other" for a number it doesn't know.
+func ValueName(code int16) string {
+	switch {
+	case code == 0:
+		return "none"
+	case code > 0 && int(code) < len(codes):
+		return codes[code]
+	}
+	return Other
+}

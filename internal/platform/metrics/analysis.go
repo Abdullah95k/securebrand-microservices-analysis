@@ -111,6 +111,12 @@ var (
 	// Who comments on an account's posts, by country and language (L5b).
 	AnalysisAudienceMix       = analysisCounter("audience_mix_total", "Accounts' audience mixes worked out (analysis.audience_mix.v1), by outcome (record: written to the outbox; unchanged: the same as the last one, not sent again; tombstone: no comments in the window; skipped: not an account ID).", "outcome")
 	AnalysisAudienceMixWindow = analysisGauge("audience_mix_window_end_seconds", "The end of the last window whose audience mixes are all worked out (Unix seconds): the start of an Iraq day.")
+	// The local language and dialect detector at ingest (D-101 L2b).
+	AnalysisDialectLabels       = analysisCounter("dialect_labels_total", "Comment records labelled by the local detector, by label (an Arabic dialect, other_arabic, ar: Arabic whose dialect isn't known, ckb, kmr, fa, tr, en, other, none: no words to tell).", "value")
+	AnalysisDialectFilled       = analysisCounter("dialect_filled_total", "Comment network rows counted before without a label that got one when the comment was read again.")
+	AnalysisDialectLabelSeconds = analysisCounter("dialect_label_seconds_total", "Time spent labelling comments' texts (divided by dialect_labels_total: the time a label).")
+	AnalysisDialectModelID      = analysisGauge("dialect_model_id", "The kept dialect model the ingest role labels with (analysis.dialect_models); 0: none, so languages by their letters only.")
+	AnalysisDialectModelBytes   = analysisGauge("dialect_model_bytes", "Memory taken by the loaded dialect model's n-gram buckets.")
 
 	// Reading the loud comments (owner D-093).
 	AnalysisCommentReads  = analysisCounter("comment_reads_total", "Comments stored to be read, by platform and reason (brand: names a tracked entity or a keyword tied to one; hot: on a hot-tier account's post; top: among its post's top comments by likes plus replies; sample: the fixed share of the rest).", "platform", "reason")

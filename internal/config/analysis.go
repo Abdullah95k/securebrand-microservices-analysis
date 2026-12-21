@@ -56,6 +56,7 @@ type Analysis struct {
 	Candidates   AnalysisCandidates   `koanf:"candidates"`
 	Location     AnalysisLocation     `koanf:"location"`
 	Audience     AnalysisAudience     `koanf:"audience"`
+	Dialect      AnalysisDialect      `koanf:"dialect"`
 	Privacy      AnalysisPrivacy      `koanf:"privacy"`
 	Erasure      AnalysisErasure      `koanf:"erasure"`
 	Rollups      Rollups              `koanf:"rollups"`
@@ -402,6 +403,25 @@ type AnalysisAudience struct {
 	Batch int           `koanf:"batch"`
 	// Mix: who comments on each account's posts, daily (L5b).
 	Mix AnalysisAudienceMix `koanf:"mix"`
+}
+
+// AnalysisDialect configures the local language and dialect detector at
+// ingest (owner D-101, L2b; docs/master/location-plan.md section 4): each
+// comment row of the comment network gets its text's label, never the
+// text, and the audience mix's languages come from all of them.
+type AnalysisDialect struct {
+	// Enabled: the ingest role labels the rows (with
+	// analysis.audience.enabled, whose rows they are).
+	Enabled bool `koanf:"enabled"`
+	// ModelID: the kept model (sb-analysis dialect models) the Arabic
+	// dialects come from; 0: none, so languages by their letters only and
+	// Arabic as "ar". A new model is chosen here, by a reviewed change.
+	ModelID int64 `koanf:"model_id"`
+	// MinConfidence: below it, Arabic is "ar" rather than a dialect.
+	MinConfidence float64 `koanf:"min_confidence"`
+	// MaxModelMiB: a bigger model isn't loaded (the pod's memory is sized
+	// for this); the rows are then labelled without one.
+	MaxModelMiB int `koanf:"max_model_mib"`
 }
 
 // AnalysisAudienceMix configures the audience mix (owner D-101, L5b):
@@ -1013,6 +1033,9 @@ func (a *Analysis) Validate() error {
 	if m := a.Audience.Mix; m.Enabled && (!a.Audience.Enabled || m.WindowDays < 1 || m.WindowDays >= a.Audience.KeepDays ||
 		m.After < 0 || m.After >= 24*time.Hour || m.Every <= 0 || m.Batch <= 0) {
 		errs = append(errs, errors.New("analysis.audience.mix needs analysis.audience.enabled, window_days from 1 to keep_days - 1, after from 0 to 24h, and every and batch > 0 when enabled"))
+	}
+	if d := a.Dialect; d.Enabled && (!a.Audience.Enabled || d.ModelID < 0 || d.MinConfidence < 0 || d.MinConfidence > 1 || d.MaxModelMiB < 1) {
+		errs = append(errs, errors.New("analysis.dialect needs analysis.audience.enabled, model_id >= 0, min_confidence from 0 to 1, and max_model_mib >= 1 when enabled"))
 	}
 	if a.Media.RecentFirst < 0 || a.Media.DeadlineWithin < 0 || a.Media.DeadlineShare < 0 || a.Media.DeadlineShare > 1 {
 		errs = append(errs, errors.New("analysis.media.recent_first and deadline_within must be >= 0, deadline_share from 0 to 1"))

@@ -12,6 +12,13 @@
 components:
   analysis:
     replicas: 1
+    # The local dialect detector (D-101 L2b, analysis.dialect) loads its
+    # model in the ingest role, in this pod only (1 replica): up to
+    # analysis.dialect.max_model_mib (128 MiB, a model of 2^22 buckets) to
+    # keep, and twice that while it loads (the stored bytes and the model).
+    # So 128 MiB more requested and 256 MiB more allowed than the chart's
+    # default (the master, 21 Dec).
+    resources: {requests: {cpu: 250m, memory: 384Mi}, limits: {memory: 1280Mi}}
   analysis-media:
     replicas: 1
     # 8 media workers (the master, 13 November 2026): a video without

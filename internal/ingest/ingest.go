@@ -18,6 +18,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/adapter"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ametrics"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/dialect"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/location"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/kafka"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
@@ -291,6 +292,12 @@ func (c *Consumer) Flush(ctx context.Context, recs []*kgo.Record) error {
 			if v > 0 {
 				ametrics.AudienceComments.WithLabelValues(outcome).Add(float64(v))
 			}
+		}
+		for code, v := range st.Labels {
+			ametrics.DialectLabels.WithLabelValues(dialect.ValueName(code)).Add(float64(v))
+		}
+		if st.Audience.Filled > 0 {
+			ametrics.DialectFilled.WithLabelValues().Add(float64(st.Audience.Filled))
 		}
 	}
 	// Comments' counts without their text: they rank the comments
