@@ -91,3 +91,10 @@ var (
 	ErasureReplaced   = metrics.AnalysisErasureRepl
 	RollupDays        = metrics.AnalysisRollupDays
 )
+
+// The portal's organisation sources (portal.client_sources.v1, D-102).
+var (
+	ClientSources       = metrics.AnalysisClientSources
+	ClientSourcesBehind = metrics.AnalysisClientSourcesBehind
+	ClientSourcesSync   = metrics.AnalysisClientSourcesSync
+)

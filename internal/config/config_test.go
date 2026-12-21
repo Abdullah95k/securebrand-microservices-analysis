@@ -582,3 +582,23 @@ func TestDialectDefaults(t *testing.T) {
 		}
 	}
 }
+
+// analysis.client_sources (contracts v1.13.0, owner D-102): off, its own
+// consumer group, and not applied by default; on, it needs a group.
+func TestClientSourcesDefaults(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := c.Analysis.Clients; s != (AnalysisClients{ConsumerGroup: "analysis-client-sources"}) {
+		t.Fatalf("defaults %+v", s)
+	}
+	c.Analysis.Clients.Enabled = true
+	if err := c.Validate(); err != nil {
+		t.Fatalf("on with the defaults: %v", err)
+	}
+	c.Analysis.Clients.ConsumerGroup = ""
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "analysis.client_sources") {
+		t.Fatalf("no group: %v", err)
+	}
+}

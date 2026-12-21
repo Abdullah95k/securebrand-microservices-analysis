@@ -47,6 +47,16 @@ const (
 	// (analysis.keywords.discover.actions.consumer_group).
 	PortalKeywordActions = "portal.keyword_actions.v1"
 	PortalFaceActions    = "portal.face_actions.v1"
+	// Each portal organisation's whole current set of pages (contracts
+	// v1.13.0, owner D-102), compacted, one partition, keyed by the
+	// organisation's ID. Read by its own consumer group
+	// (analysis.client_sources.consumer_group) when
+	// analysis.client_sources.enabled; never logged.
+	PortalClientSources = "portal.client_sources.v1"
+	// The answer to each organisation's records (contracts v1.13.0),
+	// compacted, keyed by the organisation's ID: the record held, stored
+	// or applied or closed, the latest record passed over; counts only.
+	AnalysisClientSourcesApplied = "analysis.client_sources_applied.v1"
 	// The posts' and comments' counts (key: the post ID); the comments'
 	// rank them among their post's comments, when
 	// analysis.comments.metrics_topic (owner D-093).

@@ -9,8 +9,8 @@ github.com/ClickHouse/ch-go v0.76.0/go.mod h1:hGCgLFe0i67qX9oVNPBbMACdbogruy/rSr
 github.com/ClickHouse/clickhouse-go/v2 v2.49.0/go.mod h1:o8dSgGJGxY7CeWFNiKusF9a5RnLpgzuo7OaNyH0NQPE=
 github.com/ClickHouse/clickhouse-go/v2 v2.53.0 h1:GMbQMoHfoLLfB8tMdIXim1SGneEKOVOTEDl2FThK/EE=
 github.com/ClickHouse/clickhouse-go/v2 v2.53.0/go.mod h1:OtxyO7m9lEoPc25aUPCFJ8REeke4iNymUBp8dKuTKjo=
-github.com/abdullah95k/securebrand-contracts v1.12.0 h1:hAiE3oxFaII455daeBFM5WqSZUW7Ejtn5Y7qJPFWkkk=
-github.com/abdullah95k/securebrand-contracts v1.12.0/go.mod h1:u+FKXRwTV6g6eohS61WtlVDEEawSW1mmtbM7rsK+/6Y=
+github.com/abdullah95k/securebrand-contracts v1.13.0 h1:XtPW55UPQtWP4JgY+79hkcfgdsqLxH/JpCgJWTKELbA=
+github.com/abdullah95k/securebrand-contracts v1.13.0/go.mod h1:u+FKXRwTV6g6eohS61WtlVDEEawSW1mmtbM7rsK+/6Y=
 github.com/abdullah95k/securebrand-microservices v0.0.0-20261105235346-f87d6aef08b9 h1:/jvQvHf/8pB/bxVdI272LcerGOTWhWhBrqGSCVnRvfo=
 github.com/abdullah95k/securebrand-microservices v0.0.0-20261105235346-f87d6aef08b9/go.mod h1:IZAVGeA4nS/huRcZXPJzv97nirzjrvxZ+RfrypQrCmY=
 github.com/andybalholm/brotli v1.3.0 h1:IdkhjSe/+34U+fP7FSR2Q6Poj1hnHUa2GoWmzXJd6qY=

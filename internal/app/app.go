@@ -297,6 +297,9 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 			if cfg.Keywords.Discover.Actions.Enabled {
 				fns = append(fns, a.keywordActions)
 			}
+			if cfg.Clients.Enabled {
+				fns = append(fns, a.clientSources)
+			}
 			if cfg.Comments.AlwaysBrand {
 				// The keywords tied to a brand, resolved again every minute
 				// against the registry (owner D-093). Counts only: the
@@ -867,6 +870,21 @@ func (a *App) keywordActions(ctx context.Context) error {
 		return err
 	}
 	return c.Run(ctx)
+}
+
+// clientSources reads each portal organisation's set of pages
+// (portal.client_sources.v1, contracts v1.13.0, owner D-102) in its own
+// consumer group, stores each record (applying it while
+// analysis.client_sources.apply is on) and answers it on
+// analysis.client_sources_applied.v1. It never makes an agent login for an
+// organisation.
+func (a *App) clientSources(ctx context.Context) error {
+	c := a.Cfg.Analysis.Clients
+	cs, err := ingest.NewClientSources(ingest.ClientSourcesConfig{Kafka: a.Kafka, Group: c.ConsumerGroup, Store: a.Store, Apply: c.Apply})
+	if err != nil {
+		return err
+	}
+	return cs.Run(ctx)
 }
 
 // faceActions reads the portal's face actions (portal.face_actions.v1,

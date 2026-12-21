@@ -97,10 +97,12 @@ func (s *Store) TrackEntity(ctx context.Context, clientID, entityID, role string
 	return err
 }
 
-// MonitorSource gives a client every item of a source.
+// MonitorSource gives a client every item of a source. A row copied from
+// a portal set becomes our team's, so the portal dropping the page later
+// keeps it.
 func (s *Store) MonitorSource(ctx context.Context, clientID, sourceID string) error {
-	_, err := s.DB.Exec(ctx, `INSERT INTO analysis.client_sources (client_id, source_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-		clientID, sourceID)
+	_, err := s.DB.Exec(ctx, `INSERT INTO analysis.client_sources (client_id, source_id) VALUES ($1, $2)
+		ON CONFLICT (client_id, source_id) DO UPDATE SET managed_by = NULL`, clientID, sourceID)
 	return err
 }
 

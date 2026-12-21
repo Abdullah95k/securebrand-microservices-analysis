@@ -437,6 +437,19 @@ analysis:
     model_id: 0
     min_confidence: 0.6
     max_model_mib: 128
+  # Each portal organisation's pages (portal.client_sources.v1, contracts
+  # v1.13.0, owner D-102): its own and those it watches, all of them
+  # sources; the role is stored only. Read by the ingest role in its own
+  # consumer group, from the start; every record is stored and answered on
+  # analysis.client_sources_applied.v1 (counts only). apply: the sets count
+  # (copied into client_sources: hot tier, comments always read, alerts,
+  # faces scope, stats); off, the portal's rows there are removed and the
+  # sets kept. Both off until the owner turns them on. No per-organisation
+  # agent login is ever made from a set (the master, 21 Dec).
+  client_sources:
+    enabled: false
+    consumer_group: analysis-client-sources
+    apply: false
   media:
     enabled: true
     consumer: analysis     # fbs's acks (fb.media.processed.v1); the contract's carry "sb-analysis"
