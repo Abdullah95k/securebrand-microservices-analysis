@@ -1,0 +1,48 @@
+{{- if .Values.clientSourcesReport.enabled }}
+{{- /* The report on the portal's organisation sets (D-102): "sb-analysis
+client-sources report" counts, per organisation (by its ID) and in total,
+the pages listed, their comments and posts a day from the comment network,
+and their estimated AI cost a day at real-time prices. Read-only, counts
+only, never a page ID; it reads analysis's own Postgres alone. Each run is a
+reviewed change that sets clientSourcesReport.run to a new value: the Job's
+name, so a finished Job is never changed. Old Jobs are kept, not pruned
+(their logs hold the run's counts, also in Loki). */}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "sba.fullname" . }}-client-sources-report-{{ required "clientSourcesReport.run names the run (a new value for each run)" .Values.clientSourcesReport.run }}
+  labels: {{- include "sba.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ .Values.clientSourcesReport.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "sba.selector" (dict "root" . "name" "client-sources-report") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: client-sources-report
+          image: {{ include "sba.image" (dict "root" .) | quote }}
+          imagePullPolicy: {{ include "sba.pullPolicy" (dict "root" .) }}
+          args: {{- toJson (concat (list "client-sources" "report") .Values.clientSourcesReport.args) | nindent 12 }}
+          env: {{- include "sba.env" . | nindent 12 }}
+          {{- if .Values.secretEnv.existingSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.secretEnv.existingSecret }}
+          {{- end }}
+          resources: {{- toYaml .Values.clientSourcesReport.resources | nindent 12 }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts: {{- include "sba.volumeMounts" . | nindent 12 }}
+      volumes: {{- include "sba.volumesFor" (dict "root" . "configMap" (printf "%s-config" (include "sba.fullname" .))) | nindent 8 }}
+{{- end }}

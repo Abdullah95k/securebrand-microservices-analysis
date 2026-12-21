@@ -122,6 +122,11 @@ var (
 	AnalysisClientSourcesSync   = analysisCounter("client_sources_syncs_total", "Times the apply switch (analysis.client_sources.apply) was found turned at start, and every organisation's set applied or removed again.")
 	AnalysisDialectModelBytes   = analysisGauge("dialect_model_bytes", "Memory taken by the loaded dialect model's n-gram buckets.")
 
+	// The portal's sets totals, refreshed daily (D-102): no organisation in the labels.
+	AnalysisClientSourcesPages    = analysisGauge("client_sources_pages", "Pages the portal's organisations list now (a page listed by several counts once), refreshed daily.")
+	AnalysisClientSourcesComments = analysisGauge("client_sources_comments_per_day", "Comments a day on the pages the portal's organisations list, over the last 30 whole days, from the comment network (every comment, read or not), refreshed daily.")
+	AnalysisClientSourcesUSD      = analysisGauge("client_sources_est_usd_per_day", "The estimated AI cost a day of reading every post and comment of the pages the portal's organisations list, at real-time prices (the last 7 days' real-time cost per item for each route, else twice the batch figure), refreshed daily.")
+
 	// Reading the loud comments (owner D-093).
 	AnalysisCommentReads  = analysisCounter("comment_reads_total", "Comments stored to be read, by platform and reason (brand: names a tracked entity or a keyword tied to one; hot: on a hot-tier account's post; top: among its post's top comments by likes plus replies; sample: the fixed share of the rest).", "platform", "reason")
 	AnalysisCommentCounts = analysisCounter("comment_counts_total", "Comments' counts received without their text (a partial comment record or content.metrics.v1), to rank them.")

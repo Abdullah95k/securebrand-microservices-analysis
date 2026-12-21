@@ -238,6 +238,25 @@ dialectTrain:
     requests: {cpu: 500m, memory: 512Mi}
     limits: {memory: 1Gi}
 
+# The report on the portal's organisation sets (D-102;
+# docs/runbooks/analysis.md "Client sources"): a Job running "sb-analysis
+# client-sources report", per organisation (by its ID) and in total: pages
+# listed, with comments, ours already, comments and posts a day over --days
+# whole days from the comment network, and the estimated AI cost a day at
+# real-time prices (each route's cost per item over --cost-days). Read-only,
+# counts only, never a page ID; analysis's Postgres alone. Off. Each run is a
+# reviewed change that sets run to a new value (the Job's name). The ingest
+# role refreshes the totals daily as metrics while analysis.client_sources
+# is enabled, without this Job.
+clientSourcesReport:
+  enabled: false
+  run: "1"
+  args: ["--days", "30", "--cost-days", "7"]
+  activeDeadlineSeconds: 1800
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 256Mi}
+
 podSecurityContext:
   runAsNonRoot: true
   runAsUser: 65532
