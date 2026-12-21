@@ -5,7 +5,9 @@ ClickHouse with analysis's own login (the Secret's CLICKHOUSE_* keys) and
 keeps the model in analysis.dialect_models. Each run is a reviewed change
 that sets dialectTrain.run to a new value: the Job's name, so a finished
 Job is never changed. Old Jobs are kept, not pruned (their logs hold the
-run's counts; the model and its evaluation are in Postgres). */}}
+run's counts, also in Loki; the model and its evaluation are in Postgres).
+Argo ignores a finished run's Job once it leaves the chart, so the app
+doesn't stay OutOfSync (the master, 21 Dec). */}}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -14,6 +16,7 @@ metadata:
   annotations:
     helm.sh/resource-policy: keep
     argocd.argoproj.io/sync-options: Prune=false
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
 spec:
   # A failed run isn't tried again by itself: it would read its rows again.
   backoffLimit: 0

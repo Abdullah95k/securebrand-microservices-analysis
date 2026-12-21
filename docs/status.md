@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 21 December 2026, 03:20 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 21 December 2026, 03:22 (Iraq time).*
 
 ## Where it stands
 
@@ -879,7 +879,7 @@
   - A look-up by a set of IDs reads most of a month's rows, so the plan is one read per month and platform, with only platform, id and text.
   - Each query stays under 600 s, 2 threads and 4 GB.
   - The login is the Secret `clickhouse-ro` in namespace `analysis` (host read from it, never written down). The row counts follow once the server's copy check has run.
-- **21 Dec, 03:20 Iraq time: D-101 L2a built (draft PR next): the local dialect detector and its training command, off by default.**
+- **21 Dec, 03:16 Iraq time: D-101 L2a in draft PR #120: the local dialect detector and its training command, off by default.**
   - `internal/dialect`: languages by script and letters, and the Arabic dialects by a small classifier (1- to 4-letter n-grams, hashed into 2^22 buckets, kept when seen in 5 texts or more, calibrated). About 40 µs a text.
   - `sb-analysis dialect train` reads the labels (each item's latest analysis, audits and refusals left out), then the texts, one read per kind, platform and month. It looks for an item's text in its analysis month, then the month before.
   - **Rows read:**
@@ -893,3 +893,7 @@
     - against a local ClickHouse 26.8.67.13 (the platform's version), under a login set up as analysis_ro is (readonly 2, its caps, an hourly quota);
     - the binary end to end: estimate, a run over its cap stopped before reading texts, a run kept a model, the models listed.
   - CI's integration job gets a ClickHouse service for that test. New dependency: `clickhouse-go` v2 (the platform's client).
+- **21 Dec, 03:16 Iraq time: the master accepted the L2a plan**, with one change: the Job also carries `argocd.argoproj.io/compare-options: IgnoreExtraneous`, so a finished run's Job doesn't leave the app OutOfSync (done in #120).
+  - Once #120 merges, the master pins it with `dialectTrain.enabled: false`.
+  - The estimate run waits for the new server and the ClickHouse Cloud copy (no labels before that). Then the master runs `--estimate`, sends the figure, and runs the real one with `--max-rows-read` set from it.
+  - analysis_ro's quota stays as it is, since the run paces itself.

@@ -246,6 +246,7 @@ jobs:
           ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/dialect.yaml
           grep -q "name: sba-dialect-train-7" /tmp/dialect.yaml
           grep -q 'helm.sh/resource-policy: keep' /tmp/dialect.yaml
+          grep -q 'argocd.argoproj.io/compare-options: IgnoreExtraneous' /tmp/dialect.yaml
           grep -q 'backoffLimit: 0' /tmp/dialect.yaml
           grep -A1 -- '- secretRef:' /tmp/dialect.yaml | grep -q 'name: clickhouse-ro'
           grep -q '\["dialect","train","--days","90","--estimate"\]' /tmp/dialect.yaml
