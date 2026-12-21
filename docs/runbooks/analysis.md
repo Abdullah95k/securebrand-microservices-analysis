@@ -764,6 +764,15 @@ Each portal organisation's pages (`portal.client_sources.v1`, contracts v1.13.0,
 - **Delay:** a record is stored a second or two after Kafka takes it. The hot tier re-reads sources every minute (`analysis.urgent.refresh`).
 - **Watch:** `sb_analysis_client_sources_records_total{outcome}` (stored, applied, closed, repeated, invalid, unanswered) and `sb_analysis_client_sources_behind` (records not yet stored). Alerts: `AnalysisClientSourcesBehind` (behind for 10 minutes: check the logs for `client sources: batch failed`) and `AnalysisClientSourcesInvalid` (tell the client service).
 - **Topics:** the platform makes them; we never create topics. `portal.client_sources.v1` (read) and `analysis.client_sources_applied.v1` (write), both compacted.
+- **What the sets would cost (D-102):** `sb-analysis client-sources report [--days 30] [--cost-days 7]`, or the chart's Job (`clientSourcesReport.enabled: true` with a new `clientSourcesReport.run` for each run; off by default). Read-only, Postgres alone, counts only: never a page ID.
+  - Per organisation (by its ID) and in total (a page listed by several organisations counts once): the pages listed now, those with a comment in the window, those our team monitors already (`ours`), and comments and posts a day.
+  - The pages counted are those listed now (not marked removed, organisation not closed), whether `apply` is on or not.
+  - Comments come from the comment network (`analysis.audience_comments`: every comment collected, read or not), over the last `--days` whole days in `analysis.timezone` (today left out). Posts are those stored. A Facebook page counts under both of its IDs. The comment network fills only while `analysis.audience.enabled` is on, and keeps `analysis.audience.keep_days` days (35 by default), so `--days` above that, or a window reaching back before the network was turned on, undercounts.
+  - The estimated AI cost a day is at real-time prices: comments a day × the cost of a comment + posts a day × the cost of a post.
+    - A route's cost per item (`comment`, `post`, `escalation`) is measured over the last `--cost-days` days of provider requests (done, priced, not a fallback provider's): the real-time requests' cost over their items, else twice the batch figure (no batch discount), else 0 (`basis: none`: nothing measured yet, so the estimate is low).
+    - The cost of a comment or a post adds the share of comment and post items also sent to escalation, times escalation's cost per item.
+    - Images and videos are not counted: their cost depends on how many media a page posts, not on its comments.
+  - The totals are also refreshed daily in the ingest role while `analysis.client_sources.enabled` is on, at start and then every 24 hours: `sb_analysis_client_sources_pages`, `sb_analysis_client_sources_comments_per_day` and `sb_analysis_client_sources_est_usd_per_day`, with the log line `analysis: the portal's organisation sets counted` (counts only). Every ingest pod counts the same totals: use `max()`, not `sum()`.
 
 ## Erasure
 
@@ -947,6 +956,7 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 | `sb_analysis_dialect_labels_total{value}`, `sb_analysis_dialect_filled_total`, `sb_analysis_dialect_label_seconds_total` | the local detector at ingest ([Labels at ingest](#labels-at-ingest-l2b)): comment records by label, old rows labelled when read again, time spent |
 | `sb_analysis_dialect_model_id`, `sb_analysis_dialect_model_bytes` | the dialect model the ingest role loaded (0: none) and its memory |
 | `sb_analysis_client_sources_records_total{outcome}`, `sb_analysis_client_sources_behind`, `sb_analysis_client_sources_syncs_total` | the portal's organisation sets ([Client sources](#client-sources)): records by outcome (stored, applied, closed, repeated, invalid, unanswered), records not yet stored, apply switch syncs at start |
+| `sb_analysis_client_sources_pages`, `sb_analysis_client_sources_comments_per_day`, `sb_analysis_client_sources_est_usd_per_day` | the portal's organisation sets' totals, refreshed daily ([Client sources](#client-sources)): pages listed (each once), comments a day over the last 30 whole days, the estimated AI cost a day at real-time prices; the same in every ingest pod (`max()`) |
 | `sb_analysis_queue_depth`, `sb_analysis_queue_oldest_seconds` | queue by lane and route |
 | `sb_analysis_spent_today_usd`, `sb_analysis_budget_paused` | budget |
 | `sb_analysis_media_total`, `sb_analysis_media_ttl_at_risk` | media outcomes and deadlines |

@@ -83,6 +83,8 @@ func main() {
 		err = facesCmd(args)
 	case "dialect":
 		err = dialectCmd(args)
+	case "client-sources":
+		err = clientSourcesCmd(args)
 	case "help", "-h", "--help":
 		fmt.Println(usage)
 		return
@@ -95,7 +97,7 @@ func main() {
 	}
 }
 
-const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect] [flags]
+const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources] [flags]
   run            run the service (--roles ingest,pipeline,media,relay,rollup; default all)
   migrate        apply the analysis migrations
   entities       import [--file f] | review [--min-seen n] | resolve --norm n --type t --action accept|merge|reject [--entity-id id] [--name n]
@@ -130,7 +132,10 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
   dialect        train [--days 90] [--until D] [--kinds comment,post] [--max-rows-read N] [--rows-per-hour N] [--estimate] [--dry-run]:
                  the local dialect detector (D-101 L2) from the AI's labels in the platform's ClickHouse (the Secret
                  clickhouse-ro's keys in the environment), kept in analysis.dialect_models; counts only
-                 | models [--limit 10]: the models kept`
+                 | models [--limit 10]: the models kept
+  client-sources report [--days 30] [--cost-days 7]: the portal's organisation sets (D-102), per organisation and in
+                 total: pages listed, with comments, ours already, comments and posts a day from the comment network,
+                 and the estimated AI cost a day at real-time prices (read-only; counts only, never a page ID)`
 
 // withApp loads the config (flags parsed into fs first), opens the
 // analysis database and runs fn.

@@ -250,6 +250,14 @@ jobs:
           grep -q 'backoffLimit: 0' /tmp/dialect.yaml
           grep -A1 -- '- secretRef:' /tmp/dialect.yaml | grep -q 'name: clickhouse-ro'
           grep -q '\["dialect","train","--days","90","--estimate"\]' /tmp/dialect.yaml
+          # The client sources report Job (D-102): off by default; on, named
+          # by its run, kept, never retried, analysis's own Postgres alone.
+          ! grep -q "client-sources-report" /tmp/production.yaml
+          helm template sba $c -f $c/values-production.yaml --set clientSourcesReport.enabled=true,clientSourcesReport.run=3 > /tmp/csreport.yaml
+          ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/csreport.yaml
+          grep -q "name: sba-client-sources-report-3" /tmp/csreport.yaml
+          grep -q '\["client-sources","report","--days","30","--cost-days","7"\]' /tmp/csreport.yaml
+          ! grep -A20 "name: sba-client-sources-report-3" /tmp/csreport.yaml | grep -q 'clickhouse-ro'
           grep -q -- "- http://sba-whisper-1:8000/v1" /tmp/whisper2.yaml && grep -q "stt_concurrency: 2" /tmp/whisper2.yaml
           # The whisper server: image by digest, Recreate (one volume), and
           # the analysis pointed at its Service.

@@ -97,6 +97,10 @@ var (
 	ClientSources       = metrics.AnalysisClientSources
 	ClientSourcesBehind = metrics.AnalysisClientSourcesBehind
 	ClientSourcesSync   = metrics.AnalysisClientSourcesSync
+	// Totals, refreshed daily.
+	ClientSourcesPages    = metrics.AnalysisClientSourcesPages
+	ClientSourcesComments = metrics.AnalysisClientSourcesComments
+	ClientSourcesUSD      = metrics.AnalysisClientSourcesUSD
 )
 
 // The portal's face actions refused, by class (contracts v1.13.0).

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -298,7 +299,7 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 				fns = append(fns, a.keywordActions)
 			}
 			if cfg.Clients.Enabled {
-				fns = append(fns, a.clientSources)
+				fns = append(fns, a.clientSources, a.clientSourcesTotals)
 			}
 			if cfg.Comments.AlwaysBrand {
 				// The keywords tied to a brand, resolved again every minute
@@ -886,6 +887,38 @@ func (a *App) clientSources(ctx context.Context) error {
 	}
 	return cs.Run(ctx)
 }
+
+// clientSourcesTotals counts the pages the portal's organisations list,
+// their comments and posts a day over the last 30 whole days and their
+// estimated AI cost a day at real-time prices (owner D-102), at start and
+// then daily, into sb_analysis_client_sources_pages,
+// _comments_per_day and _est_usd_per_day. Totals only: no organisation or
+// page ID is logged. Every ingest pod counts the same totals.
+func (a *App) clientSourcesTotals(ctx context.Context) error {
+	return Every(ctx, "client-sources-totals", 24*time.Hour, func(ctx context.Context) error {
+		r, err := a.Store.ClientSourcesReport(ctx, time.Now(), ClientSourcesDays, ClientSourcesCostDays)
+		if err != nil {
+			return err
+		}
+		ametrics.ClientSourcesPages.Set(float64(r.Total.Pages))
+		ametrics.ClientSourcesComments.Set(r.Total.CommentsPerDay)
+		ametrics.ClientSourcesUSD.Set(r.Total.USDPerDay)
+		slog.Info("analysis: the portal's organisation sets counted", "organisations", len(r.Orgs), "pages", r.Total.Pages,
+			"with_comments", r.Total.WithComments, "ours", r.Total.Ours, "comments_per_day", Round2(r.Total.CommentsPerDay),
+			"posts_per_day", Round2(r.Total.PostsPerDay), "est_usd_per_day", Round2(r.Total.USDPerDay))
+		return nil
+	})
+}
+
+// The client sources report's windows: counts over the last 30 whole days,
+// the cost per item over the last 7.
+const (
+	ClientSourcesDays     = 30
+	ClientSourcesCostDays = 7
+)
+
+// Round2 rounds to two decimals, for logs.
+func Round2(f float64) float64 { return math.Round(f*100) / 100 }
 
 // faceActions reads the portal's face actions (portal.face_actions.v1,
 // REQ-028 F5) in their own consumer group and applies each once, with the
