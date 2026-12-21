@@ -120,69 +120,118 @@ func TestActor(t *testing.T) {
 
 type fakeStore struct {
 	acted   []store.FaceAction
-	refused map[string]string
+	refused map[string]string // action ID: reason kept
+	classes map[string]string // action ID: class answered
+	decided map[string]bool   // answered before
+	outside bool              // an organisation's action names a face outside its media
 	result  func(store.FaceAction) (store.FaceActionResult, error)
+}
+
+func newFakeStore(result func(store.FaceAction) (store.FaceActionResult, error)) *fakeStore {
+	return &fakeStore{refused: map[string]string{}, classes: map[string]string{}, decided: map[string]bool{}, result: result}
 }
 
 func (f *fakeStore) FaceAct(_ context.Context, a store.FaceAction) (store.FaceActionResult, error) {
 	f.acted = append(f.acted, a)
-	return f.result(a)
+	res, err := f.result(a)
+	if err == nil && !res.Replayed && a.Answer {
+		f.decided[a.ID] = true
+	}
+	return res, err
 }
 
-func (f *fakeStore) FaceActionRefused(_ context.Context, id string) (bool, error) {
-	_, ok := f.refused[id]
-	return ok, nil
+func (f *fakeStore) FaceOutsideEntity(_ context.Context, a store.FaceAction) (bool, error) {
+	return f.outside && a.Actor.Role == store.FaceRoleEntity, nil
+}
+
+func (f *fakeStore) ResendFaceOutcome(_ context.Context, id string) (bool, error) {
+	return f.decided[id], nil
 }
 
 func (f *fakeStore) RefuseFaceAction(_ context.Context, r store.FaceRefusal) error {
-	if r.Role != "org_member" && r.Role != "staff_team" || r.Action == "" || r.OccurredAt.IsZero() {
-		return fmt.Errorf("refusal kept without who or what: %+v", r)
+	if r.Role != "org_member" && r.Role != "staff_team" || r.Action == "" || r.OccurredAt.IsZero() || r.Class == "" {
+		return fmt.Errorf("refusal kept without who, what or class: %+v", r)
 	}
-	f.refused[r.ActionID] = r.Reason
+	f.refused[r.ActionID], f.classes[r.ActionID], f.decided[r.ActionID] = r.Reason, r.Class, true
 	return nil
 }
 
-// TestApplyFaceActions: applied, replayed, refused by the engine (kept,
-// and passed over when read again); an invalid ID is kept as refused
-// without trying; any other error stops the batch to be tried again,
-// nothing kept (as faces not set up do: TestFacesNotSetUp).
+func (f *fakeStore) RefuseFaceRecord(_ context.Context, id string) error {
+	f.classes[id], f.decided[id] = store.RefusedInvalid, true
+	return nil
+}
+
+// TestApplyFaceActions: applied (answered), replayed, refused by the
+// engine with its class (kept and answered, and answered again without
+// trying when read again); an invalid ID is kept as refused without trying,
+// invalid, or out of scope for an organisation naming a face outside its
+// media; any other error stops the batch to be tried again, nothing kept
+// (as faces not set up do: TestFacesNotSetUp).
 func TestApplyFaceActions(t *testing.T) {
 	ids := []string{"00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002",
-		"00000000-0000-4000-8000-000000000003", "00000000-0000-4000-8000-000000000004", "00000000-0000-4000-8000-000000000005"}
+		"00000000-0000-4000-8000-000000000003", "00000000-0000-4000-8000-000000000004", "00000000-0000-4000-8000-000000000005",
+		"00000000-0000-4000-8000-000000000006", "00000000-0000-4000-8000-000000000007"}
+	org := func(m *portalv1.FaceAction) {
+		m.ActorRole, m.ActorEntityId = portalv1.ActorRole_ACTOR_ROLE_ORG_MEMBER, "org:7"
+	}
 	link := func(i int, group string) *portalv1.FaceAction {
 		return staff(portalv1.FaceActionType_FACE_ACTION_TYPE_LINK, func(m *portalv1.FaceAction) {
 			m.ActionId, m.GroupIds, m.PersonId = ids[i], []string{group}, "person:9"
 			if i == 2 {
-				m.ActorRole, m.ActorEntityId = portalv1.ActorRole_ACTOR_ROLE_ORG_MEMBER, "org:7"
+				org(m)
 			}
 		})
 	}
-	f := &fakeStore{refused: map[string]string{}, result: func(a store.FaceAction) (store.FaceActionResult, error) {
+	f := newFakeStore(func(a store.FaceAction) (store.FaceActionResult, error) {
 		switch a.Group {
 		case 1:
 			return store.FaceActionResult{Changed: 3}, nil
 		case 2:
 			return store.FaceActionResult{Replayed: true}, nil
 		case 3:
-			return store.FaceActionResult{}, fmt.Errorf("%w: not yours", store.ErrFaceAction)
+			return store.FaceActionResult{}, fmt.Errorf("%w: not yours", store.ErrFaceOutOfScope)
+		case 5:
+			return store.FaceActionResult{}, fmt.Errorf("%w: linked already", store.ErrFaceAction)
 		}
 		return store.FaceActionResult{}, errors.New("database down")
-	}}
+	})
 	ap := &Applier{Store: f}
 	accept := staff(portalv1.FaceActionType_FACE_ACTION_TYPE_ACCEPT, func(m *portalv1.FaceAction) {
 		m.ActionId, m.ProposalId = ids[3], "proposal:21"
 	})
-	if err := ap.ApplyFaceActions(context.Background(), []*portalv1.FaceAction{link(0, "fg:1"), link(1, "fg:2"), link(2, "fg:3"), accept}); err != nil {
+	orgAccept := staff(portalv1.FaceActionType_FACE_ACTION_TYPE_ACCEPT, func(m *portalv1.FaceAction) {
+		m.ActionId, m.ProposalId = ids[6], "proposal:22"
+		org(m)
+	})
+	f.outside = true
+	if err := ap.ApplyFaceActions(context.Background(), []*portalv1.FaceAction{link(0, "fg:1"), link(1, "fg:2"), link(2, "fg:3"),
+		accept, link(5, "fg:5"), orgAccept}); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.acted) != 3 || f.refused[ids[2]] != Refused || f.refused[ids[3]] != InvalidID || len(f.refused) != 2 {
+	if len(f.acted) != 4 || len(f.refused) != 4 || f.refused[ids[2]] != Refused || f.refused[ids[3]] != InvalidID {
 		t.Fatalf("acted %d, refused %v", len(f.acted), f.refused)
 	}
-	// Read again: the refused ones aren't tried.
-	if err := ap.ApplyFaceActions(context.Background(), []*portalv1.FaceAction{link(2, "fg:3"), accept}); err != nil || len(f.acted) != 3 {
+	for _, a := range f.acted {
+		if !a.Answer {
+			t.Fatalf("action %s not to be answered", a.ID)
+		}
+	}
+	want := map[string]string{ids[2]: store.RefusedOutOfScope, ids[3]: store.RefusedInvalid, ids[5]: store.RefusedConflict,
+		ids[6]: store.RefusedOutOfScope}
+	if !reflect.DeepEqual(f.classes, want) || !f.decided[ids[0]] || f.decided[ids[1]] {
+		t.Fatalf("classes %v, decided %v", f.classes, f.decided)
+	}
+	// Read again: the decided ones aren't tried (their outcome is sent again).
+	if err := ap.ApplyFaceActions(context.Background(), []*portalv1.FaceAction{link(0, "fg:1"), link(2, "fg:3"), accept}); err != nil ||
+		len(f.acted) != 4 {
 		t.Fatalf("again: acted %d, %v", len(f.acted), err)
 	}
-	if err := ap.ApplyFaceActions(context.Background(), []*portalv1.FaceAction{link(4, "fg:4")}); err == nil || len(f.refused) != 2 {
+	if err := ap.ApplyFaceActions(context.Background(), []*portalv1.FaceAction{link(4, "fg:4")}); err == nil || len(f.refused) != 4 ||
+		f.decided[ids[4]] {
 		t.Fatalf("an error: %v, refused %v", err, f.refused)
+	}
+	if err := ap.RefuseRecord(context.Background(), "00000000-0000-4000-8000-000000000008"); err != nil ||
+		f.classes["00000000-0000-4000-8000-000000000008"] != store.RefusedInvalid {
+		t.Fatalf("a record failing the contract: %v", err)
 	}
 }

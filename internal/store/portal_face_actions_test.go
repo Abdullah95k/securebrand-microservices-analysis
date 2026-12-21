@@ -98,18 +98,19 @@ func TestFaceActionsSeveral(t *testing.T) {
 		t.Fatalf("group %d has %d faces after the undo, want 2", g[3], n)
 	}
 
-	// A refused portal action is kept once.
+	// A refused portal action is kept once, and answered: read again, it
+	// is answered again without trying.
 	r := FaceRefusal{ActionID: "0f5b8e2a-3c4d-4e6f-8a9b-1c2d3e4f5a6b", Action: "link", OccurredAt: time.Now(), UserID: "u1",
-		Role: "org_member", Entity: "org:1", Reason: "refused"}
+		Role: "org_member", Entity: "org:1", Reason: "refused", Class: RefusedNotFound}
 	for range 2 {
 		if err := s.RefuseFaceAction(ctx, r); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if ok, err := s.FaceActionRefused(ctx, r.ActionID); err != nil || !ok {
+	if ok, err := s.ResendFaceOutcome(ctx, r.ActionID); err != nil || !ok {
 		t.Fatalf("refused before: %v %v", ok, err)
 	}
-	if ok, err := s.FaceActionRefused(ctx, "1f5b8e2a-3c4d-4e6f-8a9b-1c2d3e4f5a6b"); err != nil || ok {
+	if ok, err := s.ResendFaceOutcome(ctx, "1f5b8e2a-3c4d-4e6f-8a9b-1c2d3e4f5a6b"); err != nil || ok {
 		t.Fatalf("never refused: %v %v", ok, err)
 	}
 
@@ -119,14 +120,14 @@ func TestFaceActionsSeveral(t *testing.T) {
 	if err := s.RefuseFaceAction(ctx, r); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.FaceActionRefused(ctx, r.ActionID); err != nil || ok {
+	if ok, err := s.ResendFaceOutcome(ctx, r.ActionID); err != nil || ok {
 		t.Fatalf("not built counts as refused: %v %v", ok, err)
 	}
 	r.Reason = "refused"
 	if err := s.RefuseFaceAction(ctx, r); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.FaceActionRefused(ctx, r.ActionID); err != nil || !ok {
+	if ok, err := s.ResendFaceOutcome(ctx, r.ActionID); err != nil || !ok {
 		t.Fatalf("refused after not built: %v %v", ok, err)
 	}
 	if n := count(t, s, `SELECT count(*) FROM analysis.face_action_refusals WHERE action_id = $1 AND reason = 'refused'`, r.ActionID); n != 1 {
@@ -143,7 +144,7 @@ func TestFacesNotSetUp(t *testing.T) {
 	if !FacesNotSetUp(err) {
 		t.Fatalf("got %v, want faces not set up", err)
 	}
-	if FacesNotSetUp(refuse("no face 1")) {
+	if FacesNotSetUp(refuse(RefusedNotFound, "no face 1")) {
 		t.Fatal("another refusal taken for faces not set up")
 	}
 }

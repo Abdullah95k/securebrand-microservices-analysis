@@ -98,8 +98,45 @@ func facesReady(ctx context.Context, q interface {
 	return nil
 }
 
-func refuse(format string, args ...any) error {
-	return fmt.Errorf("%w: %s", ErrFaceAction, fmt.Sprintf(format, args...))
+// Refusal classes, as kept and answered on analysis.face_action_outcomes.v1
+// (contracts v1.13.0, FaceActionRefusal). The engine's message may name a
+// person or an account; the class never does.
+const (
+	RefusedOutOfScope = "out_of_scope"      // a face outside the actor's entity's media
+	RefusedNotFound   = "not_found"         // a face, group, person, proposal or action it names doesn't exist (or no longer does)
+	RefusedNotOpen    = "proposal_not_open" // the proposal was decided or went stale
+	RefusedNotAllowed = "not_allowed"       // the actor may not take this action
+	RefusedInvalid    = "invalid"           // the action is malformed
+	RefusedConflict   = "conflict"          // the target's state doesn't allow it: reload and try again
+)
+
+// faceRefusal is a refused action (ErrFaceAction) with its class.
+type faceRefusal struct {
+	class, msg string
+}
+
+func (r *faceRefusal) Error() string        { return ErrFaceAction.Error() + ": " + r.msg }
+func (r *faceRefusal) Is(target error) bool { return target == ErrFaceAction }
+
+func refuse(class, format string, args ...any) error {
+	return &faceRefusal{class: class, msg: fmt.Sprintf(format, args...)}
+}
+
+// FaceRefusalClass gives a refused action's class: "" when err isn't a
+// refusal, or is faces not set up here (tried again, not refused).
+func FaceRefusalClass(err error) string {
+	var r *faceRefusal
+	switch {
+	case err == nil || errors.Is(err, errFacesNotSetUp):
+		return ""
+	case errors.Is(err, ErrFaceOutOfScope):
+		return RefusedOutOfScope
+	case errors.As(err, &r):
+		return r.class
+	case errors.Is(err, ErrFaceAction):
+		return RefusedConflict
+	}
+	return ""
 }
 
 // FaceActor is who takes an action.
@@ -139,6 +176,9 @@ type FaceAction struct {
 	// PersonRef: the portal's UUID for the person a define or person_add
 	// makes (DEFINE's person_ref); one person each.
 	PersonRef string
+	// Answer: a portal action, answered on analysis.face_action_outcomes.v1
+	// when applied (its first outcome, kept in analysis.face_action_outcomes).
+	Answer bool
 
 	seedFaces []int64 // a define seeded from Account: the account's faces
 }
@@ -391,10 +431,91 @@ func (c *faceChanges) scope() *faceScope {
 }
 
 // FaceAct takes one action, in one transaction, and keeps it. An action
-// whose ID was taken before changes nothing (Replayed).
+// whose ID was taken before changes nothing (Replayed). An entity's user's
+// action refused for any reason is refused out of scope (ErrFaceOutOfScope)
+// when it names a face outside the entity's media, so a refusal never tells
+// an entity anything about such a face (contracts v1.13.0).
 func (s *Store) FaceAct(ctx context.Context, a FaceAction) (FaceActionResult, error) {
+	res, err := s.faceAct(ctx, &a)
+	if c := FaceRefusalClass(err); c != "" && c != RefusedOutOfScope && a.Actor.Role == FaceRoleEntity {
+		outside, perr := s.FaceOutsideEntity(ctx, a)
+		if perr != nil {
+			return res, perr
+		}
+		if outside {
+			return res, fmt.Errorf("%w: it names faces outside your entity's posts or comments", ErrFaceOutOfScope)
+		}
+	}
+	return res, err
+}
+
+// FaceOutsideEntity reports whether an entity's user's action names a face
+// outside the entity's media (entityMediaSQL): the faces and groups it
+// names, those of the proposal it decides, or those the action it undoes
+// changed. Malformed IDs (below 1) and targets that don't exist name none.
+func (s *Store) FaceOutsideEntity(ctx context.Context, a FaceAction) (bool, error) {
+	if a.Actor.Role != FaceRoleEntity || a.Actor.Entity == "" {
+		return false, nil
+	}
+	if err := facesReady(ctx, s.DB); errors.Is(err, errFacesNotSetUp) {
+		return false, nil // no face tables: no face is outside
+	} else if err != nil {
+		return false, err
+	}
+	sc := &faceScope{}
+	positive := func(ids ...int64) []int64 {
+		var out []int64
+		for _, id := range ids {
+			if id > 0 {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+	sc.face(positive(append([]int64{a.Face}, a.Faces...)...)...)
+	sc.group(positive(append([]int64{a.Group, a.Into, a.FromGroup}, a.Groups...)...)...)
+	if a.Proposal > 0 {
+		var g, o, f *int64
+		err := s.DB.QueryRow(ctx, `SELECT group_id, other_group_id, face_id FROM analysis.face_proposals WHERE proposal_id = $1`,
+			a.Proposal).Scan(&g, &o, &f)
+		switch {
+		case err == nil:
+			sc.group(ptrID(g), ptrID(o))
+			sc.face(ptrID(f))
+		case !errors.Is(err, pgx.ErrNoRows):
+			return false, err
+		}
+	}
+	if a.Undo != "" {
+		var cj []byte
+		err := s.DB.QueryRow(ctx, `SELECT changes FROM analysis.face_actions WHERE action_id = $1`, a.Undo).Scan(&cj)
+		switch {
+		case err == nil && cj != nil:
+			var ch faceChanges
+			if err := json.Unmarshal(cj, &ch); err != nil {
+				return false, fmt.Errorf("action %s: %w", a.Undo, err)
+			}
+			u := ch.scope()
+			sc.face(u.faces...)
+			sc.group(u.groups...)
+		case err != nil && !errors.Is(err, pgx.ErrNoRows):
+			return false, err
+		}
+	}
+	if len(sc.faces) == 0 && len(sc.groups) == 0 {
+		return false, nil
+	}
+	var outside int
+	if err := s.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.faces f WHERE (f.face_id = ANY($1) OR f.group_id = ANY($2))
+		AND NOT `+entityMediaSQL, sc.faces, sc.groups, a.Actor.Entity).Scan(&outside); err != nil {
+		return false, err
+	}
+	return outside > 0, nil
+}
+
+func (s *Store) faceAct(ctx context.Context, a *FaceAction) (FaceActionResult, error) {
 	var res FaceActionResult
-	if err := checkFaceAction(&a); err != nil {
+	if err := checkFaceAction(a); err != nil {
 		return res, err
 	}
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
@@ -414,7 +535,7 @@ func (s *Store) FaceAct(ctx context.Context, a FaceAction) (FaceActionResult, er
 		switch {
 		case err == nil:
 			if kind != a.Kind {
-				return refuse("action %s was taken before as %s", a.ID, kind)
+				return refuse(RefusedInvalid, "action %s was taken before as %s", a.ID, kind)
 			}
 			res.Replayed = true
 			return nil
@@ -424,19 +545,19 @@ func (s *Store) FaceAct(ctx context.Context, a FaceAction) (FaceActionResult, er
 		targets := map[string]any{}
 		var changes *faceChanges
 		if a.Kind == FaceActErasePerson {
-			if err := s.faceErasePerson(ctx, tx, &a, &res); err != nil {
+			if err := s.faceErasePerson(ctx, tx, a, &res); err != nil {
 				return err
 			}
 			targets["person"] = a.Person
 		} else {
 			var sc *faceScope
 			if a.Kind == FaceActUndo {
-				prev, err := loadUndoable(ctx, tx, &a)
+				prev, err := loadUndoable(ctx, tx, a)
 				if err != nil {
 					return err
 				}
 				sc = prev.scope()
-				if err := s.checkEntityScope(ctx, tx, &a, sc); err != nil {
+				if err := s.checkEntityScope(ctx, tx, a, sc); err != nil {
 					return err
 				}
 				before, err := snapshotFaces(ctx, tx, sc)
@@ -453,17 +574,17 @@ func (s *Store) FaceAct(ctx context.Context, a FaceAction) (FaceActionResult, er
 				targets["undo"] = a.Undo
 			} else {
 				sc = &faceScope{}
-				if err := planFaceAction(ctx, tx, &a, sc); err != nil {
+				if err := planFaceAction(ctx, tx, a, sc); err != nil {
 					return err
 				}
-				if err := s.checkEntityScope(ctx, tx, &a, sc); err != nil {
+				if err := s.checkEntityScope(ctx, tx, a, sc); err != nil {
 					return err
 				}
 				before, err := snapshotFaces(ctx, tx, sc)
 				if err != nil {
 					return err
 				}
-				if err := doFaceAction(ctx, tx, &a, sc, &res); err != nil {
+				if err := doFaceAction(ctx, tx, a, sc, &res); err != nil {
 					return err
 				}
 				if a.Actor.Role == FaceRoleEntity {
@@ -524,47 +645,50 @@ func (s *Store) FaceAct(ctx context.Context, a FaceAction) (FaceActionResult, er
 				return err
 			}
 		}
+		if a.Answer {
+			return faceOutcome(ctx, tx, a.ID, FaceOutcomeApplied, "")
+		}
 		return nil
 	})
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.Code == "23505" && strings.HasPrefix(pg.ConstraintName, "face_proposals_open") {
-		return res, refuse("a proposal it would reopen is open again already; decide that one first")
+		return res, refuse(RefusedConflict, "a proposal it would reopen is open again already; decide that one first")
 	}
 	return res, err
 }
 
 func checkFaceAction(a *FaceAction) error {
 	if a.ID == "" {
-		return refuse("an action needs its id")
+		return refuse(RefusedInvalid, "an action needs its id")
 	}
 	if a.Actor.ID == "" {
-		return refuse("an action needs who takes it")
+		return refuse(RefusedInvalid, "an action needs who takes it")
 	}
 	switch a.Actor.Role {
 	case FaceRoleAdmin, FaceRoleTeam:
 	case FaceRoleEntity:
 		if a.Actor.Entity == "" {
-			return refuse("an entity's user needs their entity")
+			return refuse(RefusedInvalid, "an entity's user needs their entity")
 		}
 		switch {
 		case a.Kind == FaceActSeed, a.Kind == FaceActErasePerson, a.Kind == FaceActMergePersons:
-			return refuse("%s is for our team only", a.Kind)
+			return refuse(RefusedNotAllowed, "%s is for our team only", a.Kind)
 		case a.Kind == FaceActDefine && a.Account != "":
-			return refuse("seeding is for our team only")
+			return refuse(RefusedNotAllowed, "seeding is for our team only")
 		}
 	default:
-		return refuse("role %q: want admin, team or entity", a.Actor.Role)
+		return refuse(RefusedInvalid, "role %q: want admin, team or entity", a.Actor.Role)
 	}
 	need := func(ok bool, what string) error {
 		if !ok {
-			return refuse("%s needs %s", a.Kind, what)
+			return refuse(RefusedInvalid, "%s needs %s", a.Kind, what)
 		}
 		return nil
 	}
 	switch a.Kind {
 	case FaceActPersonAdd, FaceActDefine:
 		if a.PersonRef != "" && !uuidRE.MatchString(a.PersonRef) {
-			return refuse("person_ref %q: want a lower-case UUID", a.PersonRef)
+			return refuse(RefusedInvalid, "person_ref %q: want a lower-case UUID", a.PersonRef)
 		}
 		if a.Kind == FaceActPersonAdd {
 			return need(strings.TrimSpace(a.Name) != "", "a name")
@@ -575,7 +699,7 @@ func checkFaceAction(a *FaceAction) error {
 			return err
 		}
 		if core.IsReplacementID(a.Account) {
-			return refuse("%q is an erased account's replacement", a.Account)
+			return refuse(RefusedInvalid, "%q is an erased account's replacement", a.Account)
 		}
 	case FaceActLink:
 		return need((a.Group != 0) != (a.Face != 0) && a.Person != 0, "a group or a face, and a person")
@@ -584,7 +708,7 @@ func checkFaceAction(a *FaceAction) error {
 			return err
 		}
 		if a.Person == a.IntoPerson {
-			return refuse("a person can't be merged into themselves")
+			return refuse(RefusedInvalid, "a person can't be merged into themselves")
 		}
 	case FaceActMerge:
 		a.Groups = addIDs(nil, append([]int64{a.Group}, a.Groups...)...)
@@ -594,7 +718,7 @@ func checkFaceAction(a *FaceAction) error {
 		a.Group = a.Groups[0]
 		for _, g := range a.Groups {
 			if g == a.Into {
-				return refuse("a group can't be merged into itself")
+				return refuse(RefusedInvalid, "a group can't be merged into itself")
 			}
 		}
 	case FaceActMove:
@@ -620,14 +744,14 @@ func checkFaceAction(a *FaceAction) error {
 			return err
 		}
 		if core.IsReplacementID(a.Account) {
-			return refuse("%q is an erased account's replacement", a.Account)
+			return refuse(RefusedInvalid, "%q is an erased account's replacement", a.Account)
 		}
 	case FaceActErasePerson:
 		return need(a.Person != 0, "a person")
 	case FaceActUndo:
 		return need(a.Undo != "", "the action it undoes")
 	default:
-		return refuse("unknown action %q", a.Kind)
+		return refuse(RefusedInvalid, "unknown action %q", a.Kind)
 	}
 	return nil
 }
@@ -646,10 +770,10 @@ func readFaceGroup(ctx context.Context, tx pgx.Tx, id int64) (faceGroupRow, erro
 	err := tx.QueryRow(ctx, `SELECT state, person_id, embedder, faces, link_entity FROM analysis.face_groups WHERE group_id = $1`, id).
 		Scan(&g.state, &g.person, &g.embedder, &g.faces, &g.linkEntity)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return g, refuse("no group %d", id)
+		return g, refuse(RefusedNotFound, "no group %d", id)
 	}
 	if err == nil && g.state != "open" && g.state != "linked" {
-		return g, refuse("group %d is %s", id, g.state)
+		return g, refuse(RefusedConflict, "group %d is %s", id, g.state)
 	}
 	return g, err
 }
@@ -658,10 +782,10 @@ func checkPerson(ctx context.Context, tx pgx.Tx, id int64) error {
 	var withdrawn bool
 	err := tx.QueryRow(ctx, `SELECT withdrawn_at IS NOT NULL FROM analysis.persons WHERE person_id = $1`, id).Scan(&withdrawn)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return refuse("no person %d", id)
+		return refuse(RefusedNotFound, "no person %d", id)
 	}
 	if err == nil && withdrawn {
-		return refuse("person %d was withdrawn", id)
+		return refuse(RefusedNotFound, "person %d was withdrawn", id)
 	}
 	return err
 }
@@ -679,14 +803,14 @@ func readFaceProposal(ctx context.Context, tx pgx.Tx, id int64) (faceProposalRow
 	err := tx.QueryRow(ctx, `SELECT kind, group_id, other_group_id, face_id, person_id, state FROM analysis.face_proposals WHERE proposal_id = $1`, id).
 		Scan(&p.kind, &g, &o, &f, &pe, &p.state)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return p, refuse("no proposal %d", id)
+		return p, refuse(RefusedNotFound, "no proposal %d", id)
 	}
 	if err != nil {
 		return p, err
 	}
 	p.group, p.other, p.face, p.person = ptrID(g), ptrID(o), ptrID(f), ptrID(pe)
 	if p.state != "open" {
-		return p, refuse("proposal %d is %s", id, p.state)
+		return p, refuse(RefusedNotOpen, "proposal %d is %s", id, p.state)
 	}
 	return p, nil
 }
@@ -698,10 +822,10 @@ func readFace(ctx context.Context, tx pgx.Tx, id int64) (group, person *int64, e
 	err = tx.QueryRow(ctx, `SELECT group_id, person_id, match, embedder FROM analysis.faces WHERE face_id = $1`, id).
 		Scan(&group, &person, &match, &embedder)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil, "", refuse("no face %d", id)
+		return nil, nil, "", refuse(RefusedNotFound, "no face %d", id)
 	}
 	if err == nil && match != nil && *match == FaceNotFace {
-		return nil, nil, "", refuse("face %d is marked not a face", id)
+		return nil, nil, "", refuse(RefusedConflict, "face %d is marked not a face", id)
 	}
 	return group, person, embedder, err
 }
@@ -723,7 +847,7 @@ func planFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope
 				return err
 			}
 			if g.person != nil {
-				return refuse("group %d is linked to person %d already: unlink it first", a.Group, *g.person)
+				return refuse(RefusedConflict, "group %d is linked to person %d already: unlink it first", a.Group, *g.person)
 			}
 			sc.group(a.Group)
 		}
@@ -742,7 +866,7 @@ func planFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope
 				return err
 			}
 			if person != nil {
-				return refuse("face %d is linked to person %d already: unlink it first", id, *person)
+				return refuse(RefusedConflict, "face %d is linked to person %d already: unlink it first", id, *person)
 			}
 			sc.face(id)
 		}
@@ -800,7 +924,7 @@ func planFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope
 				return err
 			}
 			if g.embedder != h.embedder {
-				return refuse("groups %d and %d come from different models", id, a.Into)
+				return refuse(RefusedConflict, "groups %d and %d come from different models", id, a.Into)
 			}
 			if g.person != nil {
 				if _, ok := linked[*g.person]; !ok {
@@ -814,7 +938,7 @@ func planFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope
 						other = gid
 					}
 				}
-				return refuse("groups %d and %d are linked to different people: unlink one first", id, other)
+				return refuse(RefusedConflict, "groups %d and %d are linked to different people: unlink one first", id, other)
 			}
 			sc.group(id)
 			sc.person(ptrID(g.person))
@@ -837,10 +961,10 @@ func planFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope
 			return err
 		}
 		if a.FromGroup != 0 && ptrID(group) != a.FromGroup {
-			return refuse("face %d isn't in group %d", a.Face, a.FromGroup)
+			return refuse(RefusedConflict, "face %d isn't in group %d", a.Face, a.FromGroup)
 		}
 		if a.FromPerson != 0 && ptrID(person) != a.FromPerson {
-			return refuse("face %d isn't linked to person %d", a.Face, a.FromPerson)
+			return refuse(RefusedConflict, "face %d isn't linked to person %d", a.Face, a.FromPerson)
 		}
 		if a.IntoPerson != 0 {
 			// To a person: linked to them, it stays in its group.
@@ -848,7 +972,7 @@ func planFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope
 				return err
 			}
 			if ptrID(person) == a.IntoPerson {
-				return refuse("face %d is linked to person %d already", a.Face, a.IntoPerson)
+				return refuse(RefusedConflict, "face %d is linked to person %d already", a.Face, a.IntoPerson)
 			}
 			sc.face(a.Face)
 			sc.person(ptrID(person), a.IntoPerson)
@@ -856,14 +980,14 @@ func planFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope
 		}
 		if a.Into != 0 {
 			if ptrID(group) == a.Into {
-				return refuse("face %d is in group %d already", a.Face, a.Into)
+				return refuse(RefusedConflict, "face %d is in group %d already", a.Face, a.Into)
 			}
 			h, err := readFaceGroup(ctx, tx, a.Into)
 			if err != nil {
 				return err
 			}
 			if h.embedder != embedder {
-				return refuse("face %d and group %d come from different models", a.Face, a.Into)
+				return refuse(RefusedConflict, "face %d and group %d come from different models", a.Face, a.Into)
 			}
 			sc.person(ptrID(h.person))
 		}
@@ -877,7 +1001,7 @@ func planFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope
 				return err
 			}
 			if ptrID(person) != a.Person {
-				return refuse("face %d isn't linked to person %d", a.Face, a.Person)
+				return refuse(RefusedConflict, "face %d isn't linked to person %d", a.Face, a.Person)
 			}
 			var gp *int64
 			if group != nil {
@@ -898,10 +1022,10 @@ func planFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope
 			return err
 		}
 		if g.person == nil {
-			return refuse("group %d isn't linked", a.Group)
+			return refuse(RefusedConflict, "group %d isn't linked", a.Group)
 		}
 		if a.Person != 0 && *g.person != a.Person {
-			return refuse("group %d is linked to person %d, not %d", a.Group, *g.person, a.Person)
+			return refuse(RefusedConflict, "group %d is linked to person %d, not %d", a.Group, *g.person, a.Person)
 		}
 		sc.group(a.Group)
 		sc.person(*g.person)
@@ -912,7 +1036,7 @@ func planFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope
 		}
 		if p.kind == faceConfirmLink {
 			if a.Actor.Role == FaceRoleEntity {
-				return refuse("only our team confirms an entity's link")
+				return refuse(RefusedNotAllowed, "only our team confirms an entity's link")
 			}
 			if a.Kind == FaceActAccept {
 				if err := checkConfirmable(ctx, tx, p); err != nil {
@@ -963,7 +1087,7 @@ func seedFaces(ctx context.Context, tx pgx.Tx, account string) ([]int64, error) 
 		return nil, err
 	}
 	if !monitored {
-		return nil, refuse("%s isn't an account monitored for a client", account)
+		return nil, refuse(RefusedNotFound, "%s isn't an account monitored for a client", account)
 	}
 	rows, err := tx.Query(ctx, `SELECT DISTINCT f.face_id FROM analysis.faces f JOIN analysis.face_media m ON m.sha256 = f.sha256
 		WHERE m.owner_content_id = $1 AND f.match IS DISTINCT FROM 'not_face'`, account)
@@ -980,7 +1104,7 @@ func addPerson(ctx context.Context, tx pgx.Tx, a *FaceAction, account string) (i
 		var used int64
 		err := tx.QueryRow(ctx, `SELECT person_id FROM analysis.persons WHERE person_ref = $1`, a.PersonRef).Scan(&used)
 		if err == nil {
-			return 0, refuse("person_ref %s is person %d already", a.PersonRef, used)
+			return 0, refuse(RefusedConflict, "person_ref %s is person %d already", a.PersonRef, used)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return 0, err
@@ -1086,7 +1210,7 @@ func checkConfirmable(ctx context.Context, tx pgx.Tx, p faceProposalRow) error {
 		err = tx.QueryRow(ctx, `SELECT person_id, link_entity FROM analysis.faces WHERE face_id = $1 AND match = 'linked'`, p.face).Scan(&person, &link)
 	}
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && ptrID(person) != p.person {
-		return refuse("that link changed since: it isn't to person %d any more", p.person)
+		return refuse(RefusedConflict, "that link changed since: it isn't to person %d any more", p.person)
 	}
 	if err != nil {
 		return err
@@ -1098,7 +1222,7 @@ func checkConfirmable(ctx context.Context, tx pgx.Tx, p faceProposalRow) error {
 			return err
 		}
 		if !waiting {
-			return refuse("that link is confirmed already")
+			return refuse(RefusedConflict, "that link is confirmed already")
 		}
 	}
 	return nil
@@ -1281,7 +1405,7 @@ func doFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope, 
 				return err
 			}
 			if fp != nil && ip != nil && *fp != *ip {
-				return refuse("groups %d and %d are linked to different people: unlink one first", from, into)
+				return refuse(RefusedConflict, "groups %d and %d are linked to different people: unlink one first", from, into)
 			}
 			res.Group = into
 			return mergeGroups(ctx, tx, from, into, a.Actor)
@@ -1296,7 +1420,7 @@ func doFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope, 
 				return err
 			}
 			if g.person != nil && *g.person != p.person {
-				return refuse("group %d is linked to person %d already: unlink it first", p.group, *g.person)
+				return refuse(RefusedConflict, "group %d is linked to person %d already: unlink it first", p.group, *g.person)
 			}
 			res.Group = p.group
 			return linkGroup(ctx, tx, p.group, p.person, by, actorLink(a.Actor))
@@ -1528,21 +1652,21 @@ func loadUndoable(ctx context.Context, tx pgx.Tx, a *FaceAction) (*faceChanges, 
 	err := tx.QueryRow(ctx, `SELECT actor_entity, undone_by, changes FROM analysis.face_actions WHERE action_id = $1`,
 		a.Undo).Scan(&entity, &undoneBy, &cj)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, refuse("no action %s", a.Undo)
+		return nil, refuse(RefusedNotFound, "no action %s", a.Undo)
 	}
 	if err != nil {
 		return nil, err
 	}
 	if undoneBy != nil {
-		return nil, refuse("action %s was undone by %s already", a.Undo, *undoneBy)
+		return nil, refuse(RefusedConflict, "action %s was undone by %s already", a.Undo, *undoneBy)
 	}
 	if cj == nil {
-		return nil, refuse("action %s can't be undone", a.Undo)
+		return nil, refuse(RefusedNotAllowed, "action %s can't be undone", a.Undo)
 	}
 	// An entity's user undoes any action of their entity's users
 	// (portal.face_actions.v1; the master, 20 Dec); our team, anything.
 	if a.Actor.Role == FaceRoleEntity && (entity == nil || *entity != a.Actor.Entity) {
-		return nil, refuse("an entity's user undoes only their entity's actions")
+		return nil, refuse(RefusedNotAllowed, "an entity's user undoes only their entity's actions")
 	}
 	var ch faceChanges
 	if err := json.Unmarshal(cj, &ch); err != nil {
@@ -1557,25 +1681,25 @@ func restoreFaces(ctx context.Context, tx pgx.Tx, ch *faceChanges, now faceSnap,
 	for id, ba := range ch.Faces {
 		cur, ok := now.Faces[id]
 		if !ok {
-			return refuse("face %d is gone (erased)", id)
+			return refuse(RefusedNotFound, "face %d is gone (erased)", id)
 		}
 		if !reflect.DeepEqual(cur, *ba[1]) {
-			return refuse("face %d changed since: undo the later action first", id)
+			return refuse(RefusedConflict, "face %d changed since: undo the later action first", id)
 		}
 	}
 	for id, ba := range ch.Groups {
 		if cur, ok := now.Groups[id]; !ok || !reflect.DeepEqual(cur, *ba[1]) {
-			return refuse("group %d changed since: undo the later action first", id)
+			return refuse(RefusedConflict, "group %d changed since: undo the later action first", id)
 		}
 	}
 	for id, ba := range ch.Proposals {
 		if cur, ok := now.Proposals[id]; ok && !reflect.DeepEqual(cur, *ba[1]) {
-			return refuse("proposal %d changed since: undo the later action first", id)
+			return refuse(RefusedConflict, "proposal %d changed since: undo the later action first", id)
 		}
 	}
 	for id, ba := range ch.Persons {
 		if cur, ok := now.Persons[id]; !ok || !reflect.DeepEqual(cur, *ba[1]) {
-			return refuse("person %d changed since: undo the later action first", id)
+			return refuse(RefusedConflict, "person %d changed since: undo the later action first", id)
 		}
 	}
 	for id, ba := range ch.Faces {
@@ -1612,7 +1736,7 @@ func restoreFaces(ctx context.Context, tx pgx.Tx, ch *faceChanges, now faceSnap,
 				return err
 			}
 			if linked {
-				return refuse("person %d has faces linked since: unlink them first", id)
+				return refuse(RefusedConflict, "person %d has faces linked since: unlink them first", id)
 			}
 		}
 		if _, err := tx.Exec(ctx, `UPDATE analysis.persons SET withdrawn_at = CASE WHEN $2 THEN now() END, account_id = $3, merged_into = $4,
@@ -1632,7 +1756,7 @@ func (s *Store) faceErasePerson(ctx context.Context, tx pgx.Tx, a *FaceAction, r
 		return err
 	}
 	if !exists {
-		return refuse("no person %d", a.Person)
+		return refuse(RefusedNotFound, "no person %d", a.Person)
 	}
 	stats, err := erasePerson(ctx, tx, a.Person)
 	if err != nil {
@@ -1763,7 +1887,7 @@ func (s *Store) ShowFaces(ctx context.Context, viewer FaceActor, group, person i
 	entity := ""
 	if viewer.Role == FaceRoleEntity {
 		if viewer.Entity == "" {
-			return x, refuse("an entity's user needs their entity")
+			return x, refuse(RefusedInvalid, "an entity's user needs their entity")
 		}
 		entity = viewer.Entity
 	}
@@ -1775,7 +1899,7 @@ func (s *Store) ShowFaces(ctx context.Context, viewer FaceActor, group, person i
 			FROM analysis.face_groups g LEFT JOIN analysis.persons pe ON pe.person_id = g.person_id WHERE g.group_id = $1`, group).
 			Scan(&x.Group, &x.State, &p, &x.PersonName, &link, &rejected, &into, &x.Faces)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return x, refuse("no group %d", group)
+			return x, refuse(RefusedNotFound, "no group %d", group)
 		}
 		if err != nil {
 			return x, err
@@ -1793,7 +1917,7 @@ func (s *Store) ShowFaces(ctx context.Context, viewer FaceActor, group, person i
 		err := s.DB.QueryRow(ctx, `SELECT person_id, name, withdrawn_at IS NOT NULL FROM analysis.persons WHERE person_id = $1`, person).
 			Scan(&x.Person, &x.PersonName, &withdrawn)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return x, refuse("no person %d", person)
+			return x, refuse(RefusedNotFound, "no person %d", person)
 		}
 		if err != nil {
 			return x, err

@@ -19,7 +19,6 @@ package faceactions
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -31,10 +30,12 @@ import (
 )
 
 // Outcomes, the face_actions_total metric's outcome label. Refusal
-// reasons are kept with the refused action.
+// reasons are kept with the refused action; every action is answered on
+// analysis.face_action_outcomes.v1 (contracts v1.13.0), its first outcome
+// again when it was decided before.
 const (
 	Applied  = "applied"
-	Replayed = "replayed" // kept or refused before: nothing changed
+	Replayed = "replayed" // decided before: nothing changed, its first outcome sent again
 	Refused  = "refused"  // against the rules (the engine's refusal)
 	// InvalidID: an ID the contract doesn't check, such as a proposal ID
 	// that isn't prop:<n>, or a number too large.
@@ -44,8 +45,10 @@ const (
 // Store is what the applier needs (store.Store).
 type Store interface {
 	FaceAct(ctx context.Context, a store.FaceAction) (store.FaceActionResult, error)
-	FaceActionRefused(ctx context.Context, actionID string) (bool, error)
+	FaceOutsideEntity(ctx context.Context, a store.FaceAction) (bool, error)
+	ResendFaceOutcome(ctx context.Context, actionID string) (bool, error)
 	RefuseFaceAction(ctx context.Context, r store.FaceRefusal) error
+	RefuseFaceRecord(ctx context.Context, actionID string) error
 }
 
 // Applier applies the portal's face actions, in order. Logs carry the
@@ -76,28 +79,50 @@ func (ap *Applier) ApplyFaceActions(ctx context.Context, actions []*portalv1.Fac
 	return nil
 }
 
+// RefuseRecord answers an action whose record fails the contract but
+// names a well-formed action ID: refused as invalid (its first outcome,
+// if it was answered before).
+func (ap *Applier) RefuseRecord(ctx context.Context, actionID string) error {
+	return ap.Store.RefuseFaceRecord(ctx, actionID)
+}
+
 func (ap *Applier) apply(ctx context.Context, m *portalv1.FaceAction) (string, int, error) {
-	refused, err := ap.Store.FaceActionRefused(ctx, m.GetActionId())
-	if err != nil || refused {
+	done, err := ap.Store.ResendFaceOutcome(ctx, m.GetActionId())
+	if err != nil || done {
 		return Replayed, 0, err
 	}
 	a, reason := Map(m)
+	class := store.RefusedInvalid
 	if reason == "" {
+		a.Answer = true
 		res, err := ap.Store.FaceAct(ctx, a)
 		switch {
 		case err == nil && res.Replayed:
 			return Replayed, 0, nil
 		case err == nil:
 			return Applied, res.Changed, nil
-		case errors.Is(err, store.ErrFaceAction) && !store.FacesNotSetUp(err):
-			reason = Refused
+		case store.FaceRefusalClass(err) != "":
+			reason, class = Refused, store.FaceRefusalClass(err)
 		default:
 			return "", 0, err
+		}
+	} else {
+		// An organisation is answered out of scope first, whatever else
+		// is wrong (contracts v1.13.0): the well-formed IDs are checked.
+		outside, err := ap.Store.FaceOutsideEntity(ctx, a)
+		if err != nil {
+			return "", 0, err
+		}
+		if outside {
+			class = store.RefusedOutOfScope
 		}
 	}
 	err = ap.Store.RefuseFaceAction(ctx, store.FaceRefusal{ActionID: m.GetActionId(), Action: ActionName(m.GetAction()),
 		OccurredAt: m.GetOccurredAt().AsTime(), UserID: m.GetActorUserId(), Role: roleName(m.GetActorRole()),
-		Entity: m.GetActorEntityId(), Reason: reason})
+		Entity: m.GetActorEntityId(), Reason: reason, Class: class})
+	if err == nil {
+		ametrics.FaceRefusals.WithLabelValues(class).Inc()
+	}
 	return reason, 0, err
 }
 

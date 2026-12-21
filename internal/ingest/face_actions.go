@@ -20,15 +20,20 @@ import (
 // (faceactions.Applier); an error has the batch tried again.
 type FaceActionApplier interface {
 	ApplyFaceActions(ctx context.Context, actions []*portalv1.FaceAction) error
+	// RefuseRecord answers a record that fails the contract but names a
+	// well-formed action ID: refused as invalid.
+	RefuseRecord(ctx context.Context, actionID string) error
 }
 
 // FaceActions reads portal.face_actions.v1 (contracts v1.9.0, REQ-028 F5),
 // what a person does on faces in the portal or the staff console, in its
 // own consumer group, from the start: an action already kept or refused
 // changes nothing again, so after a restore every action is applied once
-// more, in order. Offsets are committed only once a batch is applied. A
-// record that fails the contract is counted and passed over. Logs carry
-// action IDs and counts only.
+// more, in order. Offsets are committed only once a batch is applied.
+// Every action is answered on analysis.face_action_outcomes.v1 (contracts
+// v1.13.0). A record that fails the contract is counted and passed over,
+// answered as invalid when its action ID can be read. Logs carry action
+// IDs and counts only.
 type FaceActions struct {
 	cl    *kgo.Client
 	apply FaceActionApplier
@@ -71,6 +76,11 @@ func (c *FaceActions) Handle(ctx context.Context, recs []*kgo.Record) error {
 	for _, r := range recs {
 		m, id, err := adapter.DecodeFaceAction(r.Value)
 		if err != nil {
+			if id != "" {
+				if err := c.apply.RefuseRecord(ctx, id); err != nil {
+					return err
+				}
+			}
 			ametrics.FaceActions.WithLabelValues("invalid", "invalid").Inc()
 			slog.Warn("face actions: record passed over", "action_id", id, "offset", r.Offset, "partition", r.Partition, "err", err)
 			continue

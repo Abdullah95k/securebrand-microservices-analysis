@@ -61,7 +61,7 @@ func (s *Store) CalibrateFaces(ctx context.Context, embedder string, maxPairs in
 		return c, err
 	}
 	if maxPairs < 1 {
-		return c, refuse("calibrate: --pairs must be at least 1")
+		return c, refuse(RefusedInvalid, "calibrate: --pairs must be at least 1")
 	}
 	var same, diff []float32
 	err := pgx.BeginTxFunc(ctx, s.DB, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {

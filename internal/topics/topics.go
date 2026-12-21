@@ -57,6 +57,10 @@ const (
 	// compacted, keyed by the organisation's ID: the record held, stored
 	// or applied or closed, the latest record passed over; counts only.
 	AnalysisClientSourcesApplied = "analysis.client_sources_applied.v1"
+	// What was done with each portal face action (contracts v1.13.0),
+	// compacted, keyed by the action's ID: applied, or refused with a
+	// class; its first outcome, sent again unchanged. No names, no text.
+	AnalysisFaceActionOutcomes = "analysis.face_action_outcomes.v1"
 	// The posts' and comments' counts (key: the post ID); the comments'
 	// rank them among their post's comments, when
 	// analysis.comments.metrics_topic (owner D-093).
