@@ -26,6 +26,10 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Private Go modules (only with the GO_MODULES_TOKEN secret)
+        env:
+          GO_MODULES_TOKEN: ${{ secrets.GO_MODULES_TOKEN }}
+        run: .github/scripts/private-go-modules.sh
       - run: go vet ./...
       - run: go test -race -count=1 ./...
 
@@ -57,6 +61,8 @@ jobs:
           file: deploy/docker/Dockerfile
           target: sb-analysis
           build-args: VERSION=${{ steps.names.outputs.version }}
+          # Only with the GO_MODULES_TOKEN secret (deploy/docker/Dockerfile).
+          secrets: ${{ secrets.GO_MODULES_TOKEN != '' && format('go_modules_token={0}', secrets.GO_MODULES_TOKEN) || '' }}
           tags: ${{ steps.names.outputs.registry }}/sb-analysis:${{ steps.names.outputs.version }}
           push: true
       - name: Media image
@@ -66,6 +72,8 @@ jobs:
           file: deploy/docker/Dockerfile
           target: analysis-media
           build-args: VERSION=${{ steps.names.outputs.version }}
+          # Only with the GO_MODULES_TOKEN secret (deploy/docker/Dockerfile).
+          secrets: ${{ secrets.GO_MODULES_TOKEN != '' && format('go_modules_token={0}', secrets.GO_MODULES_TOKEN) || '' }}
           tags: ${{ steps.names.outputs.registry }}/sb-analysis-media:${{ steps.names.outputs.version }}
           push: true
       - name: Face server image

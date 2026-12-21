@@ -924,6 +924,20 @@ Filters: `--platform`, `--source`, `--entity`, `--taxonomy-not tax-v1`, `--sampl
 3. Change `analysis.routes.<route>`. At start the service records the change in `analysis.model_changes`, the series break that dashboards and the agent must show.
 4. If trends must stay continuous for a client, re-analyse their tracked entities' history (see [Re-analysis](#re-analysis)).
 
+## Building if fbs's repository goes private
+
+The build imports `github.com/abdullah95k/securebrand-microservices` (fbs's protos and migrations). Today it comes from the public Go proxy. If that repository is made private, new versions of it can only be fetched straight from GitHub with a token. The build is ready for that and works both ways:
+
+- **The token:** a fine-grained GitHub token with read-only Contents access to that one repository. It is saved as the repository secret `GO_MODULES_TOKEN` (GitHub: Settings, Secrets and variables, Actions); never in chat, a file or a log.
+- **CI and releases:** each job sets `GOPRIVATE` and a Git rewrite with the token when the secret is set (`.github/scripts/private-go-modules.sh`), and passes it to the image builds. Without it, nothing changes. The job log says which path it took.
+- **Images built elsewhere** (the platform builds production's images from a commit): pass the token as a build secret, for `sb-analysis` and `analysis-media`:
+  ```bash
+  docker build --secret id=go_modules_token,env=GO_MODULES_TOKEN -f deploy/docker/Dockerfile --target sb-analysis .
+  ```
+  The token reaches only the module download step (`deploy/docker/Dockerfile`) and is never written to a layer. The face server's image needs no Go modules.
+- **On a developer's machine:** `export GOPRIVATE=github.com/abdullah95k/securebrand-microservices`, with Git able to read the repository (for example `gh auth setup-git`).
+- **Order:** add the secret first and let CI pass with it while the repository is still public. A direct fetch gives the same checksum as `go.sum` (checked on 22 Dec), so nothing else changes. Then change the visibility.
+
 ## Agent access (read-only roles)
 
 ```bash

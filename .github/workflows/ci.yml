@@ -17,6 +17,10 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Private Go modules (only with the GO_MODULES_TOKEN secret)
+        env:
+          GO_MODULES_TOKEN: ${{ secrets.GO_MODULES_TOKEN }}
+        run: .github/scripts/private-go-modules.sh
       - name: Build
         run: go build ./...
       - name: Vet
@@ -77,6 +81,10 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Private Go modules (only with the GO_MODULES_TOKEN secret)
+        env:
+          GO_MODULES_TOKEN: ${{ secrets.GO_MODULES_TOKEN }}
+        run: .github/scripts/private-go-modules.sh
       - name: Install ffmpeg (video key-frame tests)
         # On 11 Nov the runner's Ubuntu mirrors were unreachable (names not
         # resolving; runs hung or timed out here) while Docker, and Debian's
@@ -149,10 +157,20 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Private Go modules (only with the GO_MODULES_TOKEN secret)
+        env:
+          GO_MODULES_TOKEN: ${{ secrets.GO_MODULES_TOKEN }}
+        run: .github/scripts/private-go-modules.sh
       - name: Docker build (sb-analysis and the media image)
+        env:
+          GO_MODULES_TOKEN: ${{ secrets.GO_MODULES_TOKEN }}
         run: |
-          docker build -f deploy/docker/Dockerfile --target sb-analysis -t sb-analysis:ci .
-          docker build -f deploy/docker/Dockerfile --target analysis-media -t sb-analysis-media:ci .
+          # The token, when set, reaches only the module download step
+          # (deploy/docker/Dockerfile).
+          secret=()
+          if [ -n "$GO_MODULES_TOKEN" ]; then secret=(--secret id=go_modules_token,env=GO_MODULES_TOKEN); fi
+          docker build "${secret[@]}" -f deploy/docker/Dockerfile --target sb-analysis -t sb-analysis:ci .
+          docker build "${secret[@]}" -f deploy/docker/Dockerfile --target analysis-media -t sb-analysis-media:ci .
           docker run --rm sb-analysis:ci help >/dev/null
           docker run --rm --entrypoint ffmpeg sb-analysis-media:ci -version >/dev/null
           # libheif turns TikTok's HEIC photos into JPEG: a picture made
