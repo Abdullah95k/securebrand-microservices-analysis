@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 21 December 2026, 03:48 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 21 December 2026, 03:54 (Iraq time).*
 
 ## Where it stands
 
@@ -949,3 +949,19 @@
   - Labels roll into monthly counts per commenter with the rows. Erasure deletes them.
   - Memory: only the `analysis` pod loads the model (1 replica, the ingest role). The production values give it 384Mi requested (was 256Mi) and 1280Mi allowed (was 1Gi): the model's 128 MiB cap, and twice that while it loads.
   - New metrics `sb_analysis_dialect_*`. No topic, field or schema changed. No AI cost.
+- **21 Dec, 03:45 Iraq time: owner decision D-102: a client's sources include its watched pages as well as its own.** `portal.client_sources.v1` will carry the roles OWN and WATCHED, stored only. Every listed page counts as a source (lane, all comments read, faces scope, agent views, stats). Nothing depends on the role for now.
+- **21 Dec, 03:51 Iraq time: told the master how the AI caps hold as sources grow.**
+  - $60 a day is a hard stop for every paid call, urgent ones included (`urgent_exempt: false`). The route caps still apply (comments 40, posts 3, images 21, video 8). Each request is checked against today's spend plus the requests in flight.
+  - A source's posts and comments take the real-time lane (about twice the batch price) at urgent priority, so they come first within each route's cap.
+  - At 80% of a cap, the comment sample and backfill stop for the day.
+  - At a cap, that route's calls wait for Iraq midnight. Nothing is lost: the items wait in the queue. The next day goes urgent first, then the last 48 hours, then the backlog.
+  - Day after day at the cap, the queue grows. At 200,000 queued items, new comments wait in Kafka (kept 7 days).
+  - The risk to watch: if the sources' comments alone reach the $40 comment cap, other comments wait for the next day.
+- **21 Dec, 03:52 Iraq time: the master asked for a cost figure before the sources apply, with no page IDs moving by hand.** Planned into the client_sources consumer, after contract v1.13.0:
+  - `analysis.client_sources.apply` (false at first): the consumer stores each organisation's set but nothing reaches `client_sources`. Turning it on copies the sets in as rows managed by the portal; turning it off takes them out again and keeps the sets.
+  - A counts-only report (`sb-analysis client-sources report`, a chart Job run through a reviewed change), per organisation and in total:
+    - pages listed, and those with comments;
+    - comments and posts a day over the last 30 days;
+    - the estimated AI cost a day at real-time prices.
+  - The same totals go to metrics. Never a page ID.
+- **21 Dec, 03:53 Iraq time: L2b merged** (pull request #122, `209080e`); sent to the master to pin. Off by default; the `analysis` pod's memory is raised in the production values. Checks: CI green, lint clean, and the local race run (36 packages ok).
