@@ -188,7 +188,7 @@ func (a *App) CandidateJob() *candidates.Job {
 // ScoreBots scores the authors active in the window.
 func (a *App) ScoreBots(ctx context.Context) (store.BotRun, error) {
 	b := a.Cfg.Analysis.Bots
-	t := bots.Thresholds{Suspected: b.SuspectedScore, Likely: b.LikelyScore}
+	t := bots.Thresholds{Suspected: b.SuspectedScore, Likely: b.LikelyScore, MinItems: b.MinItems}
 	return a.Store.ScoreAuthors(ctx, b.Window, b.MinItems, b.CoordinationAuthors, func(s core.AuthorSignals) (int, string, []string) {
 		return bots.Score(s, t)
 	})

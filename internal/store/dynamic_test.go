@@ -215,13 +215,27 @@ func TestAdsLegalAndBotScoring(t *testing.T) {
 		it.ThreadID, it.ParentID = fmt.Sprintf("fb:post:g%d", i), fmt.Sprintf("fb:post:g%d", i)
 		items = append(items, it)
 	}
-	// A network: five accounts posting the same campaign text twice each on
-	// one day, in different threads. Each has only two posts.
-	campaign := "الحكومة الحالية افضل حكومة مرت على العراق والكل يشهد بانجازاتها"
+	// A network: five accounts posting the same three campaign texts on one
+	// day, in different threads. Each has only three posts.
+	campaigns := []string{
+		"الحكومة الحالية افضل حكومة مرت على العراق والكل يشهد بانجازاتها",
+		"المشاريع الجديدة في بغداد دليل على نجاح الحكومة وخدمتها للشعب",
+		"لا تصدقوا الاشاعات فالحكومة تعمل ليلا ونهارا من اجل المواطن",
+	}
 	for a := range 5 {
-		for k := range 2 {
+		for k, campaign := range campaigns {
 			it := comment(fmt.Sprintf("fb:comment:n%d-%d", a, k), campaign, base.Add(time.Duration(a*10+k)*time.Minute), fmt.Sprintf("net-%d", a))
 			it.ThreadID, it.ParentID = fmt.Sprintf("fb:post:n%d", k), fmt.Sprintf("fb:post:n%d", k)
+			items = append(items, it)
+		}
+	}
+	// Customers: five people pasting the same complaint twice on one day,
+	// in two threads. Coordinated, but one text: noted, never flagged.
+	complaint := "الانترنت مقطوع عندنا من ثلاث ايام وما احد يرد على الشكاوى نريد حل"
+	for a := range 5 {
+		for k := range 2 {
+			it := comment(fmt.Sprintf("fb:comment:c%d-%d", a, k), complaint, base.Add(time.Duration(a*10+k)*time.Minute+5*time.Hour), fmt.Sprintf("customer-%d", a))
+			it.ThreadID, it.ParentID = fmt.Sprintf("fb:post:c%d", k), fmt.Sprintf("fb:post:c%d", k)
 			items = append(items, it)
 		}
 	}
@@ -256,15 +270,15 @@ func TestAdsLegalAndBotScoring(t *testing.T) {
 		t.Fatal("no ad and no breach must be NULL")
 	}
 
-	th := bots.Thresholds{Suspected: 45, Likely: 70}
+	th := bots.Thresholds{Suspected: 45, Likely: 70, MinItems: 10}
 	scorer := func(a core.AuthorSignals) (int, string, []string) { return bots.Score(a, th) }
 	run, err := s.ScoreAuthors(ctx, 30*24*time.Hour, 10, 5, scorer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The bot, human-1, fan-1 (5+ items) and the five network accounts; the
-	// quoting people are neither busy nor coordinated.
-	if run.Scored != 8 || run.Flagged != 6 || run.Changed != 6 {
+	// The bot, human-1, fan-1 (5+ items), the five network accounts and the
+	// five customers; the quoting people are neither busy nor coordinated.
+	if run.Scored != 13 || run.Flagged != 6 || run.Changed != 6 {
 		t.Fatalf("run %+v", run)
 	}
 	var level string
@@ -284,6 +298,10 @@ func TestAdsLegalAndBotScoring(t *testing.T) {
 	if n := count(t, s, `SELECT count(*) FROM analysis.authors WHERE bot = 'suspected' AND 'network' = ANY(reasons)
 		AND encode(author_key, 'escape') LIKE 'net-%'`); n != 5 {
 		t.Fatalf("network accounts flagged: %d, want 5", n)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.authors WHERE bot IS NULL AND 'network' = ANY(reasons)
+		AND encode(author_key, 'escape') LIKE 'customer-%'`); n != 5 {
+		t.Fatalf("customers pasting one complaint: %d noted and unflagged, want 5", n)
 	}
 	if n := count(t, s, `SELECT count(*) FROM analysis.authors WHERE encode(author_key, 'escape') LIKE 'quote-%'`); n != 0 {
 		t.Fatal("people quoting a poem on different days were scored as coordinated")
