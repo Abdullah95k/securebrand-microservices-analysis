@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 21 December 2026, 03:47 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 21 December 2026, 03:48 (Iraq time).*
 
 ## Where it stands
 
@@ -936,7 +936,7 @@
   - `min_confidence` stays 0.6 until the first evaluation. The real value is picked from that model's coverage and agreement figures, in the same reviewed change that sets `model_id`.
   - The comment network is on in production: `analysis.audience.enabled` and `audience.mix.enabled` have been pinned true since platform PR #281.
   - Asked: raise the memory of every pod that loads the model in the production values, by its size plus a margin, and say how many pods load it.
-- **21 Dec, 03:47 Iraq time: D-101 L2b in draft PR #122: every comment labelled at ingest by the local detector, off by default** (`analysis.dialect`).
+- **21 Dec, 03:48 Iraq time: D-101 L2b in draft PR #122: every comment labelled at ingest by the local detector, off by default** (`analysis.dialect`).
   - Each comment record, stored or not, gets its text's label on its comment network row, as a number (migration 00041). Never the text. The label is:
     - a dialect when the model's confidence is at least `min_confidence`;
     - otherwise `ar`;
