@@ -13,6 +13,7 @@
 //	sb-analysis authors list | mark --key k --as bot|human|none --by name [--note why] | log | score
 //	sb-analysis kafka-topics [--partitions-cap n] [--replicas n]
 //	sb-analysis erasures list | apply --request id --yes-delete
+//	sb-analysis dialect train [--days 90] [--estimate] [--dry-run] | models
 package main
 
 import (
@@ -80,6 +81,8 @@ func main() {
 		err = keywordsCmd(args)
 	case "faces":
 		err = facesCmd(args)
+	case "dialect":
+		err = dialectCmd(args)
 	case "help", "-h", "--help":
 		fmt.Println(usage)
 		return
@@ -92,7 +95,7 @@ func main() {
 	}
 }
 
-const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces] [flags]
+const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect] [flags]
   run            run the service (--roles ingest,pipeline,media,relay,rollup; default all)
   migrate        apply the analysis migrations
   entities       import [--file f] | review [--min-seen n] | resolve --norm n --type t --action accept|merge|reject [--entity-id id] [--name n]
@@ -123,7 +126,11 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
                  | accept|reject --proposal X | seed --account A (--person P | --name N) | erase-person --person P --yes-delete
                  | undo --action ID: face actions (F3b), each with --by NAME [--note why] [--id ID], kept and undoable
                  | proposals [--kind merge|possible_match|seed|confirm_link] | show (--group G | --person P) | log [--limit n]
-                 | calibrate [--embedder E] [--pairs 5000]: the thresholds' error rates on labelled faces (read-only)`
+                 | calibrate [--embedder E] [--pairs 5000]: the thresholds' error rates on labelled faces (read-only)
+  dialect        train [--days 90] [--until D] [--kinds comment,post] [--max-rows-read N] [--rows-per-hour N] [--estimate] [--dry-run]:
+                 the local dialect detector (D-101 L2) from the AI's labels in the platform's ClickHouse (the Secret
+                 clickhouse-ro's keys in the environment), kept in analysis.dialect_models; counts only
+                 | models [--limit 10]: the models kept`
 
 // withApp loads the config (flags parsed into fs first), opens the
 // analysis database and runs fn.
