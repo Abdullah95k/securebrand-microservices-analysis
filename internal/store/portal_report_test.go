@@ -31,7 +31,7 @@ func TestClientSourcesReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(r.Orgs) != 0 || r.Total != (SourcesCounts{}) || len(r.Routes) != 3 || r.Routes[0].Basis != "none" {
+	if len(r.Orgs) != 0 || r.Total != (SourcesCounts{}) || len(r.Routes) != 3 || r.Routes[0].Basis != "none" || r.CommentDays != 0 {
 		t.Fatalf("empty: %+v", r)
 	}
 
@@ -95,6 +95,16 @@ func TestClientSourcesReport(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// The network started the evening before the window: every day of it
+	// is covered.
+	since := func(at time.Time) {
+		t.Helper()
+		if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.audience_since (since) VALUES ($1)
+			ON CONFLICT (id) DO UPDATE SET since = EXCLUDED.since`, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	since(first.Add(-3 * time.Hour))
 
 	// Posts stored, and a comment item that isn't one.
 	item := func(id, kind, source string, at time.Time) {
@@ -141,8 +151,8 @@ func TestClientSourcesReport(t *testing.T) {
 			t.Errorf("%s: %v, want %v", what, got, want)
 		}
 	}
-	if !r.From.Equal(first) || !r.To.Equal(s.DayStart(now)) || r.Days != 30 {
-		t.Errorf("window: %v to %v, %d days", r.From, r.To, r.Days)
+	if !r.From.Equal(first) || !r.To.Equal(s.DayStart(now)) || r.Days != 30 || r.CommentDays != 30 || !r.CommentsFrom.Equal(first) {
+		t.Errorf("window: %v to %v, %d days; comments from %v, %d days", r.From, r.To, r.Days, r.CommentsFrom, r.CommentDays)
 	}
 	want := []RouteCost{{"comment", 0.001, "real-time"}, {"post", 0.002, "2x batch"}, {"escalation", 0.02, "real-time"}}
 	if len(r.Routes) != 3 {
@@ -162,19 +172,66 @@ func TestClientSourcesReport(t *testing.T) {
 	if len(r.Orgs) != 2 || r.Orgs[0].ClientID != orgA || r.Orgs[1].ClientID != orgB {
 		t.Fatalf("organisations: %+v", r.Orgs)
 	}
-	check := func(what string, got SourcesCounts, pages, withComments, ours int, commentsPerDay, postsPerDay float64) {
+	check := func(what string, got SourcesCounts, pages, notCollected, withComments, ours int, commentsPerDay, postsPerDay float64) {
 		t.Helper()
-		if got.Pages != pages || got.WithComments != withComments || got.Ours != ours {
-			t.Errorf("%s: %+v, want pages %d, with comments %d, ours %d", what, got, pages, withComments, ours)
+		if got.Pages != pages || got.NotCollected != notCollected || got.WithComments != withComments || got.Ours != ours {
+			t.Errorf("%s: %+v, want pages %d, not collected %d, with comments %d, ours %d", what, got, pages, notCollected,
+				withComments, ours)
 		}
 		near(what+" comments a day", got.CommentsPerDay, commentsPerDay)
 		near(what+" posts a day", got.PostsPerDay, postsPerDay)
 		near(what+" $ a day", got.USDPerDay, commentsPerDay*r.PerComment+postsPerDay*r.PerPost)
 	}
-	// A: pages 1 (60 comments, 6 posts), 2 (none, ours) and 3 (15).
-	check("A", r.Orgs[0].SourcesCounts, 3, 2, 1, 75.0/30, 6.0/30)
+	// A: pages 1 (60 comments, 6 posts), 2 (nothing collected, ours) and 3 (15).
+	check("A", r.Orgs[0].SourcesCounts, 3, 1, 2, 1, 75.0/30, 6.0/30)
 	// B: pages 1 and 4 (30 comments, 3 posts).
-	check("B", r.Orgs[1].SourcesCounts, 2, 2, 0, 90.0/30, 9.0/30)
+	check("B", r.Orgs[1].SourcesCounts, 2, 0, 2, 0, 90.0/30, 9.0/30)
 	// Page 1 once: 60 + 15 + 30 comments.
-	check("total", r.Total, 4, 3, 1, 105.0/30, 9.0/30)
+	check("total", r.Total, 4, 1, 3, 1, 105.0/30, 9.0/30)
+
+	// Started at 03:00 on the window's 21st day: comments only from the
+	// 22nd, averaged over its 9 days; posts still over 30.
+	since(first.AddDate(0, 0, 20).Add(3 * time.Hour))
+	if r, err = s.ClientSourcesReport(ctx, now, 30, 7); err != nil {
+		t.Fatal(err)
+	}
+	if r.CommentDays != 9 || !r.CommentsFrom.Equal(first.AddDate(0, 0, 21)) {
+		t.Fatalf("partly covered: from %v, %d days", r.CommentsFrom, r.CommentDays)
+	}
+	// Page 1: 9 (fb:account:1's were all before); 3: none; 4: 9.
+	check("A partly", r.Orgs[0].SourcesCounts, 3, 1, 1, 1, 9.0/9, 6.0/30)
+	check("B partly", r.Orgs[1].SourcesCounts, 2, 0, 2, 0, 18.0/9, 9.0/30)
+	check("total partly", r.Total, 4, 1, 2, 1, 18.0/9, 9.0/30)
+
+	// Started today: no whole day covered, so comments aren't measured
+	// and the cost is posts only.
+	since(now.Add(-time.Hour))
+	if r, err = s.ClientSourcesReport(ctx, now, 30, 7); err != nil {
+		t.Fatal(err)
+	}
+	if r.CommentDays != 0 {
+		t.Fatalf("started today: %d days", r.CommentDays)
+	}
+	check("total, not measured", r.Total, 4, 1, 0, 1, 0, 9.0/30)
+
+	// Rows older than the 26th day rolled into months: covered from it.
+	since(first.Add(-3 * time.Hour))
+	if _, err := s.DB.Exec(ctx, `DELETE FROM analysis.audience_comments WHERE day < $1::date`,
+		first.AddDate(0, 0, 25).Format(time.DateOnly)); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = s.ClientSourcesReport(ctx, now, 30, 7); err != nil {
+		t.Fatal(err)
+	}
+	if r.CommentDays != 5 || !r.CommentsFrom.Equal(first.AddDate(0, 0, 25)) {
+		t.Fatalf("rolled up: from %v, %d days", r.CommentsFrom, r.CommentDays)
+	}
+
+	// No start recorded (the network never ran with this version): not measured.
+	if _, err := s.DB.Exec(ctx, `DELETE FROM analysis.audience_since`); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = s.ClientSourcesReport(ctx, now, 30, 7); err != nil || r.CommentDays != 0 {
+		t.Fatalf("no start: %d days, %v", r.CommentDays, err)
+	}
 }

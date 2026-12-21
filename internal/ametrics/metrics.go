@@ -101,6 +101,7 @@ var (
 	ClientSourcesPages    = metrics.AnalysisClientSourcesPages
 	ClientSourcesComments = metrics.AnalysisClientSourcesComments
 	ClientSourcesUSD      = metrics.AnalysisClientSourcesUSD
+	ClientSourcesDays     = metrics.AnalysisClientSourcesDays
 )
 
 // The portal's face actions refused, by class (contracts v1.13.0).

@@ -76,6 +76,19 @@ func audienceCutoff(now time.Time, loc *time.Location, keepDays int) string {
 	return now.In(loc).AddDate(0, 0, -keepDays).Format(time.DateOnly)
 }
 
+// noteAudienceSince records, once, when the comment network started
+// recording (analysis.audience_since), for the client sources report's
+// days covered. It runs outside the batch's transaction and at most once
+// per process; a failure is tried again with the next batch.
+func (s *Store) noteAudienceSince(ctx context.Context) {
+	if s.audienceSince.Load() {
+		return
+	}
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.audience_since DEFAULT VALUES ON CONFLICT DO NOTHING`); err == nil {
+		s.audienceSince.Store(true)
+	}
+}
+
 // insertAudienceEdges numbers the accounts and adds the comments' rows,
 // reporting how many were new, and how many rows counted before without a
 // label got one.

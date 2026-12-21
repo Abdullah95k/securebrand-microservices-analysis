@@ -901,13 +901,35 @@ func (a *App) clientSourcesTotals(ctx context.Context) error {
 			return err
 		}
 		ametrics.ClientSourcesPages.Set(float64(r.Total.Pages))
-		ametrics.ClientSourcesComments.Set(r.Total.CommentsPerDay)
+		ametrics.ClientSourcesDays.Set(float64(r.CommentDays))
+		if r.CommentDays > 0 {
+			ametrics.ClientSourcesComments.Set(r.Total.CommentsPerDay)
+		} else {
+			ametrics.ClientSourcesComments.Set(math.NaN()) // not measured yet, never a quiet 0
+		}
 		ametrics.ClientSourcesUSD.Set(r.Total.USDPerDay)
-		slog.Info("analysis: the portal's organisation sets counted", "organisations", len(r.Orgs), "pages", r.Total.Pages,
-			"with_comments", r.Total.WithComments, "ours", r.Total.Ours, "comments_per_day", Round2(r.Total.CommentsPerDay),
-			"posts_per_day", Round2(r.Total.PostsPerDay), "est_usd_per_day", Round2(r.Total.USDPerDay))
+		slog.Info("analysis: the portal's organisation sets counted", ClientSourcesLog(r)...)
 		return nil
 	})
+}
+
+// ClientSourcesLog is the report's totals as log attributes: counts only,
+// no organisation or page ID. Comments are "not yet measured" while the
+// comment network covers no whole day, and the cost is then posts only.
+func ClientSourcesLog(r store.ClientSourcesReport) []any {
+	t := r.Total
+	attrs := []any{"organisations", len(r.Orgs), "pages", t.Pages, "no_collection_yet", t.NotCollected, "ours", t.Ours,
+		"posts_per_day", Round2(t.PostsPerDay), "comment_days", r.CommentDays, "days", r.Days}
+	if r.CommentDays > 0 {
+		attrs = append(attrs, "with_comments", t.WithComments, "comments_per_day", Round2(t.CommentsPerDay),
+			"est_usd_per_day", Round2(t.USDPerDay))
+	} else {
+		attrs = append(attrs, "comments", "not yet measured", "est_usd_per_day_posts_only", Round2(t.USDPerDay))
+	}
+	for _, c := range r.Routes {
+		attrs = append(attrs, "usd_per_"+c.Route, c.USDPerItem, c.Route+"_basis", c.Basis)
+	}
+	return attrs
 }
 
 // The client sources report's windows: counts over the last 30 whole days,
