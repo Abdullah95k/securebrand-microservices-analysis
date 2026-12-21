@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 21 December 2026, 05:24 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 01:38 (Iraq time).*
 
 ## Where it stands
 
@@ -998,3 +998,13 @@
   - Comments come from the comment network, so the figure is low if the network (`analysis.audience.enabled`) was off for part of the window.
   - The totals go to `sb_analysis_client_sources_pages`, `_comments_per_day` and `_est_usd_per_day` at start and daily while `analysis.client_sources.enabled` is on. Every ingest pod sets the same totals: read them with `max()`.
   - With this in, the master can turn `analysis.client_sources.enabled` on. `apply` stays off until the owner decides.
+- **21 Dec, 05:27 Iraq time: the master pinned PR 2 (`9a549f1`)** in platform PR 290, with `analysis.client_sources.enabled` on (`apply` stays off), and ran the report Job once (run "1", default arguments).
+- **21 Dec, 05:28 Iraq time: the first report would undercount comments**, as I told the master: the comment network has only filled since 21 Dec (platform PR 281), so its few hours would be averaged over 30 days. The master asked for option 2 (below), plus: the same rule for the daily metrics, a metric for the days covered, "not yet measured" instead of 0, and the pages with no collection yet counted apart. Neither side can read production logs with `kubectl`; the owner reads the counts in Loki or the metrics panel. The master gives the owner no cost figure before the re-run.
+- **21 Dec, 05:36 Iraq time: this document's entries from 04:00 to 05:24 merged** (pull request #127, `8b1b88f`).
+- **22 Dec, 01:30 Iraq time: work resumed** after the weekly limit was lifted (the reset is still Friday 25 Dec, 08:00 Iraq time). The master: finish option 2 at a lean pace.
+- **22 Dec, 01:38 Iraq time: option 2 merged, comments counted only over the days the comment network covers** (pull request #128, `056c179`, opened 01:32); sent to the master to pin.
+  - Migration 00044 adds the one-row table `analysis.audience_since`: the time the ingest role first writes comment network rows on this version. Comments a day are averaged over the whole days from the next day on, never before the oldest day still kept, inside the window.
+  - With no whole day covered, the report prints "not yet measured", `n/a` per organisation, and "$/day (posts only)". The daily metrics follow the same rule. New gauge: `sb_analysis_client_sources_comment_days`; `_comments_per_day` is NaN while it is 0.
+  - Pages with no stored item and no comment network row are counted separately ("no collection yet").
+  - The report Job and the daily refresh log the same counts-only line, readable in Loki.
+  - **Timing:** the start is conservative (this version's first rows after the pin, not 21 Dec). If the pin lands on 22 Dec, the first covered day is 23 Dec, complete only at 00:00 on 24 Dec, so a run at 00:30 on 23 Dec would print "not yet measured". I proposed moving run "2" to after 00:00 on 24 Dec or later, or a small setting for the known start time; the master decides.
