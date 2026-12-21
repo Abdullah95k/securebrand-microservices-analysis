@@ -218,6 +218,26 @@ keywords:
   enabled: false
   secret: keyword-list
   key: keywords.tsv
+# The local dialect detector's training (D-101 L2;
+# docs/runbooks/analysis.md "Dialect detector"): a Job running
+# "sb-analysis dialect train", which reads the AI's labels and the items'
+# texts from the platform's ClickHouse with analysis's own login (secret:
+# the Secret clickhouse-ro, CLICKHOUSE_HOST, _PORT, _SECURE, _DATABASE,
+# _USER, _PASSWORD) and keeps the model in Postgres. Off. Each run is a
+# reviewed change that sets run to a new value (the Job's name); args are
+# the command's flags: "--estimate" first gives the rows a run would read,
+# from ClickHouse's index alone. The run waits rather than read more than
+# --rows-per-hour in any hour (analysis_ro's quota is 18M rows an hour).
+dialectTrain:
+  enabled: false
+  run: "1"
+  secret: clickhouse-ro
+  args: ["--days", "90", "--estimate"]
+  activeDeadlineSeconds: 86400
+  resources:
+    requests: {cpu: 500m, memory: 512Mi}
+    limits: {memory: 1Gi}
+
 podSecurityContext:
   runAsNonRoot: true
   runAsUser: 65532

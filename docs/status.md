@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 21 December 2026, 02:42 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 21 December 2026, 03:20 (Iraq time).*
 
 ## Where it stands
 
@@ -865,3 +865,31 @@
   - The first mix covers only the days since the network was switched on; a full 30-day window takes 30 days.
   - CI's integration job ran the new end-to-end check (the mix reaches the topic and passes conformance). The local race run (34 ok) skipped the Kafka tests: the local Redpanda is still down until its old test topics are cleared.
   - Next: L2, the local dialect detector; the plan goes to the master first.
+- **21 Dec, 02:17 Iraq time: the master on the comment network's size:** keeping rows 35 days (11 to 35 GB) is fine; Postgres has 400 GB on the new server.
+- **21 Dec, 02:28 Iraq time: the master pinned L5a (`e25a63d`) with `analysis.audience.enabled` true**, in platform #281 (with ClickHouse changes; it merges once the rehearsal passes). `keep_days` stays 35. `analysis.audience_mix.v1` already existed (platform #276).
+- **21 Dec, 02:36 Iraq time: `analysis.audience_mix.v1` is now 3 partitions, compacted**, in platform #281. It wasn't on any cluster yet, so nothing was repartitioned.
+- **21 Dec, 02:40 Iraq time: the master pinned L5b (`145a161`) in platform #281, with `analysis.audience.enabled` and `analysis.audience.mix.enabled` both true.** On the new server, Argo creates the topic with the data layer before the services start.
+- **21 Dec, 02:41 Iraq time: the master approved the L2 plan** (L2a the detector and its training command, then L2b every comment labelled at ingest; both off by default), with one change:
+  - **Training reads ClickHouse, not Postgres.** Our Postgres history from November went with DigitalOcean, and the new server's Postgres starts empty. The AI's labels and the texts survive in ClickHouse (the item analysis, posts and comments tables), copied from ClickHouse Cloud by the platform's `clickhouse-cloud-copy` workflow before collection starts.
+  - `dialect-train` reads with analysis's own login, `analysis_ro`. Its quota is 18M rows read an hour; the master raises it for a run if needed. The model stays in Postgres.
+  - It runs as a Kubernetes Job from a reviewed change, never by hand, at any hour, with a memory limit. Logs and the per-dialect accuracy are counts only; the master sends the figures.
+  - Accuracy is measured against the AI's labels, and the docs must say so; the owner's gold set can check it later.
+  - I asked the master for the ClickHouse tables' names, columns, sorting keys and sizes, and the login's secret.
+- **21 Dec, 02:49 Iraq time: the master sent ClickHouse's layout** (the platform's own schema): `item_analysis`, `comments` and `posts` in database `securebrand`, all ReplacingMergeTree, partitioned by `observed_at`'s month, ordered by (platform, id, version, event_id).
+  - A look-up by a set of IDs reads most of a month's rows, so the plan is one read per month and platform, with only platform, id and text.
+  - Each query stays under 600 s, 2 threads and 4 GB.
+  - The login is the Secret `clickhouse-ro` in namespace `analysis` (host read from it, never written down). The row counts follow once the server's copy check has run.
+- **21 Dec, 03:20 Iraq time: D-101 L2a built (draft PR next): the local dialect detector and its training command, off by default.**
+  - `internal/dialect`: languages by script and letters, and the Arabic dialects by a small classifier (1- to 4-letter n-grams, hashed into 2^22 buckets, kept when seen in 5 texts or more, calibrated). About 40 µs a text.
+  - `sb-analysis dialect train` reads the labels (each item's latest analysis, audits and refusals left out), then the texts, one read per kind, platform and month. It looks for an item's text in its analysis month, then the month before.
+  - **Rows read:**
+    - `--estimate` gives the figure from ClickHouse's index, reading nothing;
+    - `--max-rows-read` (15M) stops a run before any text when its plan is over;
+    - `--rows-per-hour` (15M) makes a bigger run wait rather than pass analysis_ro's 18M an hour.
+  - Each model is kept in `analysis.dialect_models` (migration 00040), never deleted. `sb-analysis dialect models` lists them. The chart's `dialectTrain` Job is off; a run is a reviewed change with a new run name.
+  - **Accuracy is agreement with the AI's labels**, on 5% of items held out by ID (another 5% calibrate), duplicates dropped first.
+  - **Checked:**
+    - unit tests;
+    - against a local ClickHouse 26.8.67.13 (the platform's version), under a login set up as analysis_ro is (readonly 2, its caps, an hourly quota);
+    - the binary end to end: estimate, a run over its cap stopped before reading texts, a run kept a model, the models listed.
+  - CI's integration job gets a ClickHouse service for that test. New dependency: `clickhouse-go` v2 (the platform's client).

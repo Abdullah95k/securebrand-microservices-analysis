@@ -1,0 +1,49 @@
+{{- if .Values.dialectTrain.enabled }}
+{{- /* The local dialect detector's training (D-101 L2): "sb-analysis dialect
+train" reads the AI's labels and the items' texts from the platform's
+ClickHouse with analysis's own login (the Secret's CLICKHOUSE_* keys) and
+keeps the model in analysis.dialect_models. Each run is a reviewed change
+that sets dialectTrain.run to a new value: the Job's name, so a finished
+Job is never changed. Old Jobs are kept, not pruned (their logs hold the
+run's counts; the model and its evaluation are in Postgres). */}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "sba.fullname" . }}-dialect-train-{{ required "dialectTrain.run names the run (a new value for each run)" .Values.dialectTrain.run }}
+  labels: {{- include "sba.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  # A failed run isn't tried again by itself: it would read its rows again.
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ .Values.dialectTrain.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "sba.selector" (dict "root" . "name" "dialect-train") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: dialect-train
+          image: {{ include "sba.image" (dict "root" .) | quote }}
+          imagePullPolicy: {{ include "sba.pullPolicy" (dict "root" .) }}
+          args: {{- toJson (concat (list "dialect" "train") .Values.dialectTrain.args) | nindent 12 }}
+          env: {{- include "sba.env" . | nindent 12 }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.dialectTrain.secret }}
+            {{- if .Values.secretEnv.existingSecret }}
+            - secretRef:
+                name: {{ .Values.secretEnv.existingSecret }}
+            {{- end }}
+          resources: {{- toYaml .Values.dialectTrain.resources | nindent 12 }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts: {{- include "sba.volumeMounts" . | nindent 12 }}
+      volumes: {{- include "sba.volumesFor" (dict "root" . "configMap" (printf "%s-config" (include "sba.fullname" .))) | nindent 8 }}
+{{- end }}

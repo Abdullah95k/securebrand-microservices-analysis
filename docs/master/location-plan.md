@@ -83,7 +83,8 @@ Signal 8 must cover every item, not only those the AI reads, with no AI spend.
   - Turkish and English: Latin script and common words;
   - Arabizi: Latin script with the digits 2, 3, 5, 7.
 - **Arabic dialects** (iraqi, gulf, levantine, egyptian, msa, other_arabic) by a small character n-gram classifier written in Go: microseconds per item, CPU only.
-- **Training data:** our own stored items that the AI already labelled (`results.dialect`, since November), so no new spend. A share is held out to report accuracy per dialect. The training run is a command in a release (the master approved it, 21 Dec). It reads only, logs counts only, and keeps the model in our database, never in git (the repository is public).
+- **Training data:** items the AI already labelled, so no new spend. They come from the platform's ClickHouse (the master, 21 Dec: November's Postgres history is gone), read with analysis's own login `analysis_ro`: the latest analysis of each post or comment (`item_analysis`, audits left out), then the item's text (`comments`, `posts`). A share is held out to report accuracy per dialect. **Accuracy is measured against the AI's labels, not against people:** it says how often the detector agrees with the AI. The training run is a command in a release, run as a Kubernetes Job from a reviewed change, never by hand (the master approved it, 21 Dec). It reads only, logs counts only, and keeps the model in our database, never in git (the repository is public).
+- **Built as (L2a, 21 Dec):** `internal/dialect` (the rules and the classifier: multinomial naive Bayes over 1- to 4-letter n-grams of the folded Arabic text, hashed into 2^22 buckets, a bucket kept when seen in at least 5 texts, then calibrated); `sb-analysis dialect train` (`internal/dialecttrain`), the chart's `dialectTrain` Job (off) and `analysis.dialect_models` (migration 00040). How it runs: the runbook's "Dialect detector (D-101 L2)". L2b then labels every comment at ingest with the kept model.
 - **Not embeddings:** embedding millions of comments a day with bge-m3 on CPU is too heavy.
 - **Per account,** the counts of items in each dialect or language, kept by day: the account's main one gives the `DIALECT` signal when it points to one country: iraqi to IQ, egyptian to EG. Gulf, levantine, Kurdish and the rest span several countries, so they give no country signal (they still count in `AudienceMix`). It is supporting only.
 
@@ -113,11 +114,12 @@ Signal 8 must cover every item, not only those the AI reads, with no AI spend.
 | L0 | This note | merged (#113) |
 | L1a | The stated parser and decision (`internal/location`): the places and country lists, flags, phone codes, web domains, addresses; unit tests, nothing wired | merged (#114) |
 | L1b | `AccountLocation` (stated or unknown): the account records, names at ingest, tables, the publish job, erasure, the `all`/`public` setting (default `all`); off by default. How it runs: the runbook's "Account location (D-101)" | merged (#115), on since 21 Dec |
-| L2 | The local dialect detector: training command, model in the database, every item at ingest | |
+| L2a | The local dialect detector: the rules and classifier, the training command (from ClickHouse), the model in the database, the chart's Job; off by default. How it runs: the runbook's "Dialect detector (D-101 L2)" | open |
+| L2b | Every comment labelled at ingest with the kept model; commenters' languages from all their comments | |
 | L3 | Supporting signals: place tags, place mentions, dialect per account | |
 | L4 | Comment network and the estimated basis | |
 | L5a | The comment network (moved ahead of L4, the master, 21 Dec): one row per comment, monthly totals, erasure, size metrics; off by default. How it runs: the runbook's "Comment network (D-101 L5a)" | merged (#117) |
-| L5b | `AudienceMix`, daily, from the network: countries from stated locations (estimated ones join with L4, and leave-one-out with them); languages from what the AI read until L2; off by default. How it runs: the runbook's "Audience mix (D-101 L5b)" | open |
+| L5b | `AudienceMix`, daily, from the network: countries from stated locations (estimated ones join with L4, and leave-one-out with them); languages from what the AI read until L2; off by default. How it runs: the runbook's "Audience mix (D-101 L5b)" | merged (#118) |
 | L6 | Follow network, once tks publishes | |
 
 **Needs from the platform:** the two topics and `content.follow.v1` exist (platform #276; the `analysis.` prefix ACL gives Write, `content.` gives Read); still needed: the counts-only measurement of distinct commenters once collection resumes; yts filling `stated_country_code`; tks publishing `content.follow.v1`, with its cadence and list lengths.

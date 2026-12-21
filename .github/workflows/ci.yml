@@ -64,6 +64,14 @@ jobs:
       valkey:
         image: valkey/valkey:8-alpine
         ports: ["6379:6379"]
+      # The platform's ClickHouse version, for dialect-train's reader (D-101
+      # L2): the test makes the platform's tables and a login set up as
+      # analysis_ro is (readonly 2, its caps and an hourly quota).
+      clickhouse:
+        image: clickhouse/clickhouse-server:26.8.67.13-alpine
+        env: {CLICKHOUSE_USER: analysis, CLICKHOUSE_PASSWORD: analysis, CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"}
+        ports: ["9000:9000"]
+        options: --health-cmd "wget -qO- http://127.0.0.1:8123/ping" --health-interval 2s --health-retries 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -112,6 +120,7 @@ jobs:
           SB_TEST_PG_DSN: postgres://analysis:analysis@localhost:5432/analysis?sslmode=disable
           SB_TEST_REDIS_ADDR: localhost:6379
           SB_TEST_KAFKA_BROKERS: localhost:19092
+          SB_TEST_CH_ADDR: localhost:9000
         # Every package: a test needing Postgres, Redis or Kafka skips without
         # them, so listing packages here would let new integration tests go unrun.
         run: go test -count=1 -timeout 25m ./...
@@ -229,6 +238,17 @@ jobs:
           test "$(grep -c 'secretName: keyword-list' /tmp/keywords.yaml)" = 1
           grep -q "file: /etc/sb-analysis-keywords/keywords.tsv" /tmp/keywords.yaml
           grep -A1 'secretName: keyword-list' /tmp/keywords.yaml | grep -q 'optional: true'
+          # The dialect detector's training Job (D-101 L2): off by default;
+          # on, named by its run, kept (never pruned), never retried, with
+          # the ClickHouse login's Secret and the command's flags.
+          ! grep -q "dialect-train" /tmp/production.yaml
+          helm template sba $c -f $c/values-production.yaml --set dialectTrain.enabled=true,dialectTrain.run=7 > /tmp/dialect.yaml
+          ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/dialect.yaml
+          grep -q "name: sba-dialect-train-7" /tmp/dialect.yaml
+          grep -q 'helm.sh/resource-policy: keep' /tmp/dialect.yaml
+          grep -q 'backoffLimit: 0' /tmp/dialect.yaml
+          grep -A1 -- '- secretRef:' /tmp/dialect.yaml | grep -q 'name: clickhouse-ro'
+          grep -q '\["dialect","train","--days","90","--estimate"\]' /tmp/dialect.yaml
           grep -q -- "- http://sba-whisper-1:8000/v1" /tmp/whisper2.yaml && grep -q "stt_concurrency: 2" /tmp/whisper2.yaml
           # The whisper server: image by digest, Recreate (one volume), and
           # the analysis pointed at its Service.
