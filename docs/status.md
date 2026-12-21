@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 21 December 2026, 03:54 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 21 December 2026, 05:24 (Iraq time).*
 
 ## Where it stands
 
@@ -965,3 +965,36 @@
     - the estimated AI cost a day at real-time prices.
   - The same totals go to metrics. Never a page ID.
 - **21 Dec, 03:53 Iraq time: L2b merged** (pull request #122, `209080e`); sent to the master to pin. Off by default; the `analysis` pod's memory is raised in the production values. Checks: CI green, lint clean, and the local race run (36 packages ok).
+- **21 Dec, 04:00 Iraq time: status doc merged** (pull request #123, `d80f39b`, docs only, nothing to pin).
+- **21 Dec, 04:22 Iraq time: the platform sent the contracts v1.13.0 draft** (securebrand-contracts PR #17, `05a6246`) for review. It asked two things: how long before a set is applied, and which record we hold for each organisation.
+- **21 Dec, 04:29 Iraq time: my review of v1.13.0 sent to the master.**
+  - Records that fail the contract are passed over and alerted on, never a stop. One partition means a stop would freeze every organisation's set.
+  - The delay: about 1–2 seconds from Kafka's acknowledgement to the set committed, plus up to about a minute for the hot tier (`analysis.urgent.refresh`).
+  - The record held for each organisation: a small compacted topic, `analysis.client_sources_applied.v1`, keyed by organisation.
+  - Face outcomes: REPLAYED dropped (a replay gets its first outcome again, unchanged); CONFLICT added; an organisation's action touching a face outside its media is answered OUT_OF_SCOPE first.
+- **21 Dec, 04:30 Iraq time: the master: no per-organisation agent login (`sb-analysis agent-role`) for a portal organisation unless the owner decides.** Such a login would see every item and text from the organisation's sources, outside the portal's rules (public pages only, held-back items, erasure copies). None exists. The client sources consumer never makes one, and the runbook says so (pull request #124).
+- **21 Dec, 04:33 Iraq time: I confirmed v1.13.0 at `9df6e53`** (the contracts' tests pass; sb-analysis builds and its tests pass against it).
+- **21 Dec, 04:38 Iraq time: the master tagged contracts v1.13.0 at `7ca708b`.** Since `9df6e53`, only comments changed, and they match what we do. The owner's 20 Dec rule on undo stands (an organisation's user may undo its own organisation's users' actions); only the NOT_ALLOWED comment changed.
+- **21 Dec, 04:52 Iraq time: the master: platform PR 286 creates the three compacted topics** (`portal.client_sources.v1`, `analysis.client_sources_applied.v1`, `analysis.face_action_outcomes.v1`) and gives our Kafka user Read on the first. Our existing grants cover Write on the answer topics and the consumer group `analysis-client-sources`.
+- **21 Dec, 05:01 Iraq time: D-102 PR 1 merged, the client sources consumer** (pull request #124, `ed48136`, opened 04:51); sent to the master to pin. Off by default.
+  - It reads `portal.client_sources.v1` in its own consumer group (`analysis-client-sources`) and stores each organisation's set in one transaction. A dropped page keeps its row, marked removed.
+  - `analysis.client_sources.apply` (off; the owner's switch) copies the sets into `client_sources` as the portal's rows. Turned off, only those rows go. Our team's rows are never touched.
+  - Every record is answered on `analysis.client_sources_applied.v1`, counts only. Bad records are passed over and named.
+  - Erasure moves a row to the replacement ID, marked removed.
+  - Migration 00042 adds three tables and `client_sources.managed_by`. Contracts are now v1.13.0.
+  - It needs `portal.client_sources.v1` (Read for `analysis-client-sources`) and `analysis.client_sources_applied.v1` (Write), both compacted: platform PR 286 made them.
+- **21 Dec, 05:03 Iraq time: the master pinned PR 1 (`ed48136`)** in platform PR 288, with `analysis.client_sources.enabled` and `.apply` both false. The topics and grants are in production (platform PR 286). `enabled` goes on once the counts-only report (PR 2) is in; `apply` stays the owner's switch.
+- **21 Dec, 05:11 Iraq time: D-102 PR 3 merged, face action outcomes** (pull request #125, `dfa3bdf`, opened 05:05); sent to the master to pin.
+  - Every portal face action is answered on `analysis.face_action_outcomes.v1`: APPLIED, or REFUSED with a class (out of scope, not found, proposal not open, not allowed, invalid, conflict). An organisation's action naming a face outside its media is answered out of scope first.
+  - One outcome per action: the first is kept (migration 00043) and sent again unchanged on a replay.
+  - Actions decided before this change are answered once when read again. Old refusals had no class, so I mapped them: an invalid ID → invalid; an organisation's refusal → out of scope; our team's → conflict. The master (05:06): the mapping is fine; face actions never ran in production.
+  - The topic `analysis.face_action_outcomes.v1` exists (platform PR 286). Had it been missing, outcomes would wait in the outbox (nothing lost) and `AnalysisPublishRefused` would fire after 30 minutes.
+  - New metric `sb_analysis_face_action_refusals_total{reason}`.
+- **21 Dec, 05:13 Iraq time: the master pinned PR 3 (`dfa3bdf`)** in platform PR 289.
+- **21 Dec, 05:24 Iraq time: D-102 PR 2 merged, the counts-only cost report** (pull request #126, `9a549f1`, opened 05:18); sent to the master to pin.
+  - `sb-analysis client-sources report [--days 30] [--cost-days 7]`, also a chart Job (`clientSourcesReport.enabled`, a new `clientSourcesReport.run` for each run; off by default). Read-only, Postgres only, never a page ID.
+  - Per organisation (by its ID) and in total (a page listed twice counts once): pages listed now, those with comments, those our team monitors already, comments and posts a day over the last 30 whole days, and the estimated AI cost a day at real-time prices.
+  - The cost per item is measured on the last 7 days of real-time requests per route (comment, post, escalation), else twice the batch figure, else 0 (shown as `none`). The escalation share is added. Images and videos are not counted.
+  - Comments come from the comment network, so the figure is low if the network (`analysis.audience.enabled`) was off for part of the window.
+  - The totals go to `sb_analysis_client_sources_pages`, `_comments_per_day` and `_est_usd_per_day` at start and daily while `analysis.client_sources.enabled` is on. Every ingest pod sets the same totals: read them with `max()`.
+  - With this in, the master can turn `analysis.client_sources.enabled` on. `apply` stays off until the owner decides.
