@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 21 December 2026, 03:22 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 21 December 2026, 03:27 (Iraq time).*
 
 ## Where it stands
 
@@ -897,3 +897,37 @@
   - Once #120 merges, the master pins it with `dialectTrain.enabled: false`.
   - The estimate run waits for the new server and the ClickHouse Cloud copy (no labels before that). Then the master runs `--estimate`, sends the figure, and runs the real one with `--max-rows-read` set from it.
   - analysis_ro's quota stays as it is, since the run paces itself.
+- **21 Dec, 03:21 Iraq time: answered the master's faces questions for contracts v1.13.0.**
+  - `provenance.analyzed_at` is the publish round's time, fresh on every publish; an unchanged record isn't published again.
+  - `version`, `event_id` and `provenance.analysis_version` change on every publish. There is no `updated_at`. After a tombstone the version skips a number.
+  - `crop_key` is the full object key: `<sha256>/<i>.jpg`, or `<sha256>/f<frame>-<i>.jpg` for a video frame. It holds no account ID. The frame in the key isn't the same number as `Face.frame`.
+  - A stale proposal carries no `decided_at` on Kafka. Nothing goes stale with age. Erasure deletes proposals.
+  - I flagged that the code publishes a media record again when its group is merged or linked, unlike the comment in `faces.proto` (lines 39-40). The master chose to keep the code and fix the comment in v1.13.0.
+- **21 Dec, 03:24 Iraq time: answered the master's roles and sources question** (for `portal.client_sources.v1` in v1.13.0):
+  - A role drives nothing today. `client_sources` has no role. The role on `client_entities` (own, competitor, watch) is only shown in `agent.entities`. Behaviour comes from whether a client tracks the entity at all.
+  - Being in a client's sources drives:
+    - the real-time lane;
+    - reading every comment (production otherwise samples 10%), so AI cost;
+    - alerts' `urgent_source`;
+    - the faces scope (undo included) and staff seeding;
+    - agent views and stats.
+  - The organisation's name isn't read anywhere; the ID is enough.
+  - Replacing the whole list breaks nothing if:
+    - a portal record replaces only the rows the portal manages (a new `managed_by` marker), so rows added with the CLI stay;
+    - a tombstone marks the client removed instead of deleting it. A delete would cascade to its tracked brands and its agent login.
+  - Also raised:
+    - erased account IDs are mapped to their replacements on the way in;
+    - older Facebook items use `fb:page:<id>` where the contract uses `fb:account:<id>`; I asked the master to confirm the portal sends the contract form.
+  - Proposed: one consumer and one migration (`managed_by`, `removed_at`) after the contract.
+- **21 Dec, 03:25 Iraq time: the master settled the shape of `portal.client_sources.v1`** (contracts v1.13.0):
+  - The key is the portal's organisation ID. No name is sent; `clients.name` gets the ID.
+  - The record carries the whole list of account IDs in contract form (`fb:account:<id>`, and each platform's contract form). We keep matching both forms.
+  - A role per account, stored only. The portal sends only OWN at first.
+  - A tombstone marks the client removed, with no deletes and no cascades: its sources stop counting, its agent login is turned off, and the rows stay.
+  - On our side:
+    - `managed_by` on rows, so a portal record replaces only the rows the portal manages;
+    - `removed_at`;
+    - erased IDs mapped to their replacements on the way in;
+    - one consumer, modelled on the keyword-actions consumer.
+  - Still open, for the owner: which of the client's lists count as sources (AI cost and the faces scope). The master writes the contract after the owner answers and the client's full text arrives.
+- **21 Dec, 03:25 Iraq time: L2a merged** (pull request #120, `d7b6fff`); sent to the master to pin with `dialectTrain.enabled: false`. Checks: CI green (the ClickHouse test ran against the service), lint clean, and the local race run (36 packages ok).
