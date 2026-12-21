@@ -384,9 +384,11 @@ type AuthorSignals struct {
 	// Repeated: the same substantial text posted in three or more threads.
 	Repeated float64
 	// Coordinated: a substantial text that several other authors posted on
-	// the same day; CoordinatedItems counts them.
+	// the same day; CoordinatedItems counts them, CoordinatedTexts the
+	// different texts among them.
 	Coordinated      float64
 	CoordinatedItems int
+	CoordinatedTexts int
 	// Fast: comments within a minute of their post (of FastBase comments
 	// whose post is known).
 	Fast     float64

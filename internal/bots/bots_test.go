@@ -7,7 +7,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 )
 
-var th = Thresholds{Suspected: 45, Likely: 70}
+var th = Thresholds{Suspected: 45, Likely: 70, MinItems: 5}
 
 func TestScore(t *testing.T) {
 	cases := []struct {
@@ -21,9 +21,16 @@ func TestScore(t *testing.T) {
 			Likely, "burst,volume,repetition,spam,breadth"},
 		{"part of a network", core.AuthorSignals{Items: 40, ActiveDays: 4, MaxPerHour: 5, Sources: 8, ActiveHours: 10, Coordinated: 0.4, Repeated: 0.3},
 			Suspected, "repetition,coordinated"},
-		// A small network account: two posts, both copies of a campaign text.
-		{"network account", core.AuthorSignals{Items: 2, ActiveDays: 1, MaxPerHour: 1, Sources: 2, ActiveHours: 1, Coordinated: 1, CoordinatedItems: 2},
-			Suspected, "coordinated,network"},
+		// A customer who pasted a shared complaint twice: one campaign text,
+		// noted but not flagged (two of two posts is no evidence).
+		{"shared complaint", core.AuthorSignals{Items: 2, ActiveDays: 1, MaxPerHour: 1, Sources: 2, ActiveHours: 1, Coordinated: 1,
+			CoordinatedItems: 2, CoordinatedTexts: 1}, "", "network"},
+		// A small network account: three posts, three different campaign texts.
+		{"network account", core.AuthorSignals{Items: 3, ActiveDays: 1, MaxPerHour: 2, Sources: 3, ActiveHours: 1, Coordinated: 1,
+			CoordinatedItems: 3, CoordinatedTexts: 3}, Suspected, "network"},
+		// A full account is scored on its share as before, whatever its texts.
+		{"busy and coordinated", core.AuthorSignals{Items: 20, ActiveDays: 5, Coordinated: 0.15, CoordinatedItems: 3, CoordinatedTexts: 3},
+			"", "coordinated,network"},
 		{"one shared post", core.AuthorSignals{Items: 6, ActiveDays: 3, Coordinated: 1.0 / 6, CoordinatedItems: 1}, "", "coordinated"},
 		// Fast replies need enough comments to mean something.
 		{"few fast replies", core.AuthorSignals{Items: 12, ActiveDays: 6, Fast: 1, FastBase: 5}, "", ""},
@@ -47,5 +54,11 @@ func TestScore(t *testing.T) {
 	}
 	if _, level, _ := Score(all, Thresholds{}); level != "" {
 		t.Fatal("level without thresholds")
+	}
+	// Without MinItems everyone is a full account (the score before small
+	// accounts were told apart).
+	small := core.AuthorSignals{Items: 2, ActiveDays: 1, Coordinated: 1, CoordinatedItems: 2, CoordinatedTexts: 1}
+	if _, level, reasons := Score(small, Thresholds{Suspected: 45, Likely: 70}); level != Suspected || strings.Join(reasons, ",") != "coordinated,network" {
+		t.Fatalf("without MinItems: %q %v", level, reasons)
 	}
 }

@@ -852,6 +852,7 @@ The model proposes topics missing from the list. They are deduplicated at once (
 ## Bots: flagged authors
 
 Once a day every author with 5+ items in 30 days is scored from behaviour (bursts, volume, the same text in many threads, the same text as many other authors on the same day, replies within a minute, round-the-clock activity, spam share). Smaller accounts (2+ items) are scored when they took part in coordination, so networks of accounts that each post a little are caught. Score ≥45 is `suspected`, ≥70 `likely`.
+- **Small accounts** (fewer than `min_items` items) are scored on their coordinated texts, not their share: three or more different texts, each posted by `coordination_authors` or more authors on the same day, are `suspected` on their own. One text pasted twice (a shared complaint, a boycott) is only noted (`network`, 15 points), because real customers do that too (22 Dec).
 - **Look:** `sb-analysis authors list` (flagged, highest score first, with reasons). The author column shows:
   - for items read from the contract, the author's account ID (`tt:account:123`);
   - for items read from fbs's `fb.*` topics, fbs's pseudonymous author key, in hex.

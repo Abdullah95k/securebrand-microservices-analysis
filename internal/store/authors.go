@@ -68,6 +68,7 @@ base AS (
          count(DISTINCT extract(hour FROM created_at AT TIME ZONE $3)) AS active_hours,
          count(*) FILTER (WHERE spammy) AS spammy,
          count(*) FILTER (WHERE coord) AS coordinated,
+         count(DISTINCT th) FILTER (WHERE coord) AS coordinated_texts,
          min(created_at) AS first_seen, max(created_at) AS last_seen
   FROM aw GROUP BY 1, 2),
 hourly AS (
@@ -86,7 +87,7 @@ fast AS (
   WHERE aw.kind <> 'post' AND aw.thread <> aw.content_id GROUP BY 1, 2)
 SELECT b.platform, b.author_key, b.items, b.active_days, coalesce(h.max_per_hour, 0), b.sources, b.active_hours,
        coalesce(r.repeated, 0), b.coordinated, coalesce(f.fast, 0), coalesce(f.base, 0), b.spammy,
-       b.first_seen, b.last_seen
+       b.first_seen, b.last_seen, b.coordinated_texts
 FROM base b
 LEFT JOIN hourly h USING (platform, author_key)
 LEFT JOIN rep r USING (platform, author_key)
@@ -104,7 +105,7 @@ func (s *Store) AuthorSignals(ctx context.Context, since time.Time, minItems, co
 		var a core.AuthorSignals
 		var repeated, coordinated, fast, spammy int
 		if err := rows.Scan(&a.Platform, &a.AuthorKey, &a.Items, &a.ActiveDays, &a.MaxPerHour, &a.Sources, &a.ActiveHours,
-			&repeated, &coordinated, &fast, &a.FastBase, &spammy, &a.FirstSeen, &a.LastSeen); err != nil {
+			&repeated, &coordinated, &fast, &a.FastBase, &spammy, &a.FirstSeen, &a.LastSeen, &a.CoordinatedTexts); err != nil {
 			return nil, err
 		}
 		n := float64(max(a.Items, 1))
