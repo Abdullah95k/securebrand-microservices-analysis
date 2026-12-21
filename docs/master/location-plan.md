@@ -114,7 +114,7 @@ Signal 8 must cover every item, not only those the AI reads, with no AI spend.
 | L0 | This note | merged (#113) |
 | L1a | The stated parser and decision (`internal/location`): the places and country lists, flags, phone codes, web domains, addresses; unit tests, nothing wired | merged (#114) |
 | L1b | `AccountLocation` (stated or unknown): the account records, names at ingest, tables, the publish job, erasure, the `all`/`public` setting (default `all`); off by default. How it runs: the runbook's "Account location (D-101)" | merged (#115), on since 21 Dec |
-| L2a | The local dialect detector: the rules and classifier, the training command (from ClickHouse), the model in the database, the chart's Job; off by default. How it runs: the runbook's "Dialect detector (D-101 L2)" | open |
+| L2a | The local dialect detector: the rules and classifier, the training command (from ClickHouse), the model in the database, the chart's Job; off by default. How it runs: the runbook's "Dialect detector (D-101 L2)" | merged (#120) |
 | L2b | Every comment labelled at ingest with the kept model; commenters' languages from all their comments | |
 | L3 | Supporting signals: place tags, place mentions, dialect per account | |
 | L4 | Comment network and the estimated basis | |
