@@ -9,7 +9,21 @@ FROM golang:1.27-alpine AS build
 WORKDIR /src
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath GOTOOLCHAIN=local
 COPY go.mod go.sum ./
-RUN --mount=type=cache,target=/go/pkg/mod go mod download
+# If github.com/abdullah95k/securebrand-microservices (fbs's protos and
+# migrations) is made private, pass a read-only token for it as the build
+# secret go_modules_token (docker build --secret id=go_modules_token,env=VAR):
+# the module is then fetched straight from GitHub. Without the secret,
+# modules come from the public Go proxy as before. The token is used by this
+# step only and never written to a layer.
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=secret,id=go_modules_token \
+    if [ -s /run/secrets/go_modules_token ]; then \
+      apk add --no-cache git >/dev/null && \
+      export GOPRIVATE=github.com/abdullah95k/securebrand-microservices \
+        GIT_CONFIG_COUNT=1 \
+        GIT_CONFIG_KEY_0="url.https://x-access-token:$(cat /run/secrets/go_modules_token)@github.com/abdullah95k/securebrand-microservices.insteadOf" \
+        GIT_CONFIG_VALUE_0=https://github.com/abdullah95k/securebrand-microservices && \
+      echo "go modules: securebrand-microservices fetched with the token"; \
+    fi && go mod download
 COPY . .
 ARG VERSION=dev
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
