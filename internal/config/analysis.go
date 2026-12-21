@@ -57,6 +57,7 @@ type Analysis struct {
 	Location     AnalysisLocation     `koanf:"location"`
 	Audience     AnalysisAudience     `koanf:"audience"`
 	Dialect      AnalysisDialect      `koanf:"dialect"`
+	Clients      AnalysisClients      `koanf:"client_sources"`
 	Privacy      AnalysisPrivacy      `koanf:"privacy"`
 	Erasure      AnalysisErasure      `koanf:"erasure"`
 	Rollups      Rollups              `koanf:"rollups"`
@@ -409,6 +410,20 @@ type AnalysisAudience struct {
 // ingest (owner D-101, L2b; docs/master/location-plan.md section 4): each
 // comment row of the comment network gets its text's label, never the
 // text, and the audience mix's languages come from all of them.
+// AnalysisClients configures the portal's organisation sources
+// (portal.client_sources.v1, contracts v1.13.0, owner D-102): every page an
+// organisation lists, its own and those it watches, read by the ingest role
+// in its own consumer group. Every record is stored and answered on
+// analysis.client_sources_applied.v1; a set counts only while Apply is on.
+type AnalysisClients struct {
+	Enabled       bool   `koanf:"enabled"`
+	ConsumerGroup string `koanf:"consumer_group"`
+	// Apply: the sets count (copied into client_sources: the hot tier, the
+	// comments always read, alerts, the faces scope, the stats). Off, the
+	// portal's rows there are removed and the sets kept. Turned by the owner.
+	Apply bool `koanf:"apply"`
+}
+
 type AnalysisDialect struct {
 	// Enabled: the ingest role labels the rows (with
 	// analysis.audience.enabled, whose rows they are).
@@ -1033,6 +1048,9 @@ func (a *Analysis) Validate() error {
 	if m := a.Audience.Mix; m.Enabled && (!a.Audience.Enabled || m.WindowDays < 1 || m.WindowDays >= a.Audience.KeepDays ||
 		m.After < 0 || m.After >= 24*time.Hour || m.Every <= 0 || m.Batch <= 0) {
 		errs = append(errs, errors.New("analysis.audience.mix needs analysis.audience.enabled, window_days from 1 to keep_days - 1, after from 0 to 24h, and every and batch > 0 when enabled"))
+	}
+	if c := a.Clients; c.Enabled && c.ConsumerGroup == "" {
+		errs = append(errs, errors.New("analysis.client_sources needs consumer_group when enabled"))
 	}
 	if d := a.Dialect; d.Enabled && (!a.Audience.Enabled || d.ModelID < 0 || d.MinConfidence < 0 || d.MinConfidence > 1 || d.MaxModelMiB < 1) {
 		errs = append(errs, errors.New("analysis.dialect needs analysis.audience.enabled, model_id >= 0, min_confidence from 0 to 1, and max_model_mib >= 1 when enabled"))

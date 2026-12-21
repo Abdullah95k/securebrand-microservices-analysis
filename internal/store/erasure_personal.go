@@ -466,8 +466,11 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 		{"media_analyses", `UPDATE analysis.media_analyses SET owner_content_id = $2 WHERE owner_content_id = $1`},
 		{"face_links", `UPDATE analysis.face_media SET source_id = $2 WHERE source_id = $1`},
 		{"face_links", `UPDATE analysis.face_media SET owner_content_id = $2 WHERE owner_content_id = $1`},
+		// Our team's sources keep the account under its replacement; a
+		// portal organisation's never count an erased account (contracts
+		// v1.13.0): erasePortalSource below.
 		{"", `INSERT INTO analysis.client_sources (client_id, source_id) SELECT client_id, $2 FROM analysis.client_sources
-			WHERE source_id = $1 ON CONFLICT DO NOTHING`},
+			WHERE source_id = $1 AND managed_by IS NULL ON CONFLICT DO NOTHING`},
 	} {
 		if err := exec(q.name, q.sql, id, rep); err != nil {
 			return nil, err
@@ -475,6 +478,13 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 	}
 	if err := exec("client_sources", `DELETE FROM analysis.client_sources WHERE source_id = $1`, id); err != nil {
 		return nil, err
+	}
+	portal, err := s.erasePortalSource(ctx, tx, id, rep)
+	if err != nil {
+		return nil, err
+	}
+	if portal > 0 {
+		stats["portal_sources"] = portal
 	}
 	held, err := replaceHolds(ctx, tx, id, rep)
 	if err != nil {

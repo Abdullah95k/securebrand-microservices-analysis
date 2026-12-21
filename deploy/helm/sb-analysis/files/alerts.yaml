@@ -152,3 +152,22 @@ groups:
           summary: The analysis queue has been full for an hour; new comments wait in Kafka
           description: Kafka keeps 7 days; comments waiting longer are lost from Kafka and need a backfill. Clear the queue's cause (budget, provider, batches).
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#queue-backlog
+      # The portal's organisation sets (portal.client_sources.v1, D-102):
+      # the consumer behind for 10 minutes (a set normally takes a second or
+      # two), and records passed over for failing the contract (that
+      # organisation's last good set stays).
+      - alert: AnalysisClientSourcesBehind
+        expr: max(sb_analysis_client_sources_behind) > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: Portal organisation sets have waited more than 10 minutes to be stored
+          description: The client sources consumer is stuck or failing (check its logs for "batch failed"). Until it catches up, organisations' new sets aren't stored or acknowledged, and the portal doesn't widen their scope.
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#client-sources
+      - alert: AnalysisClientSourcesInvalid
+        expr: sum(increase(sb_analysis_client_sources_records_total{outcome=~"invalid|unanswered"}[30m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: The portal sent organisation sets that fail the contract
+          description: Each was passed over and the organisation's last good set kept; the acknowledgement names the record (rejected_event_id) unless it had no readable organisation or event ID (unanswered). Tell the client service.
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#client-sources

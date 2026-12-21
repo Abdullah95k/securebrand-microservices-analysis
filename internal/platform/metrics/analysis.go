@@ -116,6 +116,9 @@ var (
 	AnalysisDialectFilled       = analysisCounter("dialect_filled_total", "Comment network rows counted before without a label that got one when the comment was read again.")
 	AnalysisDialectLabelSeconds = analysisCounter("dialect_label_seconds_total", "Time spent labelling comments' texts (divided by dialect_labels_total: the time a label).")
 	AnalysisDialectModelID      = analysisGauge("dialect_model_id", "The kept dialect model the ingest role labels with (analysis.dialect_models); 0: none, so languages by their letters only.")
+	AnalysisClientSources       = analysisCounter("client_sources_records_total", "The portal's organisation records (portal.client_sources.v1), by outcome (stored: kept, applying off; applied; closed; repeated: the record held already; invalid: failed the contract, passed over, the organisation's last good set kept; unanswered: invalid with no organisation or record to name, so no acknowledgement).", "outcome")
+	AnalysisClientSourcesBehind = analysisGauge("client_sources_behind", "Records of portal.client_sources.v1 not yet applied, from the last fetch.")
+	AnalysisClientSourcesSync   = analysisCounter("client_sources_syncs_total", "Times the apply switch (analysis.client_sources.apply) was found turned at start, and every organisation's set applied or removed again.")
 	AnalysisDialectModelBytes   = analysisGauge("dialect_model_bytes", "Memory taken by the loaded dialect model's n-gram buckets.")
 
 	// Reading the loud comments (owner D-093).
@@ -129,6 +132,6 @@ var (
 	AnalysisOutboxHeld    = analysisGauge("outbox_held", "Outbox records waiting to be tried again after a failed publish.")
 	AnalysisErasures      = analysisCounter("erasures_total", "Erasure requests processed by subject (author, source: fbs's fb.erasure.v1; account, person: lifecycle.erasure.v1, D-098; invalid: a lifecycle record passed over).", "subject")
 	AnalysisErasuresWait  = analysisGauge("erasures_pending", "Personal-data erasure requests (lifecycle.erasure.v1) kept and not applied yet: all of them in record mode; in apply mode, those waiting for analysis.erasure.hash_key.")
-	AnalysisErasureRepl   = analysisCounter("erasure_replaced_total", "Records naming an erased account (D-098) when they arrived, by kind (items: stored under its replacement ID; pictures: its profile pictures and banners, not kept; profiles, candidates and locations: not stored).", "kind")
+	AnalysisErasureRepl   = analysisCounter("erasure_replaced_total", "Records naming an erased account (D-098) when they arrived, by kind (items: stored under its replacement ID; pictures: its profile pictures and banners, not kept; profiles, candidates and locations: not stored; client_sources: a portal organisation's page, left out of its set).", "kind")
 	AnalysisRollupDays    = analysisCounter("rollup_days_total", "Rollup days recomputed.")
 )

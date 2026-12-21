@@ -734,6 +734,29 @@ A local detector of each text's language and Arabic dialect, so every comment ca
 - **Off again:** `false` stops labelling. The labels kept stay, and the audience mix goes on using them while they are in its window.
 - **Watch:** `sb_analysis_dialect_labels_total{value}` (labels by value: their mix should look like the AI's), `sb_analysis_dialect_filled_total`, `sb_analysis_dialect_label_seconds_total` (divided by the labels: the time a label), `sb_analysis_dialect_model_id` (should be the configured `model_id` after a rollout; 0 means no model) and `sb_analysis_dialect_model_bytes`; the log line `analysis: dialect model loaded` (model ID, buckets, bytes).
 
+## Client sources
+
+Each portal organisation's pages (`portal.client_sources.v1`, contracts v1.13.0, owner D-102). Every page an organisation lists is a source: its own pages and the pages it watches. The role (own or watched) is stored only and changes nothing.
+
+- **On:** `analysis.client_sources.enabled: true` (off by default). The ingest role reads the topic in its own consumer group (`analysis-client-sources`), from the start.
+- **What a record does:** it replaces the organisation's whole set, in one transaction, and the offset is committed after.
+  - Every record is stored: `analysis.portal_clients` (the record held) and `analysis.portal_sources` (account IDs and roles).
+  - A page dropped from a set keeps its row, marked removed, and stops counting. Listed again, it counts again.
+  - `closed` closes the organisation: none of its pages count, and every row is kept.
+  - A record held already changes nothing.
+- **Apply:** `analysis.client_sources.apply` (off at first; the owner turns it on).
+  - On: the held sets count. Their pages are copied into `analysis.client_sources` (`managed_by = 'portal'`), which drives the hot tier, the comments always read, alerts, the faces scope and the stats. A Facebook account counts under both of its IDs (`fb:account:<id>` and fbs's `fb:page:<id>`).
+  - Off: the portal's rows there are removed; the sets are kept.
+  - The switch is read at start: when it turned since the last start, every organisation's set is applied or removed again, and each is acknowledged again (`sb_analysis_client_sources_syncs_total`, log line `client sources: apply switch synced`).
+  - Our team's own rows (`sb-analysis sources monitor`) are never touched. Monitoring a page the portal copied makes the row our team's.
+- **The answer:** each record is answered on `analysis.client_sources_applied.v1` (keyed by the organisation's ID, counts only): the record held, its state (STORED while apply is off, APPLIED, or CLOSED), the latest record passed over, the pages that count and the erased accounts left out. The portal widens an organisation's scope only on APPLIED with its latest record.
+- **Bad records:** a record that fails the contract is passed over, never a stop. The organisation's last good set stays, and the answer names the record (`rejected_event_id`). A record with no readable organisation or event ID can't be answered: it is only counted (`unanswered`).
+- **Erasure:** an erased account is never stored under its own ID. In a new record it is left out (counted in `left_out`). When an erasure arrives later, the organisation's row takes the replacement ID and is marked removed (or goes, where the set holds the replacement already), the set is applied again, and the organisation is acknowledged.
+- **Never:** no names, no logins. A set never makes a per-organisation agent login (`sb-analysis agent-role`) unless the owner decides: such a login would see every item from the organisation's sources, outside the portal's rules. Logs carry organisation IDs, event IDs and counts, never an account.
+- **Delay:** a record is stored a second or two after Kafka takes it. The hot tier re-reads sources every minute (`analysis.urgent.refresh`).
+- **Watch:** `sb_analysis_client_sources_records_total{outcome}` (stored, applied, closed, repeated, invalid, unanswered) and `sb_analysis_client_sources_behind` (records not yet stored). Alerts: `AnalysisClientSourcesBehind` (behind for 10 minutes: check the logs for `client sources: batch failed`) and `AnalysisClientSourcesInvalid` (tell the client service).
+- **Topics:** the platform makes them; we never create topics. `portal.client_sources.v1` (read) and `analysis.client_sources_applied.v1` (write), both compacted.
+
 ## Erasure
 
 Personal data is erased from **`lifecycle.erasure.v1`** requests (contracts v1.8.0, the owner's D-098): "not delete the posts and their data, just delete the personal information". The ingest role reads the topic in its own consumer group, `analysis-erasure` (`analysis.erasure.consumer_group`; the platform grants it Read). `fb.erasure.v1` and `content.erasure.v1` requests are **recorded only, never applied** (D-098), whatever the mode.
@@ -888,6 +911,8 @@ sb-analysis agent-role --client acme --name "Acme" --role sb_agent_acme --passwo
 
 The password file is created by the operator. Never pass passwords on the command line or in chat.
 
+Never make one for a portal organisation unless the owner decides (the master, 21 Dec): it would see every item and text from the organisation's sources, outside the portal's rules. The client sources consumer never makes one ([Client sources](#client-sources)).
+
 ## Metrics
 
 | Metric | Meaning |
@@ -912,6 +937,7 @@ The password file is created by the operator. Never pass passwords on the comman
 | `sb_analysis_audience_mix_total{outcome}`, `sb_analysis_audience_mix_window_end_seconds` | the audience mix ([Audience mix](#audience-mix-d-101-l5b)): mixes written, unchanged, withdrawn or skipped; the last finished window's end |
 | `sb_analysis_dialect_labels_total{value}`, `sb_analysis_dialect_filled_total`, `sb_analysis_dialect_label_seconds_total` | the local detector at ingest ([Labels at ingest](#labels-at-ingest-l2b)): comment records by label, old rows labelled when read again, time spent |
 | `sb_analysis_dialect_model_id`, `sb_analysis_dialect_model_bytes` | the dialect model the ingest role loaded (0: none) and its memory |
+| `sb_analysis_client_sources_records_total{outcome}`, `sb_analysis_client_sources_behind`, `sb_analysis_client_sources_syncs_total` | the portal's organisation sets ([Client sources](#client-sources)): records by outcome (stored, applied, closed, repeated, invalid, unanswered), records not yet stored, apply switch syncs at start |
 | `sb_analysis_queue_depth`, `sb_analysis_queue_oldest_seconds` | queue by lane and route |
 | `sb_analysis_spent_today_usd`, `sb_analysis_budget_paused` | budget |
 | `sb_analysis_media_total`, `sb_analysis_media_ttl_at_risk` | media outcomes and deadlines |
