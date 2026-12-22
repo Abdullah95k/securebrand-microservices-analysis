@@ -46,7 +46,10 @@ type Request struct {
 	Refused   bool           `json:"refused"`
 	Truncated bool           `json:"truncated"`
 	Error     string         `json:"error,omitempty"`
-	Items     []Prediction   `json:"items"`
+	// Fields are the labels a classifier gives (Heads); empty: all of them.
+	// The report leaves the others out.
+	Fields []string     `json:"fields,omitempty"`
+	Items  []Prediction `json:"items"`
 }
 
 // Prediction is one item's outcome.
@@ -318,5 +321,62 @@ func sortedKeys[V any](m map[string]V) []string {
 		out = append(out, k)
 	}
 	sort.Strings(out)
+	return out
+}
+
+// sameConfig reports whether r was made with cfg's settings.
+func (cfg RunConfig) sameConfig(r Request) bool {
+	// Images are always sent one by one, whatever the group size.
+	image := len(r.Items) == 1 && r.Items[0].Media != nil
+	return r.Provider == cfg.Provider && r.Model == cfg.Model && r.Thinking == cfg.Thinking && r.Effort == cfg.Effort &&
+		(image || r.GroupSize == cfg.GroupSize)
+}
+
+// Unanswered leaves out the items that done already answers with cfg's
+// settings, so a long run that stopped can go on where it was.
+func Unanswered(items []Item, done []Request, cfg RunConfig) []Item {
+	var mine []Request
+	for _, r := range done {
+		if cfg.sameConfig(r) {
+			mine = append(mine, r)
+		}
+	}
+	have := answered(mine)
+	var out []Item
+	for _, it := range items {
+		if !have[it.ID] {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// answered lists the items with an answer in one configuration's requests.
+func answered(reqs []Request) map[string]bool {
+	out := map[string]bool{}
+	for _, r := range reqs {
+		for _, p := range r.Items {
+			if !p.Missing || r.Refused {
+				out[p.ID] = true
+			}
+		}
+	}
+	return out
+}
+
+// withoutRetried drops failed requests whose every item was answered in
+// another one: a run that went on after a server stopped isn't scored twice.
+func withoutRetried(reqs []Request) []Request {
+	have := answered(reqs)
+	var out []Request
+	for _, r := range reqs {
+		retried := r.Error != "" && len(r.Items) > 0
+		for _, p := range r.Items {
+			retried = retried && p.Missing && have[p.ID]
+		}
+		if !retried {
+			out = append(out, r)
+		}
+	}
 	return out
 }
