@@ -48,9 +48,8 @@ whisper:
 # the switch is the owner's. First enabled: true, and once the server is
 # Ready, speechServer: cohere (or cohere-nano). Back: speechServer: "".
 # docs/runbooks/analysis.md, "Changing the speech model".
-# DON'T NAME ONE YET: llama.cpp refuses sound over about 35 seconds for these
-# models, so most videos would fail. Our workers have to cut it first (tested
-# on 22 December 2026: docs/analysis/evaluation.md, "The converted models").
+# Tested on public clips (22 December 2026: docs/analysis/evaluation.md, "The
+# converted models"), not yet on the real server: read the runbook first.
 speechServer: ""
 modelServers:
   cohere:
@@ -71,6 +70,7 @@ modelServers:
            "--mmproj", "$(MODEL_PATH)/mmproj-cohere-transcribe-2.0-Q8_0.gguf", "--temp", "0",
            "--alias", "$(MODEL_ID)", "--host", "0.0.0.0", "--port", "8000",
            "--threads", "4", "--parallel", "1", "--timeout", "1200"]
+    splitSeconds: 34 # it hears 35 at a time, and llama.cpp refuses more
     storage: {size: 15Gi, storageClassName: ""}
     resources: {requests: {cpu: "4", memory: 6Gi}, limits: {cpu: "5", memory: 10Gi}}
   cohere-nano:
@@ -83,6 +83,7 @@ modelServers:
            "--mmproj", "$(MODEL_PATH)/mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf", "--temp", "0",
            "--alias", "$(MODEL_ID)", "--host", "0.0.0.0", "--port", "8000",
            "--threads", "3", "--parallel", "1", "--timeout", "1200"]
+    splitSeconds: 34 # it hears 35 at a time, and llama.cpp refuses more
     storage: {size: 5Gi, storageClassName: ""}
     resources: {requests: {cpu: "2", memory: 2Gi}, limits: {cpu: "4", memory: 5Gi}}
 

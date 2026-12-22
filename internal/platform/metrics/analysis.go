@@ -100,6 +100,7 @@ var (
 	AnalysisTranscriptions      = analysisCounter("transcriptions_total", "Speech-to-text calls by provider and outcome (ok, error; unavailable: no server reachable, the video comes back later without losing a try; frames_only: no slot or server near the video's deadline, analysed from its frames alone).", "provider", "outcome")
 	AnalysisSTTDeferred         = analysisCounter("stt_deferred_total", "Videos put back for later because speech-to-text was busy (analysis.media.video.stt_concurrency) or no server could be reached.")
 	AnalysisTranscriptsCut      = analysisCounter("transcripts_cut_total", "Transcripts in which the speech model repeated itself and the repeats were cut (analysis.media.video.stt_max_repeats), by speech model.", "model")
+	AnalysisSpeechPieces        = analysisCounter("speech_pieces_total", "Pieces of sound for a speech model that takes only so much at a time (analysis.media.video.stt_split_seconds), of the videos transcribed, by speech model and outcome (sent; skipped: silent, or too short for a word; at_limit: of those sent, whose text reached the limit and probably breaks off).", "model", "outcome")
 	AnalysisKurdishVideos       = analysisCounter("kurdish_videos_total", "Videos without captions whose speech is probably Kurdish, which no speech model here knows, by what says so (post: its text; account: its latest posts) and outcome (transcribed: as if it were Arabic; no_transcript: left empty, as analysis.media.video.skip_kurdish does).", "by", "outcome")
 
 	// Candidate scores (the owner, 20 Dec 2026).

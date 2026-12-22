@@ -839,6 +839,10 @@ type VideoConfig struct {
 	// a row is cut to this many, and one letter written over and over to
 	// three (textnorm.CutLoops). 0 = transcripts stay as they come.
 	STTMaxRepeats int `koanf:"stt_max_repeats"`
+	// STTSplitSeconds: the sound goes to the speech model in pieces of at
+	// most this length, cut in pauses (package speech), for models that take
+	// no more: 34 for Cohere Transcribe 2.0. 0 = whole, as Whisper wants it.
+	STTSplitSeconds int `koanf:"stt_split_seconds"`
 	// SkipKurdish leaves the transcript of a probably Kurdish video without
 	// captions empty (transcript_source "none"): no speech model here knows
 	// Kurdish. Off, such videos are only counted.
@@ -1139,6 +1143,11 @@ func (a *Analysis) Validate() error {
 	// Under three, ordinary speech would be cut ("no, no, no").
 	if n := a.Media.Video.STTMaxRepeats; n != 0 && (n < 3 || n > 100) {
 		errs = append(errs, errors.New("analysis.media.video.stt_max_repeats must be 0 (off) or from 3 to 100"))
+	}
+	// A cut is looked for in a piece's last 10 seconds, and the text limit of
+	// a piece (speech.MaxTokens) is made for about half a minute.
+	if n := a.Media.Video.STTSplitSeconds; n != 0 && (n < 20 || n > 35) {
+		errs = append(errs, errors.New("analysis.media.video.stt_split_seconds must be 0 (off) or from 20 to 35"))
 	}
 	if a.Media.Video.Enabled && a.Media.Video.STTProvider != "" {
 		p, ok := a.Providers[a.Media.Video.STTProvider]

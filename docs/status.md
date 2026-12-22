@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 20:28 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 20:40 (Iraq time).*
 
 ## Where it stands
 
@@ -1147,3 +1147,9 @@
 - **22 Dec, 20:28 Iraq time: the test of the Cohere engine is finished,** and the results and one proposal are with the master.
   - **With cuts in the pauses and a trace of noise** both models stay as accurate as the published ones, and the small one no longer writes nonsense on silence. On music and noise they invent next to nothing.
   - **The large model is slow on a processor** (1.7 to 1.8 times real time with 4 cores; the small one about three times as fast). Proposed: build the cutting in our worker, off by default, and start with the small model. Nothing is built or switched before the master's yes and the owner's.
+- **22 Dec, 20:35 Iraq time: the test's results are merged** (#152, `81985ee`): settings that nothing uses yet, and documents.
+- **22 Dec, 20:40 Iraq time: our worker can cut the sound** (the master's yes of 20:31), off by default. Whisper gets exactly the same request as before; a test compares it byte for byte.
+  - **Setting:** `analysis.media.video.stt_split_seconds`, 0 by default. The chart sets 34 when `speechServer` names a Cohere server (`splitSeconds` in the server's entry).
+  - **The stored result says how it was made** (`transcript_pieces`: the rule, pieces sent, skipped, at the text limit). It isn't on `analysis.media.v1`: the contract has no field for it.
+  - **New metric:** `sb_analysis_speech_pieces_total`. What to do when `at_limit` rises is in the runbook, "Changing the speech model".
+  - **The owner decides** which Cohere model goes first; nano is proposed. Both servers stay off.

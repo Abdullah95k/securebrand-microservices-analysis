@@ -546,6 +546,11 @@ analysis:
       # more than this many times in a row are cut to this many, and the
       # result says so (transcript_cut). 0 = off.
       stt_max_repeats: 4
+      # Some speech models hear only so much at a time: Cohere Transcribe 2.0
+      # takes 35 seconds. Set (34 for it), the sound goes there in pieces of at
+      # most this length, cut in pauses; silent pieces aren't sent. The result
+      # says so (transcript_pieces). 0 = whole, as Whisper wants it.
+      stt_split_seconds: 0
       # No speech model here knows Kurdish and would write Arabic-looking text
       # nobody said. true: a video that is probably Kurdish (its post's text,
       # else the account's latest posts) is analysed without a transcript.

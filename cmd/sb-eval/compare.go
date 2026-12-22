@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
@@ -17,6 +18,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider/openaicompat"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider/registry"
+	speechcut "github.com/abdullah95k/securebrand-microservices-analysis/internal/speech"
 )
 
 // embedKeyEnv holds a hosted embedding API's key: never a flag, which other
@@ -44,6 +46,8 @@ func speech(ctx context.Context, args []string) error {
 	lang := fs.String("language", "ar", "language told to the server (\"\" = it decides)")
 	parallel := fs.Int("parallel", 1, "clips at once")
 	timeout := fs.Duration("timeout", 10*time.Minute, "with --url: longest wait for one clip")
+	split := fs.Int("split", 0, "send the sound in pieces of at most this many seconds, as analysis.media.video.stt_split_seconds does (34 for Cohere Transcribe 2.0; 0 = whole)")
+	ffmpeg := fs.String("ffmpeg", "ffmpeg", "with --split: the ffmpeg program")
 	_ = fs.Parse(args)
 	if *clipsPath == "" || *out == "" || (*prov == "") == (*url == "") || (*url != "" && *model == "") {
 		return fmt.Errorf("--clips, --out and one of --provider or --url with --model are required")
@@ -79,6 +83,13 @@ func speech(ctx context.Context, args []string) error {
 			name = *prov
 		}
 	}
+	if *split != 0 && (*split < 20 || *split > 35) {
+		return fmt.Errorf("--split must be 0 or from 20 to 35")
+	}
+	pieces := &splitter{Transcriber: stt, ffmpeg: *ffmpeg, seconds: *split}
+	if *split > 0 {
+		stt = pieces
+	}
 	f, err := appendTo(*out)
 	if err != nil {
 		return err
@@ -90,8 +101,27 @@ func speech(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if *split > 0 {
+		fmt.Printf("pieces: %d sent, %d of them at the text limit, %d skipped (silent or too short)\n", pieces.sent.Load(), pieces.atLimit.Load(), pieces.skipped.Load())
+	}
 	fmt.Printf("done in %s, %d failed; next: sb-eval speech-report --clips %s %s\n", time.Since(start).Round(time.Second), failed, *clipsPath, *out)
 	return nil
+}
+
+// splitter sends each clip in pieces, exactly as the media workers do.
+type splitter struct {
+	provider.Transcriber
+	ffmpeg                 string
+	seconds                int
+	sent, skipped, atLimit atomic.Int64
+}
+
+func (s *splitter) Transcribe(ctx context.Context, audio []byte, _, language string) (string, error) {
+	text, n, err := speechcut.Transcribe(ctx, s.Transcriber, s.ffmpeg, audio, language, s.seconds)
+	s.sent.Add(int64(n.Sent))
+	s.skipped.Add(int64(n.Skipped))
+	s.atLimit.Add(int64(n.AtLimit))
+	return text, err
 }
 
 func readClips(path string) ([]eval.Clip, error) {

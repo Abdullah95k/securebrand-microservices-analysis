@@ -104,6 +104,13 @@ type Transcriber interface {
 	Transcribe(ctx context.Context, audio []byte, filename, language string) (string, error)
 }
 
+// PieceTranscriber is a Transcriber that also takes a limit on the text, for
+// sound sent in pieces (package speech). full: the text reached the limit, so
+// it probably breaks off.
+type PieceTranscriber interface {
+	TranscribePiece(ctx context.Context, audio []byte, filename, language string, maxTokens int) (text string, full bool, err error)
+}
+
 // ErrUnavailable: no speech-to-text server could be reached (down, or not
 // ready yet). Nothing about the audio is wrong: the caller tries again later
 // without counting it against the file.

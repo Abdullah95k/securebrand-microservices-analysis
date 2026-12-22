@@ -33,6 +33,8 @@ type Provider struct {
 	Transcribing func(ctx context.Context) error
 	// Speech, when set, is what Transcribe returns.
 	Speech string
+	// Hear, when set, answers Transcribe (maxTokens 0) and TranscribePiece.
+	Hear func(audio []byte, filename string, maxTokens int) (text string, full bool, err error)
 	// Collecting, when set, runs inside BatchResults (tests hold a batch's
 	// collection open with it); its error is returned.
 	Collecting func(ctx context.Context) error
@@ -346,14 +348,23 @@ func (p *Provider) BatchResults(ctx context.Context, id string) ([]provider.Batc
 }
 
 // Transcribe returns a fixed transcript.
-func (p *Provider) Transcribe(ctx context.Context, audio []byte, _, _ string) (string, error) {
+func (p *Provider) Transcribe(ctx context.Context, audio []byte, filename, language string) (string, error) {
+	text, _, err := p.TranscribePiece(ctx, audio, filename, language, 0)
+	return text, err
+}
+
+// TranscribePiece returns the same for each piece.
+func (p *Provider) TranscribePiece(ctx context.Context, audio []byte, filename, _ string, maxTokens int) (string, bool, error) {
 	if p.Transcribing != nil {
 		if err := p.Transcribing(ctx); err != nil {
-			return "", err
+			return "", false, err
 		}
 	}
-	if p.Speech != "" {
-		return p.Speech, nil
+	if p.Hear != nil {
+		return p.Hear(audio, filename, maxTokens)
 	}
-	return fmt.Sprintf("نص تجريبي (%d bytes)", len(audio)), nil
+	if p.Speech != "" {
+		return p.Speech, false, nil
+	}
+	return fmt.Sprintf("نص تجريبي (%d bytes)", len(audio)), false, nil
 }

@@ -156,6 +156,25 @@ func TestMediaCompare(t *testing.T) {
 	}
 }
 
+// analysis.media.video.stt_split_seconds: off by default (Whisper cuts for
+// itself); a cut needs its 10 seconds, and no model here takes over 35.
+func TestSTTSplitSeconds(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := c.Analysis.Media.Video.STTSplitSeconds; n != 0 {
+		t.Errorf("default %d, want 0", n)
+	}
+	for n, ok := range map[int]bool{-1: false, 0: true, 19: false, 20: true, 34: true, 35: true, 36: false} {
+		cc := *c
+		cc.Analysis.Media.Video.STTSplitSeconds = n
+		if err := cc.Validate(); (err == nil) != ok {
+			t.Errorf("%d: %v", n, err)
+		}
+	}
+}
+
 // analysis.media.video.stt_max_repeats: on by default (the master, 22 Dec);
 // under three, ordinary speech would be cut.
 func TestSTTMaxRepeats(t *testing.T) {

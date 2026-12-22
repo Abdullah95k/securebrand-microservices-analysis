@@ -351,22 +351,30 @@ sb-analysis media-compare report
 
 Built 22 December 2026 (the master's request), **off by default: Whisper writes the transcripts until the owner says otherwise.** Two other models are ready in `values-production.yaml` under `modelServers`: `cohere` (Cohere Transcribe 2.0, the choice) and `cohere-nano` (its small version, the fallback). Why these two: [`evaluation.md`](../analysis/evaluation.md).
 
-**Don't switch yet: our workers can't feed this engine.** Tried on 22 December 2026 with public clips in a development container ([`evaluation.md`](../analysis/evaluation.md), "The converted models"): it is as accurate as the published models, but
-- **it refuses sound over about 35 seconds** (HTTP 400), and a refusal fails the whole video, pictures too. Our worker has to cut the sound into pieces first. Not built;
-- **the small model writes nonsense on complete silence** (3,467 words for 30 seconds). A trace of noise, too quiet to hear, stops it. Our worker has to add it;
-- **the large model is slow on a processor:** 1.7 to 1.8 times real time with 4 cores, nano 4.9 to 5.8. Nano is proposed as the first one to switch to; the owner decides.
+**Tested on 22 December 2026 with public clips in a development container** ([`evaluation.md`](../analysis/evaluation.md), "The converted models"): with this engine both are as accurate as the published models. Nano is proposed as the first one to switch to, because the large one is slow on a processor (1.7 to 1.8 times real time with 4 cores, nano 4.9 to 5.8). The owner decides.
 
-After that, check on the real server:
+**Before the switch, on the real server:**
 - the speed, and the memory next to its limit;
-- transcripts of our own videos next to Whisper's, read by someone who understands Iraqi.
+- about 30 of our own videos, some with loud music, next to Whisper's transcripts, read by someone who understands Iraqi. `sb-eval speech --url ... --split 34` sends clips the way the workers do.
 
 **To switch:**
 1. Start the server: `modelServers.cohere.enabled: true`. It downloads the model once (2.3 GB; nano about half a gigabyte) and becomes Ready. Whisper still does the work.
 2. When it is Ready, name it: `speechServer: cohere`. The chart then sets the address, the model, one video at a time and a call of up to 20 minutes, as for Whisper.
 
+**The sound goes there in pieces** (`splitSeconds: 34` in the server's entry, which sets `analysis.media.video.stt_split_seconds`). These models hear 35 seconds at a time, and llama.cpp refuses more. Whisper gets the whole sound, as always.
+- **How it is cut** (rule `pause-1`): at most 34 seconds, in the middle of the longest pause of the last 10. Silent pieces (nothing louder than −55 dBFS), and a rest under a fifth of a second, aren't sent. A trace of noise, too quiet to hear, is added, because nano writes nonsense on complete silence.
+- **If one piece fails, the whole try fails** and the video comes back later, as for any failed transcription. No transcript has a hole.
+- **The stored result says so:** `transcript_pieces` holds the rule, the pieces sent, those skipped, and those at the text limit. The published transcript doesn't (the contract has no field for it).
+- **Counted:** `sb_analysis_speech_pieces_total{model,outcome}`, with `sent`, `skipped` and `at_limit` (part of `sent`). Failed tries are in `sb_analysis_transcriptions_total{provider,outcome="error"}`, as for Whisper.
+
+**When `at_limit` rises:** a piece's text stopped at 600 tokens, about three times what half a minute of fast speech needs. The model lost the thread there, and that text breaks off or repeats itself. A few are normal with music. Above about 1 in 100 pieces sent over a day (a starting value, not measured on our videos):
+1. Look at `sb_analysis_transcripts_cut_total` for the same model. If it rises too, the model is repeating itself.
+2. Check that the server's arguments still have `--temp 0`, and that neither its image nor its model has changed.
+3. If both are as they were, go back to Whisper (below) and look at the videos concerned: their stored results have `at_limit` in `transcript_pieces`.
+
 **To go back:** `speechServer: ""`. Whisper's servers keep running all along, so nothing has to start first. Turn them off only once the new model has proved itself.
 
-- **Which model wrote a transcript:** `transcript_source` holds the server's name (`whisper`, `cohere`, `cohere-nano`), in the stored result and on `analysis.media.v1`. `analysis.provider_requests` has the full model name.
+- **Which model wrote a transcript:** `transcript_source` holds the model's full name (`ggml-org/cohere-transcribe-2.0-nano-GGUF`, for example), in the stored result and on `analysis.media.v1`. `analysis.provider_requests` has the server's name too.
 - **Old transcripts stay as they are.** Only videos analysed after the switch use the new model.
 - **A server that is off can't be named:** the chart refuses to render, so a half-made change never reaches the workers.
 - **Both models are Arabic here:** `stt_language: ar` is sent as for Whisper; empty lets the model tell the language itself.

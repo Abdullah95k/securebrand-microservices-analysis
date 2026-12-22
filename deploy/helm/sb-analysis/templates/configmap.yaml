@@ -92,6 +92,9 @@ comes back through the media queue's own retries. */ -}}
 {{- $video := default (dict) $media.video -}}
 {{- $_ := set $video "stt_provider" . -}}
 {{- $_ := set $video "stt_concurrency" 1 -}}
+{{- with (ternary $entry.splitSeconds $.Values.modelServerDefaults.splitSeconds (hasKey $entry "splitSeconds")) -}}
+{{- $_ := set $video "stt_split_seconds" (int .) -}}
+{{- end -}}
 {{- $_ := set $media "video" $video -}}
 {{- $_ := set $analysis "media" $media -}}
 {{- end -}}

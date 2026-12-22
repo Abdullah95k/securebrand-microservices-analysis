@@ -308,6 +308,19 @@ type Entity struct {
 	Origin string `json:"origin,omitempty"`
 }
 
+// TranscriptPieces says how sound was cut for a speech model that hears only
+// so much at a time. The counts are of pieces.
+type TranscriptPieces struct {
+	// Rule: the way it was cut and prepared (speech.Rule).
+	Rule string `json:"rule"`
+	Sent int    `json:"sent"`
+	// Skipped: silent, or too short for a word.
+	Skipped int `json:"skipped,omitempty"`
+	// AtLimit: of those sent, whose text reached the limit and probably
+	// breaks off.
+	AtLimit int `json:"at_limit,omitempty"`
+}
+
 // MediaResult is a validated image or video analysis.
 type MediaResult struct {
 	Logos       []Logo   `json:"logos"`
@@ -328,9 +341,12 @@ type MediaResult struct {
 	TranscriptSource string `json:"transcript_source,omitempty"`
 	// TranscriptCut: how many characters of the speech model's repeating
 	// itself were cut; "…" marks where a phrase was.
-	TranscriptCut int      `json:"transcript_cut,omitempty"`
-	AdType        string   `json:"ad_type,omitempty"`
-	Legal         []string `json:"legal,omitempty"`
+	TranscriptCut int `json:"transcript_cut,omitempty"`
+	// TranscriptPieces: the sound went to the speech model in pieces
+	// (analysis.media.video.stt_split_seconds). Nil: whole.
+	TranscriptPieces *TranscriptPieces `json:"transcript_pieces,omitempty"`
+	AdType           string            `json:"ad_type,omitempty"`
+	Legal            []string          `json:"legal,omitempty"`
 	// QRCodes were read by a library, not by the model (package qr).
 	QRCodes []QRCode `json:"qr_codes,omitempty"`
 	// Screenshot and NewsCard: nil when the image isn't one, or when the
