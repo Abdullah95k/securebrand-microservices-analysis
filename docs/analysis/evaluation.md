@@ -345,7 +345,35 @@ Today's server (Speaches 0.8.3) turns voice detection on by itself. It has no re
 - **Loops:** neither Whisper mode is free of them. The first count (4 and 5) missed those that repeat one letter, 146 to 444 times, because the scoring folds repeated letters; the report counts them since 22 December. The word errors don't change. The loop guard (`analysis.media.video.stt_max_repeats`) shortens 5 of today's Whisper's texts and 7 of the batched ones, none of Cohere's, and leaves every score about the same: it removes noise, it doesn't make a model hear better. Six clips without speech are too few to say how often each invents text.
 - **Limits:** the first three ran while other work used the processor, so the speeds are rough. The tuned Whisper wasn't in this run. Names weren't scored, because the set doesn't mark them. Our own videos, with music and bad sound, will be harder for every server.
 
-**So far nothing speaks against Cohere 2.0** as the replacement for Whisper. Its licence, and nano's, is Apache 2.0 (their model cards). Before a switch: its speed and memory on the real server, and a look at our own videos' transcripts by someone who understands Iraqi. **Nothing is switched: that is the owner's decision.**
+**So far nothing speaks against Cohere 2.0** as the replacement for Whisper. Its licence, and nano's, is Apache 2.0 (their model cards). Before a switch: our worker has to cut the sound (below), then its speed and memory on the real server, and a look at our own videos' transcripts by someone who understands Iraqi. **Nothing is switched: that is the owner's decision.**
+
+### The converted models
+
+The figures above come from the published models run with their own code. In production llama.cpp would run converted copies. Tested on 22 December (with the owner's permission; public clips only, in a development container): llama.cpp `server-b13597`, the same 60 longer clips, cut into pieces of at most 35 seconds as Cohere's own code does, temperature 0, 4 CPU cores.
+
+| Model, 8-bit files | Word errors % (95% interval) | Difference from the published model, in points | Speed (× real time) | Peak memory |
+|---|---|---|---|---|
+| Cohere Transcribe 2.0 | 29.1 (25.7–32.8) | 0.1 better (−0.1 to 0.3): none | 1.7 | 3.2 GB |
+| Cohere 2.0 nano | 32.0 (28.2–36.1) | 0.1 better (−0.2 to 0.5): none | 4.9 | 1.2 GB |
+
+- **Sound over about 35 seconds is refused** (HTTP 400): 34 seconds passed, 36 didn't. Cut into 19 pieces, a ten-minute recording comes back whole from both (large 6 minutes, nano 2).
+- **The temperature has to be set.** Without it llama.cpp uses 0.8: the same clip gives different texts, and nano makes 1.5 points more word errors (0.6 to 2.5). The chart sets it to 0.
+- **The 8-bit files lose nothing measurable** and are about 1.4 times as fast as the BF16 ones, with less memory.
+- **Complete silence:** nano wrote 3,467 words for 30 seconds of it, the large model none. Cohere's own code adds a trace of noise to the sound, which llama.cpp leaves out. With noise of one step in 32,768 nano writes nothing either.
+- **The language** can be left open (0.4 points more errors with nano, −0.1 to 1.3: not a real difference). It stays set to Arabic.
+
+**The way proposed for our worker:** pieces of at most 34 seconds, cut in the middle of the longest pause of their last 10; pieces with nothing louder than −55 dBFS aren't sent; noise of one step in 32,768 added; at most 600 tokens of text a piece.
+
+| Model, 8-bit files | Clips | Word errors % (95% interval) | Against the published model, in points | Against Cohere's own cut |
+|---|---|---|---|---|
+| Cohere 2.0 nano | 60 | 31.9 (28.2–36.3) | 0.1 better (−0.4 to 0.7): none | 0.0 (−0.5 to 0.6) |
+| Cohere Transcribe 2.0 | the first 20 | 27.6 (21.8–33.1) | 0.5 better (−0.5 to 1.3): none | 0.4 better (−0.4 to 1.3) |
+
+- **Whether a cut costs words at all isn't known:** there is no uncut run to compare with. Both ways of cutting give the same errors.
+- **Music and noise:** 40 stretches of the same recordings, 13 minutes, where neither the annotators nor a speech detector (Silero) found speech. Nano wrote 57 words on 4 of them, the large model 48 on 3. Nearly all are on two stretches where both wrote text; on the longer one 22 of about 36 words are the same in the same order, so somebody probably speaks or sings there (nobody has listened). The rest is 7 words and 1. No speech detector is needed so far; the set has little loud music, though, and TikTok has more.
+- **Speed:** nano 5.8 × real time and the large model 1.8, with nothing else running. The published model's own code was more than twice as fast as llama.cpp for the large one. By that, a normal day of TikTok videos would need very roughly 12 to 25 cores with the large model, 4 to 8 with nano and 8 to 19 with today's Whisper.
+
+**Proposed to the master:** build the cutting in our worker, off by default, and start with nano, because of the cores. The owner decides.
 
 ```bash
 sb-eval speech --clips clips.jsonl --out transcripts.jsonl --url http://127.0.0.1:8000/v1 --model <model> --system <name in the report>
