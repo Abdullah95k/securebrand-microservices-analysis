@@ -781,6 +781,17 @@ type AnalysisMedia struct {
 	DeadlineWithin time.Duration `koanf:"deadline_within"`
 	Video          VideoConfig   `koanf:"video"`
 	QR             QRConfig      `koanf:"qr"`
+	// Screenshots and NewsCards: optional questions in every image and
+	// video request (the owner's D-109): a customer's screenshot of a
+	// problem, and a designed news or quote card. No request is added, but
+	// each is a little longer, and the prompt's version changes.
+	Screenshots Switch `koanf:"screenshots"`
+	NewsCards   Switch `koanf:"news_cards"`
+}
+
+// Switch turns one optional part on.
+type Switch struct {
+	Enabled bool `koanf:"enabled"`
 }
 
 // QRConfig: the QR codes in images and videos, read by a library here (the

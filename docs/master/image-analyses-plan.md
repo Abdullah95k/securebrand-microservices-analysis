@@ -23,6 +23,13 @@ Two things decide how good the second step can be, and neither is in our hands y
 
 ## 2. Customer screenshots
 
+**Built (22 December), off by default,** together with section 3: `analysis.media.screenshots` and `analysis.media.news_cards`, see the [runbook](../runbooks/analysis.md#customer-screenshots-and-news-cards-d-109). What I added while building:
+- **A good speed test is included too,** not only a slow one: the image's sentiment tells them apart.
+- **An amount of nine digits or more without a separator is dropped:** it is an account's or a transfer's number.
+- **A card whose headline isn't in the image's text is dropped** (fewer than half of its words). A translated or shortened headline would later look like "not found".
+- **A printed date needs its day and year in the image's text,** so a missing year isn't filled in.
+- **Not on profile pictures, banners and thumbnails.**
+
 **Field:** `MediaAnalysis.screenshot`, at most one per image or video.
 - **Kind:** speed test, no signal, app error, failed payment, support chat.
 - **About whom:** the company or app, linked to our registry when known.
@@ -122,7 +129,7 @@ No paid call was made. Haiku's prices are $0.10 a million tokens in, $0.01 from 
 
 | | Low | High |
 |---|---|---|
-| Instructions, about 1,150 characters | 290 tokens, from the cache | 660 tokens, not cached |
+| Instructions, about 1,150 characters (1,349 as built) | 290 tokens, from the cache | 660 tokens, not cached |
 | Answer format, about 900 characters | 225 tokens | 515 tokens |
 | Answer: two empty fields on every image, filled ones on about 13% (a guess) | 24 tokens | 24 tokens |
 | **Per 1,000 images** | **about $0.04** | **about $0.13** |

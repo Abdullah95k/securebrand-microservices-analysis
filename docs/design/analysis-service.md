@@ -178,7 +178,8 @@ The yes/no signals, ad types and breaches share one `flags` list in the model's 
 - `people_count` (no identification, never face recognition);
 - `sentiment` of the image's message;
 - `entities[]` and `topics[]` as for text;
-- `qr_codes[]` (off by default, D-109): read by a library in the media worker, not by the model.
+- `qr_codes[]` (off by default, D-109): read by a library in the media worker, not by the model;
+- `shot[]` and `card[]` (each off by default, D-109): at most one customer's screenshot and one news or quote card. The service checks their values against `ocr`.
 
 **Video:** the same, from up to 8 key frames plus an Arabic transcript. The transcript is stored, capped at 20k characters.
 

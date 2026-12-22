@@ -234,6 +234,25 @@ A comment stored before (or by an older version) keeps its stored reason, or non
   - `sb_analysis_qr_codes_total{kind}`: link, phone, payment, wifi, other.
 - **Logs** never say what a code holds.
 
+### Customer screenshots and news cards (D-109)
+
+`analysis.media.screenshots.enabled` and `analysis.media.news_cards.enabled` (both off by default) add a question each to the image and video request. No request is added. The answers are published in `MediaAnalysis.screenshot` and `.news_card` (contracts v1.14.0) and stored in `media_analyses.result`.
+
+- **Turning one on changes the prompt's version** for images and videos: `p5+shot`, `p5+card` or `p5+shot+card`, and the schema's in the same way. `model_changes` records it as a break in the series, because a longer request can move the other answers a little.
+- **Cost:** 1,349 characters more of instructions and the answer format, about $0.04 to $0.13 more per 1,000 images with both on. It is an estimate; `sb_analysis_cost_usd_total` for `image` and `video` shows the real one.
+- **What the service checks** before storing. A value that fails is dropped and counted, never corrected:
+  - **a number** (speed, ping, amount) must also be in the text the model read in the image, and a speed needs a readable unit;
+  - **a headline** must share at least half of its words with that text. Otherwise the whole card is dropped;
+  - **a printed date** must be real, with its day and year in the text;
+  - **a speaker** is kept only when the registry or the model says it is a public person;
+  - **e-mail addresses, phone numbers and other long numbers** are masked in every text, whatever `analysis.privacy` says. **A name can't be recognised this way:** the instructions tell the AI to leave the customer's name out, and nothing checks it. Look at a sample before a client sees these fields.
+- **A good speed test is included too.** The image's sentiment tells it from a complaint.
+- **Not kept** for profile pictures, banners and thumbnails, nor for a file whose identical copy was analysed before the switch was on.
+- **A card never says that the named page published it,** nor whether it is true. The comparison with that page's posts (`SourceCheck`) isn't built.
+- **Watch:**
+  - `sb_analysis_screenshots_total{kind}` and `sb_analysis_news_cards_total{kind}`: what was found;
+  - `sb_analysis_output_repairs_total{kind=~"dropped_.*"}`: values that failed a check, by field. Many `dropped_speed` or `dropped_amount` mean the model guesses.
+
 ## Speech-to-text
 
 Videos are transcribed by a speech-to-text server inside the cluster: **Speaches** with Whisper large-v3-turbo, CPU only. The chart's `whisper` component runs it, and production turns it on (the owner, 7 November 2026). The audio never leaves the cluster.

@@ -274,7 +274,7 @@ func (r *Runner) record(g group, cfg RunConfig, resp *provider.Response, err err
 
 // runImages analyses image items one by one (real time).
 func (r *Runner) runImages(ctx context.Context, items []Item, cfg RunConfig) error {
-	sys, schema := prompt.MediaSystem(r.Tax), prompt.MediaSchema(r.Tax)
+	sys, schema := prompt.MediaSystem(r.Tax, prompt.MediaParts{}), prompt.MediaSchema(r.Tax, prompt.MediaParts{})
 	for _, it := range items {
 		if it.Kind != "image" || it.ImagePath == "" {
 			continue

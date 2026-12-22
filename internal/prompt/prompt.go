@@ -160,7 +160,9 @@ const mediaInstructions = `You analyse images (or key frames of a video, in orde
 - sent, score, conf: the sentiment of the message the image or video conveys (positive, negative, neutral, mixed; a whole number from -100 to 100; a whole number from 0 to 100).
 - ents: brands, organisations, public persons, positions, places and events shown, written or spoken, with sentiment toward each (same rules as for text; never private persons). topics: every taxonomy id that applies (at most 10).
 - flags, usually []: ad_affiliate (affiliate links or codes for a commission), ad_own (a business promoting itself), ad_paid (disclosed paid promotion of another brand), ad_hidden (looks like undisclosed paid promotion), ad_sale (a private sale), and possible legal or platform-policy breaches for human review: incitement, terrorism, child_safety, sexual_content, graphic_violence, self_harm, drugs, weapons, gambling, regulated_goods, fraud_scam, unlicensed_finance, counterfeit, privacy, defamation, misinformation (fabricated or doctored images, false claims as fact), extortion, religious_offense (insulting or mocking a religion, sacred figure or symbol), other_illegal (same meanings as for text; news images reporting such things are not breaches).
+`
 
+const mediaEnd = `
 Answer only with the JSON object the schema requires.
 
 TAXONOMY (id: English / Arabic)
@@ -172,9 +174,17 @@ func TextSystem(tax *taxonomy.Taxonomy) string {
 	return textInstructions + tax.Prompt()
 }
 
-// MediaSystem is the static system prompt of the image and video routes.
-func MediaSystem(tax *taxonomy.Taxonomy) string {
-	return mediaInstructions + tax.Prompt()
+// MediaSystem is the static system prompt of the image and video routes,
+// with the optional questions that are on.
+func MediaSystem(tax *taxonomy.Taxonomy, parts MediaParts) string {
+	s := mediaInstructions
+	if parts.Screenshots {
+		s += shotInstructions
+	}
+	if parts.NewsCards {
+		s += cardInstructions
+	}
+	return s + mediaEnd + tax.Prompt()
 }
 
 // Hint is a registry entity found in an item's text (or the page name).

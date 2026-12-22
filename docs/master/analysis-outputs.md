@@ -76,6 +76,8 @@ How the records are published:
 | `ad_type` | As for items | text | `own` | sometimes |
 | `legal` | As for items | list of text | `[]` | sometimes |
 | `qr_codes` | The QR codes in the image or video, each once, read by a library, not by the AI (contracts v1.14.0, D-109) | list of `QrCode` (section 6) | kind `QR_KIND_LINK`, domain `example.iq` | sometimes (only with `analysis.media.qr` on; off by default) |
+| `screenshot` | A customer's screenshot of a problem, or of a speed test (contracts v1.14.0, D-109) | `CustomerScreenshot` (section 6) | kind `SCREENSHOT_KIND_SPEED_TEST`, download `1.5` | sometimes (only with `analysis.media.screenshots` on; off by default) |
+| `news_card` | A designed news or quote card: what it says, never whether it is real (contracts v1.14.0, D-109) | `NewsCard` (section 6) | kind `NEWS_CARD_KIND_NEWS` | sometimes (only with `analysis.media.news_cards` on; off by default) |
 
 Which media is analysed (`analysis.media.kinds`): photos, videos, reels, comment photos, comment videos, covers and images. Stickers, GIFs, profile pictures and thumbnails are acknowledged without analysis.
 
@@ -147,6 +149,28 @@ When a topic is **merged**, sb-analysis rewrites the topic arrays in its own Pos
 | `entity_id` | text | `examplebrand` | sometimes |
 | `name` | text | `Example Brand` | always |
 | `confidence` (0–1) | float | `0.9` | always |
+
+**`CustomerScreenshot`** (contracts v1.14.0). Phone, card, account and transfer numbers are masked by the service. The customer's name is kept out by the AI's instructions alone.
+
+| Field | Type | Example | Always or sometimes |
+|---|---|---|---|
+| `kind` | enum `ScreenshotKind`: speed test, no signal, app error, failed payment, support chat | `SCREENSHOT_KIND_FAILED_PAYMENT` | always |
+| `entity_id`, `entity_name` (the company or app; the ID only when the registry knows it) | text | `examplebank`, `Example Bank` | sometimes |
+| `download_mbps`, `upload_mbps`, `ping_ms` (speed tests) | double | `1.5` | sometimes; unset when not readable |
+| `amount`, `currency` (failed payments; ISO 4217) | double, text | `25000`, `IQD` | sometimes; unset when not readable |
+| `error_text` (as written; contact details and long numbers masked) | text | `Error 51` | sometimes |
+| `confidence` (the model's own) | float, 0 to 1 | `0.9` | always |
+
+**`NewsCard`** (contracts v1.14.0)
+
+| Field | Type | Example | Always or sometimes |
+|---|---|---|---|
+| `kind` | enum `NewsCardKind`: news or quote | `NEWS_CARD_KIND_QUOTE` | always |
+| `claimed_entity_id`, `claimed_name` (the outlet or page named on the card, as written there; it may not have published it) | text | `examplenews`, `Example News` | sometimes |
+| `headline` (the headline or the quoted words, up to 300 characters) | text | `Three new bridges open` | always |
+| `speaker_entity_id`, `speaker_name` (public persons only) | text | `Example Minister` | sometimes |
+| `printed_date` (only when complete) | text, YYYY-MM-DD | `2026-12-22` | sometimes |
+| `confidence` (the model's own) | float, 0 to 1 | `0.8` | always |
 
 **`QrCode`** (contracts v1.14.0)
 

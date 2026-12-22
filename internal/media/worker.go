@@ -546,7 +546,7 @@ func (w *Worker) reuse(ctx context.Context, j core.MediaJob) (*store.MediaResult
 	if j.IsVideo() {
 		prov.Route = core.RouteVideo
 	}
-	prov.SchemaVersion = prompt.SchemaVersion
+	prov.SchemaVersion = prompt.SchemaOf(prov.PromptVersion)
 	return &store.MediaResult{Job: j, Result: res, Prov: prov, OwnerTime: ownerAt, Consumer: w.Cfg.Consumer, ReusedFrom: from}, true, nil
 }
 
@@ -797,10 +797,12 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 		return &store.MediaResult{Job: j, Consumer: w.Cfg.Consumer, SkipReason: "refused:" + model}, nil
 	}
 	tax := w.P.Taxonomy()
-	mr, _, err := prompt.ParseMedia(resp.Text, tax, reg)
+	mr, problems, err := prompt.ParseMedia(resp.Text, tax, reg)
 	if err != nil {
 		return nil, err
 	}
+	ownCards(j, &mr)
+	countCards(route, &mr, problems.Dropped)
 	mr.QRCodes = codes
 	mr.Transcript = transcript
 	if transcript != "" {
@@ -811,9 +813,10 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 		mr.TranscriptSource = "none"
 	}
 	mr.Topics = pipelineTopics(mr.Topics, mr.Entities)
+	parts := w.P.MediaParts()
 	return &store.MediaResult{Job: j, Result: mr, OwnerTime: ownerAt, Consumer: w.Cfg.Consumer, CostUSD: cost + speechCost,
-		Prov: core.Provenance{Provider: prov, Model: model, PromptVersion: prompt.PromptVersion, TaxonomyVersion: tax.Version,
-			SchemaVersion: prompt.SchemaVersion, Route: route, Lane: core.LaneRealtime, Fallback: fallback, AnalyzedAt: time.Now().UTC(),
+		Prov: core.Provenance{Provider: prov, Model: model, PromptVersion: parts.PromptVersion(), TaxonomyVersion: tax.Version,
+			SchemaVersion: parts.SchemaVersion(), Route: route, Lane: core.LaneRealtime, Fallback: fallback, AnalyzedAt: time.Now().UTC(),
 			RequestID: req.ID}}, nil
 }
 
