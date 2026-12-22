@@ -1,13 +1,13 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 23:41 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 23 December 2026, 02:27 (Iraq time).*
 
 ## Where it stands
 
 | Area | State |
 |---|---|
 | Code | Built and tested: unit and integration tests with race detection against real Postgres, Redpanda and Valkey. In `main` of the public repository `Abdullah95k/securebrand-microservices-analysis`. **A repository of its own since 6 Nov** (REQ-011 fix 1, `b080a72`): fbs's code is removed, and fbs's module is a dependency for the fb protos only. |
-| Running | **Not running since 17 Dec** (the master, 22 Dec, 01:40 Iraq time): the DigitalOcean account is locked and the new Hetzner server isn't active yet. Pins since then are configuration waiting for that server. Before that: **started in production (7 Nov, 06:39 Iraq time)** at `5df7e33`: the migrate hook passed and svc-analysis synced. It read `[content, fb]` (`[content, fb-media]` since 11 Nov, 21:45 Iraq time), with a $10 daily hard stop and Claude Haiku. Running at `fdf8e73` since 10:47 Iraq time, 7 Nov (less database use while idle). The whisper server is up: the model download finished and it is Ready. PostgreSQL now allows 200 connections (was 50), since 14:32 Iraq time. No new runs on the shared server (owner's D-026). |
+| Running | **Running on the dedicated server** (the master, 23 Dec, 02:22 Iraq time) at `0dfbe71`, without errors in its first hour. Collection stays paused, and the day's AI budget is 1 cent. Our PostgreSQL there is new and empty; November's data is in the platform's ClickHouse. It hadn't run since 17 Dec. Before that, on DigitalOcean: **started in production (7 Nov, 06:39 Iraq time)** at `5df7e33`: the migrate hook passed and svc-analysis synced. It read `[content, fb]` (`[content, fb-media]` since 11 Nov, 21:45 Iraq time), with a $10 daily hard stop and Claude Haiku. Running at `fdf8e73` since 10:47 Iraq time, 7 Nov (less database use while idle). The whisper server is up: the model download finished and it is Ready. PostgreSQL now allows 200 connections (was 50), since 14:32 Iraq time. No new runs on the shared server (owner's D-026). |
 | Pilot server | **No new runs there** (owner's D-026, 6 Nov). The Compose deployment next to the fbs pilot (`deploy/analysis/compose.yml`) stays in the repository; it was never started. |
 | Quality | **Not measured, and on hold.** The owner (7 Nov): "just Haiku for now", so the one-off check with Opus labels (about $3–5) doesn't run. Haiku can still be measured at no AI cost if a person labels the sample (`docs/analysis/evaluation.md`, section 2). |
 | Contract | **Contract v1.2.0** (owner, 7 Nov; REQ-022 done on v1.0.0, `fe0dc52`). sb-analysis reads the contract's `content.post.v1`, `content.comment.v1`, `content.media.ready.v1` and `content.media.deleted.v1`, and publishes the contract's `analysis.*` and `content.media.processed.v1` (as `sb-analysis`). In CI, every kind it produces passes the contract's own conformance checks (production mode). It also reads fbs's `fb.*`, whose results stay in Postgres. Record: [`analysis-contract-adoption.md`](master/analysis-contract-adoption.md). |
@@ -1188,3 +1188,10 @@
 - **22 Dec, 23:41 Iraq time: a count of the names without an entity ID** (asked for by the client session, 23:38): `sb-analysis entities names` says how many of them stand in their text by the contract's rule, since the portal ties them to a client's brand by name. Counts only, read-only, no migration.
   - **Kept light:** it takes the newest 50,000 at most and looks each up by its key. Tried on 600,000 stored items: 4 seconds, and no table read whole.
   - **The figures** wait for the new server's first readings; then they go to the client session and the master.
+- **22 Dec, 23:49 Iraq time: that count is merged** (#156, `0dfbe71`), sent to the master.
+- **23 Dec, 00:01 Iraq time: contracts v1.17.0 is released** (the master). It has the brand's English name as a field of its own, as we asked: without it, a brand couldn't be told from its app in a mixed list of spellings. Our part is built after the client's business release, when the master says so.
+- **23 Dec, 02:22 Iraq time: the dedicated server runs** (the master), and November is in its ClickHouse: 117 million rows, among them 28.3 million comments, 2.6 million posts and 3.2 million readings.
+- **23 Dec, 02:27 Iraq time: how much sound November had** can be counted there: [`sound-volume-clickhouse.sql`](analysis/sound-volume-clickhouse.sql). **A correction:** `sound-volume.sql`, which we had named for this, reads our own PostgreSQL, and that starts empty.
+  - **Read-only, counts and hours only.** Tried on made-up rows of about the archive's size: 11 seconds with 2 threads and at most 1 GB of memory.
+  - **The brand-name cost report can't run yet:** it counts the names the portal sends, and none has come. Once they have, it gets a way to read November's comments from ClickHouse itself; until then they would have to be piped in.
+  - **Keyword variants start from nothing,** because they were kept in the old PostgreSQL. At 1 cent a day, 20 to 30 keywords a day get theirs; at the normal budget the whole list follows within hours.

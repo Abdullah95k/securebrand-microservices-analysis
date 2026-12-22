@@ -1,6 +1,8 @@
 -- How much video sound arrives a day, and how many videos hang under a
 -- Kurdish post. For sizing the speech-to-text servers (the master, 22 Dec
--- 2026: it runs this once November's data is on the new server).
+-- 2026), once the new server has collected a few days: it reads our own
+-- PostgreSQL, which has nothing older. November 2026 is in ClickHouse only:
+-- sound-volume-clickhouse.sql.
 --
 -- Read-only; it prints counts and hours, no text, no names, no IDs. It reads
 -- the whole analyses table once, so run it at a quiet time.
