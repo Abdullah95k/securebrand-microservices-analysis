@@ -9,10 +9,11 @@ import (
 )
 
 func TestPrintTrackedNames(t *testing.T) {
+	daily := int64(0)
 	print := func(r store.NamesReport, limit int, share float64) string {
 		t.Helper()
 		var b strings.Builder
-		if err := printTrackedNames(&b, r, limit, share); err != nil {
+		if err := printTrackedNames(&b, r, limit, share, daily); err != nil {
 			t.Fatal(err)
 		}
 		return b.String()
@@ -54,6 +55,24 @@ func TestPrintTrackedNames(t *testing.T) {
 	r.Lines = []store.NameLine{{Place: 0, Daily: store.NameTotals{Comments: 9_000, Named: 90, Extra: 60}}}
 	has(print(r, 50, 0), "what a comment costs is not measured", "a day      4500           45  1.00%     30  n/a",
 		"a day: over 2 whole days", "1.000%     9000       90     60  too few comments to tell")
+
+	// Whether each is read, what the switch would add, and what is read.
+	r.PerComment = 0.001
+	days := func(place int, state string, named int64) store.NameLine {
+		return store.NameLine{Place: place, State: state, Daily: store.NameTotals{Comments: 20_000, Named: named, Extra: named}}
+	}
+	lines := r.Lines
+	r.Lines = []store.NameLine{days(0, store.NameOver, 9_000), days(1, store.NamePassed, 300), days(2, store.NameTrial, 20),
+		days(3, store.NameReleased, 8_000), days(4, store.NameHeld, 10)}
+	r.Reading = store.NameReading{Extra: 8_320, OneOff: 12_000}
+	out = print(r, 50, 0)
+	has(out, "0  45.000%    20000     9000   9000  held back, over 1%", "300    300  passed, over 1%", "20     20  on trial",
+		"8000   8000  released by a person, over 1%", "10     10  held back by a person",
+		"without the 2 names held back: about 4160 extra a day, $ 4.16",
+		"is off (analysis.tracked_names.apply); the switch would also read about 12000 comments held unread over the last 30 days, once: $ 12.00")
+	daily, r.Reading = 20_000, store.NameReading{New: 700, Held: 500, Waiting: 9_000, Searching: true}
+	has(print(r, 50, 0), "is on: today 700 comments as they came and 500 from those held, of at most 20000; 9000 held ones wait ($ 9.00), and the search for more goes on")
+	daily, r.Lines, r.Reading = 0, lines, store.NameReading{}
 
 	r.PerComment, r.CostDays = 0.0001, 0
 	has(print(r, 50, 0), "a comment is taken to cost $0.000100 (--price): none was measured", "a day      4500           45  1.00%     30  0.00")

@@ -958,9 +958,18 @@ Each portal organisation's pages (`portal.client_sources.v1`, contracts v1.13.0,
 
 ## Tracked names
 
-The names the portal's organisations follow, their brands and competitors, as one list (`portal.tracked_names.v1`, contracts v1.16.0, owner D-112). A comment that holds one is to be read, not only our sample. **Today we only count:** what reading them would add and cost. Nothing is read for a name yet, so it costs nothing.
+The names the portal's organisations follow, their brands and competitors, as one list (`portal.tracked_names.v1`, contracts v1.16.0, owner D-112). A comment that holds one is to be read, not only our sample. Two switches, both off by default:
 
-**Settings** (`analysis.tracked_names`): `enabled` (false) and `consumer_group` (`analysis-tracked-names`). Turn it on once the topic is there. The platform makes the topic; we never create topics.
+| Setting (`analysis.tracked_names`) | Default | What it does |
+|---|---|---|
+| `enabled` | false | The list is stored, comments are counted by it and each name is judged. Nothing is read, so it costs nothing. Turn it on once the topic is there; the platform makes the topic, we never create topics. |
+| `apply` | false | Comments that hold a name are read (reason `brand`). **The owner turns it on**, with the report's figures. |
+| `daily_limit` | 20000 | At most this many comments a day are read only for a name |
+| `held_days` | 30 | How far back comments held unread are read |
+| `release`, `hold_back` | none | A person's choice about one name, as `<event_id>/<place>` |
+| `consumer_group` | `analysis-tracked-names` | |
+
+To stop the reading, turn `apply` off and leave `enabled` on: the counts go on, and the held comments are searched again once it is back on. Its budget is the comments' own: the daily cap and the comment route's cap hold as before.
 
 **The set**
 - **Each record is the whole list** and replaces the one before. One that isn't newer, fails the contract or has no value is passed over, and the last good set stays.
@@ -969,6 +978,28 @@ The names the portal's organisations follow, their brands and competitors, as on
 - **A new set is looked for** within half a minute of being stored.
 
 **How a name is found:** the contract's own rule (`contracts.NameIndex`), which the portal uses too. Whole words, next to each other, however they are written in Arabic; about 0.01 ms a comment, whatever the number of names.
+
+**Whether a name is read** (judged every 5 minutes; the report shows it)
+
+| State | Read | When |
+|---|---|---|
+| `new` | no | Fewer than 10,000 comments counted: too few to judge it. Its comments wait, they aren't lost. |
+| `trial` | yes | In at most 1% of all comments, not 7 whole days counted yet |
+| `over` | **no** | In more than 1% of all comments before it passed: most likely an everyday word. It is judged on, and read once its last 7 days are at or under 1%. |
+| `passed` | yes | 7 whole days at or under 1%. **Never held back by itself after that:** a brand in a crisis stays read, and an alert says so. |
+| `released`, `held` | yes, no | A person's choice, before all of the above |
+
+- **To release a name or hold it back,** take the `event_id` and the place from the log or the report and add `<event_id>/<place>` to `release` or `hold_back`; never the name. The choice stays with that name when a newer list moves it. Taken out again, the name is judged by its counts.
+- **A name that leaves the list and comes back is a new name:** judged again, and a choice about it has to be made again. If the portal sends an empty list by mistake, that goes for all of them (alert `AnalysisTrackedNamesSuspicious`).
+
+**In what order comments are read, with `apply` on**
+1. **New ones, as they come,** at normal priority. One in our sample is read as `brand` too and takes no part of the limit.
+2. **Those held unread** over the last 30 days, newest first, at background priority like the sample: once after the switch, later for each new name and for what the limit left over.
+   - They leave room for the day's new ones: as many as came on the busiest of the last 7 days, for the part of the day that is left.
+   - They wait while 2,000 items wait at background priority, for example when the day's budget is spent.
+- **No name takes more than half of the limit while others wait.** What it has beyond that goes last.
+- The limit can be passed by less than one batch of comments per ingest pod.
+- Held comments need `analysis.comments.always_top` above 0. With 0, unread comments aren't stored, so only new ones can be read.
 
 **The report:** `sb-analysis tracked-names report [--days 7] [--cost-days 7] [--limit 50]`. Read-only, counts only. On a new server no comment has been paid for yet: give a price with `--price 0.0001` (US dollars).
 - **In total:** comments looked through, those with a name, those among them that nothing else has us read (`extra`), and what reading them would cost at the last days' cost of a comment.
@@ -984,7 +1015,12 @@ kubectl -n analysis exec -i deploy/<release>-analysis -- sb-analysis tracked-nam
 
 - **Without cluster access:** the ingest role logs the totals at start and then every 24 hours (`analysis: tracked names report`), and sets the metrics below.
 
+- **The switch's cost:** the report also says what is left without the names held back, about how many held comments the switch would read once, and, with `apply` on, what was read today and what waits.
+
 **Alerts**
+- `AnalysisTrackedNameHeldBack`: a new name is in too many comments and isn't read. If it is a real brand, release it; if it is an everyday word, put it in `hold_back`, and the alert ends. The log line `a tracked name is held back` has its place.
+- `AnalysisTrackedNameLoud`: a name that passed is in more than 1% of a day's comments. It stays read. Most likely the brand is much talked about: tell whoever looks after that client. The log line `a tracked name is in many of the day's comments` has its place.
+- `AnalysisTrackedNamesLimit`: the day's limit is used up; the rest waits for the next days. Day after day: raise `daily_limit` (the owner decides, it is money), or hold back a name that is no brand.
 - `AnalysisTrackedNamesBehind`: a record has waited 10 minutes. Check the logs for `tracked names: batch failed`.
 - `AnalysisTrackedNamesInvalid`: a record failed the contract. Tell the client service.
 - `AnalysisTrackedNamesSuspicious`: the list is empty, or lost more than half of its names (shown for a day). It is used as it is: ask the client service whether it is meant.
@@ -1225,6 +1261,8 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 | `sb_analysis_client_sources_pages`, `sb_analysis_client_sources_comment_days`, `sb_analysis_client_sources_comments_per_day`, `sb_analysis_client_sources_est_usd_per_day` | the portal's organisation sets' totals, refreshed daily ([Client sources](#client-sources)): pages listed (each once), the whole days of the last 30 the comment network covers, comments a day over them (NaN while 0), the estimated AI cost a day at real-time prices (posts only while 0); the same in every ingest pod (`max()`) |
 | `sb_analysis_tracked_names_records_total{outcome}`, `sb_analysis_tracked_names_behind`, `sb_analysis_tracked_names`, `sb_analysis_tracked_names_warning{kind}` | the names the portal's organisations follow ([Tracked names](#tracked-names)): records by outcome (stored, repeated, older, invalid), records not yet stored, names held, and 1 for a set that is `empty` or `halved` |
 | `sb_analysis_tracked_names_comments_total{outcome}` | comments seen for the first time: `looked` through, `named` (hold a name), `extra` (nothing else has them read) |
+| `sb_analysis_tracked_names_state{state}`, `sb_analysis_tracked_names_loud` | names by state ([Tracked names](#tracked-names)), and those that passed and are in more than 1% of a day's comments |
+| `sb_analysis_tracked_names_reads_total{kind}`, `sb_analysis_tracked_names_limit_used`, `sb_analysis_tracked_names_waiting` | comments read only for a name (`new` as they came, `held` later), the part of the day's limit used, held comments that wait to be read |
 | `sb_analysis_tracked_names_common`, `sb_analysis_tracked_names_extra_per_day`, `sb_analysis_tracked_names_est_usd_per_day` | refreshed daily: names in more than 1% of all comments, extra comments a day and what reading them would cost (NaN: not measured yet); the same in every ingest pod (`max()`) |
 | `sb_analysis_queue_depth`, `sb_analysis_queue_oldest_seconds` | queue by lane and route |
 | `sb_analysis_spent_today_usd`, `sb_analysis_budget_paused` | budget |

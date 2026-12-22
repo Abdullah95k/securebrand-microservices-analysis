@@ -295,6 +295,9 @@ func (c *Consumer) Flush(ctx context.Context, recs []*kgo.Record) error {
 				ametrics.NamesComments.WithLabelValues(outcome).Add(float64(v))
 			}
 		}
+		if st.NamesNew > 0 {
+			ametrics.NamesReads.WithLabelValues("new").Add(float64(st.NamesNew))
+		}
 		for reason, v := range st.Reads {
 			if v > 0 {
 				ametrics.CommentReads.WithLabelValues(platform, reason).Add(float64(v))

@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 20:54 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 21:20 (Iraq time).*
 
 ## Where it stands
 
@@ -1162,3 +1162,7 @@
   - **The report:** `sb-analysis tracked-names report`, in total and by a name's place in the list, with the cost; also over comment texts from a file, for figures before anything is collected. No name is in a log, a metric or a report.
   - **A name that leaves the portal's list loses its text in our database at once,** as the contract asks; its counts stay.
   - **Runbook:** "Tracked names". New metrics `sb_analysis_tracked_names*`, three alerts.
+- **22 Dec, 21:20 Iraq time: the second is built too** (`analysis.tracked_names.apply`, migration 00050), off by default: comments that hold a name are read, with the guard, the daily limit and a person's choices as agreed. **The owner turns it on.**
+  - **Comments held unread over the last 30 days** are read as well, once after the switch and for each new name, at background priority.
+  - **Tried at full size** on this machine: 10,000 names judged in 0.3 s; 300,000 held comments searched in 1.7 s.
+  - **Three more alerts:** a new name held back, a name much talked about (it stays read), the day's limit used up. Runbook: "Tracked names".

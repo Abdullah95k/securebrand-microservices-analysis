@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"log/slog"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ametrics"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/app"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
 
@@ -61,5 +64,30 @@ func TestTrackedNamesLog(t *testing.T) {
 	r.Days, r.Total, r.PerComment = 2, store.NameTotals{Comments: 100, Named: 9, Extra: 5}, 0.01
 	if m = line(r); m["comments_per_day"] != 50.0 || m["named_per_day"] != 4.5 || m["extra_per_day"] != 2.5 || m["est_usd_per_day"] != 0.03 {
 		t.Errorf("%v", m)
+	}
+}
+
+// TestNamesJudged: the settings' choices are read by event_id and place;
+// the gauges follow the states, and the log gives a name's place and share.
+func TestNamesJudged(t *testing.T) {
+	release, hold := app.NameChoices(config.AnalysisNames{Release: []string{"0193-ab/7"}, HoldBack: []string{"e/x", "e/0"}})
+	if !slices.Equal(release, []store.NameChoice{{EventID: "0193-ab", Place: 7}}) || !slices.Equal(hold, []store.NameChoice{{EventID: "e"}}) {
+		t.Fatalf("%v %v", release, hold)
+	}
+	var b bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&b, nil)))
+	defer slog.SetDefault(old)
+	app.NamesJudged(store.NameJudging{EventID: "e", States: map[string]int{store.NamePassed: 4, store.NameOver: 1}, Changed: 1,
+		HeldBack: []store.NamePlace{{Place: 3, Share: 0.301}}, Loud: 2, NewlyLoud: []store.NamePlace{{Place: 0, Share: 0.05}}}, true)
+	state := func(s string) float64 { return testutil.ToFloat64(ametrics.NamesState.WithLabelValues(s)) }
+	if state(store.NamePassed) != 4 || state(store.NameOver) != 1 || state(store.NameHeld) != 0 || testutil.ToFloat64(ametrics.NamesLoud) != 2 {
+		t.Error("the gauges don't follow the states")
+	}
+	for _, want := range []string{`"changed":1`, `held back: too many comments hold it for a new name","event_id":"e","place":3,"percent":30.1`,
+		`it stays read","event_id":"e","place":0,"percent":5`} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("missing %s in %s", want, b.String())
+		}
 	}
 }

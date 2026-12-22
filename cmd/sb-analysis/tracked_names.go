@@ -48,7 +48,7 @@ func trackedNamesCmd(args []string) error {
 		r.PerComment, r.CostDays = *price, 0
 	}
 	if *texts == "" {
-		return printTrackedNames(os.Stdout, r, *limit, 0)
+		return printTrackedNames(os.Stdout, r, *limit, 0, st.NamesLimit)
 	}
 	in := io.ReadCloser(os.Stdin)
 	if *texts != "-" {
@@ -65,12 +65,13 @@ func trackedNamesCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	return printTrackedNames(os.Stdout, r.WithTexts(n), *limit, st.CommentShare)
+	return printTrackedNames(os.Stdout, r.WithTexts(n), *limit, st.CommentShare, 0)
 }
 
 // printTrackedNames writes the report. sampleShare > 0: it was counted over
 // texts given, where only the share the sample would read anyway is known.
-func printTrackedNames(w io.Writer, r store.NamesReport, limit int, sampleShare float64) error {
+// daily is the day's limit while reading by the names is on (0: off).
+func printTrackedNames(w io.Writer, r store.NamesReport, limit int, sampleShare float64, daily int64) error {
 	o := &ew{w: w}
 	if r.Set.EventID == "" {
 		o.printf("no set of names has come yet (portal.tracked_names.v1, analysis.tracked_names.enabled)\n")
@@ -139,6 +140,7 @@ func printTrackedNames(w io.Writer, r store.NamesReport, limit int, sampleShare 
 	}
 	if !fromTexts {
 		o.printf("extra: nothing else had them read when they came; a few climb into their post's top comments later\n")
+		printNameReading(o, r, daily, usd)
 	}
 	lines := append([]store.NameLine(nil), r.Lines...)
 	sort.SliceStable(lines, func(i, j int) bool { return lines[i].Counted().Share() > lines[j].Counted().Share() })
@@ -154,16 +156,24 @@ func printTrackedNames(w io.Writer, r store.NamesReport, limit int, sampleShare 
 	}
 	tw = tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
 	t = &ew{w: tw}
-	t.printf("place\tshare\tcounted\twith it\textra\t\t\n")
+	t.printf("place\tshare\tcounted\twith it\textra\t\n")
 	for _, l := range lines {
-		n, note := l.Counted(), ""
+		n, note := l.Counted(), nameNotes[l.State]
+		if fromTexts {
+			note = ""
+		}
 		switch {
 		case n.Comments < store.NameMinComments:
 			note = "too few comments to tell"
-		case l.Common():
+		case l.Common() && note == "":
 			note = "over 1%"
+		case l.Common():
+			note += ", over 1%"
 		}
-		t.printf("%d\t%.3f%%\t%d\t%d\t%.0f\t%s\t\n", l.Place, 100*n.Share(), n.Comments, n.Named, extraOf(n), note)
+		if note != "" {
+			note = "  " + note // left-aligned: outside the columns
+		}
+		t.printf("%d\t%.3f%%\t%d\t%d\t%.0f\t%s\n", l.Place, 100*n.Share(), n.Comments, n.Named, extraOf(n), note)
 	}
 	if t.err != nil {
 		return t.err
@@ -173,4 +183,44 @@ func printTrackedNames(w io.Writer, r store.NamesReport, limit int, sampleShare 
 	}
 	o.printf("place: the name's place in the record's list, counted from 0\n")
 	return o.err
+}
+
+// nameNotes says what a name's state means for its comments.
+var nameNotes = map[string]string{
+	store.NameNew:      "to be judged",
+	store.NameTrial:    "on trial",
+	store.NameOver:     "held back",
+	store.NamePassed:   "passed",
+	store.NameReleased: "released by a person",
+	store.NameHeld:     "held back by a person",
+}
+
+// printNameReading says what is read by the names, or what the switch would
+// add.
+func printNameReading(o *ew, r store.NamesReport, daily int64, usd func(float64) string) {
+	back := 0
+	for _, l := range r.Lines {
+		if l.State == store.NameOver || l.State == store.NameHeld {
+			back++
+		}
+	}
+	n := r.Reading
+	if r.Days > 0 && back > 0 {
+		extra := float64(n.Extra) / float64(r.Days)
+		o.printf("without the %d names held back: about %.0f extra a day, $ %s (a comment holding two names counts twice)\n", back, extra, usd(extra))
+	}
+	if daily == 0 {
+		o.printf("reading by the names is off (analysis.tracked_names.apply)")
+		if n.OneOff > 0 {
+			o.printf("; the switch would also read about %d comments held unread over the last 30 days, once: $ %s", n.OneOff, usd(float64(n.OneOff)))
+		}
+		o.printf("\n")
+		return
+	}
+	o.printf("reading by the names is on: today %d comments as they came and %d from those held, of at most %d; %d held ones wait ($ %s)",
+		n.New, n.Held, daily, n.Waiting, usd(float64(n.Waiting)))
+	if n.Searching {
+		o.printf(", and the search for more goes on")
+	}
+	o.printf("\n")
 }

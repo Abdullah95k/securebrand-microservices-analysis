@@ -110,8 +110,20 @@ func TestPlanTrackedNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.p.SetNames(f)
-	if p := e.p.Plan(item(core.KindReply, "Zain or KOREK?")); !p.Looked || len(p.Names) != 2 || p.Read != "" || p.Priority != core.PriorityNormal {
-		t.Errorf("two names: %+v", p)
+	if p := e.p.Plan(item(core.KindReply, "Zain or KOREK?")); !p.Looked || len(p.Names) != 2 || p.ReadNames != nil || p.Read != "" ||
+		p.Priority != core.PriorityNormal {
+		t.Errorf("two names, not judged yet: %+v", p)
+	}
+	if _, err := e.s.JudgeNames(ctx, time.Now(), []store.NameChoice{{EventID: "e1", Place: 0}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if f, err = e.s.LoadNames(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.p.SetNames(f)
+	// Whether it is read for it is Ingest's to say: the day has a limit.
+	if p := e.p.Plan(item(core.KindReply, "Zain or KOREK?")); len(p.Names) != 2 || len(p.ReadNames) != 1 || p.ReadNames[0] != p.Names[0] || p.Read != "" {
+		t.Errorf("one of them released: %+v", p)
 	}
 	if p := e.p.Plan(item(core.KindComment, "hello")); !p.Looked || p.Names != nil {
 		t.Errorf("no name: %+v", p)

@@ -81,6 +81,9 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	st.Replaced = func(kind string, n int) { ametrics.ErasureReplaced.WithLabelValues(kind).Add(float64(n)) }
 	st.CommentShare = cfg.Analysis.Comments.SampleShare
 	st.CommentTop = cfg.Analysis.Comments.AlwaysTop
+	if n := cfg.Analysis.Names; n.Apply {
+		st.NamesLimit, st.NamesHeldDays = n.DailyLimit, n.HeldDays
+	}
 	st.EmbedEnabled = cfg.Analysis.Embed.Enabled
 	st.AudienceEdges = cfg.Analysis.Audience.Enabled
 	st.AudienceKeepDays = cfg.Analysis.Audience.KeepDays
@@ -302,7 +305,20 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 				fns = append(fns, a.clientSources, a.clientSourcesTotals)
 			}
 			if cfg.Names.Enabled {
+				// Before the first comment is taken from Kafka.
+				names, err := a.Store.NameSetState(context.Background())
+				if err == nil {
+					err = a.loadNames(context.Background(), names)
+				}
+				if err != nil {
+					return nil, err
+				}
 				fns = append(fns, a.trackedNames, a.lookForNames, a.trackedNamesTotals)
+			}
+			if cfg.Names.Apply {
+				fns = append(fns, a.readHeldNames)
+			} else if err := a.Store.ForgetNameSearch(context.Background()); err != nil {
+				return nil, err
 			}
 			if cfg.Comments.AlwaysBrand {
 				// The keywords tied to a brand, resolved again every minute

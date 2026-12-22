@@ -43,6 +43,12 @@ type Store struct {
 	// comment in none of the groups read is held, unread, with its counts
 	// (0 = off: not stored, as before).
 	CommentTop int
+	// NamesLimit is analysis.tracked_names.daily_limit while its apply is
+	// on: how many comments a day may be read only because they hold a name
+	// the portal's organisations follow (D-112; 0: none). NamesHeldDays
+	// (held_days): how far back the comments held unread are read for one.
+	NamesLimit    int64
+	NamesHeldDays int
 	// EmbedEnabled is analysis.embed.enabled: analysed posts and comments
 	// are queued in analysis.embed_queue for the embed role.
 	EmbedEnabled bool

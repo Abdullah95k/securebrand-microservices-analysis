@@ -124,6 +124,11 @@ var (
 	Names         = metrics.AnalysisNames
 	NamesWarning  = metrics.AnalysisNamesWarning
 	NamesComments = metrics.AnalysisNamesComments
+	NamesState    = metrics.AnalysisNamesState
+	NamesLoud     = metrics.AnalysisNamesLoud
+	NamesReads    = metrics.AnalysisNamesReads
+	NamesUsed     = metrics.AnalysisNamesUsed
+	NamesWaiting  = metrics.AnalysisNamesWaiting
 	// Refreshed daily.
 	NamesCommon = metrics.AnalysisNamesCommon
 	NamesExtra  = metrics.AnalysisNamesExtra

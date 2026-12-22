@@ -707,13 +707,29 @@ func TestTrackedNamesDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := c.Analysis.Names; n != (AnalysisNames{ConsumerGroup: "analysis-tracked-names"}) {
+	if n := c.Analysis.Names; n.Enabled || n.Apply || n.ConsumerGroup != "analysis-tracked-names" || n.DailyLimit != 20_000 ||
+		n.HeldDays != 30 || len(n.Release) != 0 || len(n.HoldBack) != 0 {
 		t.Fatalf("defaults %+v", n)
+	}
+	c.Analysis.Names.Apply = true
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "analysis.tracked_names.apply") {
+		t.Fatalf("apply without enabled: %v", err)
 	}
 	c.Analysis.Names.Enabled = true
 	if err := c.Validate(); err != nil {
 		t.Fatalf("on with the defaults: %v", err)
 	}
+	c.Analysis.Names.Release, c.Analysis.Names.HoldBack = []string{"01-ab/0"}, []string{"01-ab/12"}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("a person's choices: %v", err)
+	}
+	for _, bad := range []string{"", "12", "/12", "01-ab/", "01-ab/-1", "01-ab/x"} {
+		c.Analysis.Names.HoldBack = []string{bad}
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "analysis.tracked_names.hold_back") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	c.Analysis.Names.HoldBack = nil
 	c.Analysis.Names.ConsumerGroup = ""
 	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "analysis.tracked_names") {
 		t.Fatalf("no group: %v", err)

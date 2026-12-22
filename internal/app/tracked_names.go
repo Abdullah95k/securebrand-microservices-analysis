@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ametrics"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ingest"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
@@ -19,6 +20,13 @@ const (
 	namesEvery = 30 * time.Second
 	// namesStored: the latest stored comments a new set is counted over.
 	namesStored = 100_000
+	// namesJudge: how often the names are judged by their counts.
+	namesJudge = 5 * time.Minute
+	// The search of the held comments: how many at a time, and for how long
+	// each minute; and how many of those found are read a minute.
+	namesSlice     = 5000
+	namesSearch    = 40 * time.Second
+	namesHeldBatch = 500
 	// The report's windows, in whole days.
 	TrackedNamesDays     = 7
 	TrackedNamesCostDays = 7
@@ -33,35 +41,155 @@ func (a *App) trackedNames(ctx context.Context) error {
 	return c.Run(ctx)
 }
 
-// lookForNames has arriving comments looked through for the set held, and
-// counts a new set over the comments stored, once, on one pod.
+// loadNames has arriving comments looked through for the set held, when it
+// or a name's state is newer than those looked for now.
+func (a *App) loadNames(ctx context.Context, st store.NameSetState) error {
+	f := a.Pipeline.Names()
+	if st.EventID == "" || f != nil && f.EventID == st.EventID && f.StatesAt.Equal(st.StatesAt) {
+		return nil
+	}
+	next, err := a.Store.LoadNames(ctx)
+	if err != nil {
+		return err
+	}
+	a.Pipeline.SetNames(next)
+	if f == nil || f.EventID != next.EventID {
+		slog.Info("analysis: comments are looked through for the tracked names", "event_id", next.EventID, "names", next.Len())
+	}
+	return nil
+}
+
+// lookForNames keeps the names looked for current, counts a new set over
+// the comments stored, once, on one pod, and judges the names.
 func (a *App) lookForNames(ctx context.Context) error {
-	var f *store.NameFinder
+	release, hold := NameChoices(a.Cfg.Analysis.Names)
+	var judged time.Time
+	var event string
+	unknown := map[store.NameChoice]bool{} // said once
 	return Every(ctx, "tracked-names", namesEvery, func(ctx context.Context) error {
 		st, err := a.Store.NameSetState(ctx)
 		if err != nil {
 			return err
 		}
-		NamesWarnings(st, time.Now())
-		if st.EventID == "" {
-			return nil
+		now := time.Now()
+		NamesWarnings(st, now)
+		if err := a.loadNames(ctx, st); err != nil || st.EventID == "" {
+			return err
 		}
-		if f == nil || f.EventID != st.EventID {
-			if f, err = a.Store.LoadNames(ctx); err != nil {
+		if f := a.Pipeline.Names(); st.ToCount(now) && f.EventID == st.EventID {
+			n, done, err := a.Store.CountStoredNames(ctx, f, namesStored)
+			if err != nil {
 				return err
 			}
-			a.Pipeline.SetNames(f)
-			slog.Info("analysis: comments are looked through for the tracked names", "event_id", f.EventID, "names", f.Len())
+			if done {
+				judged = time.Time{}
+				slog.Info("analysis: tracked names counted over the stored comments", "event_id", f.EventID, "comments", n.Comments,
+					"named", n.Named, "extra", n.Extra)
+			}
 		}
-		if !st.CheckedAt.IsZero() || f.EventID != st.EventID {
+		if event == st.EventID && now.Sub(judged) < namesJudge {
 			return nil
 		}
-		n, done, err := a.Store.CountStoredNames(ctx, f, namesStored)
-		if done {
-			slog.Info("analysis: tracked names counted over the stored comments", "event_id", f.EventID, "comments", n.Comments,
-				"named", n.Named, "extra", n.Extra)
+		j, err := a.Store.JudgeNames(ctx, now, release, hold)
+		if err != nil || j.EventID == "" {
+			return err
 		}
-		return err
+		event, judged = j.EventID, now
+		NamesJudged(j, a.Cfg.Analysis.Names.Apply)
+		for _, c := range j.Unknown {
+			if !unknown[c] {
+				unknown[c] = true
+				slog.Warn("analysis: a choice about a tracked name points at none we held", "event_id", c.EventID, "place", c.Place)
+			}
+		}
+		return nil
+	})
+}
+
+// NameChoices are the settings' choices about single names; Validate has
+// checked them.
+func NameChoices(c config.AnalysisNames) (release, hold []store.NameChoice) {
+	read := func(list []string) (out []store.NameChoice) {
+		for _, s := range list {
+			if event, place, err := config.NameChoice(s); err == nil {
+				out = append(out, store.NameChoice{EventID: event, Place: place})
+			}
+		}
+		return out
+	}
+	return read(c.Release), read(c.HoldBack)
+}
+
+// NamesJudged sets the gauges and logs what changed: a name by its place
+// in the record's list, never the word.
+func NamesJudged(j store.NameJudging, apply bool) {
+	for _, state := range []string{store.NameNew, store.NameTrial, store.NameOver, store.NamePassed, store.NameReleased, store.NameHeld} {
+		ametrics.NamesState.WithLabelValues(state).Set(float64(j.States[state]))
+	}
+	ametrics.NamesLoud.Set(float64(j.Loud))
+	if j.Changed > 0 {
+		slog.Info("analysis: tracked names judged", "event_id", j.EventID, "changed", j.Changed, "states", j.States, "apply", apply)
+	}
+	percent := func(share float64) float64 { return Round2(100 * share) }
+	for _, n := range j.HeldBack {
+		slog.Warn("analysis: a tracked name is held back: too many comments hold it for a new name", "event_id", j.EventID,
+			"place", n.Place, "percent", percent(n.Share), "apply", apply)
+	}
+	for _, n := range j.NewlyLoud {
+		slog.Warn("analysis: a tracked name is in many of the day's comments; it stays read", "event_id", j.EventID,
+			"place", n.Place, "percent", percent(n.Share), "apply", apply)
+	}
+}
+
+// readHeldNames searches the comments held unread for the names read, and
+// reads those found within the day's limit.
+func (a *App) readHeldNames(ctx context.Context) error {
+	return Every(ctx, "tracked-names-held", time.Minute, func(ctx context.Context) error {
+		f := a.Pipeline.Names()
+		if f == nil {
+			return nil
+		}
+		looked, found := 0, 0
+		for until := time.Now().Add(namesSearch); ; {
+			r, err := a.Store.SearchHeldNames(ctx, time.Now(), f, namesSlice)
+			if err != nil {
+				return err
+			}
+			looked, found = looked+r.Looked, found+r.Found
+			if !r.More || time.Now().After(until) {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(200 * time.Millisecond): // room for the rest of the database's work
+			}
+		}
+		if looked > 0 {
+			slog.Info("analysis: held comments searched for tracked names", "comments", looked, "found", found)
+		}
+		run, err := a.Store.ReadHeldNames(ctx, time.Now(), f, namesHeldBatch, a.Pipeline.Plan)
+		for platform, reasons := range run.Read {
+			for reason, n := range reasons {
+				if n > 0 {
+					ametrics.CommentReads.WithLabelValues(platform, reason).Add(float64(n))
+				}
+			}
+		}
+		if run.N > 0 {
+			ametrics.NamesReads.WithLabelValues("held").Add(float64(run.N))
+			slog.Info("analysis: held comments read for tracked names", "comments", run.N)
+		}
+		if err != nil {
+			return err
+		}
+		read, waiting, err := a.Store.NamesToday(ctx, time.Now())
+		if err != nil {
+			return err
+		}
+		ametrics.NamesUsed.Set(float64(read) / float64(a.Cfg.Analysis.Names.DailyLimit))
+		ametrics.NamesWaiting.Set(float64(waiting))
+		return nil
 	})
 }
 
