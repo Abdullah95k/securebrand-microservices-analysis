@@ -958,8 +958,10 @@ func (a *App) faceActions(ctx context.Context) error {
 // own consumer group, and every minute counts the requests waiting and, in
 // apply mode with analysis.erasure.hash_key, applies those record mode kept
 // (oldest first) and answers those finished
-// (lifecycle.erasure_outcomes.v1). Applying is idempotent, so replicas may
-// share it. Never logs a subject's ID.
+// (lifecycle.erasure_outcomes.v1). With analysis.erasure.withdrawn_media it
+// also reads the media files a collector withdrew, and applies those record
+// mode noted. Applying is idempotent, so replicas may share it. Never logs a
+// subject's ID.
 func (a *App) personalErasures() []func(context.Context) error {
 	cfg := a.Cfg.Analysis
 	consume := func(ctx context.Context) error {
@@ -987,6 +989,13 @@ func (a *App) personalErasures() []func(context.Context) error {
 				if err != nil {
 					return err
 				}
+				if n, err = a.Store.ApplyWithdrawnMedia(ctx, cfg.Media.Consumer); err != nil {
+					return err
+				}
+				if n > 0 {
+					ametrics.WithdrawnMedia.WithLabelValues("erased").Add(float64(n))
+					slog.Info("analysis: waiting withdrawn sound covers erased", "covers", n)
+				}
 				if cfg.Erasure.HashKey != "" {
 					if err := a.answerErasures(ctx); err != nil {
 						return err
@@ -1004,7 +1013,18 @@ func (a *App) personalErasures() []func(context.Context) error {
 			return nil
 		})
 	}
-	return []func(context.Context) error{consume, pending}
+	fns := []func(context.Context) error{consume, pending}
+	if cfg.Erasure.WithdrawnMedia {
+		fns = append(fns, func(ctx context.Context) error {
+			c, err := ingest.NewWithdrawnMedia(ingest.WithdrawnMediaConfig{Kafka: a.Kafka, Group: cfg.Erasure.WithdrawnGroup,
+				Store: a.Store, Consumer: cfg.Media.Consumer})
+			if err != nil {
+				return err
+			}
+			return c.Run(ctx)
+		})
+	}
+	return fns
 }
 
 // answerErasures queues the answers of the erasures that are finished or

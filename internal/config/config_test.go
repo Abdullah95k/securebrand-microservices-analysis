@@ -539,6 +539,27 @@ func TestErasureHashKey(t *testing.T) {
 	}
 }
 
+// The files a collector withdrew are read by default, in a consumer group of
+// their own, which is required while they are.
+func TestWithdrawnMediaDefaults(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &c.Analysis.Erasure
+	if !e.WithdrawnMedia || e.WithdrawnGroup == "" || e.WithdrawnGroup == e.ConsumerGroup {
+		t.Fatalf("defaults: %v, group %q beside %q", e.WithdrawnMedia, e.WithdrawnGroup, e.ConsumerGroup)
+	}
+	e.WithdrawnGroup = ""
+	if c.Validate() == nil {
+		t.Error("read without a consumer group")
+	}
+	e.WithdrawnMedia = false
+	if err := c.Validate(); err != nil {
+		t.Errorf("off, and still wants a group: %v", err)
+	}
+}
+
 // analysis.location (owner D-101): off by default, every record when on
 // (the owner, 21 Dec), in a consumer group of its own; on, it needs a
 // publish setting it knows, the group, and an interval and batch.

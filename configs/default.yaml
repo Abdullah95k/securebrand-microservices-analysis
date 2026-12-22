@@ -575,6 +575,11 @@ analysis:
     # ID. In record mode requests wait; in apply mode they're applied.
     lifecycle: true
     consumer_group: analysis-erasure
+    # content.media.v1, only its records without a value: tks withdraws the
+    # cover of an erased person's sound that way, when nobody told us who made
+    # it. In record mode its ID is only noted; in apply mode the cover goes.
+    withdrawn_media: true
+    withdrawn_group: analysis-withdrawn-media
     # hash_key: secret, hex, at least 32 bytes (64 hex characters), from
     # platform-credentials (ANALYSIS_ERASURE_HASH_KEY); never in a file.
   rollups:

@@ -99,6 +99,7 @@ var (
 	ErasureAnswers    = metrics.AnalysisErasureAnswer
 	ErasureUnanswered = metrics.AnalysisErasureUnansw
 	ErasureReplaced   = metrics.AnalysisErasureRepl
+	WithdrawnMedia    = metrics.AnalysisWithdrawnMed
 	RollupDays        = metrics.AnalysisRollupDays
 )
 

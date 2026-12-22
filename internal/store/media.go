@@ -43,7 +43,13 @@ func (s *Store) InsertMediaJobs(ctx context.Context, jobs []*core.MediaJob, cons
 			if j.MediaID == "" || j.Bucket == "" || j.Key == "" {
 				continue
 			}
-			if suppressMedia(sup, j) {
+			own := suppressMedia(sup, j)
+			if !own {
+				if own, err = s.withdrawn(ctx, tx, j); err != nil {
+					return err
+				}
+			}
+			if own {
 				if err := ackTx(ctx, tx, j, consumer, "skipped", "erased_subject", "erased subject"); err != nil {
 					return err
 				}
@@ -112,13 +118,17 @@ func suppressMedia(sup map[string]string, j *core.MediaJob) (own bool) {
 // suppressClaimed does the same for a file claimed before its account was
 // erased, as its result is stored (what describes the account was, or is
 // about to be, erased with its job: eraseAccount). It counts nothing: the
-// file was counted, or not yet replaced, when it was announced.
+// file was counted, or not yet replaced, when it was announced. A sound's
+// cover withdrawn meanwhile is own as well.
 func (s *Store) suppressClaimed(ctx context.Context, tx pgx.Tx, j *core.MediaJob) (own bool, err error) {
 	sup, err := s.suppressions(ctx, tx, mediaAccounts(j))
 	if err != nil {
 		return false, err
 	}
-	return suppressMedia(sup, j), nil
+	if suppressMedia(sup, j) {
+		return true, nil
+	}
+	return s.withdrawn(ctx, tx, j)
 }
 
 // MediaOrder is which pending files a media claim takes, and in what

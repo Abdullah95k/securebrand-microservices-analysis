@@ -99,6 +99,7 @@ curl -s http://127.0.0.1:18081/subjects
 | `fb.comment.v1` | consume | fbs's (post ID) | `securebrand.fb.v1.Comment` | fbs's | fbs's | `sb-analysis` |
 | `fb.erasure.v1` | consume (recorded only, D-098) | fbs's | `securebrand.fb.v1.ErasureEvent` | fbs's | fbs's | `sb-analysis` |
 | `lifecycle.erasure.v1` | consume (ingest role; D-098, 20 Dec) | subject ID | `securebrand.lifecycle.v1.Erasure` (contracts v1.8.0) | platform's (compacted) | platform's | `analysis-erasure` |
+| `content.media.v1` | consume (ingest role; 22 Dec): **only its records without a value**, a file its collector withdrew | media ID | `securebrand.content.v1.Media` (never decoded) | platform's | platform's | `analysis-withdrawn-media` |
 | `lifecycle.erasure_outcomes.v1` | **produce** (22 Dec; only with `erasure.mode: apply`) | `<request_id>:analysis` | `securebrand.lifecycle.v1.ErasureOutcome` (contracts v1.15.0) | platform's (compacted) | platform's | — |
 | `fb.media.ready.v1` | consume (media role) | fbs's | `securebrand.fb.v1.MediaReady` | fbs's | fbs's | `sb-analysis` |
 | `fb.media.processed.v1` | **produce** (acknowledgements, consumer `analysis`) | media ID | `securebrand.fb.v1.MediaProcessed` | fbs's | fbs's | — |
@@ -146,7 +147,7 @@ All tables are empty today.
 | `topics`, `topic_aliases`, `taxonomy_versions` | The growing topic list and its versions | Small |
 | `authors`, `author_overrides` | Bot scores, and the log of people's corrections | ~1 per active author |
 | `rollup_*` (source, entity, entity-topic, topic, flags; per Iraq day), `rollup_dirty` | Daily aggregates for dashboards | Small |
-| `model_changes`, `erasures`, `erased_subjects`, `erasure_suppressions` | Model-change log; erasure requests; subjects erased before D-098; keyed hashes of erased accounts with their replacement (D-098, migration 00027) | Small |
+| `model_changes`, `erasures`, `erased_subjects`, `erasure_suppressions`, `withdrawn_media` | Model-change log; erasure requests; files a collector withdrew (migration 00048); subjects erased before D-098; keyed hashes of erased accounts with their replacement (D-098, migration 00027) | Small |
 
 There are also read-only `agent.*` views filtered per client (row-level, by login role).
 
@@ -206,7 +207,7 @@ There are also read-only `agent.*` views filtered per client (row-level, by logi
   - `analysis.privacy.mask_pii: true` (phone numbers and e-mails are masked before text leaves);
   - `analysis.privacy.mask_tagged_users: true` (tagged people's names become `@user` before text leaves; added 6 Nov);
   - `analysis.erasure.mode: record` (an erasure request is stored and deletes nothing until the owner applies it; added 6 Nov). In `apply`, `lifecycle.erasure.v1` requests are applied (D-098), only with the hash key, and answered on `lifecycle.erasure_outcomes.v1` once finished; `fb.erasure.v1` is recorded only;
-  - `analysis.erasure.lifecycle: true`, `analysis.erasure.consumer_group: analysis-erasure` (D-098, 20 Dec);
+  - `analysis.erasure.lifecycle: true`, `analysis.erasure.consumer_group: analysis-erasure` (D-098, 20 Dec); `analysis.erasure.withdrawn_media: true`, `analysis.erasure.withdrawn_group: analysis-withdrawn-media` (22 Dec);
   - `media.kinds`;
   - `media.video.stt_provider: ""` (no speech-to-text by default);
   - `topics.dynamic: true`; `entities.auto: true`; `bots.min_items: 5`.
