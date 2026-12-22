@@ -274,10 +274,16 @@ func (s *Store) FacesChecked(ctx context.Context, sha256 string) (bool, error) {
 	return ok, err
 }
 
-// LinkFaceMedia links a media item to a file whose faces were looked for.
+// LinkFaceMedia links a media item to a file whose faces were looked for,
+// unless it is the picture of an account erased meanwhile.
 func (s *Store) LinkFaceMedia(ctx context.Context, sha256 string, j core.MediaJob) error {
-	_, err := s.DB.Exec(ctx, linkFaceMediaSQL, sha256, j.MediaID, j.Platform, j.SourceID, j.OwnerContentID, j.Kind, mediaOwnerKind(j))
-	return err
+	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		if own, err := s.suppressClaimed(ctx, tx, &j); err != nil || own {
+			return err
+		}
+		_, err := tx.Exec(ctx, linkFaceMediaSQL, sha256, j.MediaID, j.Platform, j.SourceID, j.OwnerContentID, j.Kind, mediaOwnerKind(j))
+		return err
+	})
 }
 
 const linkFaceMediaSQL = `INSERT INTO analysis.face_media (sha256, media_id, platform, source_id, owner_content_id, kind, owner_kind)
@@ -295,9 +301,17 @@ func mediaOwnerKind(j core.MediaJob) string {
 // StoreFaces keeps a file's faces and links the media item to it, in one
 // transaction. A file stored meanwhile by another worker (the same file
 // under another media ID) keeps its faces: this one is only linked, and
-// stored is false.
+// stored is false. The picture of an account erased meanwhile keeps none:
+// its crops, in the bucket already, wait to be deleted.
 func (s *Store) StoreFaces(ctx context.Context, f FaceFile, faces []StoredFace, j core.MediaJob) (stored bool, err error) {
 	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		own, err := s.suppressClaimed(ctx, tx, &j)
+		if err != nil {
+			return err
+		}
+		if own {
+			return dropCrops(ctx, tx, f.SHA256, faces)
+		}
 		tag, err := tx.Exec(ctx, `INSERT INTO analysis.face_files (sha256, status, detector, embedder, width, height, frames,
 			found, kept, small, turned, over_limit, blurred, duplicate)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) ON CONFLICT (sha256) DO NOTHING`,
@@ -330,6 +344,18 @@ func (s *Store) StoreFaces(ctx context.Context, f FaceFile, faces []StoredFace, 
 		return err
 	})
 	return stored, err
+}
+
+// dropCrops queues the crops of faces that aren't kept for deletion, unless
+// another media item with the same file keeps them.
+func dropCrops(ctx context.Context, tx pgx.Tx, sha256 string, faces []StoredFace) error {
+	keys := make([]string, len(faces))
+	for i, x := range faces {
+		keys[i] = x.CropKey
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO analysis.face_crop_deletes (crop_key) SELECT unnest($2::text[])
+		WHERE NOT EXISTS (SELECT 1 FROM analysis.face_files WHERE sha256 = $1) ON CONFLICT (crop_key) DO NOTHING`, sha256, keys)
+	return err
 }
 
 // FaceCropDeletes returns up to limit crop keys waiting to be deleted from

@@ -33,7 +33,7 @@ func (s *Store) InsertMediaJobs(ctx context.Context, jobs []*core.MediaJob, cons
 		// under its replacement (D-098).
 		var ids []string
 		for _, j := range jobs {
-			ids = append(ids, j.SourceID, j.OwnerContentID, core.PostAccount(j.OwnerContentID))
+			ids = append(ids, mediaAccounts(j)...)
 		}
 		sup, err := s.suppressions(ctx, tx, ids)
 		if err != nil {
@@ -43,19 +43,12 @@ func (s *Store) InsertMediaJobs(ctx context.Context, jobs []*core.MediaJob, cons
 			if j.MediaID == "" || j.Bucket == "" || j.Key == "" {
 				continue
 			}
-			if rep, ok := sup[j.OwnerContentID]; ok && j.Describes(j.OwnerContentID) {
+			if suppressMedia(sup, j) {
 				if err := ackTx(ctx, tx, j, consumer, "skipped", "erased_subject", "erased subject"); err != nil {
 					return err
 				}
 				s.countReplaced("pictures", 1)
 				continue
-			} else if ok {
-				j.ReplaceAccount(j.OwnerContentID, rep)
-			} else if rep, ok := sup[core.PostAccount(j.OwnerContentID)]; ok {
-				j.OwnerContentID = core.ErasedPost(rep)
-			}
-			if rep, ok := sup[j.SourceID]; ok {
-				j.ReplaceAccount(j.SourceID, rep)
 			}
 			var erased bool
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.erased_subjects WHERE subject_type = 'source' AND subject_key = $1)`,
@@ -87,6 +80,42 @@ func (s *Store) InsertMediaJobs(ctx context.Context, jobs []*core.MediaJob, cons
 		return nil
 	})
 	return n, err
+}
+
+// mediaAccounts are the account IDs a file names: its source's, its
+// owner's, and its post's, when that is filed under its account's number.
+func mediaAccounts(j *core.MediaJob) []string {
+	return []string{j.SourceID, j.OwnerContentID, core.PostAccount(j.OwnerContentID)}
+}
+
+// suppressMedia puts the replacement of each erased account the file names
+// in its place. own reports the account's own profile picture or banner:
+// nothing of it is kept.
+func suppressMedia(sup map[string]string, j *core.MediaJob) (own bool) {
+	if rep, ok := sup[j.OwnerContentID]; ok {
+		if j.Describes(j.OwnerContentID) {
+			return true
+		}
+		j.ReplaceAccount(j.OwnerContentID, rep)
+	} else if rep, ok := sup[core.PostAccount(j.OwnerContentID)]; ok {
+		j.OwnerContentID = core.ErasedPost(rep)
+	}
+	if rep, ok := sup[j.SourceID]; ok {
+		j.ReplaceAccount(j.SourceID, rep)
+	}
+	return false
+}
+
+// suppressClaimed does the same for a file claimed before its account was
+// erased, as its result is stored (what describes the account was, or is
+// about to be, erased with its job: eraseAccount). It counts nothing: the
+// file was counted, or not yet replaced, when it was announced.
+func (s *Store) suppressClaimed(ctx context.Context, tx pgx.Tx, j *core.MediaJob) (own bool, err error) {
+	sup, err := s.suppressions(ctx, tx, mediaAccounts(j))
+	if err != nil {
+		return false, err
+	}
+	return suppressMedia(sup, j), nil
 }
 
 // MediaOrder is which pending files a media claim takes, and in what
@@ -178,7 +207,9 @@ type MediaResult struct {
 }
 
 // FinishMedia stores a media analysis (or a policy skip), its logo and
-// entity mentions, and the acknowledgement, in one transaction.
+// entity mentions, and the acknowledgement, in one transaction. An account
+// erased while its file was analysed gives way to its replacement; its own
+// picture's result is dropped (the erasure acknowledges the file).
 func (s *Store) FinishMedia(ctx context.Context, r MediaResult) error {
 	if r.SkipReason == "" {
 		if err := s.EnsureMonths(ctx, r.OwnerTime); err != nil {
@@ -187,6 +218,9 @@ func (s *Store) FinishMedia(ctx context.Context, r MediaResult) error {
 	}
 	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		j := &r.Job
+		if own, err := s.suppressClaimed(ctx, tx, j); err != nil || own {
+			return err
+		}
 		if r.SkipReason != "" {
 			if _, err := tx.Exec(ctx, `UPDATE analysis.media_jobs SET state = 'skipped', last_error = $2, done_at = now(), lease_until = NULL
 				WHERE media_id = $1`, j.MediaID, r.SkipReason); err != nil {

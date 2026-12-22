@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 03:31 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 03:52 (Iraq time).*
 
 ## Where it stands
 
@@ -1028,10 +1028,16 @@
 - **22 Dec, 02:12 Iraq time: this document's entries from 01:46 to 02:06 merged** (pull request #132, `c8793be`).
 - **22 Dec, 02:25 Iraq time: the master pinned `5aae4d4`** (platform #295); it deploys when the new server is up. **November's analysis results are in ClickHouse:** about 3.2 million analysed items (row counts only; dates and labels not checked yet). The accuracy test and the snapshots still wait for the owner's yes and the server.
 - **22 Dec, 03:23 Iraq time: the master asked for two changes before erasure goes to `apply`**, after fbs's fix (its #111): fbs had filed 2 of November's 122,432 posts under their own account's number.
-- **22 Dec, 03:31 Iraq time: both built (pull request open).** Production stays in `record` mode, so nothing is erased.
+- **22 Dec, 03:37 Iraq time: both built and merged** (pull request #133, `0a6db8b`). Production stays in `record` mode, so nothing is erased.
   - **Tombstones** (records with no value) on the input topics are skipped and counted (`sb_analysis_tombstones_skipped_total`), not logged as errors.
   - **An account's erasure also covers a post filed under its number.** The post goes with its analysis, as in fbs.
   - **Different from the request:** the comments on such a post are kept, not deleted. They are other people's words (D-098 keeps them), and fbs keeps them too. They move to `fb:post:erased:<random>`, the ID fbs uses, with their analysis, so none is paid for twice. Its files stay the same way.
   - **Found on the way, fixed for text:** a result in flight while its account is erased would have been stored and published under the old ID. It now takes the replacement.
-  - **Found, not fixed (proposed to the master):** the same for an image, video or face being analysed at that moment.
+  - **Found, not fixed there:** the same for an image, video or face being analysed at that moment (built next, below).
+  - No migration; no topic, field or schema changed.
+- **22 Dec, 03:43 Iraq time: the master answered.** It pins `0a6db8b` next, and said yes to a second change. Its ClickHouse eraser will first write a cleaned copy of posts and comments, then delete the old rows; `apply` stays off until then. It tells the owner about the one kind of post record an erasure deletes.
+- **22 Dec, 03:52 Iraq time: the second change is built (pull request open).**
+  - **Results in flight** for images, videos, faces and post vectors take the replacement of an account erased meanwhile. The account's own profile picture keeps nothing.
+  - **A post read again under its real ID** takes that ID in place, with its analysis, comments and files. It no longer counts twice, nothing is deleted, and it isn't analysed again unless its text changed.
+  - **Limit:** if its text was edited meanwhile and no file matches, both records stay, as before.
   - No migration; no topic, field or schema changed.

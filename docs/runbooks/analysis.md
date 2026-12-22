@@ -808,6 +808,13 @@ Personal data is erased from **`lifecycle.erasure.v1`** requests (contracts v1.8
 
 **Metrics:** `sb_analysis_erasures_total{subject}` (`account` and `person` from `lifecycle.erasure.v1`; `author` and `source` from `fb.erasure.v1`; `invalid` counts records that aren't a valid personal-data erasure: skipped, with a warning naming the offset), `sb_analysis_erasures_pending` (requests waiting), `sb_analysis_erasure_replaced_total{kind}` (later records naming an erased account, and text results that were in flight: `items` stored under its replacement; `pictures`, `profiles` and `candidates` dropped).
 
+- **In flight:** a result finished after its account was erased (text, image, video, faces, a post's vector) is stored and published under the replacement. The account's own profile picture or banner gets none: its analysis and faces are dropped, and the crops already in the bucket are deleted.
+
+**A post read again under its real ID (no erasure):** fbs sends such a post again under its real ID, with its comments, and a tombstone for `fb:post:<n>`. When the real one arrives, the stored post takes its ID, with its analysis, comments (held ones too) and files; nothing is deleted, and it is analysed again only if its text changed. The results that named the old ID are published again with the next version.
+- **How it is recognised:** the same page, the same creation time, and the same text or a media file in common. If the text was edited meanwhile and no file matches, both stay, and the post counts twice until its account is erased.
+- **Comments sent again under another post** move there, even as the same reading.
+- **Counted** in `sb_analysis_items_ingested_total{outcome="refiled"}` (posts) and `{outcome="moved"}` (comments).
+
 **Tombstones on the input topics:** a record with no value on `content.post.v1`, `content.comment.v1`, `content.metrics.v1` or `content.account.v1` says the collector withdrew that key: fbs sends them for an erased account, and for `fb:post:<n>` when a post is read again under its real ID. They are skipped and counted in `sb_analysis_tombstones_skipped_total{topic}`; nothing is deleted for them.
 
 **Commands:**
@@ -959,7 +966,7 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 
 | Metric | Meaning |
 |---|---|
-| `sb_analysis_items_ingested_total{outcome}` | new, edited, unchanged, skipped, deleted, redacted, suppressed |
+| `sb_analysis_items_ingested_total{outcome}` | new, edited, unchanged, skipped, deleted, redacted, suppressed; refiled (a post that took its real ID) and moved (a comment that changed post) |
 | `sb_analysis_comment_reads_total{platform,reason}` | new comments queued to be read, by reason: brand, hot, top, sample ([Reading the loud comments](#reading-the-loud-comments)) |
 | `sb_analysis_comment_counts_total` | comment counts received without their text (partial comment records, `content.metrics.v1`) |
 | `sb_analysis_items_analyzed_total{route,model,outcome}` | written, stale (edited meanwhile), duplicate |

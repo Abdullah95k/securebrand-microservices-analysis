@@ -404,10 +404,9 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 	}
 	// What was filed as a post under its number goes; the comments on it
 	// and its files move off that ID.
-	post, erasedPost := core.AccountPost(id), core.ErasedPost(rep)
 	var filed accountPost
-	if post != "" {
-		if filed, err = eraseAccountPost(ctx, tx, post, erasedPost, stats); err != nil {
+	if post := core.AccountPost(id); post != "" {
+		if filed, err = eraseAccountPost(ctx, tx, post, core.ErasedPost(rep), stats); err != nil {
 			return nil, err
 		}
 	}
@@ -518,7 +517,7 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 	if portal > 0 {
 		stats["portal_sources"] = portal
 	}
-	held, err := replaceHolds(ctx, tx, id, rep, post, erasedPost)
+	held, err := replaceHolds(ctx, tx, id, rep)
 	if err != nil {
 		return nil, err
 	}
@@ -555,13 +554,11 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 
 // replaceHolds rewrites the held comments (D-093) that name the account id,
 // as their source, author or an account they mention: rep takes its place,
-// and its names go. Those on the post filed under its number (post, "" for
-// none) move to erasedPost.
-func replaceHolds(ctx context.Context, tx pgx.Tx, id, rep, post, erasedPost string) (int64, error) {
+// and its names go.
+func replaceHolds(ctx context.Context, tx pgx.Tx, id, rep string) (int64, error) {
 	rows, err := tx.Query(ctx, `SELECT content_id, item FROM analysis.comment_holds
 		WHERE source_id = $1 OR author_key = $2::bytea OR item->'Accounts' @> jsonb_build_array(jsonb_build_object('ID', $1::text))
-			OR post_id = NULLIF($3, '')
-		FOR UPDATE`, id, []byte(id), post)
+		FOR UPDATE`, id, []byte(id))
 	if err != nil {
 		return 0, err
 	}
@@ -583,14 +580,12 @@ func replaceHolds(ctx context.Context, tx pgx.Tx, id, rep, post, erasedPost stri
 			return 0, fmt.Errorf("held comment: %w", err)
 		}
 		it.ReplaceAccount(id, rep)
-		it.ReplacePost(post, erasedPost)
 		rec, err := json.Marshal(&it)
 		if err != nil {
 			return 0, err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE analysis.comment_holds SET source_id = $2, author_key = $3, item = $4,
-				post_id = CASE WHEN post_id = $5 THEN $6 ELSE post_id END, updated_at = now()
-			WHERE content_id = $1`, h.id, it.SourceID, nilIfEmptyBytes(it.AuthorKey), rec, post, erasedPost); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE analysis.comment_holds SET source_id = $2, author_key = $3, item = $4, updated_at = now()
+			WHERE content_id = $1`, h.id, it.SourceID, nilIfEmptyBytes(it.AuthorKey), rec); err != nil {
 			return 0, err
 		}
 	}

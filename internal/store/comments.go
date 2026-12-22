@@ -20,17 +20,19 @@ import (
 // to be read with reason top.
 
 // rankSQL keeps a comment's latest counts and puts its post on the work
-// list when its score changed (or it is new). The old score is read first:
-// the update's RETURNING sees only the new one.
-const rankSQL = `WITH o AS (SELECT score FROM analysis.comment_ranks WHERE content_id = $1),
+// list when its score or its post changed (or it is new). The old ones are
+// read first: the update's RETURNING sees only the new ones. The same
+// counts sent again under another post move it (refilePosts).
+const rankSQL = `WITH o AS (SELECT score, post_id FROM analysis.comment_ranks WHERE content_id = $1),
 	r AS (
 		INSERT INTO analysis.comment_ranks (content_id, post_id, platform, score, counted_at) VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (content_id) DO UPDATE SET post_id = EXCLUDED.post_id, score = EXCLUDED.score,
 			counted_at = EXCLUDED.counted_at, updated_at = now()
 		WHERE EXCLUDED.counted_at > analysis.comment_ranks.counted_at
+			OR EXCLUDED.counted_at = analysis.comment_ranks.counted_at AND EXCLUDED.post_id <> analysis.comment_ranks.post_id
 		RETURNING post_id, score)
 	INSERT INTO analysis.comment_rank_todo (post_id)
-	SELECT r.post_id FROM r WHERE NOT EXISTS (SELECT 1 FROM o WHERE o.score = r.score)
+	SELECT r.post_id FROM r WHERE NOT EXISTS (SELECT 1 FROM o WHERE o.score = r.score AND o.post_id = r.post_id)
 	ON CONFLICT (post_id) DO NOTHING`
 
 // queueRank queues a comment's counts.
@@ -40,7 +42,8 @@ func queueRank(b *pgx.Batch, c core.CommentCounts) {
 
 // queueHold queues a held comment: the latest observation (version, then
 // observed time) wins, and its post goes on the work list, in case its
-// counts already place it among the top.
+// counts already place it among the top. The same one sent again under
+// another post moves it (refilePosts).
 func queueHold(b *pgx.Batch, it *core.Item) error {
 	rec, err := json.Marshal(it)
 	if err != nil {
@@ -53,9 +56,10 @@ func queueHold(b *pgx.Batch, it *core.Item) error {
 				source_id = EXCLUDED.source_id, author_key = EXCLUDED.author_key, version = EXCLUDED.version,
 				observed_at = EXCLUDED.observed_at, item = EXCLUDED.item, status = 'visible', updated_at = now()
 			WHERE (EXCLUDED.version, EXCLUDED.observed_at) > (analysis.comment_holds.version, analysis.comment_holds.observed_at)
+				OR $10 AND EXCLUDED.version = analysis.comment_holds.version AND EXCLUDED.post_id <> analysis.comment_holds.post_id
 			RETURNING post_id)
 		INSERT INTO analysis.comment_rank_todo (post_id) SELECT post_id FROM h ON CONFLICT (post_id) DO NOTHING`,
-		it.ContentID, it.CreatedAt, it.Platform, it.ThreadID, it.SourceID, nilIfEmptyBytes(it.AuthorKey), it.Version, it.ObservedAt, rec)
+		it.ContentID, it.CreatedAt, it.Platform, it.ThreadID, it.SourceID, nilIfEmptyBytes(it.AuthorKey), it.Version, it.ObservedAt, rec, !it.Misfiled())
 	return nil
 }
 
