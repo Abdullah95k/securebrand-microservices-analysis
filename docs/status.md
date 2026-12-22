@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 02:06 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 03:31 (Iraq time).*
 
 ## Where it stands
 
@@ -1025,3 +1025,13 @@
   - The coordination share now counts only from `min_items` (5) items up. Smaller accounts are scored on their different coordinated texts: three or more are `suspected` on their own; one text pasted twice is only noted (`network`, 15 points). Authors with 5 or more items are scored as before.
   - The trade-off: an account with fewer than 5 items that posts only one or two campaign texts is no longer flagged by coordination alone.
   - No migration and no configuration change.
+- **22 Dec, 02:12 Iraq time: this document's entries from 01:46 to 02:06 merged** (pull request #132, `c8793be`).
+- **22 Dec, 02:25 Iraq time: the master pinned `5aae4d4`** (platform #295); it deploys when the new server is up. **November's analysis results are in ClickHouse:** about 3.2 million analysed items (row counts only; dates and labels not checked yet). The accuracy test and the snapshots still wait for the owner's yes and the server.
+- **22 Dec, 03:23 Iraq time: the master asked for two changes before erasure goes to `apply`**, after fbs's fix (its #111): fbs had filed 2 of November's 122,432 posts under their own account's number.
+- **22 Dec, 03:31 Iraq time: both built (pull request open).** Production stays in `record` mode, so nothing is erased.
+  - **Tombstones** (records with no value) on the input topics are skipped and counted (`sb_analysis_tombstones_skipped_total`), not logged as errors.
+  - **An account's erasure also covers a post filed under its number.** The post goes with its analysis, as in fbs.
+  - **Different from the request:** the comments on such a post are kept, not deleted. They are other people's words (D-098 keeps them), and fbs keeps them too. They move to `fb:post:erased:<random>`, the ID fbs uses, with their analysis, so none is paid for twice. Its files stay the same way.
+  - **Found on the way, fixed for text:** a result in flight while its account is erased would have been stored and published under the old ID. It now takes the replacement.
+  - **Found, not fixed (proposed to the master):** the same for an image, video or face being analysed at that moment.
+  - No migration; no topic, field or schema changed.

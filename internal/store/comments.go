@@ -84,11 +84,27 @@ func (s *Store) UpsertCommentCounts(ctx context.Context, counts []core.CommentCo
 	if len(order) == 0 {
 		return 0, nil
 	}
-	b := &pgx.Batch{}
-	for _, id := range order {
-		queueRank(b, latest[id])
-	}
-	if err := s.DB.SendBatch(ctx, b).Close(); err != nil {
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		// Counts naming a post filed under an erased account's number.
+		posts := make([]string, 0, len(order))
+		for _, id := range order {
+			posts = append(posts, core.PostAccount(latest[id].PostID))
+		}
+		sup, err := s.suppressions(ctx, tx, posts)
+		if err != nil {
+			return err
+		}
+		b := &pgx.Batch{}
+		for _, id := range order {
+			c := latest[id]
+			if rep, ok := sup[core.PostAccount(c.PostID)]; ok {
+				c.PostID = core.ErasedPost(rep)
+			}
+			queueRank(b, c)
+		}
+		return tx.SendBatch(ctx, b).Close()
+	})
+	if err != nil {
 		return 0, err
 	}
 	return len(order), nil

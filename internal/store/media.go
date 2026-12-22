@@ -33,7 +33,7 @@ func (s *Store) InsertMediaJobs(ctx context.Context, jobs []*core.MediaJob, cons
 		// under its replacement (D-098).
 		var ids []string
 		for _, j := range jobs {
-			ids = append(ids, j.SourceID, j.OwnerContentID)
+			ids = append(ids, j.SourceID, j.OwnerContentID, core.PostAccount(j.OwnerContentID))
 		}
 		sup, err := s.suppressions(ctx, tx, ids)
 		if err != nil {
@@ -51,6 +51,8 @@ func (s *Store) InsertMediaJobs(ctx context.Context, jobs []*core.MediaJob, cons
 				continue
 			} else if ok {
 				j.ReplaceAccount(j.OwnerContentID, rep)
+			} else if rep, ok := sup[core.PostAccount(j.OwnerContentID)]; ok {
+				j.OwnerContentID = core.ErasedPost(rep)
 			}
 			if rep, ok := sup[j.SourceID]; ok {
 				j.ReplaceAccount(j.SourceID, rep)

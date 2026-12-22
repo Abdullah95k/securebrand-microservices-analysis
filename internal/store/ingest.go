@@ -104,7 +104,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		st = IngestStats{Reads: map[string]int{}}
 		// An erased account's content is stored under its replacement.
-		replaced, err := s.suppressItems(ctx, tx, items)
+		replaced, gone, err := s.suppressItems(ctx, tx, items)
 		if err != nil {
 			return err
 		}
@@ -159,6 +159,11 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 		// record's row, before the comment sample.
 		var edges []audienceEdge
 		for _, it := range items {
+			if gone[it.ContentID] {
+				// Filed as a post under an erased account's own number.
+				st.Suppressed++
+				continue
+			}
 			if erased["author:"+hex.EncodeToString(it.AuthorKey)] && len(it.AuthorKey) > 0 || erased["source:"+it.SourceID] {
 				st.Suppressed++
 				continue

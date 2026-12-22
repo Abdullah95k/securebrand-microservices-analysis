@@ -81,6 +81,18 @@ func (s *Store) WriteResults(ctx context.Context, results []ItemResult, out Requ
 		// trip (on 12 Nov, a statement a round trip made a batch result of
 		// about 8 items take 1.3 s, about 100 round trips).
 		var w pendingWrites
+		// An account erased while its item was in flight gives way to its
+		// replacement, as at ingest (a post filed under its number has no
+		// row left to write to: writeOne).
+		loaded := make([]*core.Item, len(results))
+		for i := range results {
+			loaded[i] = &results[i].Item
+		}
+		replaced, _, err := s.suppressItems(ctx, tx, loaded)
+		if err != nil {
+			return err
+		}
+		s.countReplaced("items", replaced)
 		// The account and author names of every published result, in one
 		// read.
 		ids := make([]string, 0, 2*len(results))
@@ -89,7 +101,6 @@ func (s *Store) WriteResults(ctx context.Context, results []ItemResult, out Requ
 				ids = append(ids, it.SourceID, it.AuthorID)
 			}
 		}
-		var err error
 		if w.names, err = accountNames(ctx, tx, ids...); err != nil {
 			return err
 		}
