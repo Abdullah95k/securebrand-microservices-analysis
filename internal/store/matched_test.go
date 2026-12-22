@@ -52,7 +52,7 @@ func TestMatchedBy(t *testing.T) {
 			QRCodes: []core.QRCode{{Kind: core.QRLink, Content: "https://wa.me/9647701234567", Domain: "wa.me", Phone: "+9647701234567", FrameMS: 2000},
 				{Kind: core.QRPhone, Phone: "+9647701234567"}, {Kind: core.QRPayment, Content: "Shop", MerchantID: "S1", Withheld: true},
 				{Kind: core.QRWiFi, Content: "Cafe", Withheld: true}, {Kind: core.QROther, Withheld: true}}},
-		Prov:   core.Provenance{Provider: "p", Model: "m", Route: core.RouteImage, AnalyzedAt: at}}, 1)
+		Prov: core.Provenance{Provider: "p", Model: "m", Route: core.RouteImage, AnalyzedAt: at}}, 1)
 	if e := m.GetEntities()[0]; e.GetMatchedBy() != "ai" || e.GetMatchScore() != 0.8 {
 		t.Fatalf("media mention %q %v", e.GetMatchedBy(), e.GetMatchScore())
 	}

@@ -80,7 +80,7 @@ func TestErasePersonalAccount(t *testing.T) {
 		if err := s.FinishMedia(ctx, MediaResult{Job: j, OwnerTime: at, Consumer: ContractConsumer,
 			Result: core.MediaResult{Description: "صورة", Logos: []core.Logo{{ID: "asiacell", Name: "Asiacell", Confidence: 0.9}},
 				QRCodes: []core.QRCode{{Kind: core.QRPhone, Phone: "+9647701234567"}}},
-			Prov:   core.Provenance{Provider: "p", Model: "m", Route: core.RouteImage, AnalyzedAt: time.Now()}}); err != nil {
+			Prov: core.Provenance{Provider: "p", Model: "m", Route: core.RouteImage, AnalyzedAt: time.Now()}}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -48,8 +48,8 @@ func TestParse(t *testing.T) {
 		// Contact cards: the number, never the name.
 		"BEGIN:VCARD\r\nVERSION:3.0\r\nN:Karim;Ali\r\nitem1.TEL;TYPE=CELL:0770 123 4567\r\nEND:VCARD": {Kind: core.QRPhone, Phone: "+9647701234567", Withheld: true},
 		"BEGIN:VCARD\nFN:Ali\nTEL;VALUE=uri:tel:+964-770-123-4567\nEND:VCARD":                         {Kind: core.QRPhone, Phone: "+9647701234567", Withheld: true},
-		"BEGIN:VCARD\nFN:Ali\nEND:VCARD":                                                              {Kind: core.QROther, Withheld: true},
-		"MECARD:N:Karim,Ali;TEL:+9647701234567;;":                                                     {Kind: core.QRPhone, Phone: "+9647701234567", Withheld: true},
+		"BEGIN:VCARD\nFN:Ali\nEND:VCARD":          {Kind: core.QROther, Withheld: true},
+		"MECARD:N:Karim,Ali;TEL:+9647701234567;;": {Kind: core.QRPhone, Phone: "+9647701234567", Withheld: true},
 		// Wi-Fi: the network, never the password.
 		`WIFI:T:WPA;S:Cafe\;Baghdad;P:pass\;word;;`: {Kind: core.QRWiFi, Content: "Cafe;Baghdad", Withheld: true},
 		"WIFI:S:Open Cafe;T:nopass;;":               {Kind: core.QRWiFi, Content: "Open Cafe"},
