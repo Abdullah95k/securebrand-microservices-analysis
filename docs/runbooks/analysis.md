@@ -351,14 +351,16 @@ sb-analysis media-compare report
 
 Built 22 December 2026 (the master's request), **off by default: Whisper writes the transcripts until the owner says otherwise.** Two other models are ready in `values-production.yaml` under `modelServers`: `cohere` (Cohere Transcribe 2.0, the choice) and `cohere-nano` (its small version, the fallback). Why these two: [`evaluation.md`](../analysis/evaluation.md).
 
-**Not tried yet with this engine.** The accuracy figures come from the published models run with their own code. Here llama.cpp runs a converted copy. Before the switch, check on the real server:
-- a video longer than 35 seconds comes back whole (the model hears 35 seconds at a time, and something must split the rest);
-- the accuracy on the same clips is what the published model had (`sb-eval speech --url`);
+**Don't switch yet: our workers can't feed this engine.** Tried on 22 December 2026 with public clips in a development container ([`evaluation.md`](../analysis/evaluation.md), "The converted models"): it is as accurate as the published models, but
+- **it refuses sound over about 35 seconds** (HTTP 400), and a refusal fails the whole video, pictures too. Our worker has to cut the sound into pieces first. Not built;
+- **the small model writes nonsense on complete silence** (3,467 words for 30 seconds). A trace of noise, too quiet to hear, stops it. Our worker has to add it.
+
+After that, check on the real server:
 - the speed, and the memory next to its limit;
-- someone reads transcripts of our own videos, next to Whisper's.
+- transcripts of our own videos next to Whisper's, read by someone who understands Iraqi.
 
 **To switch:**
-1. Start the server: `modelServers.cohere.enabled: true`. It downloads the model once (4.3 GB; nano 0.9 GB) and becomes Ready. Whisper still does the work.
+1. Start the server: `modelServers.cohere.enabled: true`. It downloads the model once (2.3 GB; nano about half a gigabyte) and becomes Ready. Whisper still does the work.
 2. When it is Ready, name it: `speechServer: cohere`. The chart then sets the address, the model, one video at a time and a call of up to 20 minutes, as for Whisper.
 
 **To go back:** `speechServer: ""`. Whisper's servers keep running all along, so nothing has to start first. Turn them off only once the new model has proved itself.
