@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 15:18 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 15:24 (Iraq time).*
 
 ## Where it stands
 
@@ -1111,3 +1111,8 @@
   - `sb_analysis_kurdish_videos_total{by,outcome}` counts videos without captions whose post, or whose account's latest posts, are Kurdish.
   - `analysis.media.video.skip_kurdish` (off) leaves their transcript empty. Off, nothing changes in what is transcribed.
   - The language rules took English captions with the word "in" ("Made in Germany") for Kurmanji. Fixed; short comments like that get the right language label from now on, too.
+- **22 Dec, 15:23 Iraq time: the Kurdish count is merged** (#146, `e6b9110`). `skip_kurdish` stays off.
+- **22 Dec, 15:24 Iraq time: Cohere Transcribe 2.0 can take over from Whisper with one value** (the master's request of 14:58). Off by default: production's rendered settings are the same as before.
+  - **Two servers in `values-production.yaml`,** both off: `cohere` and `cohere-nano`, pinned by image digest and model commit, on CPU with llama.cpp.
+  - **The switch is `speechServer: cohere`,** and back is an empty value. Whisper's servers keep running, so going back needs nothing else. `transcript_source` says which model wrote each transcript.
+  - **Not tried yet with this engine.** Long videos, accuracy, speed and memory must be checked before the owner decides: runbook, "Changing the speech model".

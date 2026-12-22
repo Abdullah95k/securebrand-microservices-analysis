@@ -70,6 +70,31 @@ route to use; the routes stay as they are. */ -}}
 {{- $_ := set $cfg "analysis" $analysis -}}
 {{- end -}}
 {{- end -}}
+{{- with .Values.speechServer -}}
+{{- /* The one-value switch from Whisper to another speech model: the media
+workers send videos' sound to this model server, and each transcript names
+its model. Empty: as config.analysis.media.video.stt_provider says. */ -}}
+{{- $entry := get $.Values.modelServers . -}}
+{{- if or (not $entry) (and (hasKey $entry "enabled") (not $entry.enabled)) -}}
+{{- fail (printf "speechServer %q must name a server under modelServers that is on" .) -}}
+{{- end -}}
+{{- if not (ternary $entry.provider $.Values.modelServerDefaults.provider (hasKey $entry "provider")) -}}
+{{- fail (printf "speechServer %q: its server has provider: false" .) -}}
+{{- end -}}
+{{- $analysis := $cfg.analysis -}}
+{{- $p := get $analysis.providers . -}}
+{{- $_ := set $p "transcribe_model" $entry.model.id -}}
+{{- /* As for Whisper: on a CPU a long video takes minutes, and a failed one
+comes back through the media queue's own retries. */ -}}
+{{- if not $p.timeout -}}{{- $_ := set $p "timeout" "20m" -}}{{- end -}}
+{{- if not (hasKey $p "max_retries") -}}{{- $_ := set $p "max_retries" 0 -}}{{- end -}}
+{{- $media := default (dict) $analysis.media -}}
+{{- $video := default (dict) $media.video -}}
+{{- $_ := set $video "stt_provider" . -}}
+{{- $_ := set $video "stt_concurrency" 1 -}}
+{{- $_ := set $media "video" $video -}}
+{{- $_ := set $analysis "media" $media -}}
+{{- end -}}
 {{- if .Values.keywords.enabled -}}
 {{- /* The owner's keyword list, mounted from its Secret. */ -}}
 {{- $analysis := default (dict) $cfg.analysis -}}
