@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 14:57 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 15:10 (Iraq time).*
 
 ## Where it stands
 
@@ -1098,3 +1098,11 @@
   - **Cohere 2.0 is best again:** 29.2% of the words wrong, its small version 32.1%, today's Whisper 48.2%, Whisper in batched mode 49.5%.
   - **Batched mode isn't worth a change:** no real difference on short or longer clips.
   - **Nothing speaks against Cohere 2.0** as the master's first choice. Nothing is switched; the owner decides.
+- **22 Dec, 14:58 Iraq time: Cohere 2.0 is the choice for speech, its small version the fallback** (the master, on the owner's word). It is to be built as an option, off by default; the switch itself stays with the owner.
+- **22 Dec, 15:05 Iraq time: the speech results merged** (#144, `1a75ff6`), and two answers to the master:
+  - **How much sound:** November's counts can't say, because we counted videos, not their length. A rough range for a normal day (7,700 TikTok videos) is 5 to 10 CPU cores with Cohere 2.0, against 8 to 19 with today's Whisper. The query that gives the real figure is [`sound-volume.sql`](analysis/sound-volume.sql); the master runs it once November's data is on the new server.
+  - **Kurdish videos:** today a Sorani video without captions gets a transcript made as if it were Arabic, and nothing marks it. The master asked for a small guard, off by default, that counts first. No Kurdish speech model is tested (D-104).
+- **22 Dec, 15:10 Iraq time: a transcript that repeats itself is cut** (on by default, as the master agreed): `analysis.media.video.stt_max_repeats: 4`.
+  - **The result says so:** "…" in the text and `transcript_cut` in the stored result. New metric: `sb_analysis_transcripts_cut_total`.
+  - **Tried on the 264 texts of the speech test:** it shortens 12 looping ones, all Whisper's, and leaves the other 252 as they were.
+  - **A correction:** the test had missed loops of a single letter. Today's Whisper looped on 7 of the clips, not 4, and batched mode on 9, not 5. Cohere's figures stay at 1 and 0.

@@ -67,6 +67,11 @@ func TestScoreSpeech(t *testing.T) {
 		{Clip: "b", System: "loops", Error: "status 500", LatencyMS: 10},
 		{Clip: "quiet", System: "loops", Text: "شكرا للمشاهدة", LatencyMS: 1000},
 	}
+	// One letter over and over is a loop too, though the scoring folds it.
+	letters := ScoreSpeech(clips, []Transcript{{Clip: "b", System: "letters", Text: "شكرا لكم" + strings.Repeat("ا", 200)}})
+	if len(letters) != 1 || letters[0].Looped != 1 {
+		t.Errorf("a letter loop: %+v", letters)
+	}
 	got := ScoreSpeech(clips, ts)
 	if len(got) != 2 || got[0].System != "good" || got[1].System != "loops" {
 		t.Fatalf("systems: %+v", got)

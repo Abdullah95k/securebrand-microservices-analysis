@@ -88,6 +88,7 @@ var (
 	CommentCounts     = metrics.AnalysisCommentCounts
 	Transcribed       = metrics.AnalysisTranscriptions
 	STTDeferred       = metrics.AnalysisSTTDeferred
+	TranscriptsCut    = metrics.AnalysisTranscriptsCut
 	OutboxBacklog     = metrics.AnalysisOutboxBacklog
 	Published         = metrics.AnalysisPublished
 	PublishFailed     = metrics.AnalysisPublishFailed

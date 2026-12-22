@@ -324,10 +324,13 @@ type MediaResult struct {
 	// TranscriptLang and TranscriptSource: the transcript's language, and
 	// where it came from ("platform_captions", or the speech-to-text
 	// model).
-	TranscriptLang   string   `json:"transcript_lang,omitempty"`
-	TranscriptSource string   `json:"transcript_source,omitempty"`
-	AdType           string   `json:"ad_type,omitempty"`
-	Legal            []string `json:"legal,omitempty"`
+	TranscriptLang   string `json:"transcript_lang,omitempty"`
+	TranscriptSource string `json:"transcript_source,omitempty"`
+	// TranscriptCut: how many characters of the speech model's repeating
+	// itself were cut; "…" marks where a phrase was.
+	TranscriptCut int      `json:"transcript_cut,omitempty"`
+	AdType        string   `json:"ad_type,omitempty"`
+	Legal         []string `json:"legal,omitempty"`
 	// QRCodes were read by a library, not by the model (package qr).
 	QRCodes []QRCode `json:"qr_codes,omitempty"`
 	// Screenshot and NewsCard: nil when the image isn't one, or when the

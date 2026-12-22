@@ -835,6 +835,10 @@ type VideoConfig struct {
 	MaxSeconds  int    `koanf:"max_seconds"`
 	STTProvider string `koanf:"stt_provider"`
 	STTLanguage string `koanf:"stt_language"`
+	// STTMaxRepeats: a phrase a speech model writes more often than this in
+	// a row is cut to this many, and one letter written over and over to
+	// three (textnorm.CutLoops). 0 = transcripts stay as they come.
+	STTMaxRepeats int `koanf:"stt_max_repeats"`
 	// STTConcurrency: transcriptions at once per media process. A video
 	// that needs one while all are busy waits up to STTWait, then goes
 	// back to the queue for STTRetryAfter (without counting a try), so
@@ -1118,6 +1122,10 @@ func (a *Analysis) Validate() error {
 	}
 	if a.Media.RecentFirst > 0 && a.Media.DeadlineShare > 0 && a.Media.DeadlineWithin == 0 {
 		errs = append(errs, errors.New("analysis.media.deadline_within must be > 0 for deadline_share's claims with recent_first"))
+	}
+	// Under three, ordinary speech would be cut ("no, no, no").
+	if n := a.Media.Video.STTMaxRepeats; n != 0 && (n < 3 || n > 100) {
+		errs = append(errs, errors.New("analysis.media.video.stt_max_repeats must be 0 (off) or from 3 to 100"))
 	}
 	if a.Media.Video.Enabled && a.Media.Video.STTProvider != "" {
 		p, ok := a.Providers[a.Media.Video.STTProvider]

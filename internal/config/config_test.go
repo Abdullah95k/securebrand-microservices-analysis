@@ -156,6 +156,25 @@ func TestMediaCompare(t *testing.T) {
 	}
 }
 
+// analysis.media.video.stt_max_repeats: on by default (the master, 22 Dec);
+// under three, ordinary speech would be cut.
+func TestSTTMaxRepeats(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := c.Analysis.Media.Video.STTMaxRepeats; n != 4 {
+		t.Errorf("default %d, want 4", n)
+	}
+	for n, ok := range map[int]bool{-1: false, 0: true, 2: false, 3: true, 100: true, 101: false} {
+		cc := *c
+		cc.Analysis.Media.Video.STTMaxRepeats = n
+		if err := cc.Validate(); (err == nil) != ok {
+			t.Errorf("%d: %v", n, err)
+		}
+	}
+}
+
 // batch.top_up_items as a quoted string, as a gitops values file may set
 // it: "0" turns the top-up off.
 func TestTopUpItemsQuoted(t *testing.T) {
