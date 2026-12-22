@@ -81,6 +81,12 @@ A separate step without AI, and a separate record (`analysis.source_check.v1`, k
 
 ## 5. QR codes
 
+**Built (22 December), off by default:** `analysis.media.qr`, see the [runbook](../runbooks/analysis.md#qr-codes-d-109). What changed while building:
+- **A payment code between two people keeps nothing.** It names a person, not a shop, and says so by having no business category. A shop whose code has none is treated the same.
+- **Light codes on a dark ground are read too.**
+- **The reader stops itself** after 5 seconds, or at more than 300 corner marks in a picture. Without that, a picture filled with corner marks kept the library busy for over 12 seconds, where I stopped waiting.
+- **It is faster than measured below:** about 20 ms for 1080 × 1350 without a code, 0.14 s for 12 megapixels.
+
 **Field:** `MediaAnalysis.qr_codes`.
 
 | Kind | What is stored |

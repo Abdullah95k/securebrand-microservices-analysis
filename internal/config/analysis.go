@@ -780,6 +780,16 @@ type AnalysisMedia struct {
 	DeadlineShare  float64       `koanf:"deadline_share"`
 	DeadlineWithin time.Duration `koanf:"deadline_within"`
 	Video          VideoConfig   `koanf:"video"`
+	QR             QRConfig      `koanf:"qr"`
+}
+
+// QRConfig: the QR codes in images and videos, read by a library here (the
+// owner's D-109). No link in one is opened.
+type QRConfig struct {
+	Enabled bool `koanf:"enabled"`
+	// FrameSide is the longer side a video's frames are read at (never
+	// enlarged): at the size the model gets them, most codes are too small.
+	FrameSide int `koanf:"frame_side"`
 }
 
 // VideoConfig: key frames with ffmpeg, speech-to-text through a provider.
@@ -1054,6 +1064,9 @@ func (a *Analysis) Validate() error {
 	}
 	if d := a.Dialect; d.Enabled && (!a.Audience.Enabled || d.ModelID < 0 || d.MinConfidence < 0 || d.MinConfidence > 1 || d.MaxModelMiB < 1) {
 		errs = append(errs, errors.New("analysis.dialect needs analysis.audience.enabled, model_id >= 0, min_confidence from 0 to 1, and max_model_mib >= 1 when enabled"))
+	}
+	if q := a.Media.QR; q.Enabled && (q.FrameSide < 256 || q.FrameSide > 4096) {
+		errs = append(errs, errors.New("analysis.media.qr.frame_side must be from 256 to 4096 when enabled"))
 	}
 	if a.Media.RecentFirst < 0 || a.Media.DeadlineWithin < 0 || a.Media.DeadlineShare < 0 || a.Media.DeadlineShare > 1 {
 		errs = append(errs, errors.New("analysis.media.recent_first and deadline_within must be >= 0, deadline_share from 0 to 1"))

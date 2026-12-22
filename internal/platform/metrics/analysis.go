@@ -60,6 +60,9 @@ var (
 	AnalysisMedia        = analysisCounter("media_total", "Media jobs by kind and outcome (analyzed, reused, skipped, failed_retry, failed_permanent; waiting_for_post: put back until its post is stored; provider_unavailable: the provider's circuit was open, put back without a try; unknown_format: an image in a known format not read yet (HEIC, AVIF...), put back for 6 h without a try; no_location: an announcement without a bucket or key, not queued).", "kind", "outcome")
 	AnalysisMediaAtRisk  = analysisGauge("media_ttl_at_risk", "Pending media jobs within 6h of deletion.")
 	AnalysisMediaPending = analysisGaugeVec("media_pending", "Media jobs waiting to be analysed, by type (image, video).", "type")
+	// QR codes in images and videos (D-109).
+	AnalysisQRFiles = analysisCounter("qr_files_total", "Images and videos looked at for QR codes, by outcome (found; none; gave_up: too much in the picture that looks like a code, or out of time; failed: the reader or a frame failed). The analysis goes on in every case.", "outcome")
+	AnalysisQRCodes = analysisCounter("qr_codes_total", "QR codes read in images and videos, by kind (link, phone, payment, wifi, other).", "kind")
 	// Embeddings (D-086).
 	AnalysisEmbedded     = analysisCounter("embeddings_total", "Analysed items through the embed role, by outcome (embedded; empty: no text left, dropped; failed: the embedding request failed, put back; deferred: the budget is reached, put back).", "outcome")
 	AnalysisEmbedPending = analysisGauge("embed_pending", "Analysed items waiting to be embedded.")

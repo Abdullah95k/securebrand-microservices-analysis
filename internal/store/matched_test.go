@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/abdullah95k/securebrand-contracts/conformance"
+	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 )
@@ -47,12 +48,20 @@ func TestMatchedBy(t *testing.T) {
 	}
 
 	m := mediaEvent(&MediaResult{Job: core.MediaJob{MediaID: "fb:media:1", OwnerContentID: "fb:post:1", SourceID: "fb:account:9", Kind: "photo"},
-		Result: core.MediaResult{Description: "x", Entities: []core.Entity{{ID: "asiacell", Name: "Asiacell", Type: "brand", Origin: "image", Confidence: 0.8}}},
-		Prov:   core.Provenance{Provider: "p", Model: "m", Route: core.RouteImage, AnalyzedAt: at}}, 1)
+		Result: core.MediaResult{Description: "x", Entities: []core.Entity{{ID: "asiacell", Name: "Asiacell", Type: "brand", Origin: "image", Confidence: 0.8}},
+			QRCodes: []core.QRCode{{Kind: core.QRLink, Content: "https://wa.me/9647701234567", Domain: "wa.me", Phone: "+9647701234567", FrameMS: 2000},
+				{Kind: core.QRPhone, Phone: "+9647701234567"}, {Kind: core.QRPayment, Content: "Shop", MerchantID: "S1", Withheld: true},
+				{Kind: core.QRWiFi, Content: "Cafe", Withheld: true}, {Kind: core.QROther, Withheld: true}}},
+		Prov: core.Provenance{Provider: "p", Model: "m", Route: core.RouteImage, AnalyzedAt: at}}, 1)
 	if e := m.GetEntities()[0]; e.GetMatchedBy() != "ai" || e.GetMatchScore() != 0.8 {
 		t.Fatalf("media mention %q %v", e.GetMatchedBy(), e.GetMatchScore())
 	}
 	if err := conformance.MediaAnalysis(m, conformance.Options{}); err != nil {
 		t.Fatalf("media conformance: %v", err)
+	}
+	q := m.GetQrCodes()
+	if len(q) != 5 || q[0].GetKind() != analysisv1.QrKind_QR_KIND_LINK || q[0].GetDomain() != "wa.me" || q[0].GetPhone() == "" || q[0].GetFrameMs() != 2000 ||
+		q[2].GetMerchantId() != "S1" || !q[3].GetContentWithheld() || q[4].GetKind() != analysisv1.QrKind_QR_KIND_OTHER {
+		t.Fatalf("QR codes %v", q)
 	}
 }

@@ -36,6 +36,8 @@ var (
 	Media             = metrics.AnalysisMedia
 	MediaAtRisk       = metrics.AnalysisMediaAtRisk
 	MediaPending      = metrics.AnalysisMediaPending
+	QRFiles           = metrics.AnalysisQRFiles
+	QRCodes           = metrics.AnalysisQRCodes
 	Embedded          = metrics.AnalysisEmbedded
 	EmbedPending      = metrics.AnalysisEmbedPending
 	EmbedSecs         = metrics.AnalysisEmbedSecs

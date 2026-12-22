@@ -177,7 +177,8 @@ The yes/no signals, ad types and breaches share one `flags` list in the model's 
 - `description` (one sentence) and `labels[]` (scene/objects);
 - `people_count` (no identification, never face recognition);
 - `sentiment` of the image's message;
-- `entities[]` and `topics[]` as for text.
+- `entities[]` and `topics[]` as for text;
+- `qr_codes[]` (off by default, D-109): read by a library in the media worker, not by the model.
 
 **Video:** the same, from up to 8 key frames plus an Arabic transcript. The transcript is stored, capped at 20k characters.
 

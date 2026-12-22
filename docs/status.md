@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 13:39 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 13:57 (Iraq time).*
 
 ## Where it stands
 
@@ -1072,4 +1072,10 @@
 - **22 Dec, 13:06 Iraq time: the owner's D-109:** customer screenshots, news and quote cards, QR codes. **Proposed, not built:** [the design note](master/image-analyses-plan.md) with the contract fields, about $0.04 (at most $0.13) more per 1,000 images, and what I'd leave out. It waits for the master's review.
 - **22 Dec, 13:18 Iraq time: those documents merged as `fa97d3a`** (#139), and the master accepted the plan for D-109. Its answers are at the top of [the note](master/image-analyses-plan.md). Next: QR codes, when contract v1.14.0 is tagged; I found nothing to change in its rules.
 - **22 Dec, 13:35 Iraq time: the master session runs the speech test itself.** My own attempt had failed at the start, so nothing was measured here, and I did not repeat it.
-- **22 Dec: two additions to the comparison tools.** The speech report compares servers clip by clip, so a real difference is no longer called a tie. A script makes the pairs for the first, free step of the embeddings test. The service itself is unchanged.
+- **22 Dec, 13:47 Iraq time: two additions to the comparison tools, merged as `45c6b11`** (#140). The speech report compares servers clip by clip, so a real difference is no longer called a tie. A script makes the pairs for the first, free step of the embeddings test. The service itself is unchanged.
+- **22 Dec, 13:40 Iraq time: contract v1.14.0 is tagged, and QR codes are built** (D-109, first part), off by default: `analysis.media.qr`. No migration, no new topic, no cost, and the model is asked the same as before.
+  - **To turn it on:** `enabled: true` for the media role. It adds `qr_codes` to `analysis.media.v1`; nothing else changes.
+  - **Contracts are now v1.14.0.** Two libraries are new: gozxing 0.1.1 (the reader), and golang.org/x/net used directly (domain names).
+  - **New metrics:** `sb_analysis_qr_files_total` and `sb_analysis_qr_codes_total`.
+  - **Tested on made-up pictures only.** How well it reads real photos (tilted, blurred, a logo in the middle) isn't measured.
+- **22 Dec, 13:40 Iraq time: the master asked for the speech test on longer stretches here:** 60 of 45 to 60 seconds and 6 without speech, with four systems. It is running. The master has the exact sets and the measure for the embeddings test.

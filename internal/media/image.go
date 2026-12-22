@@ -125,6 +125,15 @@ func undecodable(data []byte, err error) error {
 // than maxPixels (0 = no limit) is ErrTooLarge, judged from its header
 // before anything is decoded: a small file can claim a huge picture.
 func Resize(data []byte, maxSide, maxPixels int) ([]byte, error) {
+	src, err := decode(data, maxPixels)
+	if err != nil {
+		return nil, err
+	}
+	return shrink(src, maxSide)
+}
+
+// decode reads an image of at most maxPixels.
+func decode(data []byte, maxPixels int) (image.Image, error) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return nil, undecodable(data, err)
@@ -136,11 +145,16 @@ func Resize(data []byte, maxSide, maxPixels int) ([]byte, error) {
 	if err != nil {
 		return nil, undecodable(data, err)
 	}
-	b := src.Bounds()
-	w, h := b.Dx(), b.Dy()
-	if w <= 0 || h <= 0 {
+	if src.Bounds().Empty() {
 		return nil, ErrUndecodable
 	}
+	return src, nil
+}
+
+// shrink writes an image as JPEG, its longer side at most maxSide.
+func shrink(src image.Image, maxSide int) ([]byte, error) {
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
 	if maxSide > 0 && (w > maxSide || h > maxSide) {
 		if w >= h {
 			h = max(1, h*maxSide/w)
