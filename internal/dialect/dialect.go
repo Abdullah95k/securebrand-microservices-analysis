@@ -79,6 +79,18 @@ func (d *Detector) Detect(text string) Label {
 	return l
 }
 
+// Letters is how many letters a text has besides its links, mentions and
+// hashtags: how much there is to tell its language from.
+func Letters(text string) int {
+	n := 0
+	for _, r := range clean(text) {
+		if unicode.IsLetter(r) {
+			n++
+		}
+	}
+	return n
+}
+
 var (
 	linkRe    = regexp.MustCompile(`(?i)(https?://|www\.)\S+`)
 	mentionRe = regexp.MustCompile(`[@#][\p{L}\p{N}_.]+`)
@@ -119,7 +131,10 @@ var (
 	arabiziWords  = set("shlon", "shlonak", "shlonich", "shaku", "maku", "wallah", "walla", "wallahi", "habibi", "habibti", "inshallah", "insha", "yalla", "yallah", "akhi", "ukhti", "mashallah", "khosh", "hwaya", "kulish", "kolish", "3ad", "ya3ni")
 	englishWords  = set("the", "and", "is", "are", "you", "to", "of", "for", "in", "it", "this", "that", "with", "my", "your", "not", "be", "have", "was", "so", "but", "what", "good", "thanks", "thank", "love", "nice", "please", "very", "we", "they", "all")
 	turkishWords  = set("ve", "bir", "bu", "için", "çok", "ile", "ben", "sen", "değil", "var", "yok", "güzel", "teşekkür", "teşekkürler", "ama", "gibi", "daha", "nasıl", "neden", "şey")
-	kurmanjiWords = set("û", "ji", "ku", "di", "bi", "ez", "tu", "em", "hûn", "wan", "min", "te", "wî", "wê", "jî", "çi", "heval", "spas", "bijî", "kurdistan", "gelek", "baş", "ye", "in")
+	kurmanjiWords = set("û", "hûn", "wî", "wê", "jî", "çi", "heval", "hevalno", "spas", "bijî", "gelek", "baş", "rojbaş")
+	// Short words other languages have too ("24 min", "tu", "di"): one
+	// alone says nothing.
+	kurmanjiShort = set("ji", "ku", "di", "bi", "ez", "tu", "em", "wan", "min", "te", "ye")
 )
 
 func set(ws ...string) map[string]bool {
@@ -181,6 +196,9 @@ func Language(text string) (lang string, arabizi bool) {
 		if kurmanjiWords[w] {
 			kmr += 2
 		}
+		if kurmanjiShort[w] {
+			kmr++
+		}
 		for _, r := range w {
 			switch r {
 			case 'ğ', 'ı', 'ö', 'ü':
@@ -192,6 +210,9 @@ func Language(text string) (lang string, arabizi bool) {
 	}
 	if az+digitWords >= 2 || (az+digitWords == 1 && len(words) <= 3) {
 		return Arabic, true
+	}
+	if kmr < 2 {
+		kmr = 0
 	}
 	best, score := Other, 0
 	for _, c := range []struct {

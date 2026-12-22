@@ -25,6 +25,15 @@ func TestLanguage(t *testing.T) {
 		{"this is very good thanks", English, false},
 		{"bu çok güzel teşekkürler", Turkish, false},
 		{"spas heval, ez baş im", Kurmanji, false},
+		{"Rojbaş hevalno, hûn çawa ne?", Kurmanji, false},
+		{"Bi xêr hatî", Kurmanji, false},
+		{"di nav de em hatin", Kurmanji, false},
+		// English captions, not Kurmanji's "in"; a place isn't a language.
+		{"Now in Baghdad", English, false},
+		{"Made in Germany", English, false},
+		{"iPhone 17 in Iraq, 24 min", English, false},
+		{"Erbil Kurdistan", Other, false},
+		{"24 min", Other, false},
 		{"xyzzy plugh", Other, false},
 		{"😂😂👍", "", false},
 		{"https://example.com/a/b @someone #tag", "", false},
@@ -280,5 +289,13 @@ func TestRun(t *testing.T) {
 	}
 	if ev.Items != c.Test || ev.Accuracy < 0.9 || m.Features() == 0 {
 		t.Fatalf("evaluation %+v", ev)
+	}
+}
+
+func TestLetters(t *testing.T) {
+	for text, want := range map[string]int{"": 0, "سلام 123 😂": 4, "#kurdistan https://x.y/abc @me ok": 2} {
+		if n := Letters(text); n != want {
+			t.Errorf("%q: %d letters, want %d", text, n, want)
+		}
 	}
 }

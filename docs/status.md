@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 15:10 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 15:18 (Iraq time).*
 
 ## Where it stands
 
@@ -1106,3 +1106,8 @@
   - **The result says so:** "…" in the text and `transcript_cut` in the stored result. New metric: `sb_analysis_transcripts_cut_total`.
   - **Tried on the 264 texts of the speech test:** it shortens 12 looping ones, all Whisper's, and leaves the other 252 as they were.
   - **A correction:** the test had missed loops of a single letter. Today's Whisper looped on 7 of the clips, not 4, and batched mode on 9, not 5. Cohere's figures stay at 1 and 0.
+- **22 Dec, 15:16 Iraq time: that cut is merged** (#145, `bc03e05`).
+- **22 Dec, 15:18 Iraq time: probably Kurdish videos are counted** (the master's yes of 15:01). No speech model here knows Kurdish.
+  - `sb_analysis_kurdish_videos_total{by,outcome}` counts videos without captions whose post, or whose account's latest posts, are Kurdish.
+  - `analysis.media.video.skip_kurdish` (off) leaves their transcript empty. Off, nothing changes in what is transcribed.
+  - The language rules took English captions with the word "in" ("Made in Germany") for Kurmanji. Fixed; short comments like that get the right language label from now on, too.

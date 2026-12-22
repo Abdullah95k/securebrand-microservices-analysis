@@ -89,6 +89,7 @@ var (
 	Transcribed       = metrics.AnalysisTranscriptions
 	STTDeferred       = metrics.AnalysisSTTDeferred
 	TranscriptsCut    = metrics.AnalysisTranscriptsCut
+	KurdishVideos     = metrics.AnalysisKurdishVideos
 	OutboxBacklog     = metrics.AnalysisOutboxBacklog
 	Published         = metrics.AnalysisPublished
 	PublishFailed     = metrics.AnalysisPublishFailed

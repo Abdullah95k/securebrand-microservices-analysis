@@ -604,6 +604,18 @@ func (s *Store) OwnerContext(ctx context.Context, ownerID string) (Owner, error)
 	return o, nil
 }
 
+// KurdishPosts reads the language of an account's latest analysed posts (at
+// most n, of the last 90 days): how many are Kurdish, of how many with a
+// language.
+func (s *Store) KurdishPosts(ctx context.Context, sourceID string, n int) (kurdish, posts int, err error) {
+	err = s.DB.QueryRow(ctx, `SELECT count(*) FILTER (WHERE lang IN ('ckb', 'kmr')), count(*) FROM (
+			SELECT lang FROM analysis.analyses
+			WHERE is_current AND source_id = $1 AND kind = 'post' AND created_at > now() - interval '90 days'
+				AND coalesce(lang, 'none') <> 'none'
+			ORDER BY created_at DESC LIMIT $2) p`, sourceID, n).Scan(&kurdish, &posts)
+	return kurdish, posts, err
+}
+
 // PendingMedia counts media jobs waiting to be analysed, by kind.
 func (s *Store) PendingMedia(ctx context.Context) (map[string]int64, error) {
 	rows, err := s.DB.Query(ctx, `SELECT kind, count(*) FROM analysis.media_jobs WHERE state = 'pending' GROUP BY kind`)
