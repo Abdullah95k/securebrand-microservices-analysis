@@ -579,7 +579,7 @@ Example retrieval returns at most 20 texts per call, with phones and e-mails mas
   - 35M vectors × 1024 dims × 2 bytes (`halfvec`) ≈ 70 GB/year plus an HNSW index of similar size;
   - Matryoshka truncation to 256 dims ≈ 18 GB/year.
 - **Store:** start with pgvector on posts only (5M/year), and move to ClickHouse's vector index or Qdrant beyond ~50M vectors.
-- **Evaluation before choosing:** build ~200 search queries (Arabic MSA, Iraqi dialect, Arabizi, English, and cross-lingual such as "network outage" → Arabic comments) with relevance judgements from the labeller. Measure recall@10 and nDCG@10 per model: Gemini Embedding 2, BGE-M3, multilingual-e5-large and Voyage. The harness has the place for it (`sb-eval retrieval`, planned).
+- **Evaluation before choosing:** build ~200 search queries (Arabic MSA, Iraqi dialect, Arabizi, English, and cross-lingual such as "network outage" → Arabic comments) with relevance judgements from the labeller. Measure recall@10 and nDCG@10 per model: Gemini Embedding 2, BGE-M3, multilingual-e5-large and Voyage. `sb-eval retrieval` compares models on labelled pairs of texts instead (built 22 December 2026; [guide](../analysis/evaluation.md)).
 
 ## 13. Erasure and privacy
 
@@ -776,7 +776,7 @@ Result: lean **$3.7k / $9.2k / $25.9k** at 100M / 300M / 1B (taking the cheaper 
   - **agent access:** views with per-client scoping, and read-only agent roles with limits;
   - **search and metrics:** Arabic full-text search; Prometheus metrics and alert rules ([runbook](../runbooks/analysis.md));
   - **commands:** `migrate`, `entities`, `sources`, `reanalyze`, `replay-failed`, `agent-role`, `rollups`.
-- **`cmd/sb-eval`** ([guide](../analysis/evaluation.md)): `sample`, `label` (web tool), `agreement`, `run`, `report`, `calibrate`, `cost`. Plus the [labelling guide](../analysis/labelling-guide.md) and a synthetic gold example.
+- **`cmd/sb-eval`** ([guide](../analysis/evaluation.md)): `sample`, `label` (web tool), `agreement`, `run`, `report`, `calibrate`, `cost`, and since 22 December 2026 `speech`, `speech-report`, `retrieval` and `classify`. Plus the [labelling guide](../analysis/labelling-guide.md) and a synthetic gold example.
 - **Deployment:**
   - **Local tests:** a test stack of its own (`deploy/dev/compose.yml`: Postgres, Redpanda, Valkey).
   - **Pilot:** a Compose project of its own (`deploy/analysis/compose.yml`, image `sb-analysis:dev`), run from its own checkout of this repository next to the fbs pilot. It joins the pilot's network to read Redpanda and keep its `analysis` schema in the pilot's Postgres. It creates only its own topics (`content.*`, `analysis.*`), so fbs's restarts never touch it and it never touches fbs. Nothing is sent before the owner runs `make analysis-up`; `make analysis-stats` gives counts only.

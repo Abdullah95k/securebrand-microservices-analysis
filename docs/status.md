@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 12:30 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 12:27 (Iraq time).*
 
 ## Where it stands
 
@@ -1050,9 +1050,16 @@
 - **22 Dec, 12:12 Iraq time: the master said yes to the first step**, with a changed list of models to test: Gemma 4 26B-A4B and 12B for posts; CAMeLBERT on CPU for every comment, **added to** Haiku, not in its place; Cohere Transcribe 2.0, Jais-ASR and a Whisper fine-tune for speech; two small embedding models; GlotLID v4 for language.
   - No paid calls, no route changed, D-094 (OpenAI embeddings) stays.
   - **Waiting for the owner:** who makes the human labels, whether a media sample may be kept past 72 hours, and the legal check on training from Haiku's answers. Nothing that depends on them is built, and nothing is trained.
-- **22 Dec: the model-server template built** (runbook, "Model servers of our own"). One entry in the chart's values is one server, on CPU or on a graphics card. **Empty by default**, and today's chart output is unchanged, line for line.
+- **22 Dec, 12:24 Iraq time: the model-server template merged as `468edd3`** (#137; runbook, "Model servers of our own"). One entry in the chart's values is one server, on CPU or on a graphics card. **Empty by default**, and today's chart output is unchanged, line for line.
   - The image is pinned by digest and the model by commit; the chart refuses anything else.
   - Servers sharing a card each state their part of its memory, and the chart refuses more than the whole.
   - `whisper`, `faces` and `embed` can be placed on a chosen machine (`nodeSelector`, `tolerations`).
   - **Never run on a real card yet.**
   - **Fixed on the way:** 12 of the chart checks in CI passed even when what they check was wrong. All of them hold now.
+- **22 Dec: the comparison tools for our own models built** ([guide](analysis/evaluation.md), "Our own models" and "Speech-to-text"). New commands of `sb-eval`; the service itself is unchanged.
+  - `speech` and `speech-report`: word and character errors, names that came through, repeating, text written on clips without speech, speed.
+  - `retrieval`: embedding models on labelled pairs (same story, same topic, different), and texts a second.
+  - `classify`: a comment classifier on the same gold set and in the same report as the AI models.
+  - `run --url` and `--resume`: a model on our own server, also a slow one on CPU, going on after a stop.
+  - **Nothing has been measured with them yet:** the labels and clips wait for the owner. No paid call was made.
+  - **Today's Whisper** already has voice detection on. Conditioning on previous text is on too, and only the server's batched mode turns it off, so the test compares both settings.

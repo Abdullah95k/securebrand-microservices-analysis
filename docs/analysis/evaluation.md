@@ -142,11 +142,93 @@ docker run --rm -v /srv/securebrand/gold:/gold --entrypoint /usr/local/bin/sb-ev
 
 The recommendation, with the measured yearly cost at 100M / 300M / 1B items, goes in the design document (section 16) once these numbers exist.
 
+## Our own models
+
+These commands compare open models on our own servers with today's (the plan agreed on 22 December 2026). Each takes a server's address, so it also works for a server that no route uses yet: see "Model servers of our own" in [the runbook](../runbooks/analysis.md). Nothing here changes a route.
+
+**A server's address with `--url`:** the service `http://<release>-model-<name>:8000` inside the cluster, or a forwarded port. Input and output files with people's words are refused inside a git checkout.
+
+### Posts, comments and images
+
+`sb-eval run` as in section 3, with the server's address:
+
+```bash
+sb-eval run --gold gold.labels.jsonl --out own.jsonl --provider own --url http://127.0.0.1:8080/v1 --model <model> --effort "" --parallel 1 --resume
+```
+
+- **Accuracy needs no graphics card.** The same model at 4-bit in llama.cpp on a CPU gives the scores; only the speed must be measured on the card. A 4-bit GGUF file and the card's 4-bit file are made differently, so repeat about 50 items on the card before deciding.
+- **It is slow on a CPU:** `--parallel 1`, and `--timeout` is 30 minutes for one request by default. Use `--group 1` or `--group 5`.
+- **`--resume` goes on after a stop:** it leaves out the items already answered with the same settings. A failed request that is answered later isn't counted as an error.
+- **On the shared server this is heavy work:** it needs the owner's yes, a limit on its processors, and a quiet hour.
+- **Text in images** is measured in the same run ("OCR keyword recall"), from the gold file's `ocr_contains`.
+
+### A comment classifier
+
+A small classifier (CAMeLBERT, for example) gives a few labels for every comment. It is measured on the same gold set and in the same report as the AI models; labels it doesn't give show as "–".
+
+```bash
+sb-eval classify --gold gold.labels.jsonl --out own.jsonl --url http://127.0.0.1:8000 --model <name>
+```
+
+The server answers `POST /v1/classify` with one item per text, in order:
+
+```json
+{"items": [{"sentiment": {"label": "negative", "score": 0.93}, "sarcasm": {"label": "no", "score": 0.98}}]}
+```
+
+The labels are `sentiment`, `intent`, `emotion`, `toxicity`, `lang`, `dialect` (the analysis's own values) and `sarcasm`, `spam`, `urgent` (`yes` or `no`). Any other value is an error. A language model such as GlotLID is measured the same way, with `lang` only and its Arabic labels folded to `ar`. No such server exists yet. It reads each comment alone, while the AI models also see the post and the parent comment.
+
+### Embeddings
+
+```bash
+sb-eval retrieval --pairs pairs.jsonl --out scores.jsonl --url http://127.0.0.1:8080 --model <model>
+```
+
+- **The pairs file** has one pair a line: `{"id":"1","a":"<text>","b":"<text>","same":"story"}`. `same` is `story` (the same event or announcement), `topic` (the same subject only) or `different`. Hard pairs decide the test: the same company in two different stories, or one story in dialect and in formal Arabic.
+- **What it reports:**
+  - **Same story AUC:** the chance that a same-story pair is closer than another pair. 50% is guessing.
+  - **Grouping F1:** how well one threshold groups the pairs. The threshold is chosen on one half and scored on the other.
+  - **Search:** how often the right text comes first, or in the first 10. With few pairs this is easy for every model.
+  - **Speed:** texts a second on that server.
+- **`--api openai`** is for servers with OpenAI's API (`--url .../v1`), with `--dims 1024` for the length. A hosted API is a paid call, so it needs the owner's yes; its key goes in `SB_EVAL_EMBED_API_KEY`.
+- **`--query-prefix`:** Qwen3-Embedding and Harrier want an instruction before the question, not before the texts searched: `--query-prefix $'Instruct: Find posts about the same story\nQuery: '`. Measure such a model with and without it, under two names (`--name`).
+
 ## Speech-to-text (videos)
 
-Iraqi-dialect transcription quality is unknown, so measure it before choosing:
-1. Collect 20-30 short public videos with speech.
-2. Write reference transcripts.
-3. Compare the word error rate of `gpt-4o-mini-transcribe` (OpenAI-compatible), Gemini 3.5 Transcribe, and an own Whisper large-v3-turbo server (faster-whisper with an OpenAI-compatible API; provider `whisper` in `configs/default.yaml`).
+Iraqi-dialect transcription quality is unknown, so it is measured before choosing.
 
-Above ~150M text items a year the own server is the cheaper option (~$2k a year against ~$3.9k on Gemini 3.5 Transcribe at 300M items, ~$13k at 1B; design section 9). It is chosen only if its word error rate is close to the best API's. This harness does not automate the comparison yet.
+**Compared, all on our own servers** (no audio leaves them: decision 20):
+
+| Server | Setting |
+|---|---|
+| Whisper large-v3-turbo as it runs today | voice detection on, conditioning on previous text on |
+| The same Whisper, batched | `WHISPER__USE_BATCHED_MODE=true`: voice detection on, conditioning off |
+| Cohere Transcribe 2.0, and its nano version | vLLM needs the `-vllm` repository of the model |
+| Jais-ASR | |
+| A Whisper turbo fine-tuned on Arabic dialects (`oddadmix/whisper-large-v3-turbo-arabic-dialectal-v2`) | to be converted to CTranslate2 first |
+
+Today's server (Speaches 0.8.3) turns voice detection on by itself. It has no request setting for conditioning on previous text, which can make Whisper repeat itself; only its batched mode turns that off (read in the source of Speaches 0.8.3 and faster-whisper 1.1.1).
+
+**Kurdish:** Whisper has no Kurdish, neither Sorani nor Kurmanji (its language list in faster-whisper's source), and neither has Cohere Transcribe 2.0 (its card lists 14 languages). Production tells Whisper that every video is Arabic, so a Kurdish video without captions gets Arabic-looking text, stored as `ar`. That text is likely wrong, and nothing marks it as doubtful. How many videos this concerns isn't measured. Kurdish work is postponed (D-104).
+
+**The test:**
+1. **Clips:** about 30 public Iraqi videos of a minute, without captions (news, street interviews, comedy, adverts; Baghdad, Mosul, Basra), and a few with music or noise only.
+2. **The correct text, typed by a native Iraqi speaker** who doesn't see a machine's version, which would pull them towards it: 3 to 5 hours (estimate). **Waits for the owner:** who types it, and whether clips may be kept past 72 hours.
+3. **The clips file,** outside git, one line a clip, with the sound cut as production does (mono, 16 kHz): `{"id":"1","audio":"1.mp3","text":"<what is said>","names":["<brand, person or place said>"],"group":"baghdad","seconds":60}`. `text` is empty for a clip without speech.
+
+```bash
+sb-eval speech --clips clips.jsonl --out transcripts.jsonl --url http://127.0.0.1:8000/v1 --model <model> --system <name in the report>
+```
+
+```bash
+sb-eval speech-report --clips clips.jsonl transcripts.jsonl
+```
+
+**The report:**
+- **Word errors,** with a 95% interval: wrong, missing and added words over the words said. Letters and marks that people write differently (hamza, taa marbuta, vowel marks, digits) aren't errors. Dialect has no fixed spelling, so **character errors** are shown too.
+- **Capped word errors:** the same, with at most every word of a clip wrong, so one repeating clip doesn't decide the comparison.
+- **Names written:** the share of the names said that came through. They matter most to us.
+- **Looped clips,** and **text written on clips without speech.**
+- **Speed,** in seconds of sound per second.
+
+With about 4,000 spoken words, a gap of under roughly 5 points between two servers doesn't decide anything (estimate).

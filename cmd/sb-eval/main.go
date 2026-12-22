@@ -7,6 +7,10 @@
 //	sb-eval report   --gold FILE results*.jsonl
 //	sb-eval calibrate --gold FILE --model claude-haiku-5-5 results.jsonl > calibration/claude-haiku-5-5.yaml
 //	sb-eval cost     [--measured results.jsonl]
+//	sb-eval speech   --clips FILE --url http://HOST/v1 --model ID --out transcripts.jsonl
+//	sb-eval speech-report --clips FILE transcripts.jsonl
+//	sb-eval retrieval --pairs FILE --url http://HOST --model ID --out scores.jsonl
+//	sb-eval classify --gold FILE --url http://HOST --model NAME --out results.jsonl
 //
 // Gold files hold personal data: keep them on the server, never in git.
 package main
@@ -32,11 +36,12 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/pg"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider/openaicompat"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider/registry"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/taxonomy"
 )
 
-const usage = `usage: sb-eval <sample|silver|label|agreement|run|report|calibrate|cost> [flags]   (sb-eval <command> -h for flags)`
+const usage = `usage: sb-eval <sample|silver|label|agreement|run|report|calibrate|cost|speech|speech-report|retrieval|classify> [flags]   (sb-eval <command> -h for flags)`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -63,6 +68,14 @@ func main() {
 		err = silver(ctx, os.Args[2:])
 	case "agreement":
 		err = agreement(os.Args[2:])
+	case "speech":
+		err = speech(ctx, os.Args[2:])
+	case "speech-report":
+		err = speechReport(os.Args[2:])
+	case "retrieval":
+		err = retrieval(ctx, os.Args[2:])
+	case "classify":
+		err = classify(ctx, os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown command %q\n%s", os.Args[1], usage)
 	}
@@ -198,6 +211,9 @@ func run(ctx context.Context, args []string) error {
 	fs.BoolVar(&rc.MaskPII, "mask-pii", true, "mask phones and e-mails, as production does")
 	fs.IntVar(&rc.Parallel, "parallel", 4, "parallel real-time requests")
 	limit := fs.Int("limit", 0, "only the first N labelled items (0 = all)")
+	url := fs.String("url", "", "a server of our own with an OpenAI-style API, e.g. http://127.0.0.1:8080/v1; --provider is then its name in the report")
+	resume := fs.Bool("resume", false, "leave out the items --out already has an answer for, with the same settings")
+	timeout := fs.Duration("timeout", 30*time.Minute, "with --url: longest wait for one request (a model on the CPU is slow)")
 	_ = fs.Parse(args)
 	if *gold == "" || *out == "" {
 		return fmt.Errorf("--gold and --out are required")
@@ -214,6 +230,16 @@ func run(ctx context.Context, args []string) error {
 	if *limit > 0 && *limit < len(items) {
 		items = items[:*limit]
 	}
+	if *url != "" && rc.Provider == "anthropic" {
+		rc.Provider = "own" // not the flag's default: the report must not mix them up
+	}
+	if *resume {
+		done, err := eval.ReadRequests(*out)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		items = eval.Unanswered(items, done, rc)
+	}
 	tax, err := taxonomy.Load(cfg.Analysis.TaxonomyFile)
 	if err != nil {
 		return err
@@ -225,6 +251,9 @@ func run(ctx context.Context, args []string) error {
 	providers, err := registry.New(cfg.Analysis.Providers)
 	if err != nil {
 		return err
+	}
+	if *url != "" {
+		providers.Add(rc.Provider, openaicompat.New(openaicompat.Config{Name: rc.Provider, BaseURL: *url, Timeout: *timeout}), false, 0)
 	}
 	f, err := os.OpenFile(*out, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) // #nosec G304 -- operator-named file
 	if err != nil {

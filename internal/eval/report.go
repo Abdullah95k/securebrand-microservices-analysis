@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -47,7 +48,10 @@ func DecodeRequests(rd io.Reader) ([]Request, error) {
 
 // Scores summarises one configuration.
 type Scores struct {
-	Config      string
+	Config string
+	// Fields: the only labels this configuration gives (a classifier's
+	// heads); empty: all.
+	Fields      []string
 	Items       int // labelled text items with a prediction slot
 	Coverage    float64
 	RefusalRate float64 // requests
@@ -103,13 +107,18 @@ func Score(gold []Item, reqs []Request) []Scores {
 	}
 	var out []Scores
 	for _, k := range sortedKeys(cfgs) {
-		out = append(out, scoreConfig(k, cfgs[k], byID))
+		out = append(out, scoreConfig(k, withoutRetried(cfgs[k]), byID))
 	}
 	return out
 }
 
 func scoreConfig(name string, reqs []Request, gold map[string]Item) Scores {
 	s := Scores{Config: name}
+	for _, r := range reqs {
+		if len(r.Fields) > 0 {
+			s.Fields = r.Fields
+		}
+	}
 	var (
 		gs, ps                     []string
 		gl                         []Label
@@ -309,16 +318,25 @@ func setCounts(gold, pred []string, c *[3]int) {
 // WriteReport prints the comparison as Markdown tables.
 func WriteReport(w io.Writer, scores []Scores) {
 	pct := func(x float64) string { return fmt.Sprintf("%.1f", 100*x) }
+	// only is x for a configuration that gives the label, a dash otherwise.
+	only := func(s Scores, field, x string) string {
+		if len(s.Fields) > 0 && !slices.Contains(s.Fields, field) {
+			return "–"
+		}
+		return x
+	}
 	_, _ = fmt.Fprintln(w, "| Configuration | Items | Coverage % | Sentiment macro-F1 (95% CI) | 3-class F1 | Aspect F1 | Tracked aspect F1 | Entity F1 | Linking % | Topic micro-F1 | Top-level topic F1 | Intent F1 | Lang % | Dialect % |")
 	_, _ = fmt.Fprintln(w, "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
 	for _, s := range scores {
 		if s.Items == 0 {
 			continue
 		}
-		_, _ = fmt.Fprintf(w, "| %s | %d | %s | %s (%s–%s) | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", s.Config, s.Items, pct(s.Coverage),
-			pct(s.SentF1), pct(s.SentCI[0]), pct(s.SentCI[1]), pct(s.Sent3F1), pct(s.Entities.Aspect.F1), pct(s.Entities.TrackedAspect.F1),
-			pct(s.Entities.Entities.F1), pct(s.Entities.Linking), pct(s.Topics.Micro.F1), pct(s.Topics.TopLevel.F1), pct(s.IntentF1),
-			pct(s.LangAcc), pct(s.DialectAcc))
+		_, _ = fmt.Fprintf(w, "| %s | %d | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", s.Config, s.Items, pct(s.Coverage),
+			only(s, "sentiment", fmt.Sprintf("%s (%s–%s)", pct(s.SentF1), pct(s.SentCI[0]), pct(s.SentCI[1]))), only(s, "sentiment", pct(s.Sent3F1)),
+			only(s, "entities", pct(s.Entities.Aspect.F1)), only(s, "entities", pct(s.Entities.TrackedAspect.F1)),
+			only(s, "entities", pct(s.Entities.Entities.F1)), only(s, "entities", pct(s.Entities.Linking)),
+			only(s, "topics", pct(s.Topics.Micro.F1)), only(s, "topics", pct(s.Topics.TopLevel.F1)), only(s, "intent", pct(s.IntentF1)),
+			only(s, "lang", pct(s.LangAcc)), only(s, "dialect", pct(s.DialectAcc)))
 	}
 	_, _ = fmt.Fprintln(w)
 	_, _ = fmt.Fprintln(w, "| Configuration | Toxic F1 | Sarcasm F1 | Spam F1 | Urgent F1 | Ad F1 | Ad type % | Legal F1 (any) | Legal category F1 | Emotion % | USD / 1k items | Tokens in / cached / out per item | Latency p50 / p95 ms | Refusals % | Errors % |")
@@ -328,8 +346,9 @@ func WriteReport(w io.Writer, scores []Scores) {
 			continue
 		}
 		_, _ = fmt.Fprintf(w, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | $%.4f | %.0f / %.0f / %.0f | %d / %d | %s | %s |\n", s.Config,
-			pct(s.Toxic.F1), pct(s.Sarcasm.F1), pct(s.Spam.F1), pct(s.Urgent.F1), pct(s.Ad.F1), pct(s.AdTypeAcc), pct(s.Legal.F1),
-			pct(s.LegalCat.F1), pct(s.EmotionAcc), s.USDPer1K,
+			only(s, "toxicity", pct(s.Toxic.F1)), only(s, "sarcasm", pct(s.Sarcasm.F1)), only(s, "spam", pct(s.Spam.F1)), only(s, "urgent", pct(s.Urgent.F1)),
+			only(s, "ad", pct(s.Ad.F1)), only(s, "ad", pct(s.AdTypeAcc)), only(s, "legal", pct(s.Legal.F1)),
+			only(s, "legal", pct(s.LegalCat.F1)), only(s, "emotion", pct(s.EmotionAcc)), s.USDPer1K,
 			s.TokensIn, s.TokensCached, s.TokensOut, s.LatencyP50MS, s.LatencyP95MS, pct(s.RefusalRate), pct(s.ErrorRate))
 	}
 	images := false
