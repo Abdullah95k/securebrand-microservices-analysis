@@ -429,33 +429,8 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 	if err != nil {
 		return nil, err
 	}
-	if len(pics) > 0 {
-		if err := s.ackPendingMedia(ctx, tx, `media_id = ANY($1)`, pics, consumer); err != nil {
-			return nil, err
-		}
-		if err := exec("picture_mentions", `DELETE FROM analysis.entity_mentions WHERE content_id = ANY(
-			SELECT 'media:' || m FROM unnest($1::text[]) AS m)`, pics); err != nil {
-			return nil, err
-		}
-		if err := exec("picture_analyses", `DELETE FROM analysis.media_analyses WHERE media_id = ANY($1)`, pics); err != nil {
-			return nil, err
-		}
-		fs, err := eraseFaces(ctx, tx, `media_id = ANY($1)`, pics)
-		if err != nil {
-			return nil, err
-		}
-		for k, v := range fs {
-			stats["picture_"+k] += v
-		}
-		if err := exec("pictures", `DELETE FROM analysis.media_jobs WHERE media_id = ANY($1)`, pics); err != nil {
-			return nil, err
-		}
-		// E2: their records still waiting to be published (with its
-		// names) go too; analysis.media.v1 isn't compacted, so nothing
-		// more is sent for them.
-		if err := exec("", `DELETE FROM analysis.outbox WHERE topic = $1 AND key = ANY($2)`, topics.AnalysisMedia, pics); err != nil {
-			return nil, err
-		}
+	if err := s.erasePictures(ctx, tx, pics, consumer, stats); err != nil {
+		return nil, err
 	}
 	// What was filed as a post under its number goes; the comments on it
 	// and its files move off that ID.

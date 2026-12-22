@@ -59,7 +59,6 @@ func mediaRows(t *testing.T, s *Store, id string) (rows map[string]map[string]an
 func TestSoundCoverAccountsEmptied(t *testing.T) {
 	s := applyStore(t)
 	ctx := context.Background()
-	migrateTo(t, s, 46)
 
 	job := func(id, platform, owner, account, role string) core.MediaJob {
 		return core.MediaJob{MediaID: id, OwnerContentID: owner, SourceID: account, Platform: platform, Kind: "image", Role: role,
@@ -93,6 +92,7 @@ func TestSoundCoverAccountsEmptied(t *testing.T) {
 		before[id], _ = mediaRows(t, s, id)
 	}
 
+	migrateTo(t, s, 46)
 	if err := Migrate(ctx, s.DB); err != nil {
 		t.Fatal(err)
 	}

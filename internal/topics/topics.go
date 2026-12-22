@@ -21,10 +21,13 @@ const (
 	ContentMediaReady     = "content.media.ready.v1"
 	ContentMediaProcessed = "content.media.processed.v1"
 	ContentMediaDeleted   = "content.media.deleted.v1"
-	AnalysisResult        = "analysis.result.v1"
-	AnalysisMedia         = "analysis.media.v1"
-	AnalysisAuthor        = "analysis.author.v1"
-	AnalysisTopic         = "analysis.topic.v1"
+	// Every media file's record. Only the records without a value are read
+	// (analysis.erasure.withdrawn_media), in a consumer group of their own.
+	ContentMedia   = "content.media.v1"
+	AnalysisResult = "analysis.result.v1"
+	AnalysisMedia  = "analysis.media.v1"
+	AnalysisAuthor = "analysis.author.v1"
+	AnalysisTopic  = "analysis.topic.v1"
 	// Compacted, keyed by keyword ID; a tombstone when a keyword leaves
 	// the list (contracts v1.3.0).
 	AnalysisKeywordVariants = "analysis.keyword_variants.v1"

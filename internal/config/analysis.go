@@ -892,6 +892,12 @@ type AnalysisErasure struct {
 	// replacement ID), in its own consumer group, ConsumerGroup.
 	Lifecycle     bool   `koanf:"lifecycle"`
 	ConsumerGroup string `koanf:"consumer_group"`
+	// WithdrawnMedia, with Lifecycle, also reads content.media.v1 in its own
+	// consumer group, WithdrawnGroup, for the records without a value only: a
+	// collector withdraws the cover of an erased person's sound that way,
+	// when it never told us the maker.
+	WithdrawnMedia bool   `koanf:"withdrawn_media"`
+	WithdrawnGroup string `koanf:"withdrawn_group"`
 	// HashKey keys the hash an erased account is remembered by, so its
 	// later content gets the same replacement: hex, at least 32 bytes (the
 	// platform's is 64 hex characters, derived from its seed), secret (the
@@ -935,6 +941,9 @@ func (a *Analysis) Validate() error {
 	}
 	if a.Erasure.Lifecycle && a.Erasure.ConsumerGroup == "" {
 		errs = append(errs, errors.New("analysis.erasure.consumer_group is required with analysis.erasure.lifecycle"))
+	}
+	if a.Erasure.Lifecycle && a.Erasure.WithdrawnMedia && a.Erasure.WithdrawnGroup == "" {
+		errs = append(errs, errors.New("analysis.erasure.withdrawn_group is required with analysis.erasure.withdrawn_media"))
 	}
 	switch a.Erasure.Mode {
 	case ErasureApply, ErasureRecord, ErasureOff:

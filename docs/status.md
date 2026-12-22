@@ -1133,3 +1133,9 @@
   - **Migration `00047`** empties the account and changes nothing else. On the new, empty database it does nothing; on a restored old one it corrects what is there. It has to run before the first record from a collector with the fix; the master pins both together.
   - **Nothing disappears for our team:** faces, analyses and pictures stay, and no view or list finds a sound's cover by that account.
   - **A known limit:** a cover whose maker nobody told us isn't found by an erasure.
+- **22 Dec, 17:12 Iraq time: the emptied accounts are merged** (#150, `3b40082`), sent to the master to pin in place of `da32dc4`.
+- **22 Dec, 17:14 Iraq time: a sound's cover goes when its collector withdraws it** (the master's request of 17:02; needed before `apply`, not for the pin). It closes most of the known limit above: TikTok's collector learns some makers later than it told us, and on an erasure it sends a record without a value on `content.media.v1` for the cover.
+  - **New reader:** the ingest role reads that topic in its own consumer group `analysis-withdrawn-media`, only the records without a value. On by default; in `record` it only notes the ID.
+  - **In `apply`:** the cover goes with its analysis, faces and crops, and stays away if it is announced again. Files we hold as anything else aren't touched.
+  - **New:** migration `00048` (`analysis.withdrawn_media`), one metric. Runbook: "Erasure".
+  - **What stays open:** a cover whose maker the collector never learns; it sends nothing for that one.

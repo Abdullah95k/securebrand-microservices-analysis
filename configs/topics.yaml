@@ -11,6 +11,8 @@ topics:
   - {name: content.media.ready.v1,     partitions: 24, retention: 168h}
   - {name: content.media.processed.v1, partitions: 24, retention: 168h}
   - {name: content.media.deleted.v1,   partitions: 24, retention: 168h}
+  # Only its records without a value are read (analysis.erasure.withdrawn_media).
+  - {name: content.media.v1,           partitions: 24, retention: 168h}
   # Read when analysis.candidates.enabled: accounts' profiles (bios) and
   # discovery's candidates; accounts' profiles also when
   # analysis.location.enabled, in a group of their own.

@@ -94,12 +94,12 @@ func (m *MediaJob) Describes(id string) bool {
 	if id == "" {
 		return false
 	}
-	return (m.Role == "profile_picture" || m.Role == "banner") && m.OwnerContentID == id || m.SourceID == id && m.soundCover()
+	return (m.Role == "profile_picture" || m.Role == "banner") && m.OwnerContentID == id || m.SourceID == id && m.SoundCover()
 }
 
-// soundCover reports whether the file is a picture that belongs to a sound
+// SoundCover reports whether the file is a picture that belongs to a sound
 // ("tt:audio:<id>").
-func (m *MediaJob) soundCover() bool {
+func (m *MediaJob) SoundCover() bool {
 	_, rest, _ := strings.Cut(m.OwnerContentID, ":")
 	return m.Kind == "image" && strings.HasPrefix(rest, "audio:")
 }

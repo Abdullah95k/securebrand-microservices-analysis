@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/abdullah95k/securebrand-contracts/conformance"
+	contentv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/content/v1"
 	lifecyclev1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/lifecycle/v1"
+	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -19,7 +21,9 @@ import (
 // in its own consumer group. In apply mode an account's request records
 // its suppression entry and is done, without keeping the subject's ID; a
 // person's is applied; a record that isn't a personal-data erasure is
-// refused. Each is answered on lifecycle.erasure_outcomes.v1.
+// refused. Each is answered on lifecycle.erasure_outcomes.v1. A record
+// without a value on content.media.v1, read in a group of its own, is noted
+// as withdrawn; one with a value isn't.
 func TestPersonalErasureEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -37,12 +41,20 @@ func TestPersonalErasureEndToEnd(t *testing.T) {
 	pf.send(ctx, topics.LifecycleErasure, "person:7", &lifecyclev1.Erasure{EventId: "e3", RequestId: "r3",
 		SubjectType: lifecyclev1.SubjectType_SUBJECT_TYPE_PERSON, SubjectId: "person:7", OwnerOrderRef: "D-098/3", RequestedAt: at,
 		Scope: lifecyclev1.ErasureScope_ERASURE_SCOPE_PERSONAL_DATA})
+	pf.send(ctx, topics.ContentMedia, "tt:media:kept", &contentv1.Media{Envelope: envelope("media", "tt:media:kept", "kept", time.Now(), 1)})
+	if err := e.prod.ProduceSync(ctx, &kgo.Record{Topic: e.prod.Topic(topics.ContentMedia), Key: []byte("tt:media:gone")}); err != nil {
+		t.Fatal(err)
+	}
 	stop := e.run(t, ctx, "ingest", "relay")
 	defer stop()
 	waitFor(t, ctx, func() bool {
 		return count(t, a, `SELECT count(*) FROM analysis.erasures WHERE request_id IN ('r1', 'r3') AND done_at IS NOT NULL
-			OR request_id = 'r2'`) == 3
+			OR request_id = 'r2'`) == 3 &&
+			count(t, a, `SELECT count(*) FROM analysis.withdrawn_media WHERE media_id = 'tt:media:gone' AND applied_at IS NOT NULL`) == 1
 	})
+	if n := count(t, a, `SELECT count(*) FROM analysis.withdrawn_media`); n != 1 {
+		t.Errorf("%d files withdrawn, want 1", n)
+	}
 	if n := count(t, a, `SELECT count(*) FROM analysis.erasures WHERE request_id = 'r1' AND subject = 'account' AND subject_key IS NULL
 		AND replacement_id = 'tt:account:erased:x1' AND subject_hash IS NOT NULL`); n != 1 {
 		t.Fatal("the account's request kept its ID or lost its replacement")
