@@ -43,8 +43,47 @@ whisper:
   enabled: true
   storage: {size: 10Gi, storageClassName: do-block-storage}
 
+# Cohere Transcribe 2.0, to take over from Whisper (the master, 22 December
+# 2026, on the owner's word), and its small version, the fallback. Both off:
+# the switch is the owner's. First enabled: true, and once the server is
+# Ready, speechServer: cohere (or cohere-nano). Back: speechServer: "".
+# docs/runbooks/analysis.md, "Changing the speech model".
+# NOT TRIED YET with this engine: read that part before turning one on.
+speechServer: ""
+modelServers:
+  cohere:
+    enabled: false
+    image: &llamacpp
+      repository: ghcr.io/ggml-org/llama.cpp
+      digest: sha256:717b514ae769fce39288dcc6eec8f19314d19e8339020881beae7fce03e6928e # server-b13597, CPU
+    # llama.cpp's image can't download the model; the whisper server's can.
+    fetchImage: &fetch
+      repository: ghcr.io/speaches-ai/speaches
+      digest: sha256:21e3df06d842fb7802ab470dd77c25f0e8c0d22950e8d8c6ae886e851af53ef8
+    model: {id: ggml-org/cohere-transcribe-2.0-GGUF, revision: b26fe47af11efd31155c56ae45299a56840fcfb8}
+    # The files closest to the model as published (4.3 GB). Q8_0 is half.
+    files: [cohere-transcribe-2.0-BF16.gguf, mmproj-cohere-transcribe-2.0-BF16.gguf]
+    args: ["--model", "$(MODEL_PATH)/cohere-transcribe-2.0-BF16.gguf",
+           "--mmproj", "$(MODEL_PATH)/mmproj-cohere-transcribe-2.0-BF16.gguf",
+           "--alias", "$(MODEL_ID)", "--host", "0.0.0.0", "--port", "8000",
+           "--threads", "4", "--parallel", "1", "--timeout", "1200"]
+    storage: {size: 15Gi, storageClassName: ""}
+    resources: {requests: {cpu: "4", memory: 6Gi}, limits: {cpu: "5", memory: 10Gi}}
+  cohere-nano:
+    enabled: false
+    image: *llamacpp
+    fetchImage: *fetch
+    model: {id: ggml-org/cohere-transcribe-2.0-nano-GGUF, revision: b136349f147af4160b079e667e00601eda37a4a8}
+    files: [cohere-transcribe-2.0-nano-BF16.gguf, mmproj-cohere-transcribe-2.0-nano-BF16.gguf]
+    args: ["--model", "$(MODEL_PATH)/cohere-transcribe-2.0-nano-BF16.gguf",
+           "--mmproj", "$(MODEL_PATH)/mmproj-cohere-transcribe-2.0-nano-BF16.gguf",
+           "--alias", "$(MODEL_ID)", "--host", "0.0.0.0", "--port", "8000",
+           "--threads", "3", "--parallel", "1", "--timeout", "1200"]
+    storage: {size: 5Gi, storageClassName: ""}
+    resources: {requests: {cpu: "2", memory: 2Gi}, limits: {cpu: "4", memory: 5Gi}}
+
 # Model servers on a graphics card go to the GPU server, by the platform's
-# label (the master, 22 December 2026). None run yet (modelServers).
+# label (the master, 22 December 2026). None run there yet.
 modelServerDefaults:
   cuda:
     nodeSelector: {securebrand.io/role: gpu}

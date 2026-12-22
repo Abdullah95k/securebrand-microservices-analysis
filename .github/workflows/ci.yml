@@ -324,6 +324,22 @@ jobs:
             speech.image.digest=latest speech.gpuShare=0.1 openai.enabled=true; do
             ! helm template sba $m --set "modelServers.$bad" > /dev/null 2>&1 || { echo "accepted: $bad"; exit 1; }
           done
+          # The speech model (speechServer): Whisper until the one value names
+          # another server; that server must be on, and Whisper stays up.
+          grep -q 'stt_provider: whisper' /tmp/production.yaml
+          for name in cohere cohere-nano; do
+            helm template sba $c -f $c/values-production.yaml --set "modelServers.$name.enabled=true" > /tmp/speech-ready.yaml
+            grep -q "name: sba-model-$name\$" /tmp/speech-ready.yaml
+            grep -q 'stt_provider: whisper' /tmp/speech-ready.yaml
+            helm template sba $c -f $c/values-production.yaml --set "modelServers.$name.enabled=true,speechServer=$name,whisper.replicas=2" > /tmp/speech.yaml
+            ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/speech.yaml
+            grep -q "stt_provider: $name\$" /tmp/speech.yaml
+            grep -q 'stt_concurrency: 1$' /tmp/speech.yaml
+            grep -q 'transcribe_model: ggml-org/cohere-transcribe-2.0' /tmp/speech.yaml
+            ! grep -q 'stt_provider: whisper' /tmp/speech.yaml || exit 1
+            grep -q 'name: sba-whisper-1$' /tmp/speech.yaml
+            ! helm template sba $c -f $c/values-production.yaml --set "speechServer=$name" > /dev/null 2>&1 || { echo "accepted: $name while off"; exit 1; }
+          done
       - name: Compose files are valid (test stack and the pilot deployment)
         run: |
           docker compose -f deploy/dev/compose.yml config -q

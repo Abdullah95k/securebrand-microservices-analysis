@@ -236,6 +236,11 @@ faces:
 # modelServerDefaults can be set in an entry too, except cuda; a value there
 # replaces the default whole (maps and lists aren't merged).
 modelServers: {}
+# The speech model for videos without captions: the name of a server under
+# modelServers, which then gets the videos' sound, one at a time, in place of
+# Whisper. Empty: back to config.analysis.media.video.stt_provider. The
+# whisper servers aren't touched, so either way back is this one value.
+speechServer: ""
 modelServerDefaults:
   # cpu, or cuda: an NVIDIA graphics card, with the values under cuda below.
   device: cpu

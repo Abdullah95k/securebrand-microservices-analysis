@@ -347,9 +347,31 @@ sb-analysis media-compare report
 - **An erasure** that removes a picture's analysis removes its comparison too.
 - **A new prompt version** during the test starts a second report, since the two models must have had the same question.
 
+## Changing the speech model
+
+Built 22 December 2026 (the master's request), **off by default: Whisper writes the transcripts until the owner says otherwise.** Two other models are ready in `values-production.yaml` under `modelServers`: `cohere` (Cohere Transcribe 2.0, the choice) and `cohere-nano` (its small version, the fallback). Why these two: [`evaluation.md`](../analysis/evaluation.md).
+
+**Not tried yet with this engine.** The accuracy figures come from the published models run with their own code. Here llama.cpp runs a converted copy. Before the switch, check on the real server:
+- a video longer than 35 seconds comes back whole (the model hears 35 seconds at a time, and something must split the rest);
+- the accuracy on the same clips is what the published model had (`sb-eval speech --url`);
+- the speed, and the memory next to its limit;
+- someone reads transcripts of our own videos, next to Whisper's.
+
+**To switch:**
+1. Start the server: `modelServers.cohere.enabled: true`. It downloads the model once (4.3 GB; nano 0.9 GB) and becomes Ready. Whisper still does the work.
+2. When it is Ready, name it: `speechServer: cohere`. The chart then sets the address, the model, one video at a time and a call of up to 20 minutes, as for Whisper.
+
+**To go back:** `speechServer: ""`. Whisper's servers keep running all along, so nothing has to start first. Turn them off only once the new model has proved itself.
+
+- **Which model wrote a transcript:** `transcript_source` holds the server's name (`whisper`, `cohere`, `cohere-nano`), in the stored result and on `analysis.media.v1`. `analysis.provider_requests` has the full model name.
+- **Old transcripts stay as they are.** Only videos analysed after the switch use the new model.
+- **A server that is off can't be named:** the chart refuses to render, so a half-made change never reaches the workers.
+- **Both models are Arabic here:** `stt_language: ar` is sent as for Whisper; empty lets the model tell the language itself.
+- **On a graphics card later:** `device: cuda` with llama.cpp's CUDA image, or vLLM, in the same entry. The switch doesn't change.
+
 ## Model servers of our own
 
-Built 22 December 2026 (the master's request), to test open models and later run them in place of paid ones. **Empty by default: none run, and no route uses one.** The template has never run on a real card yet.
+Built 22 December 2026 (the master's request), to test open models and later run them in place of paid ones. **None run by default, and no route uses one.** The template has never run on a real card yet. The first two entries are speech models ("Changing the speech model").
 
 One entry under `modelServers` in the chart's values is one server, with its own Deployment, volume and Service (`http://<release>-model-<name>:8000`). The engine is any public image with an HTTP health check: vLLM on a graphics card, llama.cpp on CPU.
 
