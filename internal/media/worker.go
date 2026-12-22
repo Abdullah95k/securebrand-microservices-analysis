@@ -92,10 +92,12 @@ type Worker struct {
 	kurdishBy kurdishAccounts
 	// claims counts this process's claims, for deadline_share's turns.
 	claims atomic.Uint64
-	// comparing is held while a second model reads a picture; compares are
-	// those readings (compare.go).
-	comparing sync.Mutex
-	compares  sync.WaitGroup
+	// comparing is held while a second model reads a picture,
+	// comparingSpeech while one hears a video; compares are both
+	// (compare.go, speechcompare.go).
+	comparing       sync.Mutex
+	comparingSpeech sync.Mutex
+	compares        sync.WaitGroup
 	// Faces and Crops: the face server and the crops' bucket (REQ-028);
 	// faces are looked for when both are set (analysis.faces.enabled with
 	// a bucket, and analysis.faces in Postgres).
@@ -439,6 +441,7 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 	// result is reused, without calling a provider (nor fetching the file,
 	// unless its faces are still to be looked for).
 	var asked provider.Request
+	var sound heard
 	res, reused, err := w.reuse(ctx, j)
 	if err == nil && reused {
 		if err = w.facesOnly(ctx, j); err == nil {
@@ -446,7 +449,7 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 			return
 		}
 	} else if err == nil {
-		res, asked, err = w.analyse(ctx, j)
+		res, asked, err = w.analyse(ctx, j, &sound)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -527,6 +530,7 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 	}
 	if w.finish(ctx, *res, "analyzed") && res.SkipReason == "" {
 		w.compare(ctx, j, res, asked)
+		w.compareSpeech(ctx, j, sound)
 	}
 }
 
@@ -572,8 +576,9 @@ func (w *Worker) finish(ctx context.Context, r store.MediaResult, outcome string
 }
 
 // analyse fetches the file and runs the vision model (with frames and a
-// transcript for videos). It also returns the request answered.
-func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResult, provider.Request, error) {
+// transcript for videos). It also returns the request answered, and fills
+// sound with a video's, for the comparison of two speech models.
+func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*store.MediaResult, provider.Request, error) {
 	route := core.RouteImage
 	if j.IsVideo() {
 		route = core.RouteVideo
@@ -770,6 +775,10 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 			}
 			transcript = textnorm.Truncate(text, 20000)
 			transcriptLang, transcriptSource = w.Cfg.Video.STTLanguage, sttModel
+			if w.Cfg.Video.Compare.Enabled && kurdish == "" {
+				// No speech model here knows Kurdish: nothing to compare.
+				*sound = heard{sound: audio, text: transcript, model: sttModel, took: time.Since(start)}
+			}
 			// Logged as a request of its own, so the day's spend (read back
 			// from the request log) includes it.
 			w.P.Budget.Add(route, speechCost)

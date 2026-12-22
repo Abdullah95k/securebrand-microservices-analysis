@@ -886,6 +886,8 @@ type VideoConfig struct {
 	// captions empty (transcript_source "none"): no speech model here knows
 	// Kurdish. Off, such videos are only counted.
 	SkipKurdish bool `koanf:"skip_kurdish"`
+	// Compare: a second speech model hears some of the videos too.
+	Compare SpeechCompareConfig `koanf:"compare"`
 	// STTConcurrency: transcriptions at once per media process. A video
 	// that needs one while all are busy waits up to STTWait, then goes
 	// back to the queue for STTRetryAfter (without counting a try), so
@@ -901,6 +903,24 @@ type VideoConfig struct {
 	STTRetryAfter    time.Duration `koanf:"stt_retry_after"`
 	Timeout          time.Duration `koanf:"timeout"`
 	TempDir          string        `koanf:"temp_dir"`
+}
+
+// SpeechCompareConfig: a second speech model, on a server of our own, hears
+// some of the videos stt_provider's has transcribed, so that a person can
+// compare both texts before a switch (the master, 22 December 2026). Off by
+// default; it changes no result, and waits whenever videos wait.
+type SpeechCompareConfig struct {
+	Enabled bool `koanf:"enabled"`
+	// Provider names it in analysis.providers (its transcribe_model).
+	Provider string `koanf:"provider"`
+	// SplitSeconds is stt_split_seconds for this model.
+	SplitSeconds int `koanf:"split_seconds"`
+	// Videos and StopAfter end the test, whichever comes first; the time
+	// runs from the first video compared.
+	Videos    int           `koanf:"videos"`
+	StopAfter time.Duration `koanf:"stop_after"`
+	// Timeout is the most one video may take.
+	Timeout time.Duration `koanf:"timeout"`
 }
 
 // AnalysisPrivacy controls what leaves the service and what is stored.
@@ -1184,6 +1204,21 @@ func (a *Analysis) Validate() error {
 		}
 		if c.Model == "" || c.Share <= 0 || c.Share > 1 || c.MaxImages < 1 || c.MaxImages > MaxCompared || c.Timeout <= 0 || c.Timeout > 30*time.Minute {
 			errs = append(errs, fmt.Errorf("analysis.media.compare needs model, share over 0 and at most 1, max_images from 1 to %d, and timeout over 0 and at most 30m when enabled", MaxCompared))
+		}
+	}
+	if c := a.Media.Video.Compare; c.Enabled {
+		p, ok := a.Providers[c.Provider]
+		switch {
+		case !ok || p.Kind != "openai_compat" || p.APIKey != "" || !strings.HasPrefix(p.BaseURL, "http://") || p.TranscribeModel == "":
+			errs = append(errs, fmt.Errorf("analysis.media.video.compare.provider %q must name an openai_compat provider of our own in analysis.providers: http://, no API key, with a transcribe_model", c.Provider))
+		case a.Media.Video.STTProvider == "" || a.Media.Video.STTProvider == c.Provider:
+			errs = append(errs, errors.New("analysis.media.video.compare compares with stt_provider: it needs another one there"))
+		case p.Timeout < c.Timeout:
+			errs = append(errs, fmt.Errorf("analysis.providers.%s.timeout must be at least analysis.media.video.compare.timeout", c.Provider))
+		}
+		if c.Videos < 1 || c.Videos > 100 || c.StopAfter <= 0 || c.StopAfter > 30*24*time.Hour || c.Timeout <= 0 || c.Timeout > 30*time.Minute ||
+			c.SplitSeconds != 0 && (c.SplitSeconds < 20 || c.SplitSeconds > 35) {
+			errs = append(errs, errors.New("analysis.media.video.compare needs videos from 1 to 100, stop_after over 0 and at most 720h, timeout over 0 and at most 30m, and split_seconds 0 or from 20 to 35 when enabled"))
 		}
 	}
 	if a.Media.RecentFirst < 0 || a.Media.DeadlineWithin < 0 || a.Media.DeadlineShare < 0 || a.Media.DeadlineShare > 1 {

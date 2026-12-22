@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 22:50 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 23:22 (Iraq time).*
 
 ## Where it stands
 
@@ -1171,3 +1171,11 @@
   - **In the chart `cohere` is now the small model** and `cohere-large` the large one, so the switch stays one value: `speechServer: cohere`. Neither server has ever run, so nothing in use changes. Both stay off.
   - **Before the switch:** speed, memory and about 30 of our own videos next to Whisper's transcripts on the real server, then the owner's last yes.
 - **22 Dec, 22:44 Iraq time: GitHub runs the checks again** (the master).
+- **22 Dec, 22:53 Iraq time: #153 is merged** (`ffd19b8`): the sound cutting, the names' counting and reading, and the small Cohere model as `cohere`. Pinned at 23:01 (the master) with `tracked_names.enabled` on (it only counts) and `apply` off.
+- **22 Dec, 22:58 Iraq time: the master agrees with the check before the speech switch,** off by default, with four additions: which 30 videos, a page that comes through SSH, the marks as one short line, and when it stops.
+- **22 Dec, 23:19 Iraq time: that check is built,** off by default: `analysis.media.video.compare`, in the chart `speechCompare: cohere`, migration 00051.
+  - **What it does:** the small model hears some of the videos Whisper has transcribed, in the background. Whisper's result and everything published stay as they are. It waits while more than 5 videos wait for Whisper, and stops at 30 videos or 72 hours after the first.
+  - **Three commands:** `sb-analysis speech-compare report` (counts and speeds), `sheet` (the reader's page: one Arabic file that works offline and on a phone, and doesn't say which model wrote which text) and `score "1A 2= 3B 4x"` (who won, and whether 30 are enough to decide).
+  - **Music can't be told from other noise.** Something loud behind the speech can: 7 in 10 found on public recordings, about 1 in 20 wrong. At least 8 of the 30 are picked that way.
+  - **New metric:** `sb_analysis_speech_comparisons_total`. Runbook: "The check before the switch".
+  - **Waiting for:** the new server, a reader (the owner chooses), and the word to start the model server.

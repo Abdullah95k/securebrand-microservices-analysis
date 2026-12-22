@@ -40,6 +40,7 @@ var (
 	MediaPending      = metrics.AnalysisMediaPending
 	QRFiles           = metrics.AnalysisQRFiles
 	MediaComparisons  = metrics.AnalysisMediaComparisons
+	SpeechComparisons = metrics.AnalysisSpeechComparisons
 	QRCodes           = metrics.AnalysisQRCodes
 	Embedded          = metrics.AnalysisEmbedded
 	EmbedPending      = metrics.AnalysisEmbedPending

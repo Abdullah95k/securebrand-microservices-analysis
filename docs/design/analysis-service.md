@@ -469,6 +469,7 @@ Own migrations (`migrations`, goose table `analysis_goose_db_version`) and own D
 | `entity_mentions` | monthly | (entity_id, created_at) incl. sentiment; (source_id, created_at); content_id; author_key |
 | `media_jobs`, `media_analyses` | – / monthly | media id; owner content id |
 | `media_comparisons` | – | (media id, model); goes with its `media_analyses` row |
+| `speech_comparisons`, `speech_comparison_runs` | – | (media id, model), goes with its `media_analyses` row; model |
 | `analysis_queue`, `provider_batches`, `provider_requests`, `analysis_dead_letters`, `outbox`, `rollup_dirty`, `model_changes`, `erasures` | – | operational |
 | `rollup_entity_daily`, `rollup_entity_topic_daily`, `rollup_topic_daily`, `rollup_source_daily` | – | PK on all dimensions |
 | `entities`, `entity_aliases`, `entity_candidates`, `clients`, `client_entities`, `client_sources`, `client_roles` | – | registry and scoping |

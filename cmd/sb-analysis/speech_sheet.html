@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{{.Policy}}">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>أيّ النصّين أصحّ؟</title>
+<style>
+:root{--bg:#f6f5f2;--card:#fff;--ink:#1d2320;--soft:#5b6560;--line:#d9dcd8;--mark:#0b5d4e;--on:#fff;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#141816;--card:#1d2320;--ink:#ecefec;--soft:#a5b0aa;--line:#39423d;--mark:#7fd6c0;--on:#0d1a16;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:1.0625rem/1.8 "Segoe UI",Tahoma,"Geeza Pro","Noto Naskh Arabic","Noto Sans Arabic",sans-serif}
+main{max-width:64rem;margin:0 auto;padding:1.5rem 1rem 9rem}
+h1{font-size:1.6rem;line-height:1.4;margin:0 0 .5rem}
+ol{margin:0 0 1.5rem;padding-inline-start:1.4rem;max-width:44rem}
+section{background:var(--card);border:1px solid var(--line);border-radius:.75rem;padding:1rem;margin:0 0 1rem;scroll-margin-top:1rem}
+section[data-done]{border-inline-start:.35rem solid var(--mark)}
+header{display:flex;flex-wrap:wrap;gap:.25rem 1rem;align-items:baseline}
+h2{font-size:1.15rem;margin:0}
+header span{color:var(--soft);font-size:.95rem}
+a{color:var(--mark);display:inline-block;padding:.5rem 0;font-weight:600}
+.texts{display:grid;gap:.75rem;margin:.5rem 0 1rem}
+@media (min-width:46rem){.texts{grid-template-columns:1fr 1fr}}
+.text{border:1px solid var(--line);border-radius:.5rem;padding:.5rem .75rem;min-width:0}
+.text h3{margin:0;font-size:1rem;color:var(--soft)}
+.text p{margin:0;overflow-wrap:anywhere;white-space:pre-line}
+.none{color:var(--soft)}
+fieldset{border:0;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,1fr);gap:.5rem}
+@media (min-width:46rem){fieldset{grid-template-columns:repeat(4,1fr)}}
+legend{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+label{position:relative;display:block}
+input[type=radio]{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+label span{display:block;text-align:center;border:1px solid var(--soft);border-radius:.5rem;padding:.6rem .5rem;min-height:2.9rem}
+input:checked+span{background:var(--mark);border-color:var(--mark);color:var(--on);font-weight:700}
+input:focus-visible+span,button:focus-visible,a:focus-visible,#line:focus-visible{outline:3px solid var(--mark);outline-offset:2px}
+footer{position:fixed;inset-inline:0;bottom:0;background:var(--card);border-top:1px solid var(--line)}
+footer div{max-width:64rem;margin:0 auto;padding:.6rem 1rem;display:grid;grid-template-columns:1fr auto;gap:.4rem .75rem;align-items:center}
+footer p{margin:0;grid-column:1/-1;font-size:.95rem}
+#line{width:100%;min-width:0;font:.95rem/1.6 ui-monospace,Menlo,Consolas,monospace;padding:.5rem;border:1px solid var(--line);border-radius:.5rem;background:var(--bg);color:var(--ink)}
+button{font:inherit;font-weight:700;border:0;border-radius:.5rem;padding:.5rem 1.1rem;background:var(--mark);color:var(--on);cursor:pointer}
+</style>
+</head>
+<body>
+<main>
+<h1>أيّ النصّين أصحّ؟</h1>
+<p>برنامجان كتبا ما يُقال في كل فيديو. الصفحة لا تذكر أيّهما كتب A وأيّهما كتب B.</p>
+<ol>
+<li>افتح الفيديو واستمع إليه.</li>
+<li>اقرأ النصّين واختر الأقرب إلى ما يُقال فعلًا، لا الأجمل كتابةً.</li>
+<li>في النهاية انسخ السطر من أسفل الصفحة وأرسله. ليس فيه أيّ نص من الفيديوهات.</li>
+<li>احذف هذا الملف بعد ذلك، ولا ترسله إلى أحد: فيه كلام أشخاص.</li>
+</ol>
+{{range .Pairs}}<section data-place="{{.Place}}">
+<header><h2>{{.Place}}</h2><span>{{.Length}}</span>{{if .Link}}<a href="{{.Link}}" target="_blank" rel="noopener noreferrer">افتح الفيديو على {{.Site}}</a>{{else}}<span>لم يعد للفيديو رابط: تجاوزه</span>{{end}}</header>
+<div class="texts">
+<div class="text"><h3>A</h3>{{template "text" .A}}</div>
+<div class="text"><h3>B</h3>{{template "text" .B}}</div>
+</div>
+<fieldset><legend>رأيك في الفيديو {{.Place}}</legend>
+<label><input type="radio" name="p{{.Place}}" value="A"><span>A أصحّ</span></label>
+<label><input type="radio" name="p{{.Place}}" value="B"><span>B أصحّ</span></label>
+<label><input type="radio" name="p{{.Place}}" value="="><span>متساويان</span></label>
+<label><input type="radio" name="p{{.Place}}" value="x"><span>كلاهما سيّئ</span></label>
+</fieldset>
+</section>
+{{end}}</main>
+<footer><div>
+<p id="state" role="status" data-key="{{.Key}}"></p>
+<input id="line" dir="ltr" readonly aria-label="السطر الذي تنسخه">
+<button id="copy" type="button">انسخ السطر</button>
+</div></footer>
+<script>{{.Script}}</script>
+</body>
+</html>
+{{define "text"}}{{if .}}<p dir="auto">{{.}}</p>{{else}}<p class="none">(لم يكتب شيئًا)</p>{{end}}{{end}}

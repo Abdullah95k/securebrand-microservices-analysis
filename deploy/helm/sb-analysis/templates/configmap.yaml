@@ -70,16 +70,22 @@ route to use; the routes stay as they are. */ -}}
 {{- $_ := set $cfg "analysis" $analysis -}}
 {{- end -}}
 {{- end -}}
-{{- with .Values.speechServer -}}
-{{- /* The one-value switch from Whisper to another speech model: the media
-workers send videos' sound to this model server, and each transcript names
-its model. Empty: as config.analysis.media.video.stt_provider says. */ -}}
+{{- /* The one-value switch from Whisper to another speech model
+(speechServer): the media workers send videos' sound to this model server,
+and each transcript names its model. Empty: as
+config.analysis.media.video.stt_provider says. speechCompare: another one
+hears some of the videos too, before a switch. */ -}}
+{{- if and .Values.speechCompare (eq .Values.speechCompare .Values.speechServer) -}}
+{{- fail (printf "speechCompare %q is the server speechServer names: there is nothing to compare" .Values.speechCompare) -}}
+{{- end -}}
+{{- range $switch := list "speechServer" "speechCompare" -}}
+{{- with get $.Values $switch -}}
 {{- $entry := get $.Values.modelServers . -}}
 {{- if or (not $entry) (and (hasKey $entry "enabled") (not $entry.enabled)) -}}
-{{- fail (printf "speechServer %q must name a server under modelServers that is on" .) -}}
+{{- fail (printf "%s %q must name a server under modelServers that is on" $switch .) -}}
 {{- end -}}
 {{- if not (ternary $entry.provider $.Values.modelServerDefaults.provider (hasKey $entry "provider")) -}}
-{{- fail (printf "speechServer %q: its server has provider: false" .) -}}
+{{- fail (printf "%s %q: its server has provider: false" $switch .) -}}
 {{- end -}}
 {{- $analysis := $cfg.analysis -}}
 {{- $p := get $analysis.providers . -}}
@@ -90,13 +96,21 @@ comes back through the media queue's own retries. */ -}}
 {{- if not (hasKey $p "max_retries") -}}{{- $_ := set $p "max_retries" 0 -}}{{- end -}}
 {{- $media := default (dict) $analysis.media -}}
 {{- $video := default (dict) $media.video -}}
+{{- $split := int (ternary $entry.splitSeconds $.Values.modelServerDefaults.splitSeconds (hasKey $entry "splitSeconds")) -}}
+{{- if eq $switch "speechServer" -}}
 {{- $_ := set $video "stt_provider" . -}}
 {{- $_ := set $video "stt_concurrency" 1 -}}
-{{- with (ternary $entry.splitSeconds $.Values.modelServerDefaults.splitSeconds (hasKey $entry "splitSeconds")) -}}
-{{- $_ := set $video "stt_split_seconds" (int .) -}}
+{{- if $split -}}{{- $_ := set $video "stt_split_seconds" $split -}}{{- end -}}
+{{- else -}}
+{{- $compare := default (dict) $video.compare -}}
+{{- $_ := set $compare "enabled" true -}}
+{{- $_ := set $compare "provider" . -}}
+{{- $_ := set $compare "split_seconds" $split -}}
+{{- $_ := set $video "compare" $compare -}}
 {{- end -}}
 {{- $_ := set $media "video" $video -}}
 {{- $_ := set $analysis "media" $media -}}
+{{- end -}}
 {{- end -}}
 {{- if .Values.keywords.enabled -}}
 {{- /* The owner's keyword list, mounted from its Secret. */ -}}

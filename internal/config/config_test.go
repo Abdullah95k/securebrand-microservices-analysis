@@ -156,6 +156,51 @@ func TestMediaCompare(t *testing.T) {
 	}
 }
 
+// analysis.media.video.compare: off by default, 30 videos or 72 hours; on,
+// it asks another speech model than today's, on a server of our own.
+func TestSpeechCompare(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := c.Analysis.Media.Video.Compare
+	if d.Enabled || d.Videos != 30 || d.StopAfter != 72*time.Hour || d.Timeout != 20*time.Minute || d.SplitSeconds != 0 {
+		t.Fatalf("defaults %+v", d)
+	}
+	own := Provider{Kind: "openai_compat", BaseURL: "http://model:8000/v1", TranscribeModel: "own/speech", Timeout: 20 * time.Minute}
+	for name, edit := range map[string]func(*VideoConfig, *Provider){
+		"":                func(*VideoConfig, *Provider) {},
+		"a key":           func(_ *VideoConfig, p *Provider) { p.APIKey = "x" },
+		"https":           func(_ *VideoConfig, p *Provider) { p.BaseURL = "https://api.example.com/v1" },
+		"another kind":    func(_ *VideoConfig, p *Provider) { p.Kind = "openai" },
+		"no model":        func(_ *VideoConfig, p *Provider) { p.TranscribeModel = "" },
+		"short timeout":   func(_ *VideoConfig, p *Provider) { p.Timeout = time.Minute },
+		"no provider":     func(v *VideoConfig, _ *Provider) { v.Compare.Provider = "nobody" },
+		"with itself":     func(v *VideoConfig, _ *Provider) { v.STTProvider = "own" },
+		"with nothing":    func(v *VideoConfig, _ *Provider) { v.STTProvider = "" },
+		"no videos":       func(v *VideoConfig, _ *Provider) { v.Compare.Videos = 0 },
+		"too many":        func(v *VideoConfig, _ *Provider) { v.Compare.Videos = 101 },
+		"no end":          func(v *VideoConfig, _ *Provider) { v.Compare.StopAfter = 0 },
+		"too long pieces": func(v *VideoConfig, _ *Provider) { v.Compare.SplitSeconds = 36 },
+		"too long a call": func(v *VideoConfig, p *Provider) { v.Compare.Timeout, p.Timeout = time.Hour, time.Hour },
+	} {
+		v, p := c.Analysis.Media.Video, own
+		v.STTProvider = "whisper"
+		v.Compare.Enabled, v.Compare.Provider, v.Compare.SplitSeconds = true, "own", 34
+		edit(&v, &p)
+		cc := *c
+		cc.Analysis.Media.Video = v
+		cc.Analysis.Providers = map[string]Provider{}
+		for k, x := range c.Analysis.Providers {
+			cc.Analysis.Providers[k] = x
+		}
+		cc.Analysis.Providers["own"] = p
+		if err := cc.Validate(); (err == nil) != (name == "") {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+}
+
 // analysis.media.video.stt_split_seconds: off by default (Whisper cuts for
 // itself); a cut needs its 10 seconds, and no model here takes over 35.
 func TestSTTSplitSeconds(t *testing.T) {

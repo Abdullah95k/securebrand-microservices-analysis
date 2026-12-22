@@ -343,7 +343,21 @@ jobs:
             ! grep -q 'stt_provider: whisper' /tmp/speech.yaml || exit 1
             grep -q 'name: sba-whisper-1$' /tmp/speech.yaml
             ! helm template sba $c -f $c/values-production.yaml --set "speechServer=$name" > /dev/null 2>&1 || { echo "accepted: $name while off"; exit 1; }
+            # The check before the switch: Whisper still does the work, and
+            # the other server hears some of the videos too.
+            helm template sba $c -f $c/values-production.yaml --set "modelServers.$name.enabled=true,speechCompare=$name" > /tmp/speech-compare.yaml
+            grep -q 'stt_provider: whisper' /tmp/speech-compare.yaml
+            ! grep -q 'stt_split_seconds' /tmp/speech-compare.yaml || exit 1
+            for want in 'enabled: true' "provider: $name" 'split_seconds: 34'; do
+              grep -A3 '^ *compare:$' /tmp/speech-compare.yaml | grep -q "^ *$want\$"
+            done
+            for want in "transcribe_model: ggml-org/${server#*=}" 'timeout: 20m' 'max_retries: 0'; do
+              grep -A5 "base_url: http://sba-model-$name:8000/v1\$" /tmp/speech-compare.yaml | grep -q "^ *$want\$"
+            done
+            ! helm template sba $c -f $c/values-production.yaml --set "speechCompare=$name" > /dev/null 2>&1 || { echo "accepted: comparing with $name while off"; exit 1; }
+            ! helm template sba $c -f $c/values-production.yaml --set "modelServers.$name.enabled=true,speechServer=$name,speechCompare=$name" > /dev/null 2>&1 || { echo "accepted: $name beside itself"; exit 1; }
           done
+          ! grep -q 'compare:' /tmp/production.yaml || exit 1
       - name: Compose files are valid (test stack and the pilot deployment)
         run: |
           docker compose -f deploy/dev/compose.yml config -q

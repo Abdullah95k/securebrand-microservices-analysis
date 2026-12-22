@@ -52,6 +52,9 @@ whisper:
 # Tested on public clips (22 December 2026: docs/analysis/evaluation.md, "The
 # converted models"), not yet on the real server: read the runbook first.
 speechServer: ""
+# The check before the switch: speechCompare: cohere, once its server is
+# Ready, and "" again when 30 videos are done (the runbook, same section).
+speechCompare: ""
 modelServers:
   cohere:
     enabled: false

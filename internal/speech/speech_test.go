@@ -245,3 +245,34 @@ func TestSamplesInOddParts(t *testing.T) {
 		t.Fatalf("%v", s.x)
 	}
 }
+
+// Speech is loud and falls silent between words; music or a crowd behind it
+// fills those pauses.
+func TestLoudBackground(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	var words []int16
+	for range 20 {
+		words = append(words, join(tone(0.7), quiet(0.3))...)
+	}
+	r := rand.New(rand.NewPCG(3, 3))
+	behind := func(level float64) []int16 {
+		x := make([]int16, len(words))
+		for i, v := range words {
+			x[i] = v + int16(r.NormFloat64()*level)
+		}
+		return x
+	}
+	for name, c := range map[string]struct {
+		sound []int16
+		want  bool
+	}{"nothing behind it": {behind(30), false}, "loud behind it": {behind(1500), true}, "no sound": {nil, false}} {
+		if got, err := LoudBackground(context.Background(), "ffmpeg", file(c.sound)); err != nil || got != c.want {
+			t.Errorf("%s: %v %v", name, got, err)
+		}
+	}
+	if _, err := LoudBackground(context.Background(), "ffmpeg", []byte("not a sound")); err == nil {
+		t.Error("a broken file has a background")
+	}
+}
