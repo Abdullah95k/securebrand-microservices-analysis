@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
 )
 
@@ -183,17 +184,34 @@ type Embedding struct {
 }
 
 // WriteEmbeddings stores vectors (replacing an item's earlier one) and
-// takes their items off the queue, in one transaction.
+// takes their items off the queue, in one transaction. An account erased
+// meanwhile gives way to its replacement, and an item no longer stored
+// under its ID (refilePosts, eraseAccountPost) gets none.
 func (s *Store) WriteEmbeddings(ctx context.Context, es []Embedding) error {
 	if len(es) == 0 {
 		return nil
 	}
 	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		ids := make([]string, 0, 2*len(es))
+		for _, e := range es {
+			ids = append(ids, e.Job.SourceID, core.PostAccount(e.Job.ContentID))
+		}
+		sup, err := s.suppressions(ctx, tx, ids)
+		if err != nil {
+			return err
+		}
 		b := &pgx.Batch{}
 		for _, e := range es {
 			j := e.Job
+			if _, ok := sup[core.PostAccount(j.ContentID)]; ok {
+				continue // erased with its account
+			}
+			if rep, ok := sup[j.SourceID]; ok {
+				j.SourceID = rep
+			}
 			b.Queue(`INSERT INTO analysis.embeddings (content_id, created_at, platform, source_id, kind, model, embedding)
-				VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6, $7::halfvec)
+				SELECT $1::text, $2::timestamptz, $3::text, NULLIF($4::text, ''), $5::text, $6::text, $7::halfvec
+				WHERE EXISTS (SELECT 1 FROM analysis.content_index WHERE content_id = $1)
 				ON CONFLICT (content_id) DO UPDATE SET created_at = EXCLUDED.created_at, platform = EXCLUDED.platform,
 					source_id = EXCLUDED.source_id, kind = EXCLUDED.kind, model = EXCLUDED.model,
 					embedding = EXCLUDED.embedding, embedded_at = now()`,

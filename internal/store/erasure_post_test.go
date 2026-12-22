@@ -243,3 +243,96 @@ func TestErasePersonalAccountPost(t *testing.T) {
 		t.Fatalf("again: %v %v", stats, err)
 	}
 }
+
+// TestErasePersonalInFlight: an account is erased while its files' analysis,
+// their faces and a post's vector are being worked out. What finishes
+// afterwards takes the replacement; its own profile picture's analysis and
+// faces aren't kept, and its crops wait to be deleted.
+func TestErasePersonalInFlight(t *testing.T) {
+	s := facesStore(t)
+	if err := s.EnsureEmbeddings(context.Background(), 3, "test-model"); err != nil {
+		t.Fatal(err)
+	}
+	s.ErasureKey = []byte(strings.Repeat("k", 32))
+	s.ErasureMode = config.ErasureApply
+	ctx := context.Background()
+	const subject, rep = "fb:account:777003", "fb:account:erased:cd34"
+	const filed, moved, realPost = "fb:post:777003", "fb:post:erased:cd34", "fb:post:9301"
+	at := time.Now().UTC().Add(-2 * time.Hour)
+	post := func(id string) *core.Item {
+		return &core.Item{ContentID: id, Platform: "facebook", Kind: core.KindPost, SourceID: subject, AuthorID: subject, AuthorKey: []byte(subject),
+			AuthorIsSource: true, ThreadID: id, CreatedAt: at, ObservedAt: at, Text: "نص " + id, Status: core.StatusVisible, Version: 1}
+	}
+	if _, err := s.Ingest(ctx, []*core.Item{post(filed), post(realPost)}, plan); err != nil {
+		t.Fatal(err)
+	}
+	file := func(id, owner, role string) *core.MediaJob {
+		return &core.MediaJob{MediaID: id, OwnerContentID: owner, Platform: "facebook", SourceID: subject, Kind: "image", Role: role,
+			Bucket: "b", Key: id, AckFormat: core.AckContract}
+	}
+	if _, err := s.InsertMediaJobs(ctx, []*core.MediaJob{file("fb:media:41", subject, "profile_picture"), file("fb:media:42", realPost, "content"),
+		file("fb:media:43", filed, "content")}, ContractConsumer); err != nil {
+		t.Fatal(err)
+	}
+	// Claimed: the workers hold the old IDs from here on.
+	jobs, err := s.ClaimMediaJobs(ctx, 10, time.Minute, false, 0, MediaOrder{})
+	if err != nil || len(jobs) != 3 {
+		t.Fatalf("claimed %d: %v", len(jobs), err)
+	}
+	e := core.PersonalErasure{EventID: "ev1", RequestID: "req1", Subject: core.ErasureAccount, Platform: "fb", SubjectID: subject,
+		ReplacementID: rep, OrderRef: "D-098/1"}
+	if _, err := s.ErasePersonal(ctx, e, ContractConsumer); err != nil {
+		t.Fatal(err)
+	}
+	for i, j := range jobs {
+		f, faces := testFaces(strings.Repeat(string("abc"[i]), 64), 1)
+		if _, err := s.StoreFaces(ctx, f, faces, j); err != nil {
+			t.Fatal(err)
+		}
+		// The same file seen before, under another media ID: only linked.
+		if err := s.LinkFaceMedia(ctx, strings.Repeat(string("abc"[i]), 64), j); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishMedia(ctx, MediaResult{Job: j, OwnerTime: at, Consumer: ContractConsumer,
+			Result: core.MediaResult{Description: "صورة", Logos: []core.Logo{{ID: "asiacell", Name: "Asiacell", Confidence: 0.9}}},
+			Prov:   core.Provenance{Provider: "p", Model: "m", Route: core.RouteImage, AnalyzedAt: time.Now()}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var es []Embedding
+	for _, id := range []string{filed, realPost} {
+		es = append(es, Embedding{Job: EmbedJob{ContentID: id, CreatedAt: at, Platform: "facebook", SourceID: subject, Kind: core.KindPost},
+			Model: "test-model", Vector: []float32{1, 0, 0}})
+	}
+	if err := s.WriteEmbeddings(ctx, es); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, id := range []string{subject, filed} {
+		if n := rowsNaming(t, s, id); len(n) != 0 {
+			t.Errorf("rows name the erased account's number (%s): %v", id[:7], n)
+		}
+	}
+	for q, want := range map[string]int{
+		`SELECT count(*) FROM analysis.media_analyses WHERE source_id = '` + rep + `' AND owner_content_id IN ('` + realPost + `', '` + moved + `')`: 2,
+		`SELECT count(*) FROM analysis.face_media WHERE source_id = '` + rep + `' AND owner_content_id IN ('` + realPost + `', '` + moved + `')`:     2,
+		`SELECT count(*) FROM analysis.embeddings WHERE content_id = '` + realPost + `' AND source_id = '` + rep + `'`:                               1,
+		`SELECT count(*) FROM analysis.embeddings`: 1,
+		`SELECT (SELECT count(*) FROM analysis.media_analyses WHERE media_id = 'fb:media:41')
+			+ (SELECT count(*) FROM analysis.face_media WHERE media_id = 'fb:media:41')
+			+ (SELECT count(*) FROM analysis.entity_mentions WHERE content_id = 'media:fb:media:41')
+			+ (SELECT count(*) FROM analysis.outbox WHERE topic = '` + topics.AnalysisMedia + `' AND key = 'fb:media:41')`: 0,
+		`SELECT count(*) FROM analysis.face_files`:                                                  2,
+		`SELECT count(*) FROM analysis.face_crop_deletes`:                                           1,
+		`SELECT count(*) FROM analysis.outbox WHERE topic = '` + topics.ContentMediaProcessed + `'`: 3,
+	} {
+		if n := count(t, s, q); n != want {
+			t.Errorf("%s: %d, want %d", q, n, want)
+		}
+	}
+	for _, m := range outboxOf(t, s, topics.AnalysisMedia, func() *analysisv1.MediaAnalysis { return &analysisv1.MediaAnalysis{} }) {
+		if err := conformance.MediaAnalysis(m, conformance.Options{}); err != nil || m.GetAccountId() != rep {
+			t.Errorf("published for %s: %v", m.GetAccountId(), err)
+		}
+	}
+}

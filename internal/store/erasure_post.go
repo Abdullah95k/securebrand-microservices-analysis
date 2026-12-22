@@ -24,7 +24,7 @@ type accountPost struct {
 // has it, so the post goes, with its analysis, as fbs deletes it. The
 // comments on it are other people's: they stay, with their analysis, under
 // rep (core.ErasedPost, the ID fbs sends them again under) as their post,
-// and so do its files. Held comments are moved by replaceHolds.
+// held ones too, and so do its files.
 func eraseAccountPost(ctx context.Context, tx pgx.Tx, post, rep string, stats map[string]int64) (accountPost, error) {
 	var out accountPost
 	exec := func(name, q string, args ...any) error {
@@ -82,42 +82,13 @@ func eraseAccountPost(ctx context.Context, tx pgx.Tx, post, rep string, stats ma
 		}
 	}
 
-	rows, err = tx.Query(ctx, `UPDATE analysis.content_items SET thread_id = $2,
-			parent_id = CASE WHEN parent_id = $1 THEN $2 ELSE parent_id END
-		WHERE thread_id = $1 RETURNING created_at, content_id`, post, rep)
+	moved, err := movePost(ctx, tx, post, rep)
 	if err != nil {
-		return out, err
+		return out, fmt.Errorf("erase account post: %w", err)
 	}
-	out.comments, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (itemKey, error) {
-		var k itemKey
-		err := r.Scan(&k.createdAt, &k.contentID)
-		return k, err
-	})
-	if err != nil {
-		return out, err
-	}
-	stats["account_post_comments"] += int64(len(out.comments))
-	for _, q := range []string{
-		`UPDATE analysis.analysis_queue SET thread_id = $2 WHERE thread_id = $1`,
-		`UPDATE analysis.comment_ranks SET post_id = $2 WHERE post_id = $1`,
-		`WITH d AS (DELETE FROM analysis.comment_rank_todo WHERE post_id = $1 RETURNING since)
-			INSERT INTO analysis.comment_rank_todo (post_id, since) SELECT $2, since FROM d ON CONFLICT (post_id) DO NOTHING`,
-	} {
-		if err := exec("", q, post, rep); err != nil {
-			return out, err
-		}
-	}
-
-	if err := exec("account_post_media", `UPDATE analysis.media_jobs SET owner_content_id = $2 WHERE owner_content_id = $1`, post, rep); err != nil {
-		return out, err
-	}
-	if err := exec("", `UPDATE analysis.face_media SET owner_content_id = $2 WHERE owner_content_id = $1`, post, rep); err != nil {
-		return out, err
-	}
-	rows, err = tx.Query(ctx, `UPDATE analysis.media_analyses SET owner_content_id = $2 WHERE owner_content_id = $1 RETURNING media_id`, post, rep)
-	if err != nil {
-		return out, err
-	}
-	out.media, err = pgx.CollectRows(rows, pgx.RowTo[string])
-	return out, err
+	out.comments, out.media = moved.comments, moved.media
+	stats["account_post_comments"] += int64(len(moved.comments))
+	stats["account_post_held"] += moved.held
+	stats["account_post_media"] += moved.files
+	return out, nil
 }

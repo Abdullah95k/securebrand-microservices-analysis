@@ -120,6 +120,22 @@ func swapPrefix(id, old, prefix string) string {
 // again under the same one.
 func ErasedPost(rep string) string { return fbPostPrefix + strings.TrimPrefix(rep, fbAccountPrefix) }
 
+// Misfiled reports whether the item is a post filed under its account's own
+// number, or a comment on one.
+func (it *Item) Misfiled() bool {
+	post := AccountPost(it.SourceID)
+	return post != "" && (it.ContentID == post || it.ThreadID == post)
+}
+
+// MovedPost reports whether the comment, stored under the post old, now
+// names another: a Facebook comment changes post only when fbs reads a post
+// filed under its page's number again, and files it under its real ID. A
+// record from before that never moves it back.
+func (it *Item) MovedPost(old string) bool {
+	return it.Kind != KindPost && old != "" && it.ThreadID != old && strings.HasPrefix(old, fbPostPrefix) &&
+		strings.HasPrefix(it.ThreadID, fbPostPrefix) && !it.Misfiled()
+}
+
 // ReplacePost puts rep in place of the post old as the item's thread and
 // parent, and reports whether anything changed.
 func (it *Item) ReplacePost(old, rep string) bool {

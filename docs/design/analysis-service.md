@@ -335,7 +335,7 @@ The batch lane submits every `batch.submit_every` (10 min), with at most `batch.
 
 ### 8.1 Ingest
 
-- **Consuming:** a batch consumer (like the persister) reads the input topics, applies the adapter, and upserts `content_index` / `content_items` in one transaction per batch. It commits offsets only after the commit. An undecodable record is logged with topic and offset and counted, never its payload. A record with no value (a tombstone) is skipped and counted apart; what is stored stays.
+- **Consuming:** a batch consumer (like the persister) reads the input topics, applies the adapter, and upserts `content_index` / `content_items` in one transaction per batch. It commits offsets only after the commit. An undecodable record is logged with topic and offset and counted, never its payload. A record with no value (a tombstone) is skipped and counted apart; what is stored stays. A post stored under its page's number (fbs until 22 Dec) takes its real ID, with everything under it, when it arrives under that one.
 - **Upsert rules:**
   - **new item:** stored, then queued, or marked `skipped` if there is no analyzable text;
   - **same `text_hash`:** nothing is written;

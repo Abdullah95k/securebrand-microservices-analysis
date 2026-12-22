@@ -31,6 +31,10 @@ type Planner func(it *core.Item) Plan
 // IngestStats counts what an ingest batch did.
 type IngestStats struct {
 	New, Edited, Unchanged, Skipped, Deleted, Suppressed int
+	// Refiled counts posts stored under their page's number that took
+	// their real ID, and Moved comments sent again under another post
+	// (refilePosts, core.Item.MovedPost).
+	Refiled, Moved int
 	// Redacted counts items fbs published as redacted. Their stored text,
 	// media and results are kept, whatever analysis.erasure.mode (owner
 	// D-098, the master, 20 Dec).
@@ -80,6 +84,7 @@ type indexRow struct {
 	// version is the stored item's envelope.version: 0 for an item read
 	// from fbs's own topics (fb.*), which carry none.
 	version int64
+	thread  string
 }
 
 // Ingest stores a batch of items: new items are inserted and queued (or
@@ -110,6 +115,9 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 		}
 		st.Replaced = replaced
 		s.countReplaced("items", replaced)
+		if items, st.Refiled, err = s.refilePosts(ctx, tx, items); err != nil {
+			return err
+		}
 		erased, err := erasedSubjects(ctx, tx, items)
 		if err != nil {
 			return err
@@ -119,7 +127,8 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 			ids = append(ids, it.ContentID)
 		}
 		existing := map[string]indexRow{}
-		rows, err := tx.Query(ctx, `SELECT i.content_id, i.created_at, i.text_hash, i.state, i.visible, coalesce(c.content_version, 0)
+		rows, err := tx.Query(ctx, `SELECT i.content_id, i.created_at, i.text_hash, i.state, i.visible, coalesce(c.content_version, 0),
+				coalesce(c.thread_id, '')
 			FROM analysis.content_index i
 			LEFT JOIN analysis.content_items c ON c.created_at = i.created_at AND c.content_id = i.content_id
 			WHERE i.content_id = ANY($1) FOR UPDATE OF i`, ids)
@@ -129,7 +138,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 		for rows.Next() {
 			var id string
 			var r indexRow
-			if err := rows.Scan(&id, &r.createdAt, &r.textHash, &r.state, &r.visible, &r.version); err != nil {
+			if err := rows.Scan(&id, &r.createdAt, &r.textHash, &r.state, &r.visible, &r.version, &r.thread); err != nil {
 				rows.Close()
 				return err
 			}
@@ -141,6 +150,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 		}
 		b := &pgx.Batch{}
 		var adopt []*core.Item
+		var moved []itemKey
 		now := time.Now().UTC()
 		share := s.CommentShare
 		if share <= 0 {
@@ -207,6 +217,16 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 				} else if ok {
 					edges = append(edges, e)
 				}
+			}
+			if seen && it.Version >= ex.version && it.MovedPost(ex.thread) {
+				// Sent again under its post's real ID, often as the same
+				// reading: it moves there, and its result is published
+				// again below.
+				b.Queue(`UPDATE analysis.content_items SET thread_id = $4, parent_id = CASE WHEN parent_id = $3 THEN $4 ELSE parent_id END
+					WHERE created_at = $1 AND content_id = $2`, ex.createdAt, it.ContentID, ex.thread, it.ThreadID)
+				b.Queue(`UPDATE analysis.analysis_queue SET thread_id = $2 WHERE content_id = $1`, it.ContentID, it.ThreadID)
+				moved = append(moved, itemKey{createdAt: ex.createdAt, contentID: it.ContentID})
+				st.Moved++
 			}
 			if seen && it.FromContract() && ex.version > 0 && it.Version <= ex.version {
 				// The same reading again, or an older one (a redelivery, or a
@@ -492,7 +512,8 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 			}
 			st.Edited++
 		}
-		return nil
+		_, err = republishItems(ctx, tx, moved)
+		return err
 	})
 	return st, err
 }
