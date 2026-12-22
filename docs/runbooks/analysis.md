@@ -1173,6 +1173,15 @@ Personal data is erased from **`lifecycle.erasure.v1`** requests (contracts v1.8
   - **reject:** `--action reject`.
   Earlier mentions are re-linked and rollups rebuilt.
 - **Merge duplicates:** `sb-analysis entities merge --from old-id --into kept-id`.
+- **Do names without an ID stand in their text?** The portal ties such an entry to a client's brand by its name (`contracts.NameIndex`), so a name the model wrote differently finds none. Counts only, never a name:
+
+  ```bash
+  ssh root@SERVER "k3s kubectl -n analysis exec deploy/<release>-analysis -- sb-analysis entities names --days 7"
+  ```
+
+  - It takes the newest 50,000 at most (`--limit`), for brands, products, organisations and media outlets. It looks each one up by its key and changes nothing.
+  - **In the text** is what the portal can tie. **The page's** is the page's own name ("شبكتكم" under a brand's post); **in the post above** is the post a comment answers.
+  - **Latin, text isn't:** most likely translated. **Written differently:** tidied, shortened or completed. If these two are many, the instruction to the model ("name as written") needs to be stricter.
 - **People policy:** public figures only, always reviewed. Private persons are never stored.
 
 ## Topics: the growing list

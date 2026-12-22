@@ -3,7 +3,7 @@
 //
 //	sb-analysis [run] [--roles ingest,pipeline,media,relay,rollup]
 //	sb-analysis migrate
-//	sb-analysis entities import [--file f.yaml] | review | resolve | merge | track | curate
+//	sb-analysis entities import [--file f.yaml] | review | resolve | merge | track | curate | names
 //	sb-analysis sources monitor --client c --source fb:page:1
 //	sb-analysis reanalyze [filters] [--dry-run] [--max-usd N]
 //	sb-analysis replay-failed [--route r]
@@ -103,11 +103,12 @@ func main() {
 	}
 }
 
-const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|tracked-names|media-compare] [flags]
+const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|tracked-names|media-compare|speech-compare] [flags]
   run            run the service (--roles ingest,pipeline,media,relay,rollup; default all)
   migrate        apply the analysis migrations
   entities       import [--file f] | review [--min-seen n] | resolve --norm n --type t --action accept|merge|reject [--entity-id id] [--name n]
                  | merge --from id --into id | track --client c --entity id [--role own|competitor|watch] | curate (decide candidates now)
+                 | names [--days 7] [--limit 50000]: how many names without an entity ID stand in their text (counts only, read-only)
   sources        monitor --client c --source fb:page:123
   reanalyze      --since 2026-10-01 --until ... --platform --source --entity --model --taxonomy-not --sample 0.1 --limit n --route r [--dry-run] [--max-usd n]
   replay-failed  [--route r] [--limit n]
@@ -268,9 +269,12 @@ func trim(xs []string) []string {
 
 func entitiesCmd(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("entities: want import, review, resolve, merge, track or curate")
+		return fmt.Errorf("entities: want import, review, resolve, merge, track, curate or names")
 	}
 	sub, args := args[0], args[1:]
+	if sub == "names" {
+		return entityNamesCmd(args)
+	}
 	fs := flag.NewFlagSet("entities "+sub, flag.ExitOnError)
 	file := fs.String("file", "", "YAML file in the format of configs/analysis/entities.seed.yaml (\"\" = the built-in seed)")
 	minSeen := fs.Int("min-seen", 20, "review: candidates seen at least this often")
