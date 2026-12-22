@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 03:52 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 03:57 (Iraq time).*
 
 ## Where it stands
 
@@ -1036,7 +1036,7 @@
   - **Found, not fixed there:** the same for an image, video or face being analysed at that moment (built next, below).
   - No migration; no topic, field or schema changed.
 - **22 Dec, 03:43 Iraq time: the master answered.** It pins `0a6db8b` next, and said yes to a second change. Its ClickHouse eraser will first write a cleaned copy of posts and comments, then delete the old rows; `apply` stays off until then. It tells the owner about the one kind of post record an erasure deletes.
-- **22 Dec, 03:52 Iraq time: the second change is built (pull request open).**
+- **22 Dec, 03:57 Iraq time: the second change is built and merged** (pull request #134, `4b554be`; sent to the master to pin). Nothing is left to build here before `apply`.
   - **Results in flight** for images, videos, faces and post vectors take the replacement of an account erased meanwhile. The account's own profile picture keeps nothing.
   - **A post read again under its real ID** takes that ID in place, with its analysis, comments and files. It no longer counts twice, nothing is deleted, and it isn't analysed again unless its text changed.
   - **Limit:** if its text was edited meanwhile and no file matches, both records stay, as before.
