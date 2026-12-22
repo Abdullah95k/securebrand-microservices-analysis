@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 15:24 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 15:34 (Iraq time).*
 
 ## Where it stands
 
@@ -1116,3 +1116,7 @@
   - **Two servers in `values-production.yaml`,** both off: `cohere` and `cohere-nano`, pinned by image digest and model commit, on CPU with llama.cpp.
   - **The switch is `speechServer: cohere`,** and back is an empty value. Whisper's servers keep running, so going back needs nothing else. `transcript_source` says which model wrote each transcript.
   - **Not tried yet with this engine.** Long videos, accuracy, speed and memory must be checked before the owner decides: runbook, "Changing the speech model".
+- **22 Dec, 15:28 Iraq time: the switch to Cohere is merged** (#147, `6b8c14f`), off.
+- **22 Dec, 15:29 Iraq time: the master is pinning `6b8c14f`** in place of `1e48430`. `skip_kurdish`, both Cohere servers and the image comparison stay off. One migration comes with it (`00045`, from #143).
+- **22 Dec, 15:33 Iraq time: the embedding models are compared** (the master's runs): Harrier 0.6B first, BGE-M3 close behind and faster, Qwen3 out. OpenAI stays (D-094) until it is measured on the same sets, which waits for the owner. Tables: [`evaluation.md`](analysis/evaluation.md), "Embeddings".
+- **22 Dec, 15:34 Iraq time: the test of the Cohere engine has not run.** It waits for the owner's permission in this session. Both Cohere servers stay off until it has.
