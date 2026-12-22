@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 12:27 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 13:13 (Iraq time).*
 
 ## Where it stands
 
@@ -1063,3 +1063,10 @@
   - `run --url` and `--resume`: a model on our own server, also a slow one on CPU, going on after a stop.
   - **Nothing has been measured with them yet:** the labels and clips wait for the owner. No paid call was made.
   - **Today's Whisper** already has voice detection on. Conditioning on previous text is on too, and only the server's batched mode turns it off, so the test compares both settings.
+- **22 Dec, 12:32 Iraq time: those tools merged as `76b087a`** (#138); the master pinned both merges.
+- **22 Dec, 12:58 Iraq time: the owner's D-108:** nobody labels a sample; our own models are compared with Haiku's answers. The rules and what November's data allows are in the [guide](analysis/evaluation.md), "What they are compared with".
+  - **November has almost no second reading by Haiku with the same settings:** such results were dropped as repeats. So Haiku's agreement with itself needs either the few exceptions listed there, or under $1 of new calls with the owner's yes.
+  - **The acknowledgement doesn't stop another model from reading the same files.** Not built.
+  - **Embeddings:** a proposal in three steps, the first one free. Nothing is run, and D-094 stays.
+  - **The speech test** on public Iraqi sound with human transcripts is prepared, not run: the set and the models come from a host this container can't reach yet.
+- **22 Dec, 13:06 Iraq time: the owner's D-109:** customer screenshots, news and quote cards, QR codes. **Proposed, not built:** [the design note](master/image-analyses-plan.md) with the contract fields, about $0.04 (at most $0.13) more per 1,000 images, and what I'd leave out. It waits for the master's review.

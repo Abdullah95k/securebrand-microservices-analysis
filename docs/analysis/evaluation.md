@@ -146,6 +146,33 @@ The recommendation, with the measured yearly cost at 100M / 300M / 1B items, goe
 
 These commands compare open models on our own servers with today's (the plan agreed on 22 December 2026). Each takes a server's address, so it also works for a server that no route uses yet: see "Model servers of our own" in [the runbook](../runbooks/analysis.md). Nothing here changes a route.
 
+### What they are compared with (D-108)
+
+The owner, 22 December 2026, asked whether two Iraqi Arabic speakers can label the sample: **"No, compare with Haiku"**. So Claude Haiku's answers are the yardstick for posts, comments and images. Every report must carry this sentence:
+
+> Agreement with Haiku can't show that a model is better than Haiku, or where Haiku is wrong.
+
+**Posts and comments:** against November's stored results, once that data is on the main server. No new paid call.
+- Only results with the same prompt version are used together. The prompt changed to `p5` on 7 November, a few hours after the start in production.
+- Each field is scored on its own. Rare fields that matter (threats, urgent, leaving for a competitor) get their own table with counts, because a model that never reports them can still score 99%.
+
+**Haiku against itself** gives the ceiling: a model can't be expected to agree with Haiku more than Haiku does. November has less for this than expected:
+
+| Second reading of the same item | In the database? |
+|---|---|
+| Same model, prompt and topic list | **No.** Storing such a result was treated as a repeat, and it was dropped |
+| Same model and prompt, another topic list | Yes, when an item was analysed again. Fair for every field except topics |
+| The same words under the same post and parent comment, sent in two requests | Yes: each was read by itself. Mostly short comments (contest answers, prayers), so the figure is too high for longer ones |
+| An audit | Another model (Opus), so not Haiku against itself |
+| An image | **No.** The same file isn't read twice, and a new result replaces the old one |
+
+If those are too few, reading 1,000 comments and 300 posts a second time would cost under $1 (comments: $0.13 per 1,000, measured in November). **It is a paid call, so it waits for the owner's yes.**
+
+**Images and videos:** the acknowledgement doesn't prevent it. The media worker acknowledges a file in the same step that stores the result, so for a sample of files another model can read the same prepared pictures after Haiku and before that step. Not built. It needs:
+- a longer hold on those files than today's 10 minutes, because a model on a CPU is slow and a second worker would otherwise take the file and pay for Haiku again;
+- a time limit, and no effect on the normal result when the other model fails or is late;
+- its answers in a table of their own, never in logs, and no file kept longer than today.
+
 **A server's address with `--url`:** the service `http://<release>-model-<name>:8000` inside the cluster, or a forwarded port. Input and output files with people's words are refused inside a git checkout.
 
 ### Posts, comments and images
@@ -193,6 +220,16 @@ sb-eval retrieval --pairs pairs.jsonl --out scores.jsonl --url http://127.0.0.1:
 - **`--api openai`** is for servers with OpenAI's API (`--url .../v1`), with `--dims 1024` for the length. A hosted API is a paid call, so it needs the owner's yes; its key goes in `SB_EVAL_EMBED_API_KEY`.
 - **`--query-prefix`:** Qwen3-Embedding and Harrier want an instruction before the question, not before the texts searched: `--query-prefix $'Instruct: Find posts about the same story\nQuery: '`. Measure such a model with and without it, under two names (`--name`).
 
+**The pairs without people (a proposal, nothing is run; D-094 stays):**
+
+| Step | Pairs | What it shows | Our own models | OpenAI |
+|---|---|---|---|---|
+| 1 | [Belebele](https://huggingface.co/datasets/facebook/belebele) (CC-BY-SA-4.0): the same passages, translated by people into Iraqi (`acm_Arab`) and formal Arabic | whether a dialect text finds its formal twin | $0 | under $0.05 |
+| 2 | [STS22](https://huggingface.co/datasets/mteb/sts22-crosslingual-sts), Arabic part: pairs of news articles, scored by people for how alike they are. Its licence isn't stated: a legal point to check first | same story or not | $0 | under $0.10 |
+| 3 | About 1,000 pairs of our own posts, chosen from what each model finds close, judged by Haiku | our own kind of text | $0 | about $0.10, and about $0.10 for Haiku |
+
+The prices are estimates from list prices and text lengths. Steps 1 and 2 have human judgments, but aren't social media, and the models may have seen them in training. Step 3 has our text, but only Haiku's opinion. I'd run step 1 for our own models first: it is free and needs no data of ours.
+
 ## Speech-to-text (videos)
 
 Iraqi-dialect transcription quality is unknown, so it is measured before choosing.
@@ -211,10 +248,12 @@ Today's server (Speaches 0.8.3) turns voice detection on by itself. It has no re
 
 **Kurdish:** Whisper has no Kurdish, neither Sorani nor Kurmanji (its language list in faster-whisper's source), and neither has Cohere Transcribe 2.0 (its card lists 14 languages). Production tells Whisper that every video is Arabic, so a Kurdish video without captions gets Arabic-looking text, stored as `ar`. That text is likely wrong, and nothing marks it as doubtful. How many videos this concerns isn't measured. Kurdish work is postponed (D-104).
 
-**The test:**
-1. **Clips:** about 30 public Iraqi videos of a minute, without captions (news, street interviews, comedy, adverts; Baghdad, Mosul, Basra), and a few with music or noise only.
-2. **The correct text, typed by a native Iraqi speaker** who doesn't see a machine's version, which would pull them towards it: 3 to 5 hours (estimate). **Waits for the owner:** who types it, and whether clips may be kept past 72 hours.
-3. **The clips file,** outside git, one line a clip, with the sound cut as production does (mono, 16 kHz): `{"id":"1","audio":"1.mp3","text":"<what is said>","names":["<brand, person or place said>"],"group":"baghdad","seconds":60}`. `text` is empty for a clip without speech.
+**The test** (D-108: public sound with human transcripts, since nobody types ours):
+1. **Clips:** the Iraqi part of [GigaSpeechBench](https://huggingface.co/datasets/speechcolab/GigaSpeechBench) (`Low-Resource-Languages/data/IRQ`; about 20 hours of YouTube, typed by professionals, CC-BY-4.0). A random sample of 30 to 60 minutes across its recordings, only segments marked valid, the same for every server. Clips with loud music were left out of the set, so real videos will be harder.
+2. **Where:** in a development container, on a processor, one server at a time. Nothing touches production. The speeds are only comparable with each other.
+3. **The clips file,** outside git, one line a clip: `{"id":"1","audio":"1.wav","text":"<what is said>","names":["<brand, person or place said>"],"group":"<recording>","seconds":12}`. `text` is empty for a clip without speech. `names` can be left out.
+
+**Not run yet:** the set and the models are downloaded from a host that this container can't reach yet.
 
 ```bash
 sb-eval speech --clips clips.jsonl --out transcripts.jsonl --url http://127.0.0.1:8000/v1 --model <model> --system <name in the report>
