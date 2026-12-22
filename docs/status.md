@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 21:20 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 22:50 (Iraq time).*
 
 ## Where it stands
 
@@ -1162,7 +1162,12 @@
   - **The report:** `sb-analysis tracked-names report`, in total and by a name's place in the list, with the cost; also over comment texts from a file, for figures before anything is collected. No name is in a log, a metric or a report.
   - **A name that leaves the portal's list loses its text in our database at once,** as the contract asks; its counts stay.
   - **Runbook:** "Tracked names". New metrics `sb_analysis_tracked_names*`, three alerts.
-- **22 Dec, 21:20 Iraq time: the second is built too** (`analysis.tracked_names.apply`, migration 00050), off by default: comments that hold a name are read, with the guard, the daily limit and a person's choices as agreed. **The owner turns it on.**
+- **22 Dec, 21:10 Iraq time: the second is built too** (`analysis.tracked_names.apply`, migration 00050), off by default: comments that hold a name are read, with the guard, the daily limit and a person's choices as agreed. **The owner turns it on.**
   - **Comments held unread over the last 30 days** are read as well, once after the switch and for each new name, at background priority.
   - **Tried at full size** on this machine: 10,000 names judged in 0.3 s; 300,000 held comments searched in 1.7 s.
   - **Three more alerts:** a new name held back, a name much talked about (it stays read), the day's limit used up. Runbook: "Tracked names".
+- **22 Dec, 21:18 Iraq time: the master agrees with every choice in it,** and asks for one pull request with all three parts (the sound cutting, counting and reading by names): #153, merged with a merge commit.
+- **22 Dec, 22:42 Iraq time: the owner chooses the small Cohere model to go first** (through the master); the large one stays ready.
+  - **In the chart `cohere` is now the small model** and `cohere-large` the large one, so the switch stays one value: `speechServer: cohere`. Neither server has ever run, so nothing in use changes. Both stay off.
+  - **Before the switch:** speed, memory and about 30 of our own videos next to Whisper's transcripts on the real server, then the owner's last yes.
+- **22 Dec, 22:44 Iraq time: GitHub runs the checks again** (the master).

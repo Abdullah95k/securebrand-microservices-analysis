@@ -349,17 +349,17 @@ sb-analysis media-compare report
 
 ## Changing the speech model
 
-Built 22 December 2026 (the master's request), **off by default: Whisper writes the transcripts until the owner says otherwise.** Two other models are ready in `values-production.yaml` under `modelServers`: `cohere` (Cohere Transcribe 2.0, the choice) and `cohere-nano` (its small version, the fallback). Why these two: [`evaluation.md`](../analysis/evaluation.md).
+Built 22 December 2026 (the master's request), **off by default: Whisper writes the transcripts until the owner says otherwise.** Two other models are ready in `values-production.yaml` under `modelServers`: `cohere` (the small version of Cohere Transcribe 2.0, nano) and `cohere-large` (the large one). **The small one goes first** (the owner, 22 December 2026); the large one stays ready. Why these two: [`evaluation.md`](../analysis/evaluation.md).
 
-**Tested on 22 December 2026 with public clips in a development container** ([`evaluation.md`](../analysis/evaluation.md), "The converted models"): with this engine both are as accurate as the published models. Nano is proposed as the first one to switch to, because the large one is slow on a processor (1.7 to 1.8 times real time with 4 cores, nano 4.9 to 5.8). The owner decides.
+**Tested on 22 December 2026 with public clips in a development container** ([`evaluation.md`](../analysis/evaluation.md), "The converted models"): with this engine both are as accurate as the published models. The large one makes about 3 points fewer word errors, but is slow on a processor (1.7 to 1.8 times real time with 4 cores, nano 4.9 to 5.8). When to switch is the owner's last yes, after the checks below.
 
 **Before the switch, on the real server:**
 - the speed, and the memory next to its limit;
 - about 30 of our own videos, some with loud music, next to Whisper's transcripts, read by someone who understands Iraqi. `sb-eval speech --url ... --split 34` sends clips the way the workers do.
 
 **To switch:**
-1. Start the server: `modelServers.cohere.enabled: true`. It downloads the model once (2.3 GB; nano about half a gigabyte) and becomes Ready. Whisper still does the work.
-2. When it is Ready, name it: `speechServer: cohere`. The chart then sets the address, the model, one video at a time and a call of up to 20 minutes, as for Whisper.
+1. Start the server: `modelServers.cohere.enabled: true`. It downloads the model once (about half a gigabyte; the large one 2.3 GB) and becomes Ready. Whisper still does the work.
+2. When it is Ready, name it: `speechServer: cohere` (`cohere-large` for the large one). The chart then sets the address, the model, one video at a time and a call of up to 20 minutes, as for Whisper.
 
 **The sound goes there in pieces** (`splitSeconds: 34` in the server's entry, which sets `analysis.media.video.stt_split_seconds`). These models hear 35 seconds at a time, and llama.cpp refuses more. Whisper gets the whole sound, as always.
 - **How it is cut** (rule `pause-1`): at most 34 seconds, in the middle of the longest pause of the last 10. Silent pieces (nothing louder than −55 dBFS), and a rest under a fifth of a second, aren't sent. A trace of noise, too quiet to hear, is added, because nano writes nonsense on complete silence.
