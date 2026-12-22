@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 23:32 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 23:41 (Iraq time).*
 
 ## Where it stands
 
@@ -1184,3 +1184,7 @@
 - **22 Dec, 23:32 Iraq time: two everyday words were taken for delivery apps** (found while answering). The starting list had "كريم" for Careem and "بلي" for Baly as sure names. Now both are only hints, and the model decides from the context.
   - **People's names:** a tagged person whose name is also a place's or an app's (كريم, صلاح الدين) is hidden from the AI provider like everyone else.
   - **A database that already exists** needs `sb-analysis entities import` once; a new one has the change from the start.
+- **22 Dec, 23:39 Iraq time: that is merged** (#155, `a78ad68`), sent to the master to pin.
+- **22 Dec, 23:41 Iraq time: a count of the names without an entity ID** (asked for by the client session, 23:38): `sb-analysis entities names` says how many of them stand in their text by the contract's rule, since the portal ties them to a client's brand by name. Counts only, read-only, no migration.
+  - **Kept light:** it takes the newest 50,000 at most and looks each up by its key. Tried on 600,000 stored items: 4 seconds, and no table read whole.
+  - **The figures** wait for the new server's first readings; then they go to the client session and the master.
