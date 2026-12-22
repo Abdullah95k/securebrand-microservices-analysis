@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 23:22 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 23:32 (Iraq time).*
 
 ## Where it stands
 
@@ -1179,3 +1179,8 @@
   - **Music can't be told from other noise.** Something loud behind the speech can: 7 in 10 found on public recordings, about 1 in 20 wrong. At least 8 of the 30 are picked that way.
   - **New metric:** `sb_analysis_speech_comparisons_total`. Runbook: "The check before the switch".
   - **Waiting for:** the new server, a reader (the owner chooses), and the word to start the model server.
+- **22 Dec, 23:26 Iraq time: that check is merged** (#154, `6036aaf`), sent to the master to pin. Nothing starts before the master's word.
+- **22 Dec, 23:28 Iraq time: how the portal learns a brand's ID** is a draft for contracts v1.17.0 (the master), together with an outcome for each keyword action. **Built later:** the portal starts without the IDs, by the names in the readings. The master has taken our answers into the draft.
+- **22 Dec, 23:32 Iraq time: two everyday words were taken for delivery apps** (found while answering). The starting list had "كريم" for Careem and "بلي" for Baly as sure names. Now both are only hints, and the model decides from the context.
+  - **People's names:** a tagged person whose name is also a place's or an app's (كريم, صلاح الدين) is hidden from the AI provider like everyone else.
+  - **A database that already exists** needs `sb-analysis entities import` once; a new one has the change from the start.

@@ -1162,6 +1162,8 @@ Personal data is erased from **`lifecycle.erasure.v1`** requests (contracts v1.8
 ## Entities: brand list and review
 
 - **Import the owner's brand list** (same format as `configs/analysis/entities.seed.yaml`): `sb-analysis entities import --file brands.yaml`.
+  - An Arabic name that is also an everyday word or a person's name ("كريم", "بلي") goes under `ambiguous` as well. It is then only a hint, and the model decides from the context.
+  - The built-in list is loaded by itself only into an empty database. After a change to it, `sb-analysis entities import` without `--file` brings the change in; brands added since stay.
 - **A client's ID is its portal organisation ID** (the master, 21 Dec): every organisation's client here (`analysis.clients.client_id`, as given to `agent-role --client`, `entities track --client` and `sources monitor --client`) uses the portal's organisation ID. The portal sends that ID as a face action's `actor_entity_id` and compares it directly with `defined_by_entity_id` and `link_entity_id`, so any other ID breaks the faces' organisation checks.
 - **Track a client's brands:** `sb-analysis entities track --client acme --entity-id asiacell --role own` (own, competitor, watch). Tracked entities make items urgent (real-time lane) and eligible for escalation.
 - **New entities are added automatically** (`analysis.entities.auto`): every 6 hours the curation model decides the names seen 5+ times (merge a spelling, approve a new entity, reject a private person or generic word). Run it now with `sb-analysis entities curate`. Decisions record who made them (`entity_candidates.resolved_by`).

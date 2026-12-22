@@ -115,8 +115,10 @@ func (r *Registry) Ambiguous(name string) bool {
 }
 
 // Known reports whether name, as a whole, is an alias of a registry entity
-// that is neither only ambiguous nor a private person. Tagged accounts with
-// such names (brands, public figures) stay readable when tags are hidden.
+// that is neither only ambiguous nor a private person or a place. Tagged
+// accounts with such names (brands, public figures) stay readable when tags
+// are hidden. A place's name doesn't count, because it is often a person's
+// too (صلاح الدين, ميسان).
 func (r *Registry) Known(name string) bool {
 	if r == nil {
 		return false
@@ -126,7 +128,7 @@ func (r *Registry) Known(name string) bool {
 			if r.ambiguous[pairKey(k, id)] {
 				continue
 			}
-			if e, ok := r.entities[id]; ok && e.Type != "person_private" {
+			if e, ok := r.entities[id]; ok && e.Type != "person_private" && e.Type != "place" {
 				return true
 			}
 		}

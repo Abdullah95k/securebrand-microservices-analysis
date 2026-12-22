@@ -102,6 +102,9 @@ func TestLoadSeed(t *testing.T) {
 		for _, a := range e.Aliases {
 			aliases = append(aliases, Alias{Alias: a, EntityID: e.ID})
 		}
+		for _, a := range e.Ambiguous {
+			aliases = append(aliases, Alias{Alias: a, EntityID: e.ID, Ambiguous: true})
+		}
 	}
 	r := New(ents, aliases, nil)
 	if m := r.Find("زين"); len(m) != 0 {
@@ -109,6 +112,22 @@ func TestLoadSeed(t *testing.T) {
 	}
 	if m := r.Find("رصيدي بكورك خلص"); len(m) != 1 || m[0].EntityID != "korek" {
 		t.Fatalf("korek: %+v", m)
+	}
+	// An app whose Arabic name is an everyday word: a hint only, and no
+	// tagged person of that name stays readable. Its full name links.
+	for text, id := range map[string]string{"بلي والله صحيح": "baly", "رمضان كريم": "careem"} {
+		if m := r.Find(text); len(m) != 1 || m[0].EntityID != id || !m[0].Ambiguous {
+			t.Errorf("Find(%q) = %+v, want an ambiguous %s", text, m, id)
+		}
+	}
+	for _, n := range []string{"بلي", "كريم", "صلاح الدين", "ميسان"} {
+		if r.Known(n) {
+			t.Errorf("Known(%q): a person tagged with that name would be sent out", n)
+		}
+	}
+	if r.Link("", "كريم") != "" || r.Link("", "بلي") != "" || r.Link("", "تطبيق كريم") != "careem" || r.Link("", "baly") != "baly" ||
+		!r.Known("Careem") || r.Link("", "صلاح الدين") != "saladin" {
+		t.Error("careem, baly or saladin links wrongly")
 	}
 }
 
