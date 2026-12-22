@@ -80,6 +80,7 @@ messages:
       - {name: author_handle, meaning: "that author's handle (latest known)", type: text, example: ali.k, present: sometimes, personal_data: true}
       - {name: author_name, meaning: "that author's display name (latest known)", type: text, example: Ali K, present: sometimes, personal_data: true}
       - {name: people_count, meaning: "people visible (never identified)", type: int32, example: 2, present: always}
+      - {name: qr_codes, meaning: "QR codes, each once, read by a library, not by the AI; since contracts v1.14.0 (D-109)", type: "list of QrCode", example: [{kind: QR_KIND_LINK, content: "https://example.iq/offer", domain: example.iq}], present: "sometimes (analysis.media.qr on; off by default)"}
       - {name: sentiment, meaning: "sentiment of the image's message (no calibrated confidence)", type: Sentiment, example: {label: positive, score: 0.5, confidence: 0.7}, present: always}
       - {name: entities, meaning: "entities shown, written or spoken", type: "list of EntityMention (origin image or video)", present: sometimes, notes: "matched_by always ai, match_score the model's confidence"}
       - {name: topics, type: "list of text", example: ["economy.prices"], present: "almost always"}
@@ -269,6 +270,14 @@ nested:
     - {name: entity_id, type: text, present: sometimes}
     - {name: name, type: text, present: always}
     - {name: confidence, type: "float 0..1", present: always}
+  QrCode:
+    - {name: kind, type: "enum QrKind (QR_KIND_LINK, PHONE, PAYMENT, WIFI, OTHER)", present: always}
+    - {name: content, meaning: "the link, network name, shop name or text; never a password or login secret", type: text, present: sometimes}
+    - {name: domain, meaning: "a link's registrable domain", type: text, present: sometimes}
+    - {name: phone, meaning: "E.164", type: text, present: sometimes, personal_data: true}
+    - {name: merchant_id, meaning: "a payment code's shop number", type: text, present: sometimes}
+    - {name: content_withheld, meaning: "something was read and left out", type: bool, present: always}
+    - {name: frame_ms, meaning: "videos: when the first frame it is in is shown", type: int64, present: sometimes}
   Provenance:
     - {name: provider, type: text, example: anthropic, present: always}
     - {name: model, type: text, example: claude-haiku-5-5, present: always}

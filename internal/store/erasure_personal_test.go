@@ -72,9 +72,14 @@ func TestErasePersonalAccount(t *testing.T) {
 	if _, err := s.InsertMediaJobs(ctx, []*core.MediaJob{&pic, &photo}, ContractConsumer); err != nil {
 		t.Fatal(err)
 	}
-	for _, j := range []core.MediaJob{pic, photo} {
+	// A photo in its comment on a page, and one in someone else's comment on
+	// its post: fbs's own, so nothing is published for them.
+	mine := core.MediaJob{MediaID: "m-mine", OwnerContentID: byS.ContentID, Platform: "tiktok", SourceID: erPage, Kind: "comment_photo", AckFormat: "fb"}
+	theirs := core.MediaJob{MediaID: "m-theirs", OwnerContentID: onS.ContentID, Platform: "tiktok", SourceID: erSubject, Kind: "comment_photo", AckFormat: "fb"}
+	for _, j := range []core.MediaJob{pic, photo, mine, theirs} {
 		if err := s.FinishMedia(ctx, MediaResult{Job: j, OwnerTime: at, Consumer: ContractConsumer,
-			Result: core.MediaResult{Description: "صورة", Logos: []core.Logo{{ID: "asiacell", Name: "Asiacell", Confidence: 0.9}}},
+			Result: core.MediaResult{Description: "صورة", Logos: []core.Logo{{ID: "asiacell", Name: "Asiacell", Confidence: 0.9}},
+				QRCodes: []core.QRCode{{Kind: core.QRPhone, Phone: "+9647701234567"}}},
 			Prov:   core.Provenance{Provider: "p", Model: "m", Route: core.RouteImage, AnalyzedAt: time.Now()}}); err != nil {
 			t.Fatal(err)
 		}
@@ -295,6 +300,22 @@ func TestErasePersonalAccount(t *testing.T) {
 	}
 	if err := conformance.MediaAnalysis(media[0], prod); err != nil {
 		t.Fatalf("republished media: %v", err)
+	}
+	// The phone number in its pictures' QR codes is gone, someone else's
+	// stays, and one read after the erasure isn't kept.
+	if len(media[0].GetQrCodes()) != 0 {
+		t.Fatalf("republished media keeps its QR codes: %v", media[0].GetQrCodes())
+	}
+	late := core.MediaJob{MediaID: "m-late", OwnerContentID: byS.ContentID, Platform: "tiktok", SourceID: erPage, Kind: "comment_photo", AckFormat: "fb"}
+	if err := s.FinishMedia(ctx, MediaResult{Job: late, OwnerTime: at, Consumer: "analysis",
+		Result: core.MediaResult{QRCodes: []core.QRCode{{Kind: core.QRPhone, Phone: "+9647701234567"}}},
+		Prov:   core.Provenance{Provider: "p", Model: "m", AnalyzedAt: time.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]int{photo.MediaID: 0, mine.MediaID: 0, late.MediaID: 0, theirs.MediaID: 1} {
+		if n := count(t, s, `SELECT count(*) FROM analysis.media_analyses WHERE media_id = $1 AND result ? 'qr_codes'`, id); n != want {
+			t.Errorf("%s: %d analyses with QR codes, want %d", id, n, want)
+		}
 	}
 	if n := count(t, s, `SELECT count(*) FROM analysis.outbox WHERE topic = $1`, topics.AnalysisAuthor); n != 0 {
 		t.Fatalf("%d author flags in the outbox, want none", n)

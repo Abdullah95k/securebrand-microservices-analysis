@@ -546,6 +546,13 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 	if stats["republished_results"], err = republishItems(ctx, tx, keys); err != nil {
 		return nil, err
 	}
+	// The QR codes in its own pictures (its phone number, a link to its
+	// profile), before their analyses are published again.
+	if err := exec("qr_codes", `UPDATE analysis.media_analyses m SET result = m.result - 'qr_codes'
+		WHERE (m.media_id = ANY($1) OR m.owner_content_id = ANY($2)) AND m.result ? 'qr_codes'
+		  AND `+fmt.Sprintf(mediaAuthor, "m.owner_content_id", "m.source_id")+` = $3`, media, ids, rep); err != nil {
+		return nil, err
+	}
 	if stats["republished_media"], err = s.republishMedia(ctx, tx, media, ids); err != nil {
 		return nil, err
 	}

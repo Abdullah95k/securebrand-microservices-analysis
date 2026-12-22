@@ -75,6 +75,7 @@ How the records are published:
 | `provenance` | How the result was made. **`analysis_version` is always 1 and `input_hash` is empty for media** | `Provenance` | | always |
 | `ad_type` | As for items | text | `own` | sometimes |
 | `legal` | As for items | list of text | `[]` | sometimes |
+| `qr_codes` | The QR codes in the image or video, each once, read by a library, not by the AI (contracts v1.14.0, D-109) | list of `QrCode` (section 6) | kind `QR_KIND_LINK`, domain `example.iq` | sometimes (only with `analysis.media.qr` on; off by default) |
 
 Which media is analysed (`analysis.media.kinds`): photos, videos, reels, comment photos, comment videos, covers and images. Stickers, GIFs, profile pictures and thumbnails are acknowledged without analysis.
 
@@ -146,6 +147,18 @@ When a topic is **merged**, sb-analysis rewrites the topic arrays in its own Pos
 | `entity_id` | text | `examplebrand` | sometimes |
 | `name` | text | `Example Brand` | always |
 | `confidence` (0–1) | float | `0.9` | always |
+
+**`QrCode`** (contracts v1.14.0)
+
+| Field | Type | Example | Always or sometimes |
+|---|---|---|---|
+| `kind` | enum `QrKind`: link, phone, payment, Wi-Fi, other | `QR_KIND_LINK` | always |
+| `content` (the link, network name, shop name or text; never a password or login secret) | text | `https://example.iq/offer` | sometimes |
+| `domain` (a link's registrable domain) | text | `example.iq` | sometimes |
+| `phone` (E.164; from a phone code, a contact card, or a WhatsApp or Viber link) | text | `+9647700000000` | sometimes |
+| `merchant_id` (a payment code's shop number) | text | `SHOP12345` | sometimes |
+| `content_withheld` (something was read and left out) | bool | `false` | always |
+| `frame_ms` (videos: when the first frame it is in is shown) | int64 | `4000` | sometimes |
 
 **`Provenance`**
 

@@ -363,7 +363,7 @@ func (w *Worker) facesAlone(ctx context.Context, j core.MediaJob) error {
 			return nil
 		}
 		defer func() { _ = os.Remove(path) }()
-		f, err := w.video(ctx, j, path, false)
+		f, err := w.video(ctx, j, path, 0, false)
 		if err != nil {
 			slog.Info("analysis: video frames not taken for its faces", "media", j.MediaID, "err", err)
 			return nil
@@ -376,7 +376,7 @@ func (w *Worker) facesAlone(ctx context.Context, j core.MediaJob) error {
 		slog.Info("analysis: file not fetched for its faces", "media", j.MediaID, "err", err)
 		return nil
 	}
-	_, faceImg, err := w.readImage(ctx, j, buf.Bytes())
+	_, faceImg, _, err := w.readImage(ctx, j, buf.Bytes())
 	if err != nil {
 		slog.Info("analysis: file not read for its faces", "media", j.MediaID, "err", err)
 		return nil

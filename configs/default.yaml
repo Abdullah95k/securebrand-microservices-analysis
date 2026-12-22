@@ -498,6 +498,16 @@ analysis:
     recent_first: 0
     deadline_share: 0.25
     deadline_within: 12h
+    # QR codes in images and videos (the owner's D-109), read here by a
+    # library: no AI, no cost, and no link is opened. Published in
+    # MediaAnalysis.qr_codes (contracts v1.14.0). A Wi-Fi password, a login
+    # secret and a contact's name are never kept. Not read in profile
+    # pictures and thumbnails. A video's frames are taken a second time at
+    # frame_side for it (never enlarged): at video.frame_side most codes are
+    # too small.
+    qr:
+      enabled: false
+      frame_side: 1280
     video:
       enabled: true
       ffmpeg: ffmpeg       # needs the image built with --target analysis-media

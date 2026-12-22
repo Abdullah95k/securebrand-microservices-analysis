@@ -228,6 +228,15 @@ func (s *Store) FinishMedia(ctx context.Context, r MediaResult) error {
 			}
 			return ackTx(ctx, tx, j, r.Consumer, "skipped", r.SkipReason, "")
 		}
+		if len(r.Result.QRCodes) > 0 {
+			erased, err := ofErasedAccount(ctx, tx, j)
+			if err != nil {
+				return err
+			}
+			if erased {
+				r.Result.QRCodes = nil
+			}
+		}
 		res, err := json.Marshal(r.Result)
 		if err != nil {
 			return err
@@ -299,6 +308,27 @@ func (s *Store) FinishMedia(ctx context.Context, r MediaResult) error {
 	})
 }
 
+// mediaAuthor is the account a file is from, given its owner (o) and source
+// (s) as SQL: the author of the post or comment it is in, that item's
+// source when it names no author, the file's own source when the item isn't
+// stored.
+const mediaAuthor = `coalesce((SELECT coalesce(NULLIF(i.author_id, ''), i.source_id) FROM analysis.content_index ci
+	JOIN analysis.content_items i ON i.created_at = ci.created_at AND i.content_id = ci.content_id WHERE ci.content_id = %s), %s, '')`
+
+// ofErasedAccount reports whether a file is from an erased account, known
+// here by its replacement ID: the codes in its pictures (a phone number, a
+// link to a profile) are then not kept (the owner's D-098).
+func ofErasedAccount(ctx context.Context, tx pgx.Tx, j *core.MediaJob) (bool, error) {
+	if core.IsReplacementID(j.OwnerContentID) {
+		return true, nil
+	}
+	var author string
+	if err := tx.QueryRow(ctx, `SELECT `+fmt.Sprintf(mediaAuthor, "$1::text", "$2::text"), j.OwnerContentID, j.SourceID).Scan(&author); err != nil {
+		return false, fmt.Errorf("media author: %w", err)
+	}
+	return core.IsReplacementID(author), nil
+}
+
 // mediaEntities merges logos into the entity list (a logo is a brand
 // mention with the image's sentiment).
 func mediaEntities(m *core.MediaResult, origin string) []core.Entity {
@@ -357,6 +387,10 @@ func mediaEvent(r *MediaResult, version int) *analysisv1.MediaAnalysis {
 			AnalyzedAt: timestamppb.New(r.Prov.AnalyzedAt), Purpose: "current", Fallback: r.Prov.Fallback,
 			AnalysisVersion: uint32(max(version, 1))}, // #nosec G115 -- a re-analysis count
 	}
+	for _, c := range m.QRCodes {
+		ev.QrCodes = append(ev.QrCodes, &analysisv1.QrCode{Kind: qrKinds[c.Kind], Content: c.Content, Domain: c.Domain, Phone: c.Phone,
+			MerchantId: c.MerchantID, ContentWithheld: c.Withheld, FrameMs: c.FrameMS})
+	}
 	for _, l := range m.Logos {
 		ev.Logos = append(ev.Logos, &analysisv1.Logo{EntityId: l.ID, Name: l.Name, Confidence: float32(l.Confidence)})
 	}
@@ -368,6 +402,14 @@ func mediaEvent(r *MediaResult, version int) *analysisv1.MediaAnalysis {
 		ev.Entities = append(ev.Entities, em)
 	}
 	return ev
+}
+
+var qrKinds = map[string]analysisv1.QrKind{
+	core.QRLink:    analysisv1.QrKind_QR_KIND_LINK,
+	core.QRPhone:   analysisv1.QrKind_QR_KIND_PHONE,
+	core.QRPayment: analysisv1.QrKind_QR_KIND_PAYMENT,
+	core.QRWiFi:    analysisv1.QrKind_QR_KIND_WIFI,
+	core.QROther:   analysisv1.QrKind_QR_KIND_OTHER,
 }
 
 // ownerKind is the entity kind of a contract ID ("post", "comment", ...).

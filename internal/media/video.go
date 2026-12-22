@@ -23,7 +23,9 @@ type Frames struct {
 	// TimesMS: each frame's time in the video, in milliseconds (about: the
 	// frame nearest each step of the interval).
 	TimesMS []int64
-	Audio   []byte // mono 16 kHz MP3, nil when the video has no audio
+	// Large: the same frames, larger, for the QR reader (nil: not asked for).
+	Large [][]byte
+	Audio []byte // mono 16 kHz MP3, nil when the video has no audio
 }
 
 // Close removes the temporary files.
@@ -38,14 +40,15 @@ func (f *Frames) Close() error {
 // frames scaled to side pixels on the longer side, and the first
 // maxSeconds of audio.
 func ExtractFrames(ctx context.Context, ffmpeg, video, tempDir string, durationMS int64, maxFrames, side, maxSeconds int) (*Frames, error) {
-	return extractFrames(ctx, ffmpeg, video, tempDir, durationMS, maxFrames, side, side, maxSeconds, true)
+	return extractFrames(ctx, ffmpeg, video, tempDir, durationMS, maxFrames, side, side, 0, maxSeconds, true)
 }
 
 // extractFrames is ExtractFrames with the frames' longer side between
 // floor and side: the video's own when it falls between (frames for faces
 // aren't enlarged past the video), and the audio only withAudio. floor ==
-// side scales every frame to side.
-func extractFrames(ctx context.Context, ffmpeg, video, tempDir string, durationMS int64, maxFrames, side, floor, maxSeconds int, withAudio bool) (*Frames, error) {
+// side scales every frame to side. large > 0 takes the same frames a second
+// time with that longer side (Frames.Large), not enlarged past floor.
+func extractFrames(ctx context.Context, ffmpeg, video, tempDir string, durationMS int64, maxFrames, side, floor, large, maxSeconds int, withAudio bool) (*Frames, error) {
 	if _, err := exec.LookPath(ffmpeg); err != nil {
 		return nil, ErrNoFFmpeg
 	}
@@ -66,26 +69,30 @@ func extractFrames(ctx context.Context, ffmpeg, video, tempDir string, durationM
 		interval = 1
 	}
 	floor = min(floor, side)
-	scale := fmt.Sprintf("scale='if(gt(iw,ih),min(%d,max(%d,iw)),-2)':'if(gt(iw,ih),-2,min(%d,max(%d,ih)))'", side, floor, side, floor)
+	output := func(side, quality int, name string) []string {
+		return []string{"-vf", fmt.Sprintf("fps=1/%.3f,scale='if(gt(iw,ih),min(%d,max(%d,iw)),-2)':'if(gt(iw,ih),-2,min(%d,max(%d,ih)))'",
+			interval, side, floor, side, floor), "-frames:v", strconv.Itoa(maxFrames), "-q:v", strconv.Itoa(quality), filepath.Join(dir, name)}
+	}
 	// Two decoding threads: ffmpeg's memory grows with its threads, and it
 	// counts against the container's limit (analysis.media.worker_memory_mib).
-	frameArgs := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "2", "-t", strconv.Itoa(int(dur) + 1), "-i", video,
-		"-vf", fmt.Sprintf("fps=1/%.3f,%s", interval, scale), "-frames:v", strconv.Itoa(maxFrames), "-q:v", "4",
-		filepath.Join(dir, "f%03d.jpg")}
+	frameArgs := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "2", "-t", strconv.Itoa(int(dur) + 1), "-i", video}
+	frameArgs = append(frameArgs, output(side, 4, "f%03d.jpg")...)
+	if large > 0 {
+		frameArgs = append(frameArgs, output(large, 3, "l%03d.jpg")...)
+	}
 	// #nosec G204 -- ffmpeg path from config, arguments built here
 	if out, err := exec.CommandContext(ctx, ffmpeg, frameArgs...).CombinedOutput(); err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("ffmpeg frames: %w: %s", err, lastLine(out))
 	}
-	files, _ := filepath.Glob(filepath.Join(dir, "f*.jpg"))
-	sort.Strings(files)
-	for i, p := range files {
-		b, err := os.ReadFile(p) // #nosec G304 -- our temp dir
-		if err != nil {
-			_ = f.Close()
-			return nil, err
-		}
-		f.Images = append(f.Images, b)
+	if f.Images, err = readAll(dir, "f*.jpg"); err == nil {
+		f.Large, err = readAll(dir, "l*.jpg")
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	for i := range f.Images {
 		// The fps filter's first frame is at the start, then one each
 		// interval.
 		f.TimesMS = append(f.TimesMS, int64(math.Round(float64(i)*interval*1000)))
@@ -107,6 +114,21 @@ func extractFrames(ctx context.Context, ffmpeg, video, tempDir string, durationM
 		}
 	}
 	return f, nil
+}
+
+// readAll reads a directory's files that match, in the order of their names.
+func readAll(dir, pattern string) ([][]byte, error) {
+	files, _ := filepath.Glob(filepath.Join(dir, pattern))
+	sort.Strings(files)
+	var out [][]byte
+	for _, p := range files {
+		b, err := os.ReadFile(p) // #nosec G304 -- our temp dir
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, nil
 }
 
 func lastLine(b []byte) string {

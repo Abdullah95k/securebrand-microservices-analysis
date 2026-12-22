@@ -24,7 +24,7 @@ func TestExtractFramesSides(t *testing.T) {
 		t.Skipf("cannot generate a test video: %v %s", err, out)
 	}
 	for _, c := range []struct{ side, floor, want int }{{1024, 512, 640}, {1024, 800, 800}, {320, 512, 320}, {512, 512, 512}} {
-		f, err := extractFrames(context.Background(), "ffmpeg", video, t.TempDir(), 6000, 3, c.side, c.floor, 60, false)
+		f, err := extractFrames(context.Background(), "ffmpeg", video, t.TempDir(), 6000, 3, c.side, c.floor, 0, 60, false)
 		if err != nil {
 			t.Fatal(err)
 		}

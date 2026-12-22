@@ -328,6 +328,35 @@ type MediaResult struct {
 	TranscriptSource string   `json:"transcript_source,omitempty"`
 	AdType           string   `json:"ad_type,omitempty"`
 	Legal            []string `json:"legal,omitempty"`
+	// QRCodes were read by a library, not by the model (package qr).
+	QRCodes []QRCode `json:"qr_codes,omitempty"`
+}
+
+// Kinds of a QR code (the contract's QrKind, in lower case).
+const (
+	QRLink    = "link"
+	QRPhone   = "phone"
+	QRPayment = "payment"
+	QRWiFi    = "wifi"
+	QROther   = "other"
+)
+
+// QRCode is what one QR code holds, without what must not be kept: a Wi-Fi
+// password, a login secret, the name on a contact card.
+type QRCode struct {
+	Kind string `json:"kind"`
+	// Content is the link, the Wi-Fi network's name, the shop's name, or
+	// the text.
+	Content string `json:"content,omitempty"`
+	// Domain is a link's registrable domain, such as example.iq.
+	Domain string `json:"domain,omitempty"`
+	// Phone is in international form (E.164).
+	Phone      string `json:"phone,omitempty"`
+	MerchantID string `json:"merchant_id,omitempty"`
+	// Withheld: something in the code was read and left out.
+	Withheld bool `json:"withheld,omitempty"`
+	// FrameMS is, in a video, when the first frame it is in is shown.
+	FrameMS int64 `json:"frame_ms,omitempty"`
 }
 
 // Logo is a brand logo seen in an image.

@@ -213,6 +213,27 @@ A comment stored before (or by an older version) keeps its stored reason, or non
 - **Images in a format not read yet** (since 13 Nov): JPEG, PNG, GIF and WebP are read. An image that none of them reads fails with its format named from its first bytes (`image: unknown format (heif-heic)`, `(avif)`, `(bmp)`, `(tiff)`, `(jxl)`; otherwise the content type, such as `(text/html; charset=utf-8)` or `(video ftyp isom)` for a video sent as an image). A known image format (HEIC/HEIF, AVIF, JPEG XL, BMP, TIFF) goes back for 6 hours without losing a try while its deadline is more than 18 hours away, so it can be analysed once a converter reads it, then fails for good as before; anything else fails at once. Watch `sb_analysis_media_total{outcome="unknown_format"}` and the log line `analysis: media in a format not read yet; kept for later` (with `platform`). On 13 Nov, 134 of 135 permanent failures in two hours were an unknown format; once named, they were all HEIC (`heif-heic`), all from TikTok, about 12 to 15 an hour. **HEIC and AVIF are converted** (since 13 Nov): the media image has libheif's `heif-convert` (`media.heif_convert`), which turns them into JPEG before analysis (log line `analysis: image converted to JPEG`, with `platform` and `format`). If the converter is missing or a file won't convert (`analysis: image not converted`), the image waits as above. The CI's image job sends a picture to HEIC and back inside the media image.
 - **Memory and disk:** a video streams to a temporary file (`/tmp`, up to `analysis.media.max_bytes`, 500 MiB) and never passes through memory. An image is read into memory up to `image_max_bytes` (32 MiB) and `image_max_pixels` (40 megapixels, judged from its header before decoding); larger files fail permanently and are acknowledged. At start, `workers` is lowered to fit the container's memory limit (`worker_memory_mib` each, after 256 MiB), with a warning in the log. The chart gives `analysis-media` 2 GiB of memory and a 3 GiB `/tmp` (production: 3,584 MiB and 5 GiB, for 8 workers).
 
+### QR codes (D-109)
+
+`analysis.media.qr.enabled` (off by default) reads the QR codes in images and videos and publishes them in `MediaAnalysis.qr_codes` (contracts v1.14.0). An open library (gozxing) reads them in the media worker: no AI, no cost. What the model is asked doesn't change.
+
+- **What is kept** (`media_analyses.result`, `qr_codes`):
+  - a link and its domain; a WhatsApp or Viber link also gives the phone number;
+  - a phone number in international form. One without a country code is read as Iraqi;
+  - a payment code's shop name and number;
+  - a Wi-Fi network's name;
+  - any other text, up to 300 characters.
+- **What is never kept:** a Wi-Fi password, a two-factor login secret, a user name and password in a link, the name on a contact card, and who gets the money in a payment code between two people. `content_withheld` says that something was left out.
+- **No link is opened.** A short link stays short.
+- **Size:** an image is read at its full size. A video's frames are taken a second time at `qr.frame_side` (1280); the model still gets them at `video.frame_side`. A code shown only between two frames is missed.
+- **Not read:** profile pictures, thumbnails, files the budget or a policy skips, a file the model refuses, and a file whose identical copy was analysed before the switch was on. Turning it on doesn't read older files again: they are deleted.
+- **Time:** about 20 ms for an image of 1080 × 1350 without a code, 0.14 s for 12 megapixels. The reader stops after 5 seconds, or at more than 300 corner marks: a picture filled with them would keep it busy for minutes.
+- **Erasure (D-098):** erasing an account removes the codes from its own pictures, and the record is published again without them. Codes in other people's comments stay. Codes in files that arrive for it later aren't kept.
+- **Watch:**
+  - `sb_analysis_qr_files_total{outcome}`: found, none, gave_up, failed. The file's analysis goes on in every case.
+  - `sb_analysis_qr_codes_total{kind}`: link, phone, payment, wifi, other.
+- **Logs** never say what a code holds.
+
 ## Speech-to-text
 
 Videos are transcribed by a speech-to-text server inside the cluster: **Speaches** with Whisper large-v3-turbo, CPU only. The chart's `whisper` component runs it, and production turns it on (the owner, 7 November 2026). The audio never leaves the cluster.

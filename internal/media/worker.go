@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"log/slog"
 	"math"
@@ -634,12 +635,16 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 	}
 	var images []provider.Image
 	var audio []byte
+	var codes []core.QRCode
 	if j.IsVideo() {
-		f, err := w.video(ctx, j, videoPath, true)
+		f, err := w.video(ctx, j, videoPath, w.qrFrameSide(j), true)
 		if err != nil {
 			return nil, err
 		}
 		defer func() { _ = f.Close() }()
+		if w.qrOn(j) {
+			codes = readVideoQR(j, f)
+		}
 		// Its faces, from the frames as taken (larger with faces on),
 		// before the paid call; as for an image.
 		if w.facesOn(j) {
@@ -662,9 +667,12 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 		}
 		audio = f.Audio
 	} else {
-		img, faceImg, err := w.readImage(ctx, j, imageData)
+		img, faceImg, full, err := w.readImage(ctx, j, imageData)
 		if err != nil {
 			return nil, err
+		}
+		if w.qrOn(j) {
+			codes = readImageQR(j, full)
 		}
 		// Its faces, before the paid call: the server unreachable sends
 		// the file back to the queue (errFacesUnavailable), unless its
@@ -793,6 +801,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 	if err != nil {
 		return nil, err
 	}
+	mr.QRCodes = codes
 	mr.Transcript = transcript
 	if transcript != "" {
 		// The contract wants both with every transcript: "und"
@@ -813,14 +822,15 @@ var errBudget = errors.New("media: daily budget reached")
 // readImage reads an image as the vision call wants it (a JPEG, its longer
 // side at most media.image_max_side, a thumbnail's thumbnail_max_side) and
 // as the face server wants it (the file's own bytes at full size, or its
-// JPEG conversion: OpenCV doesn't read HEIC or AVIF).
-func (w *Worker) readImage(ctx context.Context, j core.MediaJob, data []byte) (vision, face []byte, err error) {
+// JPEG conversion: OpenCV doesn't read HEIC or AVIF). full is the image
+// itself, at its own size, for the QR reader.
+func (w *Worker) readImage(ctx context.Context, j core.MediaJob, data []byte) (vision, face []byte, full image.Image, err error) {
 	side := w.Cfg.ImageMaxSide
 	if j.Role == "thumbnail" && w.Cfg.ThumbnailMaxSide > 0 && (side <= 0 || w.Cfg.ThumbnailMaxSide < side) {
 		side = w.Cfg.ThumbnailMaxSide
 	}
 	face = data
-	vision, err = Resize(data, side, w.Cfg.ImageMaxPixels)
+	full, err = decode(data, w.Cfg.ImageMaxPixels)
 	if errors.Is(err, ErrNotReadYet) && w.Cfg.HEIFConvert != "" {
 		// HEIC or AVIF (TikTok's photos): converted to JPEG first. If that
 		// fails the image waits as before (ErrNotReadYet).
@@ -829,16 +839,19 @@ func (w *Worker) readImage(ctx context.Context, j core.MediaJob, data []byte) (v
 			if cerr == nil {
 				slog.Info("analysis: image converted to JPEG", "platform", j.Platform, "format", name)
 				face = jpg
-				vision, err = Resize(jpg, side, w.Cfg.ImageMaxPixels)
+				full, err = decode(jpg, w.Cfg.ImageMaxPixels)
 			} else if !errors.Is(cerr, ErrNoConverter) {
 				slog.Warn("analysis: image not converted", "media", j.MediaID, "platform", j.Platform, "format", name, "err", cerr)
 			}
 		}
 	}
-	if err != nil {
-		return nil, nil, err
+	if err == nil {
+		vision, err = shrink(full, side)
 	}
-	return vision, face, nil
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return vision, face, full, nil
 }
 
 // facesOnly looks for the faces of a file that gets no vision call now:
@@ -923,13 +936,13 @@ func (w *Worker) fetchVideo(ctx context.Context, j core.MediaJob) (string, error
 }
 
 // video takes a video's frames (at frameSide, but not enlarged past the
-// video's own size beyond media.video.frame_side) and, withAudio, its
-// audio.
-func (w *Worker) video(ctx context.Context, j core.MediaJob, path string, withAudio bool) (*Frames, error) {
+// video's own size beyond media.video.frame_side), large > 0 the same ones
+// again at that size for the QR reader, and, withAudio, its audio.
+func (w *Worker) video(ctx context.Context, j core.MediaJob, path string, large int, withAudio bool) (*Frames, error) {
 	vctx, cancel := context.WithTimeout(ctx, w.Cfg.Video.Timeout)
 	defer cancel()
 	v := w.Cfg.Video
-	return extractFrames(vctx, v.FFmpeg, path, v.TempDir, j.DurationMS, v.MaxFrames, w.frameSide(j), v.FrameSide, v.MaxSeconds, withAudio)
+	return extractFrames(vctx, v.FFmpeg, path, v.TempDir, j.DurationMS, v.MaxFrames, w.frameSide(j), v.FrameSide, large, v.MaxSeconds, withAudio)
 }
 
 // call sends the request to the route's provider, or its fallback when the
