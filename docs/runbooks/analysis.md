@@ -956,6 +956,39 @@ Each portal organisation's pages (`portal.client_sources.v1`, contracts v1.13.0,
   - The totals are also refreshed daily in the ingest role while `analysis.client_sources.enabled` is on, at start and then every 24 hours, with the same rule: `sb_analysis_client_sources_pages`, `sb_analysis_client_sources_comment_days` (the whole days covered), `sb_analysis_client_sources_comments_per_day` (NaN while no day is covered) and `sb_analysis_client_sources_est_usd_per_day` (posts only while no day is covered). Every ingest pod counts the same totals: use `max()`, not `sum()`.
   - **Reading the figures without cluster access:** the report Job and the daily refresh log one JSON line, counts only (`analysis: client sources report` and `analysis: the portal's organisation sets counted`), readable in Loki: `pages`, `no_collection_yet`, `ours`, `posts_per_day`, `comment_days`, then either `with_comments`, `comments_per_day` and `est_usd_per_day`, or `comments: not yet measured` and `est_usd_per_day_posts_only`; and each route's `usd_per_<route>` and `<route>_basis`.
 
+## Tracked names
+
+The names the portal's organisations follow, their brands and competitors, as one list (`portal.tracked_names.v1`, contracts v1.16.0, owner D-112). A comment that holds one is to be read, not only our sample. **Today we only count:** what reading them would add and cost. Nothing is read for a name yet, so it costs nothing.
+
+**Settings** (`analysis.tracked_names`): `enabled` (false) and `consumer_group` (`analysis-tracked-names`). Turn it on once the topic is there. The platform makes the topic; we never create topics.
+
+**The set**
+- **Each record is the whole list** and replaces the one before. One that isn't newer, fails the contract or has no value is passed over, and the last good set stays.
+- **A name that leaves the list loses its text at once** in our database (`analysis.tracked_names`); its counts stay under a number. The contract asks for this: all names together show who the clients are. A backup of our Postgres holds the names of its day.
+- **No name is in a log, a metric, a prompt, an agent view or a report.** A name is its place in the record's list, counted from 0, with the record's `event_id`. The portal's staff can look up which name that is.
+- **A new set is looked for** within half a minute of being stored.
+
+**How a name is found:** the contract's own rule (`contracts.NameIndex`), which the portal uses too. Whole words, next to each other, however they are written in Arabic; about 0.01 ms a comment, whatever the number of names.
+
+**The report:** `sb-analysis tracked-names report [--days 7] [--cost-days 7] [--limit 50]`. Read-only, counts only. On a new server no comment has been paid for yet: give a price with `--price 0.0001` (US dollars).
+- **In total:** comments looked through, those with a name, those among them that nothing else has us read (`extra`), and what reading them would cost at the last days' cost of a comment.
+- **By name**, those in the most comments first: its share of all comments, and `over 1%` above that (an everyday word, or a brand much talked about), or `too few comments to tell` below 10,000.
+- **On the first day already:** when a new set comes, it is counted over the latest comments stored, up to 100,000.
+- **Whole days only:** the day counting began is left out, and so is a name's first day.
+- **Each comment counts once,** when it first comes. While `analysis.comments.always_top` is 0, unread comments aren't stored, so one sent again counts again.
+- **Before anything is collected:** `--texts FILE` counts over comment texts from a file, one a line, or from standard input with `--texts -`. Which of them we would have read anyway isn't known then, except for the sample's share. From outside the cluster:
+
+```bash
+kubectl -n analysis exec -i deploy/<release>-analysis -- sb-analysis tracked-names report --texts - < comments.txt
+```
+
+- **Without cluster access:** the ingest role logs the totals at start and then every 24 hours (`analysis: tracked names report`), and sets the metrics below.
+
+**Alerts**
+- `AnalysisTrackedNamesBehind`: a record has waited 10 minutes. Check the logs for `tracked names: batch failed`.
+- `AnalysisTrackedNamesInvalid`: a record failed the contract. Tell the client service.
+- `AnalysisTrackedNamesSuspicious`: the list is empty, or lost more than half of its names (shown for a day). It is used as it is: ask the client service whether it is meant.
+
 ## Erasure
 
 Personal data is erased from **`lifecycle.erasure.v1`** requests (contracts v1.8.0, the owner's D-098): "not delete the posts and their data, just delete the personal information". The ingest role reads the topic in its own consumer group, `analysis-erasure` (`analysis.erasure.consumer_group`; the platform grants it Read). `fb.erasure.v1` and `content.erasure.v1` requests are **recorded only, never applied** (D-098), whatever the mode.
@@ -1190,6 +1223,9 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 | `sb_analysis_dialect_model_id`, `sb_analysis_dialect_model_bytes` | the dialect model the ingest role loaded (0: none) and its memory |
 | `sb_analysis_client_sources_records_total{outcome}`, `sb_analysis_client_sources_behind`, `sb_analysis_client_sources_syncs_total` | the portal's organisation sets ([Client sources](#client-sources)): records by outcome (stored, applied, closed, repeated, invalid, unanswered), records not yet stored, apply switch syncs at start |
 | `sb_analysis_client_sources_pages`, `sb_analysis_client_sources_comment_days`, `sb_analysis_client_sources_comments_per_day`, `sb_analysis_client_sources_est_usd_per_day` | the portal's organisation sets' totals, refreshed daily ([Client sources](#client-sources)): pages listed (each once), the whole days of the last 30 the comment network covers, comments a day over them (NaN while 0), the estimated AI cost a day at real-time prices (posts only while 0); the same in every ingest pod (`max()`) |
+| `sb_analysis_tracked_names_records_total{outcome}`, `sb_analysis_tracked_names_behind`, `sb_analysis_tracked_names`, `sb_analysis_tracked_names_warning{kind}` | the names the portal's organisations follow ([Tracked names](#tracked-names)): records by outcome (stored, repeated, older, invalid), records not yet stored, names held, and 1 for a set that is `empty` or `halved` |
+| `sb_analysis_tracked_names_comments_total{outcome}` | comments seen for the first time: `looked` through, `named` (hold a name), `extra` (nothing else has them read) |
+| `sb_analysis_tracked_names_common`, `sb_analysis_tracked_names_extra_per_day`, `sb_analysis_tracked_names_est_usd_per_day` | refreshed daily: names in more than 1% of all comments, extra comments a day and what reading them would cost (NaN: not measured yet); the same in every ingest pod (`max()`) |
 | `sb_analysis_queue_depth`, `sb_analysis_queue_oldest_seconds` | queue by lane and route |
 | `sb_analysis_spent_today_usd`, `sb_analysis_budget_paused` | budget |
 | `sb_analysis_media_total`, `sb_analysis_media_ttl_at_risk` | media outcomes and deadlines |

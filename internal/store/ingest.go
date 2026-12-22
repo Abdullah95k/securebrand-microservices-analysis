@@ -23,6 +23,11 @@ type Plan struct {
 	Lane     string
 	Priority int
 	Read     string
+	// Looked: the comment's text was looked through for the names the
+	// portal's organisations follow (D-112), and Names are those it holds
+	// (NameFinder.Find). They are counted; nothing is read by them yet.
+	Looked bool
+	Names  []int64
 }
 
 // Planner decides an item's route, lane and priority.
@@ -54,6 +59,9 @@ type IngestStats struct {
 	// Reads counts the comments stored to be read, by reason (core.ReadBrand,
 	// ReadHot, ReadTop, ReadSample).
 	Reads map[string]int
+	// Names counts the comments seen for the first time by the names the
+	// portal's organisations follow (D-112, analysis.tracked_names.enabled).
+	Names NameTotals
 	// Stale counts contract copies whose envelope.version is at or below
 	// the stored one: the same reading again, or an older one (fbs's
 	// version is the reading's time and only rises per item). Nothing is
@@ -168,6 +176,8 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 		// Who comments on whose posts (D-101 L5a): every visible comment
 		// record's row, before the comment sample.
 		var edges []audienceEdge
+		// Comments not stored yet, by the tracked names they hold.
+		var named []namedComment
 		for _, it := range items {
 			if gone[it.ContentID] {
 				// Filed as a post under an erased account's own number.
@@ -263,6 +273,9 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 					queueRank(b, core.CommentCounts{ContentID: it.ContentID, PostID: it.ThreadID, Platform: it.Platform,
 						Score: it.Score, ObservedAt: it.ObservedAt})
 				}
+				if pl.Looked && !seen && it.ReadAs == "" {
+					named = append(named, namedComment{id: it.ContentID, names: pl.Names})
+				}
 				switch {
 				case seen:
 					read = "" // its stored reason stands
@@ -280,6 +293,9 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 					}
 				default:
 					st.NotSampled++
+					if pl.Looked && it.ReadAs == "" {
+						named[len(named)-1].extra = true
+					}
 					if s.CommentTop > 0 && it.ThreadID != "" {
 						if err := queueHold(b, it); err != nil {
 							return err
@@ -470,6 +486,11 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 					read_sample = analysis.comment_sample_daily.read_sample + EXCLUDED.read_sample,
 					held = analysis.comment_sample_daily.held + EXCLUDED.held`,
 				k.day, k.platform, c.received, c.sampled, c.urgent, share, c.brand, c.hot, c.top, c.sample, c.held)
+		}
+		if len(named) > 0 {
+			if st.Names, err = countNamed(ctx, tx, b, now.In(s.Loc).Format(time.DateOnly), named); err != nil {
+				return fmt.Errorf("tracked names: %w", err)
+			}
 		}
 		if b.Len() > 0 {
 			if err := tx.SendBatch(ctx, b).Close(); err != nil {

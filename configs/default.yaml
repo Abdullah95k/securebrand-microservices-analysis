@@ -450,6 +450,17 @@ analysis:
     enabled: false
     consumer_group: analysis-client-sources
     apply: false
+  # The names the portal's organisations follow, their brands and
+  # competitors, as one list (portal.tracked_names.v1, contracts v1.16.0,
+  # owner D-112). Read by the ingest role in its own consumer group, from
+  # the start. On, the current set is stored and every new comment is looked
+  # through and counted by it: how many hold a name, and how many of those
+  # nothing else would have us read ("sb-analysis tracked-names report", with
+  # the cost). No comment is read for it yet, so it costs nothing. Off until
+  # the topic is there.
+  tracked_names:
+    enabled: false
+    consumer_group: analysis-tracked-names
   media:
     enabled: true
     consumer: analysis     # fbs's acks (fb.media.processed.v1); the contract's carry "sb-analysis"

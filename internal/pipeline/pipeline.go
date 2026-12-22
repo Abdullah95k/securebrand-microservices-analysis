@@ -55,6 +55,8 @@ type Pipeline struct {
 	// brand finds the owner's keywords tied to a tracked entity, and their
 	// variants (SetBrandKeywords), for the comments always read.
 	brand atomic.Pointer[brandKeywords]
+	// names finds the names the portal's organisations follow (SetNames).
+	names atomic.Pointer[store.NameFinder]
 	now   func() time.Time
 }
 
@@ -182,8 +184,15 @@ func (p *Pipeline) Plan(it *core.Item) store.Plan {
 	case hot:
 		pl.Read = core.ReadHot
 	}
+	if f := p.names.Load(); comment && f.Len() > 0 {
+		pl.Looked, pl.Names = true, f.Find(it.Text)
+	}
 	return pl
 }
+
+// SetNames swaps in the names the portal's organisations follow (D-112):
+// comments are counted by them (store.Plan.Names).
+func (p *Pipeline) SetNames(f *store.NameFinder) { p.names.Store(f) }
 
 // routing says why an item takes its lane, as the alert engine reads it:
 // urgent_source (a hot-tier account), tracked_entity, or normal; and the

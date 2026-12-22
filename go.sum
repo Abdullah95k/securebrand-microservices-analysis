@@ -13,8 +13,8 @@ github.com/abdullah95k/securebrand-contracts v1.13.0 h1:XtPW55UPQtWP4JgY+79hkcfg
 github.com/abdullah95k/securebrand-contracts v1.13.0/go.mod h1:u+FKXRwTV6g6eohS61WtlVDEEawSW1mmtbM7rsK+/6Y=
 github.com/abdullah95k/securebrand-contracts v1.14.0 h1:BXXL0mKwk6s4Km1E885pXYyVcL97BU3pQ3h5myP9xCQ=
 github.com/abdullah95k/securebrand-contracts v1.14.0/go.mod h1:u+FKXRwTV6g6eohS61WtlVDEEawSW1mmtbM7rsK+/6Y=
-github.com/abdullah95k/securebrand-contracts v1.15.0 h1:A0fPUrTrwRsYHXxRIEF5+9O1nQwMNUVTbWKdA0k1WR4=
-github.com/abdullah95k/securebrand-contracts v1.15.0/go.mod h1:u+FKXRwTV6g6eohS61WtlVDEEawSW1mmtbM7rsK+/6Y=
+github.com/abdullah95k/securebrand-contracts v1.16.0 h1:OtncWGaO+MA6BaJMYTviQ3aYl8ruIstEMNiCB1sLJxk=
+github.com/abdullah95k/securebrand-contracts v1.16.0/go.mod h1:u+FKXRwTV6g6eohS61WtlVDEEawSW1mmtbM7rsK+/6Y=
 github.com/abdullah95k/securebrand-microservices v0.0.0-20261105235346-f87d6aef08b9 h1:/jvQvHf/8pB/bxVdI272LcerGOTWhWhBrqGSCVnRvfo=
 github.com/abdullah95k/securebrand-microservices v0.0.0-20261105235346-f87d6aef08b9/go.mod h1:IZAVGeA4nS/huRcZXPJzv97nirzjrvxZ+RfrypQrCmY=
 github.com/andybalholm/brotli v1.3.0 h1:IdkhjSe/+34U+fP7FSR2Q6Poj1hnHUa2GoWmzXJd6qY=

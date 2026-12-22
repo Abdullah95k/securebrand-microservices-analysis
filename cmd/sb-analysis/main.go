@@ -87,6 +87,8 @@ func main() {
 		err = mediaCompareCmd(args)
 	case "client-sources":
 		err = clientSourcesCmd(args)
+	case "tracked-names":
+		err = trackedNamesCmd(args)
 	case "help", "-h", "--help":
 		fmt.Println(usage)
 		return
@@ -99,7 +101,7 @@ func main() {
 	}
 }
 
-const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|media-compare] [flags]
+const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|tracked-names|media-compare] [flags]
   run            run the service (--roles ingest,pipeline,media,relay,rollup; default all)
   migrate        apply the analysis migrations
   entities       import [--file f] | review [--min-seen n] | resolve --norm n --type t --action accept|merge|reject [--entity-id id] [--name n]
@@ -138,6 +140,9 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
   client-sources report [--days 30] [--cost-days 7]: the portal's organisation sets (D-102), per organisation and in
                  total: pages listed, with comments, ours already, comments and posts a day from the comment network,
                  and the estimated AI cost a day at real-time prices (read-only; counts only, never a page ID)
+  tracked-names  report [--days 7] [--cost-days 7] [--price USD] [--limit 50] [--texts FILE|-]: what reading every comment that holds
+                 a name the portal's organisations follow would add and cost (D-112), in total and by a name's place in
+                 the list (read-only; counts only, never a name); --texts counts over comment texts, one a line
   media-compare  report [--model m]: how far a second model agrees with today's on the same images (D-108,
                  analysis.media.compare; read-only; counts and scores only)`
 

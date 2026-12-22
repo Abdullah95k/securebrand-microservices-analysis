@@ -55,7 +55,9 @@ func openStore(fs *flag.FlagSet, args []string) func() (*store.Store, func(), er
 		if err != nil {
 			loc = time.UTC
 		}
-		return store.New(db, loc), db.Close, nil
+		st := store.New(db, loc)
+		st.CommentShare = cfg.Analysis.Comments.SampleShare
+		return st, db.Close, nil
 	}
 }
 

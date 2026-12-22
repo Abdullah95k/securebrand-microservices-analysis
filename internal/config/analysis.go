@@ -58,6 +58,7 @@ type Analysis struct {
 	Audience     AnalysisAudience     `koanf:"audience"`
 	Dialect      AnalysisDialect      `koanf:"dialect"`
 	Clients      AnalysisClients      `koanf:"client_sources"`
+	Names        AnalysisNames        `koanf:"tracked_names"`
 	Privacy      AnalysisPrivacy      `koanf:"privacy"`
 	Erasure      AnalysisErasure      `koanf:"erasure"`
 	Rollups      Rollups              `koanf:"rollups"`
@@ -410,6 +411,15 @@ type AnalysisAudience struct {
 // ingest (owner D-101, L2b; docs/master/location-plan.md section 4): each
 // comment row of the comment network gets its text's label, never the
 // text, and the audience mix's languages come from all of them.
+// AnalysisNames configures the names the portal's organisations follow
+// (portal.tracked_names.v1, contracts v1.16.0, owner D-112), read by the
+// ingest role in its own consumer group. Enabled, the current set is stored
+// and comments are counted by it; none is read for it yet.
+type AnalysisNames struct {
+	Enabled       bool   `koanf:"enabled"`
+	ConsumerGroup string `koanf:"consumer_group"`
+}
+
 // AnalysisClients configures the portal's organisation sources
 // (portal.client_sources.v1, contracts v1.13.0, owner D-102): every page an
 // organisation lists, its own and those it watches, read by the ingest role
@@ -1116,6 +1126,9 @@ func (a *Analysis) Validate() error {
 	}
 	if c := a.Clients; c.Enabled && c.ConsumerGroup == "" {
 		errs = append(errs, errors.New("analysis.client_sources needs consumer_group when enabled"))
+	}
+	if n := a.Names; n.Enabled && n.ConsumerGroup == "" {
+		errs = append(errs, errors.New("analysis.tracked_names needs consumer_group when enabled"))
 	}
 	if d := a.Dialect; d.Enabled && (!a.Audience.Enabled || d.ModelID < 0 || d.MinConfidence < 0 || d.MinConfidence > 1 || d.MaxModelMiB < 1) {
 		errs = append(errs, errors.New("analysis.dialect needs analysis.audience.enabled, model_id >= 0, min_confidence from 0 to 1, and max_model_mib >= 1 when enabled"))

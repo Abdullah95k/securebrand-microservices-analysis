@@ -699,3 +699,23 @@ func TestClientSourcesDefaults(t *testing.T) {
 		t.Fatalf("no group: %v", err)
 	}
 }
+
+// analysis.tracked_names (contracts v1.16.0, owner D-112): off, with its
+// own consumer group, by default; on, it needs a group.
+func TestTrackedNamesDefaults(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := c.Analysis.Names; n != (AnalysisNames{ConsumerGroup: "analysis-tracked-names"}) {
+		t.Fatalf("defaults %+v", n)
+	}
+	c.Analysis.Names.Enabled = true
+	if err := c.Validate(); err != nil {
+		t.Fatalf("on with the defaults: %v", err)
+	}
+	c.Analysis.Names.ConsumerGroup = ""
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "analysis.tracked_names") {
+		t.Fatalf("no group: %v", err)
+	}
+}

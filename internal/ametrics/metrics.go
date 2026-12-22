@@ -116,5 +116,19 @@ var (
 	ClientSourcesDays     = metrics.AnalysisClientSourcesDays
 )
 
+// The names the portal's organisations follow (portal.tracked_names.v1,
+// D-112): counts only, never a name.
+var (
+	NamesRecords  = metrics.AnalysisNamesRecords
+	NamesBehind   = metrics.AnalysisNamesBehind
+	Names         = metrics.AnalysisNames
+	NamesWarning  = metrics.AnalysisNamesWarning
+	NamesComments = metrics.AnalysisNamesComments
+	// Refreshed daily.
+	NamesCommon = metrics.AnalysisNamesCommon
+	NamesExtra  = metrics.AnalysisNamesExtra
+	NamesUSD    = metrics.AnalysisNamesUSD
+)
+
 // The portal's face actions refused, by class (contracts v1.13.0).
 var FaceRefusals = metrics.AnalysisFaceRefusals

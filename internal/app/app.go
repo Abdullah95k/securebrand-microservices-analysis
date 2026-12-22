@@ -301,6 +301,9 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 			if cfg.Clients.Enabled {
 				fns = append(fns, a.clientSources, a.clientSourcesTotals)
 			}
+			if cfg.Names.Enabled {
+				fns = append(fns, a.trackedNames, a.lookForNames, a.trackedNamesTotals)
+			}
 			if cfg.Comments.AlwaysBrand {
 				// The keywords tied to a brand, resolved again every minute
 				// against the registry (owner D-093). Counts only: the

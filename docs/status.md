@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 20:40 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 20:54 (Iraq time).*
 
 ## Where it stands
 
@@ -1154,3 +1154,11 @@
   - **New metric:** `sb_analysis_speech_pieces_total`. What to do when `at_limit` rises is in the runbook, "Changing the speech model".
   - **The owner decides** which Cohere model goes first; nano is proposed. Both servers stay off.
   - **Measured with the worker's own code** on all public clips: 31.9% word errors with the small model, as in the test.
+- **22 Dec, 20:35 Iraq time: GitHub runs no checks:** "your account is locked due to a billing issue". Only the owner can lift it. Nothing is merged until the checks have run.
+- **22 Dec, 20:49 Iraq time: the plan for the clients' names (D-112) is agreed** (the master), in two pull requests, both off by default. Changes to our plan:
+  - Only a new name can be held back for being in more than 1% of all comments; one that has passed never is by itself, so a brand in a crisis stays read. A person can release or hold back a name.
+  - A daily limit of 20,000 extra comments: new comments first, and no name takes more than half while others wait.
+- **22 Dec, 20:54 Iraq time: the first of the two is built:** it only counts (`analysis.tracked_names.enabled`, contracts v1.16.0, migration 00049). Nothing is read for a name yet.
+  - **The report:** `sb-analysis tracked-names report`, in total and by a name's place in the list, with the cost; also over comment texts from a file, for figures before anything is collected. No name is in a log, a metric or a report.
+  - **A name that leaves the portal's list loses its text in our database at once,** as the contract asks; its counts stay.
+  - **Runbook:** "Tracked names". New metrics `sb_analysis_tracked_names*`, three alerts.
