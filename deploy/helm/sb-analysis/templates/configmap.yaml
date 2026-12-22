@@ -54,6 +54,22 @@ media worker transcribes as many at once as there are servers. */ -}}
 {{- $_ := set $analysis "faces" $faces -}}
 {{- $_ := set $cfg "analysis" $analysis -}}
 {{- end -}}
+{{- range $key, $entry := .Values.modelServers -}}
+{{- /* Each model server (modelServers) as a provider of its own name, for a
+route to use; the routes stay as they are. */ -}}
+{{- $off := and (hasKey $entry "enabled") (not $entry.enabled) -}}
+{{- $provider := ternary $entry.provider $.Values.modelServerDefaults.provider (hasKey $entry "provider") -}}
+{{- if and $provider (not $off) -}}
+{{- $analysis := default (dict) $cfg.analysis -}}
+{{- $providers := default (dict) $analysis.providers -}}
+{{- $p := default (dict) (get $providers $key) -}}
+{{- $_ := set $p "kind" "openai_compat" -}}
+{{- $_ := set $p "base_url" (printf "http://%s-model-%s:8000/v1" (include "sba.fullname" $) $key) -}}
+{{- $_ := set $providers $key $p -}}
+{{- $_ := set $analysis "providers" $providers -}}
+{{- $_ := set $cfg "analysis" $analysis -}}
+{{- end -}}
+{{- end -}}
 {{- if .Values.keywords.enabled -}}
 {{- /* The owner's keyword list, mounted from its Secret. */ -}}
 {{- $analysis := default (dict) $cfg.analysis -}}

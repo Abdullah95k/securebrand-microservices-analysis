@@ -1,0 +1,249 @@
+{{- /*
+Model servers of our own (modelServers): one Deployment, volume and Service
+per entry, on CPU or on an NVIDIA graphics card. The engine is a public
+image by digest (vLLM, llama.cpp, ...), the model one commit of a Hugging
+Face repository, put on the volume and checked by the init container
+(files/whisper-model.py, the whisper server's own script). The server then
+runs offline and reads it from $(MODEL_PATH). Inside the cluster only. No
+entries, no servers: empty by default.
+*/ -}}
+{{- $root := . }}
+{{- $defaults := .Values.modelServerDefaults }}
+{{- $required := list "enabled" "image" "model" }}
+{{- $share := 0.0 }}
+{{- $on := list }}
+{{- range $key := keys .Values.modelServers | sortAlpha }}
+{{- $entry := get $root.Values.modelServers $key }}
+{{- $at := printf "modelServers.%s" $key }}
+{{- if not (regexMatch "^[a-z]([a-z0-9-]*[a-z0-9])?$" $key) }}
+{{- fail (printf "%s: a name is lower-case letters, digits and hyphens" $at) }}
+{{- end }}
+{{- if has $key (list "anthropic" "openai" "gemini" "whisper" "fake") }}
+{{- fail (printf "%s: the name is an existing provider's" $at) }}
+{{- end }}
+{{- range $k, $_ := $entry }}
+{{- if not (or (has $k $required) (and (hasKey $defaults $k) (ne $k "cuda"))) }}
+{{- fail (printf "%s.%s: unknown setting" $at $k) }}
+{{- end }}
+{{- end }}
+{{- if or (not (hasKey $entry "enabled")) $entry.enabled }}
+{{- /* The defaults, then a card's own, then the entry's: each value replaces
+the one before it whole (maps and lists aren't merged). */}}
+{{- $s := omit (deepCopy $defaults) "cuda" }}
+{{- $device := default $defaults.device $entry.device }}
+{{- if not (has $device (list "cpu" "cuda")) }}
+{{- fail (printf "%s.device %q must be cpu or cuda" $at (toString $device)) }}
+{{- end }}
+{{- $cuda := eq $device "cuda" }}
+{{- if $cuda }}
+{{- range $k, $v := $defaults.cuda }}{{ $_ := set $s $k $v }}{{ end }}
+{{- end }}
+{{- range $k, $v := $entry }}{{ $_ := set $s $k $v }}{{ end }}
+{{- $img := default (dict) $s.image }}
+{{- $model := default (dict) $s.model }}
+{{- range $i := list $img $s.fetchImage }}
+{{- if and $i (not (and $i.repository (regexMatch "^sha256:[0-9a-f]{64}$" (toString $i.digest)))) }}
+{{- fail (printf "%s: an image needs its repository and its digest (sha256:...)" $at) }}
+{{- end }}
+{{- end }}
+{{- if not $img }}
+{{- fail (printf "%s.image is missing" $at) }}
+{{- end }}
+{{- if not (and $model.id (regexMatch "^[0-9a-f]{40}$" (toString $model.revision))) }}
+{{- fail (printf "%s.model needs its id and its revision, a commit of 40 characters" $at) }}
+{{- end }}
+{{- if $cuda }}
+{{- /* Servers sharing a card see all of its memory, so each states its part. */}}
+{{- if or (le (float64 $s.gpuMemoryShare) 0.0) (gt (float64 $s.gpuMemoryShare) 1.0) }}
+{{- fail (printf "%s.gpuMemoryShare: with device cuda, the part of the card's memory this server may take, above 0 and up to 1" $at) }}
+{{- end }}
+{{- $share = addf $share (float64 $s.gpuMemoryShare) }}
+{{- end }}
+{{- $name := printf "%s-model-%s" (include "sba.fullname" $root) $key }}
+{{- if gt (len $name) 63 }}
+{{- fail (printf "%s: %q is longer than the 63 characters a Service name may have" $at $name) }}
+{{- end }}
+{{- $on = append $on (dict "s" $s "cuda" $cuda "name" $name "component" (printf "model-%s" $key)) }}
+{{- end }}
+{{- end }}
+{{- if gt (round $share 3) (float64 $defaults.cuda.cards) }}
+{{- fail (printf "modelServers: the servers on the graphics card take %v of its memory together, more than modelServerDefaults.cuda.cards (%v)" (round $share 3) $defaults.cuda.cards) }}
+{{- end }}
+{{- if $on }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "sba.fullname" . }}-model-fetch
+  labels:
+    {{- include "sba.labels" . | nindent 4 }}
+data:
+  fetch.py: |
+    {{- .Files.Get "files/whisper-model.py" | nindent 4 }}
+{{- end }}
+{{- range $on }}
+{{- $s := .s }}
+{{- $image := printf "%s@%s" $s.image.repository $s.image.digest }}
+{{- $fetch := $image }}
+{{- with $s.fetchImage }}{{ $fetch = printf "%s@%s" .repository .digest }}{{ end }}
+{{- $resources := deepCopy $s.resources }}
+{{- if .cuda }}
+{{- /* A card is requested as a limit (Kubernetes sets the request to it). */}}
+{{- $_ := set $resources "limits" (merge (dict $s.gpu.resource (int $s.gpu.count)) (default (dict) $resources.limits)) }}
+{{- end }}
+{{- $env := dict
+  "HOME" "/data/home"
+  "USER" "model"
+  "HF_HOME" "/data/huggingface"
+  "HF_HUB_OFFLINE" "1"
+  "HF_HUB_DISABLE_TELEMETRY" "1"
+  "MODEL_ID" $s.model.id
+  "MODEL_REVISION" $s.model.revision
+  "MODEL_PATH" (printf "/data/huggingface/hub/models--%s/snapshots/%s" ($s.model.id | replace "/" "--") $s.model.revision)
+}}
+{{- if .cuda }}
+{{- $_ := set $env "GPU_MEMORY_SHARE" (toString $s.gpuMemoryShare) }}
+{{- end }}
+{{- range $k, $v := $s.env }}{{ $_ := set $env $k (toString $v) }}{{ end }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .name }}
+  labels:
+    {{- include "sba.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ .component }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with $s.storage.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $s.storage.size }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .name }}
+  labels:
+    {{- include "sba.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ .component }}
+spec:
+  replicas: 1
+  # The model's volume is ReadWriteOnce: a new pod starts only after the
+  # old one has gone.
+  strategy: {type: Recreate}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: {{- include "sba.selector" (dict "root" $root "name" .component) | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "sba.selector" (dict "root" $root "name" .component) | nindent 8 }}
+      annotations:
+        checksum/fetch: {{ $root.Files.Get "files/whisper-model.py" | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      # Without the variables Kubernetes adds for each Service: engines read
+      # variables of their own (VLLM_PORT).
+      enableServiceLinks: false
+      {{- with $root.Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $s.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      {{- with include "sba.placement" $s | trim }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ int $s.user }}
+        runAsGroup: {{ int $s.user }}
+        fsGroup: {{ int $s.user }}
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        # Puts the pinned commit's files on the volume, once; later starts
+        # check them there.
+        - name: model
+          image: {{ $fetch | quote }}
+          command: ["python3", "/scripts/fetch.py"]
+          env:
+            - {name: HF_HOME, value: /data/huggingface}
+            - {name: HF_HUB_DISABLE_TELEMETRY, value: "1"}
+            # Plain HTTP, streamed: the Xet client buffers in memory.
+            - {name: HF_HUB_DISABLE_XET, value: "1"}
+            - {name: WHISPER_MODEL, value: {{ $s.model.id | quote }}}
+            - {name: WHISPER_MODEL_REVISION, value: {{ $s.model.revision | quote }}}
+            - {name: WHISPER_MODEL_FILES, value: {{ join "," $s.files | quote }}}
+          resources: {{- toYaml $s.fetchResources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: scripts, mountPath: /scripts, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      containers:
+        - name: model-server
+          image: {{ $image | quote }}
+          {{- with $s.command }}
+          command: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $s.args }}
+          args: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            {{- range $k := keys $env | sortAlpha }}
+            - {name: {{ $k }}, value: {{ get $env $k | quote }}}
+            {{- end }}
+          ports:
+            - {name: http, containerPort: {{ int $s.port }}}
+          startupProbe:
+            httpGet: {path: {{ $s.healthPath }}, port: http}
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: {{ int $s.startupFailureThreshold }}
+          readinessProbe:
+            httpGet: {path: {{ $s.healthPath }}, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          # Generous: a long request keeps the server busy.
+          livenessProbe:
+            httpGet: {path: {{ $s.healthPath }}, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 10
+          resources: {{- toYaml $resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+            - {name: shm, mountPath: /dev/shm}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: {{ .name }}}
+        - name: scripts
+          configMap: {name: {{ include "sba.fullname" $root }}-model-fetch}
+        - name: tmp
+          emptyDir: {sizeLimit: 2Gi}
+        # Shared memory between an engine's processes; it counts towards the
+        # container's memory.
+        - name: shm
+          emptyDir: {medium: Memory, sizeLimit: {{ $s.shm }}}
+---
+# Inside the cluster only.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .name }}
+  labels:
+    {{- include "sba.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ .component }}
+spec:
+  type: ClusterIP
+  selector: {{- include "sba.selector" (dict "root" $root "name" .component) | nindent 4 }}
+  ports:
+    - {name: http, port: 8000, targetPort: http}
+{{- end }}

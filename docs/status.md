@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 03:57 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 12:30 (Iraq time).*
 
 ## Where it stands
 
@@ -1041,3 +1041,18 @@
   - **A post read again under its real ID** takes that ID in place, with its analysis, comments and files. It no longer counts twice, nothing is deleted, and it isn't analysed again unless its text changed.
   - **Limit:** if its text was edited meanwhile and no file matches, both records stay, as before.
   - No migration; no topic, field or schema changed.
+- **22 Dec, 04:02 Iraq time: documents only** (pull request #135, `b939bd4`).
+- **22 Dec, 11:51 Iraq time: the master asked for Whisper on a graphics card. At 11:57 it withdrew the request:** the owner wants our own models on the GPU server in place of the paid ones, and Whisper isn't good enough for Iraqi speech. I had opened pull request #136 (12:03) before reading that. It is closed, not merged; its reusable parts are in the entry below.
+- **22 Dec, 12:08 Iraq time: the build plan for our own models sent to the master.** A plan only. In short:
+  - **Order:** the server template and the missing comparison tools; the test sample and labels; the post and speech models; embeddings; the comment classifier; image tags; then one switch at a time, each with the owner's yes.
+  - **Memory:** the proposed set needs about 25–26 GB of a 24 GB card (an estimate).
+  - **Test material:** no November images or audio are left; new ones come from the new server.
+- **22 Dec, 12:12 Iraq time: the master said yes to the first step**, with a changed list of models to test: Gemma 4 26B-A4B and 12B for posts; CAMeLBERT on CPU for every comment, **added to** Haiku, not in its place; Cohere Transcribe 2.0, Jais-ASR and a Whisper fine-tune for speech; two small embedding models; GlotLID v4 for language.
+  - No paid calls, no route changed, D-094 (OpenAI embeddings) stays.
+  - **Waiting for the owner:** who makes the human labels, whether a media sample may be kept past 72 hours, and the legal check on training from Haiku's answers. Nothing that depends on them is built, and nothing is trained.
+- **22 Dec: the model-server template built** (runbook, "Model servers of our own"). One entry in the chart's values is one server, on CPU or on a graphics card. **Empty by default**, and today's chart output is unchanged, line for line.
+  - The image is pinned by digest and the model by commit; the chart refuses anything else.
+  - Servers sharing a card each state their part of its memory, and the chart refuses more than the whole.
+  - `whisper`, `faces` and `embed` can be placed on a chosen machine (`nodeSelector`, `tolerations`).
+  - **Never run on a real card yet.**
+  - **Fixed on the way:** 12 of the chart checks in CI passed even when what they check was wrong. All of them hold now.

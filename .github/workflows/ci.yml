@@ -215,7 +215,9 @@ jobs:
           helm template sba $c | ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas
           helm template sba $c -f $c/values-production.yaml | ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas
           helm template sba $c --set alerts.enabled=true,serviceMonitor.enabled=true > /tmp/monitoring.yaml
-          grep -q "kind: PrometheusRule" /tmp/monitoring.yaml && grep -q "kind: ServiceMonitor" /tmp/monitoring.yaml
+          # "bash -e" goes on after a failed "! ..." and after the first half
+          # of "a && b": such checks end in "|| exit 1".
+          grep -q "kind: PrometheusRule" /tmp/monitoring.yaml && grep -q "kind: ServiceMonitor" /tmp/monitoring.yaml || exit 1
           # Production runs both workloads and the whisper server (the owner,
           # 7 Nov 2026); its settings are checked by TestProductionConfig
           # (internal/config).
@@ -236,18 +238,18 @@ jobs:
           grep -q "claimName: sba-embed" /tmp/embed.yaml
           grep -q "url: http://sba-embed:80" /tmp/embed.yaml
           test "$(grep -c 'pipeline,relay,rollup,embed' /tmp/embed.yaml)" = 1
-          ! grep -q '"media,embed"' /tmp/embed.yaml
+          ! grep -q '"media,embed"' /tmp/embed.yaml || exit 1
           # Embeddings from OpenAI instead (D-094): no own server, the embed
           # role on the pipeline's component only, the key from its own
           # secret (optional), and both at once refused.
           helm template sba $c -f $c/values-production.yaml --set config.analysis.embed.enabled=true,config.analysis.embed.provider=openai \
             --set 'providerSecrets[0].provider=openai,providerSecrets[0].secret=openai-provider' > /tmp/embed-openai.yaml
           ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/embed-openai.yaml
-          ! grep -q "claimName: sba-embed" /tmp/embed-openai.yaml
+          ! grep -q "claimName: sba-embed" /tmp/embed-openai.yaml || exit 1
           test "$(grep -c 'pipeline,relay,rollup,embed' /tmp/embed-openai.yaml)" = 1
-          ! grep -q '"media,embed"' /tmp/embed-openai.yaml
+          ! grep -q '"media,embed"' /tmp/embed-openai.yaml || exit 1
           grep -A2 'SB_ANALYSIS_ANALYSIS__PROVIDERS__OPENAI__API_KEY' /tmp/embed-openai.yaml | grep -q 'name: openai-provider, key: API_KEY, optional: true'
-          ! helm template sba $c --set embed.enabled=true,config.analysis.embed.provider=openai > /dev/null 2>&1
+          ! helm template sba $c --set embed.enabled=true,config.analysis.embed.provider=openai > /dev/null 2>&1 || exit 1
           # The keyword list (keywords.enabled): its Secret mounted, optional,
           # on the scheduled jobs' component only, and analysis.keywords.file
           # pointed at it.
@@ -259,7 +261,7 @@ jobs:
           # The dialect detector's training Job (D-101 L2): off by default;
           # on, named by its run, kept (never pruned), never retried, with
           # the ClickHouse login's Secret and the command's flags.
-          ! grep -q "dialect-train" /tmp/production.yaml
+          ! grep -q "dialect-train" /tmp/production.yaml || exit 1
           helm template sba $c -f $c/values-production.yaml --set dialectTrain.enabled=true,dialectTrain.run=7 > /tmp/dialect.yaml
           ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/dialect.yaml
           grep -q "name: sba-dialect-train-7" /tmp/dialect.yaml
@@ -270,13 +272,13 @@ jobs:
           grep -q '\["dialect","train","--days","90","--estimate"\]' /tmp/dialect.yaml
           # The client sources report Job (D-102): off by default; on, named
           # by its run, kept, never retried, analysis's own Postgres alone.
-          ! grep -q "client-sources-report" /tmp/production.yaml
+          ! grep -q "client-sources-report" /tmp/production.yaml || exit 1
           helm template sba $c -f $c/values-production.yaml --set clientSourcesReport.enabled=true,clientSourcesReport.run=3 > /tmp/csreport.yaml
           ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/csreport.yaml
           grep -q "name: sba-client-sources-report-3" /tmp/csreport.yaml
           grep -q '\["client-sources","report","--days","30","--cost-days","7"\]' /tmp/csreport.yaml
-          ! grep -A20 "name: sba-client-sources-report-3" /tmp/csreport.yaml | grep -q 'clickhouse-ro'
-          grep -q -- "- http://sba-whisper-1:8000/v1" /tmp/whisper2.yaml && grep -q "stt_concurrency: 2" /tmp/whisper2.yaml
+          ! grep -A20 "name: sba-client-sources-report-3" /tmp/csreport.yaml | grep -q 'clickhouse-ro' || exit 1
+          grep -q -- "- http://sba-whisper-1:8000/v1" /tmp/whisper2.yaml && grep -q "stt_concurrency: 2" /tmp/whisper2.yaml || exit 1
           # The whisper server: image by digest, Recreate (one volume), and
           # the analysis pointed at its Service.
           grep -q 'image: "ghcr.io/speaches-ai/speaches@sha256:' /tmp/production.yaml
@@ -286,7 +288,7 @@ jobs:
           grep -q 'HF_HUB_DISABLE_XET' /tmp/production.yaml
           grep -q 'base_url: http://sba-whisper:8000/v1' /tmp/production.yaml
           # Off by default.
-          ! helm template sba $c | grep -q whisper
+          ! helm template sba $c | grep -q whisper || exit 1
           # The face server (faces.enabled, REQ-028): its Deployment and
           # Service, and analysis.faces turned on and pointed at it; off by
           # default.
@@ -296,9 +298,32 @@ jobs:
           grep -q "url: http://sba-faces:80" /tmp/faces.yaml
           # The crops' bucket from platform-credentials, optional (F2).
           grep -q "key: S3_BUCKET_FACES, optional: true" /tmp/faces.yaml
-          ! helm template sba $c -f $c/values-production.yaml | grep -q S3_BUCKET_FACES
+          ! helm template sba $c -f $c/values-production.yaml | grep -q S3_BUCKET_FACES || exit 1
           test "$(grep -cE '^  replicas: [1-9]' /tmp/faces.yaml)" = 4
-          ! helm template sba $c | grep -q sba-faces
+          ! helm template sba $c | grep -q sba-faces || exit 1
+          # Model servers of our own (modelServers): none by default. The
+          # sample has two that share a card, one on CPU whose model another
+          # image downloads, and one turned off.
+          ! grep -qE 'sba-model-|nvidia|runtimeClassName|nodeSelector|tolerations' /tmp/production.yaml || exit 1
+          m="$c -f $c/values-production.yaml -f $c/ci/model-servers-values.yaml"
+          helm template sba $m > /tmp/models.yaml
+          ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/models.yaml
+          test "$(grep -c 'name: model-server$' /tmp/models.yaml)" = 3
+          test "$(grep -c 'nvidia.com/gpu: 1' /tmp/models.yaml)" = 2
+          test "$(grep -c 'runtimeClassName: nvidia' /tmp/models.yaml)" = 2
+          test "$(grep -c 'securebrand.io/role: gpu' /tmp/models.yaml)" = 2
+          test "$(grep -c 'key: nvidia.com/gpu' /tmp/models.yaml)" = 2
+          grep -q 'name: GPU_MEMORY_SHARE, value: "0.8"}' /tmp/models.yaml
+          grep -q 'snapshots/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}' /tmp/models.yaml
+          grep -q 'WHISPER_MODEL_FILES, value: "\*Q4_K_M.gguf,mmproj\*.gguf"}' /tmp/models.yaml
+          grep -q 'base_url: http://sba-model-post-model:8000/v1' /tmp/models.yaml
+          ! grep -q 'not-now' /tmp/models.yaml || exit 1
+          # Refused: shares above the card, no share, a branch for a commit,
+          # a tag for a digest, a misspelt setting, an existing provider's name.
+          for bad in speech.gpuMemoryShare=0.3 speech.gpuMemoryShare=0 speech.model.revision=main \
+            speech.image.digest=latest speech.gpuShare=0.1 openai.enabled=true; do
+            ! helm template sba $m --set "modelServers.$bad" > /dev/null 2>&1 || { echo "accepted: $bad"; exit 1; }
+          done
       - name: Compose files are valid (test stack and the pilot deployment)
         run: |
           docker compose -f deploy/dev/compose.yml config -q

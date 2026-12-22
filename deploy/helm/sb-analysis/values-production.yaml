@@ -43,6 +43,12 @@ whisper:
   enabled: true
   storage: {size: 10Gi, storageClassName: do-block-storage}
 
+# Model servers on a graphics card go to the GPU server, by the platform's
+# label (the master, 22 December 2026). None run yet (modelServers).
+modelServerDefaults:
+  cuda:
+    nodeSelector: {securebrand.io/role: gpu}
+
 # The registry's pull secret: DigitalOcean puts it ("securebrand") only on
 # the namespace's default ServiceAccount, and the chart's pods run as their
 # own.

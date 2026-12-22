@@ -1,0 +1,23 @@
+# Model servers for the chart checks in CI only: made-up names, digests and
+# commits. Real examples: docs/runbooks/analysis.md, "Model servers of our own".
+modelServers:
+  post-model:
+    device: cuda
+    gpuMemoryShare: 0.8
+    image: {repository: vllm/vllm-openai, digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"}
+    model: {id: owner/post-model, revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+    args: ["--model=$(MODEL_PATH)", "--served-model-name=$(MODEL_ID)", "--gpu-memory-utilization=$(GPU_MEMORY_SHARE)"]
+  speech:
+    device: cuda
+    gpuMemoryShare: 0.15
+    image: {repository: vllm/vllm-openai, digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"}
+    model: {id: owner/speech, revision: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}
+    env: {VLLM_USE_V2_MODEL_RUNNER: 1}
+  on-cpu:
+    image: {repository: ghcr.io/ggml-org/llama.cpp, digest: "sha256:2222222222222222222222222222222222222222222222222222222222222222"}
+    fetchImage: {repository: ghcr.io/speaches-ai/speaches, digest: "sha256:21e3df06d842fb7802ab470dd77c25f0e8c0d22950e8d8c6ae886e851af53ef8"}
+    model: {id: owner/post-model-gguf, revision: cccccccccccccccccccccccccccccccccccccccc}
+    files: ["*Q4_K_M.gguf", "mmproj*.gguf"]
+    port: 8080
+    resources: {requests: {cpu: "4", memory: 12Gi}, limits: {memory: 20Gi}}
+  not-now: {enabled: false}
