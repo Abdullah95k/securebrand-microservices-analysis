@@ -65,6 +65,8 @@ var (
 	// QR codes in images and videos (D-109).
 	AnalysisQRFiles = analysisCounter("qr_files_total", "Images and videos looked at for QR codes, by outcome (found; none; gave_up: too much in the picture that looks like a code, or out of time; failed: the reader or a frame failed). The analysis goes on in every case.", "outcome")
 	AnalysisQRCodes = analysisCounter("qr_codes_total", "QR codes read in images and videos, by kind (link, phone, payment, wifi, other).", "kind")
+	// A second model reading a sample of the images (D-108).
+	AnalysisMediaComparisons = analysisCounter("media_comparisons_total", "Images in the sample a second model reads too (D-108), by outcome (ok; invalid, cut_short, refused or timeout: kept as that; busy: left out, the model was reading another; full: max_images reached; not_kept: the sample filled up or the image's analysis went meanwhile; error: the server or the database failed; stopped: shutting down). The image's own result is stored before, in every case.", "outcome")
 	// Embeddings (D-086).
 	AnalysisEmbedded     = analysisCounter("embeddings_total", "Analysed items through the embed role, by outcome (embedded; empty: no text left, dropped; failed: the embedding request failed, put back; deferred: the budget is reached, put back).", "outcome")
 	AnalysisEmbedPending = analysisGauge("embed_pending", "Analysed items waiting to be embedded.")

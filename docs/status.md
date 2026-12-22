@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 14:18 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 14:50 (Iraq time).*
 
 ## Where it stands
 
@@ -1079,10 +1079,18 @@
   - **New metrics:** `sb_analysis_qr_files_total` and `sb_analysis_qr_codes_total`.
   - **Tested on made-up pictures only.** How well it reads real photos (tilted, blurred, a logo in the middle) isn't measured.
 - **22 Dec, 13:40 Iraq time: the master asked for the speech test on longer stretches here:** 60 of 45 to 60 seconds and 6 without speech, with four systems. It is running. The master has the exact sets and the measure for the embeddings test.
-- **22 Dec, 14:20 Iraq time: customer screenshots and news cards are built** (D-109, second part), each with its own switch, off by default: `analysis.media.screenshots` and `analysis.media.news_cards`. No migration, no new topic, no new library, and no extra request to the AI.
+- **22 Dec, 14:26 Iraq time: customer screenshots and news cards are merged** (#142, `1e48430`; D-109, second part), each with its own switch, off by default: `analysis.media.screenshots` and `analysis.media.news_cards`. No migration, no new topic, no new library, and no extra request to the AI.
   - **With both off, the AI is asked exactly what it was asked before.** With one on, the prompt's version for images and videos changes (`p5+shot`, `p5+card`, `p5+shot+card`), and `model_changes` records the break.
   - **Cost with both on:** about $0.04 to $0.13 more per 1,000 images, an estimate. No paid call was made, so **how well Haiku answers these questions isn't measured.** A small sample needs the owner's yes.
   - **Checked without AI before storing:** a number must be in the image's text, a headline must be the image's own words, a date must show its day and year, and only public persons are named as speakers.
   - **Not covered:** keeping a customer's name out rests on the AI's instructions alone. Someone should look at a sample before a client sees these fields.
   - **New metrics:** `sb_analysis_screenshots_total`, `sb_analysis_news_cards_total`, and `dropped_*` in `sb_analysis_output_repairs_total`.
 - **22 Dec, 13:58 Iraq time: the master's first real comparison of speech systems** (120 short clips): Cohere 2.0 gets 28.2% of the words wrong, its small version 33.3%, Whisper turbo in batched mode 46.0%. All three differences are real. Its other runs go on, and nothing is switched.
+- **22 Dec, 14:19 Iraq time: the master's answers.** It pins `1e48430` once, so QR codes, screenshots and news cards go in together. QR codes are planned on at the pin; the other two stay off until someone on the owner's side has looked at a sample. How well Haiku answers them goes to the owner with the accuracy test (under $1).
+- **22 Dec, 14:27 Iraq time: all five speech systems are measured on short clips** (the master; table in [`evaluation.md`](analysis/evaluation.md)). Cohere 2.0 is best with 28.2% of the words wrong, against 46.5% for today's Whisper. The master proposes it as the first choice, if the longer clips and those without speech measured here don't speak against it. Nothing is switched.
+- **22 Dec, 14:50 Iraq time: a second model can read the same images** (D-108; the pull request is open), off by default: `analysis.media.compare`.
+  - **What it does:** after Haiku's result is stored, a model on our own server gets the same small copy and the same question. Its answers go to a table of their own (migration 00045), and `sb-analysis media-compare report` compares them: counts and scores only.
+  - **Limits, in the code:** 1,000 images at most, 30 minutes at most for one, a server of our own only, one picture at a time.
+  - **Better than planned:** no file waits for the second model, because the copy is already in memory. The normal result is stored first and never changes.
+  - **Not tried with a real model yet.** It needs a server for one, which the owner decides.
+  - **New metric:** `sb_analysis_media_comparisons_total`.
