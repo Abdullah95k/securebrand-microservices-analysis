@@ -130,6 +130,9 @@ type SpeechScores struct {
 	Speed float64
 	// Groups holds the word error rate of each clip group.
 	Groups map[string]float64
+	// clips holds each clip's wrong words and words said, by clip ID, for
+	// SpeechDifferences.
+	clips map[string][2]int
 }
 
 // ScoreSpeech scores every server's transcripts against the clips. Texts
@@ -146,7 +149,7 @@ func ScoreSpeech(clips []Clip, ts []Transcript) []SpeechScores {
 	}
 	var out []SpeechScores
 	for _, sys := range sortedKeys(bySystem) {
-		s := SpeechScores{System: sys, Groups: map[string]float64{}}
+		s := SpeechScores{System: sys, Groups: map[string]float64{}, clips: map[string][2]int{}}
 		var edits, words []int
 		var capped, charEdits, chars int
 		var sound, waited float64
@@ -177,6 +180,7 @@ func ScoreSpeech(clips []Clip, ts []Transcript) []SpeechScores {
 			}
 			e := distance(said, wrote)
 			edits, words = append(edits, e), append(words, len(said))
+			s.clips[c.ID] = [2]int{e, len(said)}
 			capped += min(e, len(said))
 			groupEdits[c.Group] += e
 			groupWords[c.Group] += len(said)
@@ -212,6 +216,51 @@ func ScoreSpeech(clips []Clip, ts []Transcript) []SpeechScores {
 		}
 		out = append(out, s)
 	}
+	return out
+}
+
+// SpeechDifference is how two servers compare on the clips both were sent.
+type SpeechDifference struct {
+	Better, Worse string
+	Clips         int
+	// WER is how much higher Worse's word error rate is, and CI its 95%
+	// interval.
+	WER float64
+	CI  [2]float64
+}
+
+// Real reports whether the interval leaves out zero.
+func (d SpeechDifference) Real() bool { return d.CI[0] > 0 }
+
+// SpeechDifferences compares every two servers clip by clip. That is fairer
+// than looking at whether their own intervals overlap: those are wide
+// because some clips are hard for every server, which says nothing about
+// which one is better.
+func SpeechDifferences(scores []SpeechScores) []SpeechDifference {
+	var out []SpeechDifference
+	for i, a := range scores {
+		for _, b := range scores[i+1:] {
+			var more, words []int
+			for _, id := range sortedKeys(a.clips) {
+				if x, y := a.clips[id], b.clips[id]; y[1] > 0 {
+					more, words = append(more, y[0]-x[0]), append(words, x[1])
+				}
+			}
+			if len(words) == 0 {
+				continue
+			}
+			d := SpeechDifference{Better: a.System, Worse: b.System, Clips: len(words)}
+			if sum(more) < 0 {
+				d.Better, d.Worse = b.System, a.System
+				for k := range more {
+					more[k] = -more[k]
+				}
+			}
+			d.WER, d.CI = float64(sum(more))/float64(sum(words)), ratioCI(more, words, 1000)
+			out = append(out, d)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].WER > out[j].WER })
 	return out
 }
 
@@ -330,6 +379,18 @@ func WriteSpeechReport(w io.Writer, scores []SpeechScores) {
 			of(s.QuietWritten, s.Quiet), speed)
 		for g := range s.Groups {
 			groups[g] = true
+		}
+	}
+	if ds := SpeechDifferences(scores); len(ds) > 0 {
+		_, _ = fmt.Fprintf(w, "\nThe same clips, two servers at a time:\n\n")
+		_, _ = fmt.Fprintln(w, "| Fewer word errors | More word errors | Clips | Difference in points (95% CI) | Real |")
+		_, _ = fmt.Fprintln(w, "|---|---|---|---|---|")
+		for _, d := range ds {
+			real := "no"
+			if d.Real() {
+				real = "yes"
+			}
+			_, _ = fmt.Fprintf(w, "| %s | %s | %d | %s (%s–%s) | %s |\n", d.Better, d.Worse, d.Clips, pct(d.WER), pct(d.CI[0]), pct(d.CI[1]), real)
 		}
 	}
 	if len(groups) < 2 {

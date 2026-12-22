@@ -132,7 +132,7 @@ func speechReport(args []string) error {
 		ts = append(ts, t...)
 	}
 	eval.WriteSpeechReport(os.Stdout, eval.ScoreSpeech(clips, ts))
-	fmt.Println("\nServers whose word error intervals overlap are tied.")
+	fmt.Println("\nA difference is real when its interval leaves out zero. The servers' own intervals can overlap all the same.")
 	return nil
 }
 
