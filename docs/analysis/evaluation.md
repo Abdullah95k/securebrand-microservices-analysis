@@ -361,7 +361,19 @@ The figures above come from the published models run with their own code. In pro
 - **The 8-bit files lose nothing measurable** and are about 1.4 times as fast as the BF16 ones, with less memory.
 - **Complete silence:** nano wrote 3,467 words for 30 seconds of it, the large model none. Cohere's own code adds a trace of noise to the sound, which llama.cpp leaves out. With noise of one step in 32,768 nano writes nothing either.
 - **The language** can be left open (0.4 points more errors with nano, −0.1 to 1.3: not a real difference). It stays set to Arabic.
-- **Still being measured:** word errors with the cuts in the pauses and the noise added, and how much text the models invent on real stretches without speech.
+
+**The way proposed for our worker:** pieces of at most 34 seconds, cut in the middle of the longest pause of their last 10; pieces with nothing louder than −55 dBFS aren't sent; noise of one step in 32,768 added; at most 600 tokens of text a piece.
+
+| Model, 8-bit files | Clips | Word errors % (95% interval) | Against the published model, in points | Against Cohere's own cut |
+|---|---|---|---|---|
+| Cohere 2.0 nano | 60 | 31.9 (28.2–36.3) | 0.1 better (−0.4 to 0.7): none | 0.0 (−0.5 to 0.6) |
+| Cohere Transcribe 2.0 | the first 20 | 27.6 (21.8–33.1) | 0.5 better (−0.5 to 1.3): none | 0.4 better (−0.4 to 1.3) |
+
+- **Whether a cut costs words at all isn't known:** there is no uncut run to compare with. Both ways of cutting give the same errors.
+- **Music and noise:** 40 stretches of the same recordings, 13 minutes, where neither the annotators nor a speech detector (Silero) found speech. Nano wrote 57 words on 4 of them, the large model 48 on 3. Nearly all are on two stretches where both wrote text; on the longer one 22 of about 36 words are the same in the same order, so somebody probably speaks or sings there (nobody has listened). The rest is 7 words and 1. No speech detector is needed so far; the set has little loud music, though, and TikTok has more.
+- **Speed:** nano 5.8 × real time and the large model 1.8, with nothing else running. The published model's own code was more than twice as fast as llama.cpp for the large one. By that, a normal day of TikTok videos would need very roughly 12 to 25 cores with the large model, 4 to 8 with nano and 8 to 19 with today's Whisper.
+
+**Proposed to the master:** build the cutting in our worker, off by default, and start with nano, because of the cores. The owner decides.
 
 ```bash
 sb-eval speech --clips clips.jsonl --out transcripts.jsonl --url http://127.0.0.1:8000/v1 --model <model> --system <name in the report>

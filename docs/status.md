@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 20:06 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 20:28 (Iraq time).*
 
 ## Where it stands
 
@@ -1142,6 +1142,8 @@
 - **22 Dec, 17:21 Iraq time: the withdrawn covers are merged** (#151, `6fab62c`), sent to the master to pin.
 - **22 Dec, 18:27 Iraq time: the owner allows the test of the Cohere engine** here, with public clips only and no paid calls.
 - **22 Dec, 19:29 Iraq time: contracts v1.16.0 is released** (the master): `portal.tracked_names.v1`, the names clients follow, and one rule for both sides to find them in a text (owner's D-112). Our side comes after the Cohere test, counting only at first.
-- **22 Dec, 20:06 Iraq time: the Cohere engine is as accurate as the published models,** but our workers can't feed it yet. It refuses sound over about 35 seconds, so most videos would fail. Table: [`evaluation.md`](analysis/evaluation.md), "The converted models".
+- **22 Dec, 20:03 Iraq time: the Cohere engine is as accurate as the published models,** but our workers can't feed it yet. It refuses sound over about 35 seconds, so most videos would fail. Table: [`evaluation.md`](analysis/evaluation.md), "The converted models".
   - **Corrected in `values-production.yaml`:** the 8-bit files, and the temperature, which was missing. Both servers stay off, and no server is to be named in `speechServer` before our worker cuts the sound.
-  - **Still being measured:** the word errors with cuts in the pauses, and invented text where nobody speaks. Then one proposal goes to the master.
+- **22 Dec, 20:28 Iraq time: the test of the Cohere engine is finished,** and the results and one proposal are with the master.
+  - **With cuts in the pauses and a trace of noise** both models stay as accurate as the published ones, and the small one no longer writes nonsense on silence. On music and noise they invent next to nothing.
+  - **The large model is slow on a processor** (1.7 to 1.8 times real time with 4 cores; the small one about three times as fast). Proposed: build the cutting in our worker, off by default, and start with the small model. Nothing is built or switched before the master's yes and the owner's.

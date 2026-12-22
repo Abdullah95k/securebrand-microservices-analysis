@@ -353,7 +353,8 @@ Built 22 December 2026 (the master's request), **off by default: Whisper writes 
 
 **Don't switch yet: our workers can't feed this engine.** Tried on 22 December 2026 with public clips in a development container ([`evaluation.md`](../analysis/evaluation.md), "The converted models"): it is as accurate as the published models, but
 - **it refuses sound over about 35 seconds** (HTTP 400), and a refusal fails the whole video, pictures too. Our worker has to cut the sound into pieces first. Not built;
-- **the small model writes nonsense on complete silence** (3,467 words for 30 seconds). A trace of noise, too quiet to hear, stops it. Our worker has to add it.
+- **the small model writes nonsense on complete silence** (3,467 words for 30 seconds). A trace of noise, too quiet to hear, stops it. Our worker has to add it;
+- **the large model is slow on a processor:** 1.7 to 1.8 times real time with 4 cores, nano 4.9 to 5.8. Nano is proposed as the first one to switch to; the owner decides.
 
 After that, check on the real server:
 - the speed, and the memory next to its limit;
