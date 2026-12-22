@@ -12,6 +12,23 @@ const (
 	ErasurePerson  = "person"  // "person:<n>", a person known by their face (REQ-028)
 )
 
+// Why a personal-data erasure is refused (contracts v1.15.0,
+// ErasureRefusal): it can't be applied and isn't tried again. Somebody has to
+// look, and the record has to be sent again.
+const (
+	// ErasureInvalid: the record fails the contract's checks.
+	ErasureInvalid = "invalid"
+	// ErasureReplacementTaken: its replacement ID already stands for another
+	// subject.
+	ErasureReplacementTaken = "replacement_taken"
+)
+
+// NamesSubject reports whether an erasure's request ID holds a subject's ID.
+// Such a request can't be answered or logged without naming the subject.
+func NamesSubject(requestID string) bool {
+	return strings.Contains(requestID, ":account:") || strings.Contains(requestID, "person:")
+}
+
 // PersonalErasure is a person's request to have their personal data
 // deleted (lifecycle.erasure.v1, contracts v1.8.0, the owner's D-098):
 // what describes them goes, their posts, comments and media stay, with
@@ -69,10 +86,22 @@ func (it *Item) AccountIDs() []string {
 	return ids
 }
 
-// Describes reports whether a media file describes the account id itself:
-// the account's own profile picture or banner, rather than content.
+// Describes reports whether a media file describes the account id itself,
+// rather than being content: the account's own profile picture or banner, or
+// the cover of a sound it made, which is often its profile picture (contracts
+// v1.15.0; a sound's account is the one that made it).
 func (m *MediaJob) Describes(id string) bool {
-	return id != "" && (m.Role == "profile_picture" || m.Role == "banner") && m.OwnerContentID == id
+	if id == "" {
+		return false
+	}
+	return (m.Role == "profile_picture" || m.Role == "banner") && m.OwnerContentID == id || m.SourceID == id && m.soundCover()
+}
+
+// soundCover reports whether the file is a picture that belongs to a sound
+// ("tt:audio:<id>").
+func (m *MediaJob) soundCover() bool {
+	_, rest, _ := strings.Cut(m.OwnerContentID, ":")
+	return m.Kind == "image" && strings.HasPrefix(rest, "audio:")
 }
 
 // ReplaceAccount puts rep in place of the account old as the file's

@@ -89,8 +89,8 @@ func mediaAccounts(j *core.MediaJob) []string {
 }
 
 // suppressMedia puts the replacement of each erased account the file names
-// in its place. own reports the account's own profile picture or banner:
-// nothing of it is kept.
+// in its place. own reports a picture that describes the account (its profile
+// picture or banner, the cover of a sound it made): nothing of it is kept.
 func suppressMedia(sup map[string]string, j *core.MediaJob) (own bool) {
 	if rep, ok := sup[j.OwnerContentID]; ok {
 		if j.Describes(j.OwnerContentID) {
@@ -101,6 +101,9 @@ func suppressMedia(sup map[string]string, j *core.MediaJob) (own bool) {
 		j.OwnerContentID = core.ErasedPost(rep)
 	}
 	if rep, ok := sup[j.SourceID]; ok {
+		if j.Describes(j.SourceID) {
+			return true
+		}
 		j.ReplaceAccount(j.SourceID, rep)
 	}
 	return false

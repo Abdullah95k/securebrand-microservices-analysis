@@ -96,6 +96,8 @@ var (
 	OutboxHeld        = metrics.AnalysisOutboxHeld
 	Erasures          = metrics.AnalysisErasures
 	ErasuresPending   = metrics.AnalysisErasuresWait
+	ErasureAnswers    = metrics.AnalysisErasureAnswer
+	ErasureUnanswered = metrics.AnalysisErasureUnansw
 	ErasureReplaced   = metrics.AnalysisErasureRepl
 	RollupDays        = metrics.AnalysisRollupDays
 )

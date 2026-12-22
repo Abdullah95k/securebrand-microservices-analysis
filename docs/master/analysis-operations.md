@@ -99,6 +99,7 @@ curl -s http://127.0.0.1:18081/subjects
 | `fb.comment.v1` | consume | fbs's (post ID) | `securebrand.fb.v1.Comment` | fbs's | fbs's | `sb-analysis` |
 | `fb.erasure.v1` | consume (recorded only, D-098) | fbs's | `securebrand.fb.v1.ErasureEvent` | fbs's | fbs's | `sb-analysis` |
 | `lifecycle.erasure.v1` | consume (ingest role; D-098, 20 Dec) | subject ID | `securebrand.lifecycle.v1.Erasure` (contracts v1.8.0) | platform's (compacted) | platform's | `analysis-erasure` |
+| `lifecycle.erasure_outcomes.v1` | **produce** (22 Dec; only with `erasure.mode: apply`) | `<request_id>:analysis` | `securebrand.lifecycle.v1.ErasureOutcome` (contracts v1.15.0) | platform's (compacted) | platform's | — |
 | `fb.media.ready.v1` | consume (media role) | fbs's | `securebrand.fb.v1.MediaReady` | fbs's | fbs's | `sb-analysis` |
 | `fb.media.processed.v1` | **produce** (acknowledgements, consumer `analysis`) | media ID | `securebrand.fb.v1.MediaProcessed` | fbs's | fbs's | — |
 | `analysis.result.v1` | produce | content ID | `securebrand.analysis.v1.ItemAnalysis` | 96 (pilot: 3) | 7 days | — |
@@ -204,7 +205,7 @@ There are also read-only `agent.*` views filtered per client (row-level, by logi
   - `analysis.urgent.tracked_entities: true`;
   - `analysis.privacy.mask_pii: true` (phone numbers and e-mails are masked before text leaves);
   - `analysis.privacy.mask_tagged_users: true` (tagged people's names become `@user` before text leaves; added 6 Nov);
-  - `analysis.erasure.mode: record` (an erasure request is stored and deletes nothing until the owner applies it; added 6 Nov). In `apply`, `lifecycle.erasure.v1` requests are applied (D-098), only with the hash key; `fb.erasure.v1` is recorded only;
+  - `analysis.erasure.mode: record` (an erasure request is stored and deletes nothing until the owner applies it; added 6 Nov). In `apply`, `lifecycle.erasure.v1` requests are applied (D-098), only with the hash key, and answered on `lifecycle.erasure_outcomes.v1` once finished; `fb.erasure.v1` is recorded only;
   - `analysis.erasure.lifecycle: true`, `analysis.erasure.consumer_group: analysis-erasure` (D-098, 20 Dec);
   - `media.kinds`;
   - `media.video.stt_provider: ""` (no speech-to-text by default);

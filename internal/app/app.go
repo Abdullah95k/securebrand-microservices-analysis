@@ -956,9 +956,10 @@ func (a *App) faceActions(ctx context.Context) error {
 
 // personalErasures reads lifecycle.erasure.v1 (the owner's D-098) in its
 // own consumer group, and every minute counts the requests waiting and, in
-// apply mode, applies those record mode kept (oldest first, once
-// analysis.erasure.hash_key is set). Applying is
-// idempotent, so replicas may share it. Never logs a subject's ID.
+// apply mode with analysis.erasure.hash_key, applies those record mode kept
+// (oldest first) and answers those finished
+// (lifecycle.erasure_outcomes.v1). Applying is idempotent, so replicas may
+// share it. Never logs a subject's ID.
 func (a *App) personalErasures() []func(context.Context) error {
 	cfg := a.Cfg.Analysis
 	consume := func(ctx context.Context) error {
@@ -972,6 +973,10 @@ func (a *App) personalErasures() []func(context.Context) error {
 	if cfg.Erasure.HashKey == "" {
 		slog.Warn("analysis: analysis.erasure.hash_key is not set: personal-data erasures (D-098) are kept, not applied, until it is")
 	}
+	// Known from the start, so that the first refusal is seen as an increase.
+	for _, r := range store.ErasureAnswers {
+		ametrics.ErasureAnswers.WithLabelValues(r).Add(0)
+	}
 	pending := func(ctx context.Context) error {
 		return Every(ctx, "erasure-pending", time.Minute, func(ctx context.Context) error {
 			if cfg.Erasure.Mode == config.ErasureApply {
@@ -981,6 +986,11 @@ func (a *App) personalErasures() []func(context.Context) error {
 				}
 				if err != nil {
 					return err
+				}
+				if cfg.Erasure.HashKey != "" {
+					if err := a.answerErasures(ctx); err != nil {
+						return err
+					}
 				}
 			}
 			n, err := a.Store.PendingErasures(ctx)
@@ -995,4 +1005,25 @@ func (a *App) personalErasures() []func(context.Context) error {
 		})
 	}
 	return []func(context.Context) error{consume, pending}
+}
+
+// answerErasures queues the answers of the erasures that are finished or
+// refused, and counts those still to go out.
+func (a *App) answerErasures(ctx context.Context) error {
+	answers, err := a.Store.AnswerErasures(ctx, 500)
+	if err != nil {
+		return err
+	}
+	for result, n := range answers {
+		ametrics.ErasureAnswers.WithLabelValues(result).Add(float64(n))
+	}
+	if len(answers) > 0 {
+		slog.Info("analysis: personal-data erasures answered", "answers", answers)
+	}
+	n, err := a.Store.UnansweredErasures(ctx)
+	if err != nil {
+		return err
+	}
+	ametrics.ErasureUnanswered.Set(float64(n))
+	return nil
 }

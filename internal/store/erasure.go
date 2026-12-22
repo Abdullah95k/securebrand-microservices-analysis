@@ -27,16 +27,21 @@ func (s *Store) Erase(ctx context.Context, e core.Erasure, _ string) (map[string
 	return map[string]int64{"recorded": 1}, err
 }
 
-// RecordedErasure is an erasure request stored by "record" mode.
+// RecordedErasure is an erasure request received.
 type RecordedErasure struct {
 	RequestID, Subject, SubjectKey, Mode string
 	ReceivedAt                           time.Time
 	Done                                 bool
+	// Refusal is why it can't be applied (core.ErasureInvalid...), and Answer
+	// the last answer queued (ErasureAnswerDone...); "" when there is none, or
+	// a later pass is still to be answered.
+	Refusal, Answer string
 }
 
 // RecordedErasures lists the erasure requests received, newest first.
 func (s *Store) RecordedErasures(ctx context.Context, limit int) ([]RecordedErasure, error) {
-	rows, err := s.DB.Query(ctx, `SELECT request_id, subject, coalesce(subject_key, ''), mode, received_at, done_at IS NOT NULL
+	rows, err := s.DB.Query(ctx, `SELECT request_id, subject, coalesce(subject_key, ''), mode, received_at, done_at IS NOT NULL,
+			coalesce(refusal, ''), CASE WHEN answered_at IS NOT NULL THEN coalesce(answer, '') ELSE '' END
 		FROM analysis.erasures ORDER BY received_at DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
@@ -45,7 +50,7 @@ func (s *Store) RecordedErasures(ctx context.Context, limit int) ([]RecordedEras
 	var out []RecordedErasure
 	for rows.Next() {
 		var r RecordedErasure
-		if err := rows.Scan(&r.RequestID, &r.Subject, &r.SubjectKey, &r.Mode, &r.ReceivedAt, &r.Done); err != nil {
+		if err := rows.Scan(&r.RequestID, &r.Subject, &r.SubjectKey, &r.Mode, &r.ReceivedAt, &r.Done, &r.Refusal, &r.Answer); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

@@ -958,20 +958,38 @@ Personal data is erased from **`lifecycle.erasure.v1`** requests (contracts v1.8
 | `apply` | `lifecycle.erasure.v1` requests are applied as they arrive, and those record mode kept within a minute (oldest first, 20 at a time). **Only with the hash key** (below); without it they wait. The master switches to apply once D-098 E2 is pinned and the key is set. |
 
 **What applying an account's erasure does** (`<platform>:account:<id>`, with its `replacement_id` `<platform>:account:erased:<random>`):
-- **Deleted:** its profile (handle, name, bio in `analysis.accounts`), its author flags and their correction log (`analysis.authors`, `analysis.author_overrides`), its candidates and scores (with a tombstone on the compacted topic), its profile pictures and banners (jobs, analysis, logo mentions, faces and crops; pending files are acknowledged so the collector deletes them). A person seeded from it loses the link.
+- **Deleted:** its profile (handle, name, bio in `analysis.accounts`), its author flags and their correction log (`analysis.authors`, `analysis.author_overrides`), its candidates and scores (with a tombstone on the compacted topic), its profile pictures and banners, and the covers of sounds it made, which are often its profile picture (jobs, analysis, logo mentions, faces and crops; pending files are acknowledged so the collector deletes them). A person seeded from it loses the link. A sound's cover is found only when the collector names the maker (`MediaReady.account_id`). No sound's title or artist is kept anywhere.
 - **Kept, under the replacement ID:** its posts, comments and replies with their text as written, their analyses (every version), mentions, embeddings, queue places, media files and their analysis, faces in those files, held comments, client source lists and rollups. Where it was the source, the source name is cleared. Rollup days are worked out again.
 - **A post filed under the account's own number** (`fb:post:<n>` for `fb:account:<n>`; fbs until 22 Dec, 2 of 122,432 posts in November): no real post has that ID, and it names the account. The post goes, with its analysis, as fbs deletes it. The comments on it, held ones too, and its files stay, with their analysis, moved to `fb:post:erased:<random>` (the account's replacement; fbs sends the comments again under the same ID). There is no post under that ID, so a comment's missing post is normal there. What arrives later under the old ID: the post is dropped (counted as `suppressed`), the rest moves the same way. In the apply log: `account_posts`, `account_post_comments`, `account_post_media`.
 - **In flight:** a result finished after its account was erased (text, image, video, faces, a post's vector) is stored and published under the replacement. The account's own profile picture or banner gets none: its analysis and faces are dropped, and the crops already in the bucket are deleted.
-- **Suppressed:** a keyed hash of its ID (HMAC-SHA256 with the hash key) is kept in `analysis.erasure_suppressions` with its replacement. Content arriving later is stored under the same replacement; a later profile, candidate, profile picture or banner is dropped. The first replacement recorded for an account stays.
+- **Suppressed:** a keyed hash of its ID (HMAC-SHA256 with the hash key) is kept in `analysis.erasure_suppressions` with its replacement. Content arriving later is stored under the same replacement; a later profile, candidate, profile picture, banner or sound cover is dropped. The first replacement recorded for an account stays.
 - Once applied, the request keeps the hash, not the ID (`subject_key` is cleared). Subject IDs are never logged, only request IDs and counts.
 
 **A person's erasure** (`person:<n>`, the "erase a person" action): the faces linked to them, their person record and their possible matches are deleted, and their crops are deleted from the bucket. Their groups lose the link and open again. The media stay.
 
 **Applying again** changes nothing new, and finds rows a restore brought back. Requests replayed from the topic are applied again the same way.
 
+**The answer to the portal** (`lifecycle.erasure_outcomes.v1`, contracts v1.15.0, compacted, key `<request_id>:analysis`): our staff see from it that a person's data is gone. Every request gets one, **in `apply` only**; in `record` nothing is sent, not even for a request applied by hand. No answer always means "not yet". It never holds the subject's ID or the replacement.
+
+| Answer | When |
+|---|---|
+| `DONE` | Everything is finished. |
+| `NOTHING_HELD` | The same, and nothing about the subject was found here. |
+| `REFUSED`, `INVALID` | The record fails the contract's own checks (no order, no time, a replacement on another platform, ...). Nothing was erased. |
+| `REFUSED`, `REPLACEMENT_TAKEN` | The replacement ID already stands for another account. Nothing was erased. |
+
+- **What it waits for**, all of it: the rollups of the account's days (`analysis.erasure_waits`), the face records and the location that had gone out before, the crops in the bucket, and every record that was queued to be published when those were finished. A job looks every minute.
+- **A refused request isn't tried again**, and its subject isn't kept. The portal sends it again, corrected, under the same request ID; then it is applied and answered anew.
+- **No answer is possible** when the record has no request ID, no subject type or no known platform, or when its request ID names the person. The warning gives the offset only.
+- **Applied again** (a replay), it is answered again with the new time. `DONE` stays `DONE`, though the second pass finds nothing.
+- **If Kafka refuses the answer,** it stays in the outbox and is tried again. The analysis user needs Write on the topic.
+- **Stuck?** `sb-analysis erasures list` shows `waiting`. `SELECT request_id, kind, ref, since FROM analysis.erasure_waits` says for which day or record; then look at `analysis.face_crop_deletes` (the media role deletes them) and at `sb_analysis_outbox_held`. Any record that can't be sent, whatever it is about, holds the answers back.
+
 **Hash key:** `ANALYSIS_ERASURE_HASH_KEY`, 64 hex characters (32 bytes, decoded as hex) derived by the platform from its seed, so it never changes and comes back with the seed after a restore (platform PR #256), in the analysis namespace's `platform-credentials` (the chart reads it into `SB_ANALYSIS_ANALYSIS__ERASURE__HASH_KEY`; key name `erasure.hashKey`). Never printed or logged. Record mode works without it; apply refuses without it, and the requests wait (`sb_analysis_erasures_pending` and an error log each minute).
 
-**Metrics:** `sb_analysis_erasures_total{subject}` (`account` and `person` from `lifecycle.erasure.v1`; `author` and `source` from `fb.erasure.v1`; `invalid` counts records that aren't a valid personal-data erasure: skipped, with a warning naming the offset), `sb_analysis_erasures_pending` (requests waiting), `sb_analysis_erasure_replaced_total{kind}` (later records naming an erased account, and text results that were in flight: `items` stored under its replacement; `pictures`, `profiles` and `candidates` dropped).
+**Metrics:** `sb_analysis_erasures_total{subject}` (`account` and `person` from `lifecycle.erasure.v1`; `author` and `source` from `fb.erasure.v1`; `invalid` counts records that aren't a valid personal-data erasure: skipped, with a warning naming the offset; `refused`: its replacement ID is taken), `sb_analysis_erasures_pending` (requests waiting), `sb_analysis_erasure_answers_total{result}` (`done`, `nothing_held`, `refused_invalid`, `refused_replacement_taken`), `sb_analysis_erasure_answers_waiting` (finished or refused, answer not out yet), `sb_analysis_erasure_replaced_total{kind}` (later records naming an erased account, and text results that were in flight: `items` stored under its replacement; `pictures`, `profiles` and `candidates` dropped).
+
+**Alerts:** `AnalysisErasureUnanswered` (an answer waits for 6 hours) and `AnalysisErasureRefused` (a request was refused: the person's data stays until it is sent again).
 
 **A post read again under its real ID (no erasure):** fbs sends such a post again under its real ID, with its comments, and a tombstone for `fb:post:<n>`. When the real one arrives, the stored post takes its ID, with its analysis, comments (held ones too) and files; nothing is deleted, and it is analysed again only if its text changed. The results that named the old ID are published again with the next version.
 - **How it is recognised:** the same page, the same creation time, and the same text or a media file in common. If the text was edited meanwhile and no file matches, both stay, and the post counts twice until its account is erased.
@@ -981,7 +999,7 @@ Personal data is erased from **`lifecycle.erasure.v1`** requests (contracts v1.8
 **Tombstones on the input topics:** a record with no value on `content.post.v1`, `content.comment.v1`, `content.metrics.v1` or `content.account.v1` says the collector withdrew that key: fbs sends them for an erased account, and for `fb:post:<n>` when a post is read again under its real ID. They are skipped and counted in `sb_analysis_tombstones_skipped_total{topic}`; nothing is deleted for them.
 
 **Commands:**
-- `sb-analysis erasures list`: the requests received, their mode and whether they were applied (no subject IDs).
+- `sb-analysis erasures list`: the requests received, their mode, whether they were applied, and the answer sent (no subject IDs).
 - `sb-analysis erasures apply --request <id> --yes-delete`: applies one waiting `lifecycle.erasure.v1` request, **on the owner's written order only**, whatever the mode. It needs the hash key and can't be undone. `fb.erasure.v1` requests are refused. On the pilot: `make analysis-cmd ARGS='erasures apply --request <id> --yes-delete'`.
 
 **Published again (D-098 E2), in the same transaction as the erasure:**
