@@ -86,8 +86,9 @@ type Worker struct {
 	once    sync.Once
 	// stt holds a slot per transcription allowed at once
 	// (analysis.media.video.stt_concurrency).
-	stt     chan struct{}
-	sttOnce sync.Once
+	stt       chan struct{}
+	sttOnce   sync.Once
+	kurdishBy kurdishAccounts
 	// claims counts this process's claims, for deadline_share's turns.
 	claims atomic.Uint64
 	// comparing is held while a second model reads a picture; compares are
@@ -610,8 +611,12 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 	// takes a slot before the file is fetched, so a busy server sends it
 	// back to the queue before any work is done.
 	// Near its deadline with no slot, it goes ahead from its frames alone.
-	framesOnly := false
+	framesOnly, kurdish := false, ""
 	if j.IsVideo() && owner.Captions == "" && w.Cfg.Video.STTProvider != "" {
+		kurdish = w.kurdish(ctx, j, owner)
+	}
+	skipSpeech := kurdish != "" && w.Cfg.Video.SkipKurdish
+	if j.IsVideo() && owner.Captions == "" && w.Cfg.Video.STTProvider != "" && !skipSpeech {
 		release, err := w.sttSlot(ctx)
 		switch {
 		case err == nil:
@@ -709,10 +714,10 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 	minutes := AudioMinutes(audio)
 	if j.IsVideo() && owner.Captions != "" {
 		transcript, transcriptLang, transcriptSource = textnorm.Truncate(owner.Captions, 20000), owner.CaptionsLang, "platform_captions"
-	} else if !framesOnly {
+	} else if !framesOnly && !skipSpeech {
 		stt, sttModel = w.transcriber(audio)
 	}
-	noSpeech := false
+	noSpeech := skipSpeech
 	if framesOnly {
 		ametrics.Transcribed.WithLabelValues(w.Cfg.Video.STTProvider, "frames_only").Inc()
 		slog.Info("analysis: video near its deadline without a speech-to-text slot; analysing its frames only",
@@ -827,6 +832,13 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 		mr.TranscriptLang, mr.TranscriptSource = orDefault(transcriptLang, "und"), orDefault(transcriptSource, w.Cfg.Video.STTProvider)
 	} else if noSpeech {
 		mr.TranscriptSource = "none"
+	}
+	if kurdish != "" {
+		outcome := "transcribed"
+		if transcript == "" {
+			outcome = "no_transcript"
+		}
+		ametrics.KurdishVideos.WithLabelValues(kurdish, outcome).Inc()
 	}
 	mr.Topics = pipelineTopics(mr.Topics, mr.Entities)
 	parts := w.P.MediaParts()

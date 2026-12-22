@@ -546,6 +546,11 @@ analysis:
       # more than this many times in a row are cut to this many, and the
       # result says so (transcript_cut). 0 = off.
       stt_max_repeats: 4
+      # No speech model here knows Kurdish and would write Arabic-looking text
+      # nobody said. true: a video that is probably Kurdish (its post's text,
+      # else the account's latest posts) is analysed without a transcript.
+      # false: such videos are only counted.
+      skip_kurdish: false
       stt_concurrency: 1   # transcriptions at once (per media process)
       # A video that finds no speech-to-text slot this near its deadline is
       # analysed from its frames alone (transcript_source "none") instead of

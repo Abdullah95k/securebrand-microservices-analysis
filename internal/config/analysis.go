@@ -839,6 +839,10 @@ type VideoConfig struct {
 	// a row is cut to this many, and one letter written over and over to
 	// three (textnorm.CutLoops). 0 = transcripts stay as they come.
 	STTMaxRepeats int `koanf:"stt_max_repeats"`
+	// SkipKurdish leaves the transcript of a probably Kurdish video without
+	// captions empty (transcript_source "none"): no speech model here knows
+	// Kurdish. Off, such videos are only counted.
+	SkipKurdish bool `koanf:"skip_kurdish"`
 	// STTConcurrency: transcriptions at once per media process. A video
 	// that needs one while all are busy waits up to STTWait, then goes
 	// back to the queue for STTRetryAfter (without counting a try), so

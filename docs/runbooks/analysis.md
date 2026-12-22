@@ -278,6 +278,12 @@ Videos are transcribed by a speech-to-text server inside the cluster: **Speaches
   - It happens before the text is stored, published or sent to the AI. The stored result says how many characters went (`transcript_cut`); the published transcript has the "…".
   - Captions from the platform aren't touched. `0` turns it off.
   - `sb_analysis_transcripts_cut_total{model}` counts them. A share that rises after a change of speech model speaks against the new one.
+- **Kurdish videos** (since 22 Dec). No speech model here knows Kurdish: told that a Sorani video is Arabic, it writes Arabic-looking text that nobody said. A video without captions is taken as probably Kurdish when
+  - its post's text is Sorani or Kurmanji by the language rules (`internal/dialect`), or
+  - its post has fewer than 15 letters, and more than half of the account's 20 latest analysed posts (at least 5, of the last 90 days) are Kurdish.
+  - **Always counted:** `sb_analysis_kurdish_videos_total{by,outcome}`, with `by` "post" or "account".
+  - **`analysis.media.video.skip_kurdish: true`** leaves the transcript empty: no speech-to-text is used, the frames and the post's text are analysed, and `transcript_source` reads `none`. It is off by default; then the video is transcribed as before (`outcome="transcribed"`).
+  - **Not covered:** Kurdish speech under an Arabic post. And with the switch on, Arabic speech under a Kurdish post gets no transcript.
 - **Trying failed videos again:** `sb-analysis media-retry --reason transcribe [--platform tiktok] [--since 120h] [--min-left 6h]` counts the media files that failed with that text in their error, and how many still have `--min-left` before their deadline. Add `--apply` to put those back from their first try. It prints counts only.
 - **A media job cut by a shutdown** (a deploy or restart) goes back to the queue at once without losing a try (since 11 Nov; before, it counted as a failure).
 - **Limits:**
@@ -297,7 +303,8 @@ Videos are transcribed by a speech-to-text server inside the cluster: **Speaches
   - `sb_analysis_media_pending{type="video"}`: the videos waiting;
   - `sb_analysis_transcriptions_total{outcome}`: calls that worked or failed;
   - `sb_analysis_stt_deferred_total`: videos put back while the slot was busy;
-  - `sb_analysis_transcripts_cut_total{model}`: transcripts in which the model repeated itself.
+  - `sb_analysis_transcripts_cut_total{model}`: transcripts in which the model repeated itself;
+  - `sb_analysis_kurdish_videos_total{by,outcome}`: videos whose speech is probably Kurdish.
 - **Alerts:**
   - `AnalysisVideoBacklogGrowing`: the video backlog has grown for an hour;
   - `AnalysisTranscriptionsFailing`: at least 3 speech-to-text calls failed in 30 minutes, more than 10% of them (since 13 Nov; any single error fired it before, often of a video that then succeeded).
