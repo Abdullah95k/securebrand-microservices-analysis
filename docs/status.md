@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 13:13 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 13:39 (Iraq time).*
 
 ## Where it stands
 
@@ -1070,3 +1070,6 @@
   - **Embeddings:** a proposal in three steps, the first one free. Nothing is run, and D-094 stays.
   - **The speech test** on public Iraqi sound with human transcripts is prepared, not run: the set and the models come from a host this container can't reach yet.
 - **22 Dec, 13:06 Iraq time: the owner's D-109:** customer screenshots, news and quote cards, QR codes. **Proposed, not built:** [the design note](master/image-analyses-plan.md) with the contract fields, about $0.04 (at most $0.13) more per 1,000 images, and what I'd leave out. It waits for the master's review.
+- **22 Dec, 13:18 Iraq time: those documents merged as `fa97d3a`** (#139), and the master accepted the plan for D-109. Its answers are at the top of [the note](master/image-analyses-plan.md). Next: QR codes, when contract v1.14.0 is tagged; I found nothing to change in its rules.
+- **22 Dec, 13:35 Iraq time: the master session runs the speech test itself.** My own attempt had failed at the start, so nothing was measured here, and I did not repeat it.
+- **22 Dec: two additions to the comparison tools.** The speech report compares servers clip by clip, so a real difference is no longer called a tie. A script makes the pairs for the first, free step of the embeddings test. The service itself is unchanged.

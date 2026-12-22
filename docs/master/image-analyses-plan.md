@@ -1,6 +1,14 @@
 # D-109: screenshots, news cards and QR codes — design note
 
-*sb-analysis, 22 December 2026, for the master session. The owner's D-109 (22 Dec, through the master). A proposal: nothing is built. Everything stays off by default, and with it off the AI is asked exactly what it is asked today.*
+*sb-analysis, 22 December 2026, for the master session. The owner's D-109 (22 Dec, through the master). Everything stays off by default, and with it off the AI is asked exactly what it is asked today.*
+
+**The master's answers (22 December, 13:18 Iraq time):**
+- **Accepted.** QR codes are built first, then screenshots and cards together, once the contract v1.14.0 is tagged.
+- **`SourceCheck` waits** for a version of its own, just before the comparison is built.
+- **Coverage per page:** igs and tks publish it, without the window, so completed jobs and the time between them count. yts and fbs don't publish it per page yet, so on Facebook and YouTube the result is "found" or "can't tell" for now.
+- **Links and phone numbers are matched in the client's service,** over the platform's tables. sb-analysis only publishes the domain and the number.
+- **`text_in_image` isn't masked:** the owner decided on 14 November that texts are shown in full. Only the new fields stay free of personal numbers.
+- **A person looks** at every "not found" and "similar" before a client sees it.
 
 ## 1. In short
 

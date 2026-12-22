@@ -224,11 +224,30 @@ sb-eval retrieval --pairs pairs.jsonl --out scores.jsonl --url http://127.0.0.1:
 
 | Step | Pairs | What it shows | Our own models | OpenAI |
 |---|---|---|---|---|
-| 1 | [Belebele](https://huggingface.co/datasets/facebook/belebele) (CC-BY-SA-4.0): the same passages, translated by people into Iraqi (`acm_Arab`) and formal Arabic | whether a dialect text finds its formal twin | $0 | under $0.05 |
+| 1 | [Belebele](https://huggingface.co/datasets/facebook/belebele) (CC-BY-SA-4.0): the same 488 passages, translated by people into Iraqi (`acm_Arab`) and formal Arabic | whether an Iraqi text finds the formal text on the same story | $0 | about $0.03 a run of both sets |
 | 2 | [STS22](https://huggingface.co/datasets/mteb/sts22-crosslingual-sts), Arabic part: pairs of news articles, scored by people for how alike they are. Its licence isn't stated: a legal point to check first | same story or not | $0 | under $0.10 |
 | 3 | About 1,000 pairs of our own posts, chosen from what each model finds close, judged by Haiku | our own kind of text | $0 | about $0.10, and about $0.10 for Haiku |
 
 The prices are estimates from list prices and text lengths. Steps 1 and 2 have human judgments, but aren't social media, and the models may have seen them in training. Step 3 has our text, but only Haiku's opinion. I'd run step 1 for our own models first: it is free and needs no data of ours.
+
+**Step 1's two sets** come from `scripts/analysis/belebele-pairs.py`, always the same:
+
+```bash
+python3 scripts/analysis/belebele-pairs.py <folder with the two files> halves > halves.jsonl
+```
+
+```bash
+python3 scripts/analysis/belebele-pairs.py <folder with the two files> questions > questions.jsonl
+```
+
+| Set | Right pairs | Letter matching finds the right text first |
+|---|---|---|
+| `halves`: the first half in Iraqi, the second half in formal Arabic | 486 | 47% |
+| `questions`: an Iraqi question, the formal passage that answers it | 900 | 69% |
+
+- **The measure that decides:** how often the right text comes first (`sb-eval retrieval`, "Search"), on `halves` first, because grouping posts on one story is our main use. Then same-story AUC.
+- **A model that doesn't beat letter matching clearly isn't worth a server.**
+- Whole passages against whole passages are left out: every article appears once, so that would be too easy to tell models apart.
 
 ## Speech-to-text (videos)
 
@@ -253,7 +272,9 @@ Today's server (Speaches 0.8.3) turns voice detection on by itself. It has no re
 2. **Where:** in a development container, on a processor, one server at a time. Nothing touches production. The speeds are only comparable with each other.
 3. **The clips file,** outside git, one line a clip: `{"id":"1","audio":"1.wav","text":"<what is said>","names":["<brand, person or place said>"],"group":"<recording>","seconds":12}`. `text` is empty for a clip without speech. `names` can be left out.
 
-**Not run yet:** the set and the models are downloaded from a host that this container can't reach yet.
+**The master session runs it** (22 December), on 120 clips from all 102 recordings: 40 minutes, 5,180 words. Jais-ASR isn't in it: its runtime would have to be built from a changed copy of an outside project. The results go here when they arrive.
+- **Production fixes the temperature at 0,** so Whisper never tries a repeated text again. The test must do the same.
+- **Clips under 30 seconds can't show the difference between today's setting and the batched one:** Whisper works in windows of 30 seconds, and the text before only matters from the second one.
 
 ```bash
 sb-eval speech --clips clips.jsonl --out transcripts.jsonl --url http://127.0.0.1:8000/v1 --model <model> --system <name in the report>
@@ -269,5 +290,6 @@ sb-eval speech-report --clips clips.jsonl transcripts.jsonl
 - **Names written:** the share of the names said that came through. They matter most to us.
 - **Looped clips,** and **text written on clips without speech.**
 - **Speed,** in seconds of sound per second.
+- **The same clips, two servers at a time:** how many points apart they are, with a 95% interval. A difference is real when the interval leaves out zero. The servers' own intervals can overlap all the same, because some clips are hard for every server.
 
 With about 4,000 spoken words, a gap of under roughly 5 points between two servers doesn't decide anything (estimate).

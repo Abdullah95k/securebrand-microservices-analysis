@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -88,6 +89,60 @@ func TestScoreSpeech(t *testing.T) {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("report lacks %q:\n%s", want, b.String())
 		}
+	}
+}
+
+func TestSpeechDifferences(t *testing.T) {
+	// Clips of very different difficulty: on each, steady writes one word in
+	// ten wrong more than best does, and twin the same number.
+	words := func(n int, w string) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = w
+		}
+		return out
+	}
+	var clips []Clip
+	var ts []Transcript
+	for i := range 20 {
+		id, wrong := fmt.Sprint("c", i), i%10
+		said := words(10, "كلمة")
+		clips = append(clips, Clip{ID: id, Text: strings.Join(said, " ")})
+		write := func(system string, bad int) {
+			text := append(words(bad, "غلط"), said[bad:]...)
+			ts = append(ts, Transcript{Clip: id, System: system, Text: strings.Join(text, " ")})
+		}
+		write("best", wrong)
+		write("steady", wrong+1)
+		// One word more on one half of the clips, one less on the other.
+		write("twin", max(wrong+1-2*(i%2), 0))
+	}
+	ts = append(ts, Transcript{Clip: "c0", System: "short", Text: strings.Join(words(10, "كلمة"), " ")})
+	scores := ScoreSpeech(clips, ts)
+	got := map[string]SpeechDifference{}
+	for _, d := range SpeechDifferences(scores) {
+		got[d.Better+"<"+d.Worse] = d
+	}
+	if d := got["best<steady"]; !near(d.WER, 0.1) || !near(d.CI[0], 0.1) || !d.Real() || d.Clips != 20 {
+		t.Errorf("best and steady: %+v", d)
+	}
+	d, ok := got["best<twin"]
+	if !ok {
+		d = got["twin<best"]
+	}
+	if d.Real() || d.Clips != 20 {
+		t.Errorf("best and twin should be tied: %+v", d)
+	}
+	for _, name := range []string{"best<short", "short<best"} {
+		if d, ok := got[name]; ok && d.Clips != 1 {
+			t.Errorf("only the clip both were sent counts: %+v", d)
+		}
+	}
+	// The two servers' own intervals overlap, and the report still says real.
+	var b bytes.Buffer
+	WriteSpeechReport(&b, scores)
+	if !strings.Contains(b.String(), "| best | steady | 20 | 10.0 (10.0–10.0) | yes |") {
+		t.Errorf("report:\n%s", b.String())
 	}
 }
 
