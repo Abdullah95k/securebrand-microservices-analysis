@@ -187,7 +187,10 @@ func ScoreSpeech(clips []Clip, ts []Transcript) []SpeechScores {
 			sc, wc := []rune(strings.Join(said, " ")), []rune(strings.Join(wrote, " "))
 			charEdits += distance(sc, wc)
 			chars += len(sc)
-			if r := repeats(wrote); r >= 4 && r > repeats(said)+1 {
+			// The scoring folds a letter written over and over, so that loop
+			// is looked for in the text as it came.
+			if r := repeats(wrote); r >= 4 && r > repeats(said)+1 ||
+				textnorm.CutLetterLoops(t.Text) != t.Text && textnorm.CutLetterLoops(c.Text) == c.Text {
 				s.Looped++
 			}
 			for _, n := range c.Names {

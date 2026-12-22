@@ -164,3 +164,45 @@ func TestWorkerLastTryWithoutSpeech(t *testing.T) {
 		t.Fatalf("acknowledgements %v, want PROCESSED", contractAcks(t, st)["tt:media:v"])
 	}
 }
+
+// TestWorkerCutsARepeatingTranscript: what the speech model writes over and
+// over is cut before it is stored and before it goes to the model; the
+// result says so. With the limit at 0 the text stays as it came.
+func TestWorkerCutsARepeatingTranscript(t *testing.T) {
+	b, err := os.ReadFile(testVideo(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	loop := "هلا بيكم " + strings.Repeat("اشتركوا في القناة ", 40) + "مع السلامة"
+	short := "هلا بيكم " + strings.Repeat("اشتركوا في القناة ", 4) + "… مع السلامة"
+	for _, c := range []struct {
+		limit int
+		want  string
+		cut   bool
+	}{{4, short, true}, {0, loop, false}} {
+		st, w, fp, objs := setupWith(t, func(a *config.Analysis) { a.Media.Video.STTMaxRepeats = c.limit })
+		ctx := context.Background()
+		objs["b/v"] = b
+		fp.Speech = loop
+		sent := ""
+		fp.Fail = func(r provider.Request) error { sent = r.User; return nil }
+		if _, err := st.InsertMediaJobs(ctx, []*core.MediaJob{job("v", "video")}, "analysis"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Once(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var transcript string
+		var cut int
+		if err := st.DB.QueryRow(ctx, `SELECT coalesce(transcript, ''), coalesce((result->>'transcript_cut')::int, 0)
+			FROM analysis.media_analyses WHERE media_id = 'v'`).Scan(&transcript, &cut); err != nil {
+			t.Fatal(err)
+		}
+		if transcript != c.want || (cut > 0) != c.cut {
+			t.Errorf("limit %d: %d characters cut, transcript %q", c.limit, cut, transcript)
+		}
+		if !strings.Contains(sent, c.want) {
+			t.Errorf("limit %d: the model didn't get the stored transcript", c.limit)
+		}
+	}
+}

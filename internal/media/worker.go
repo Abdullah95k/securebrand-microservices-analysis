@@ -703,6 +703,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 	// gave one (free), else speech-to-text, which is paid per minute and
 	// counts toward the budget, so the check comes before transcribing.
 	var transcript, transcriptLang, transcriptSource string
+	var transcriptCut int
 	var stt provider.Transcriber
 	var sttModel string
 	minutes := AudioMinutes(audio)
@@ -740,6 +741,10 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 		switch {
 		case err == nil:
 			ametrics.Transcribed.WithLabelValues(w.Cfg.Video.STTProvider, "ok").Inc()
+			text, transcriptCut = textnorm.CutLoops(text, w.Cfg.Video.STTMaxRepeats)
+			if transcriptCut > 0 {
+				ametrics.TranscriptsCut.WithLabelValues(sttModel).Inc()
+			}
 			transcript = textnorm.Truncate(text, 20000)
 			transcriptLang, transcriptSource = w.Cfg.Video.STTLanguage, sttModel
 			// Logged as a request of its own, so the day's spend (read back
@@ -815,7 +820,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 	ownCards(j, &mr)
 	countCards(route, &mr, problems.Dropped)
 	mr.QRCodes = codes
-	mr.Transcript = transcript
+	mr.Transcript, mr.TranscriptCut = transcript, transcriptCut
 	if transcript != "" {
 		// The contract wants both with every transcript: "und"
 		// (undetermined) when the language isn't known.

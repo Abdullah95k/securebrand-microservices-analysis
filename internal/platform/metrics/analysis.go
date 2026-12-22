@@ -99,6 +99,7 @@ var (
 	AnalysisFaceRefusals        = analysisCounter("face_action_refusals_total", "The portal's face actions refused, by class as answered on analysis.face_action_outcomes.v1 (out_of_scope, not_found, proposal_not_open, not_allowed, invalid, conflict); counted when first decided.", "reason")
 	AnalysisTranscriptions      = analysisCounter("transcriptions_total", "Speech-to-text calls by provider and outcome (ok, error; unavailable: no server reachable, the video comes back later without losing a try; frames_only: no slot or server near the video's deadline, analysed from its frames alone).", "provider", "outcome")
 	AnalysisSTTDeferred         = analysisCounter("stt_deferred_total", "Videos put back for later because speech-to-text was busy (analysis.media.video.stt_concurrency) or no server could be reached.")
+	AnalysisTranscriptsCut      = analysisCounter("transcripts_cut_total", "Transcripts in which the speech model repeated itself and the repeats were cut (analysis.media.video.stt_max_repeats), by speech model.", "model")
 
 	// Candidate scores (the owner, 20 Dec 2026).
 	AnalysisCandidatesReceived = analysisCounter("candidates_received_total", "Candidate scores' inputs stored by ingest, by kind (candidate: a new or changed discovery.candidate.v1 record; account: a content.account.v1 profile).", "kind")

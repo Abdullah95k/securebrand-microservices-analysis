@@ -27,7 +27,7 @@ func registered(t *testing.T) map[string]bool {
 		AnalysisRefusals, AnalysisFollowUps, AnalysisDeduplicated, AnalysisDeadLetters, AnalysisQueueDepth, AnalysisQueueAge,
 		AnalysisSpentToday, AnalysisBudgetUSD, AnalysisBudgetPaused, AnalysisOpenBatches, AnalysisBatchLastPoll, AnalysisBatchLastCollect,
 		AnalysisMedia, AnalysisMediaAtRisk,
-		AnalysisMediaPending, AnalysisTranscriptions, AnalysisSTTDeferred,
+		AnalysisMediaPending, AnalysisTranscriptions, AnalysisSTTDeferred, AnalysisTranscriptsCut,
 		AnalysisOutboxBacklog, AnalysisPublished, AnalysisPublishFailed, AnalysisOutboxHeld, AnalysisErasures, AnalysisRollupDays, AnalysisRateFallback,
 		AnalysisClientSources, AnalysisClientSourcesBehind,
 		KafkaProduce, KafkaCommitted, KafkaHandlerPanics} {

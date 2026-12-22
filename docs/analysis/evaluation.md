@@ -307,13 +307,13 @@ Today's server (Speaches 0.8.3) turns voice detection on by itself. It has no re
 |---|---|---|---|---|---|
 | Cohere Transcribe 2.0 | 29.2 (25.8–33.0) | 12.9 | 1 | 0 | 3.9 |
 | Cohere 2.0 nano | 32.1 (28.4–36.3) | 14.1 | 0 | 0 | 5.2 |
-| Whisper turbo, as in production | 48.2 (42.8–54.4) | 26.8 | 4 | 1 | 2.1 |
-| Whisper turbo, batched | 49.5 (43.9–55.6) | 28.2 | 5 | 1 | 2.6 |
+| Whisper turbo, as in production | 48.2 (42.8–54.4) | 26.8 | 7 | 1 | 2.1 |
+| Whisper turbo, batched | 49.5 (43.9–55.6) | 28.2 | 9 | 1 | 2.6 |
 
 - **The order is the same as on short clips,** and the errors are about the same for each server.
 - **Cohere 2.0 is better than today's Whisper by 19.0 points** clip by clip (15.5 to 23.0), and than nano by 2.9 (1.9 to 4.1). Nano is better than today's Whisper by 16.1 (13.0 to 19.5).
 - **Batched mode doesn't help Whisper on longer clips either** (1.4 points worse, −0.9 to 3.6: not a real difference). It is somewhat faster.
-- **Loops:** neither Whisper mode is free of them. Six clips without speech are too few to say how often each invents text.
+- **Loops:** neither Whisper mode is free of them. The first count (4 and 5) missed those that repeat one letter, 146 to 444 times, because the scoring folds repeated letters; the report counts them since 22 December. The word errors don't change. The loop guard (`analysis.media.video.stt_max_repeats`) shortens 5 of today's Whisper's texts and 7 of the batched ones, none of Cohere's, and leaves every score about the same: it removes noise, it doesn't make a model hear better. Six clips without speech are too few to say how often each invents text.
 - **Limits:** the first three ran while other work used the processor, so the speeds are rough. The tuned Whisper wasn't in this run. Names weren't scored, because the set doesn't mark them. Our own videos, with music and bad sound, will be harder for every server.
 
 **So far nothing speaks against Cohere 2.0** as the replacement for Whisper. Its licence, and nano's, is Apache 2.0 (their model cards). Before a switch: its speed and memory on the real server, and a look at our own videos' transcripts by someone who understands Iraqi. **Nothing is switched: that is the owner's decision.**
@@ -330,7 +330,7 @@ sb-eval speech-report --clips clips.jsonl transcripts.jsonl
 - **Word errors,** with a 95% interval: wrong, missing and added words over the words said. Letters and marks that people write differently (hamza, taa marbuta, vowel marks, digits) aren't errors. Dialect has no fixed spelling, so **character errors** are shown too.
 - **Capped word errors:** the same, with at most every word of a clip wrong, so one repeating clip doesn't decide the comparison.
 - **Names written:** the share of the names said that came through. They matter most to us.
-- **Looped clips,** and **text written on clips without speech.**
+- **Looped clips** (a phrase, or one letter, over and over where the speaker doesn't repeat it), and **text written on clips without speech.**
 - **Speed,** in seconds of sound per second.
 - **The same clips, two servers at a time:** how many points apart they are, with a 95% interval. A difference is real when the interval leaves out zero. The servers' own intervals can overlap all the same, because some clips are hard for every server.
 

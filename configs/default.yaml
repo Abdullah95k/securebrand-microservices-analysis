@@ -542,6 +542,10 @@ analysis:
       max_seconds: 600
       stt_provider: ""     # e.g. openai or whisper; "" = no transcript
       stt_language: ar
+      # A speech model that loses the thread writes one phrase over and over:
+      # more than this many times in a row are cut to this many, and the
+      # result says so (transcript_cut). 0 = off.
+      stt_max_repeats: 4
       stt_concurrency: 1   # transcriptions at once (per media process)
       # A video that finds no speech-to-text slot this near its deadline is
       # analysed from its frames alone (transcript_source "none") instead of

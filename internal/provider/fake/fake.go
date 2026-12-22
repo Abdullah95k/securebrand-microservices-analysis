@@ -31,6 +31,8 @@ type Provider struct {
 	// Transcribing, when set, runs inside Transcribe (tests hold a
 	// transcription open with it); its error is returned.
 	Transcribing func(ctx context.Context) error
+	// Speech, when set, is what Transcribe returns.
+	Speech string
 	// Collecting, when set, runs inside BatchResults (tests hold a batch's
 	// collection open with it); its error is returned.
 	Collecting func(ctx context.Context) error
@@ -349,6 +351,9 @@ func (p *Provider) Transcribe(ctx context.Context, audio []byte, _, _ string) (s
 		if err := p.Transcribing(ctx); err != nil {
 			return "", err
 		}
+	}
+	if p.Speech != "" {
+		return p.Speech, nil
 	}
 	return fmt.Sprintf("نص تجريبي (%d bytes)", len(audio)), nil
 }

@@ -273,6 +273,11 @@ Videos are transcribed by a speech-to-text server inside the cluster: **Speaches
   - From 7 to 11 Nov the first server's copy couldn't be loaded ("Cannot load the target vocabulary from the model directory"): every transcription it got answered 500. The old check skipped `vocabulary.*`.
 - **A server counts as started only once it transcribes:** its startup probe (`files/whisper-ready.py`) sends a second of silence to `/v1/audio/transcriptions`, which loads the model. Until that succeeds, the pod isn't Ready, its Service has no endpoint, and the analysis passes over it. `/health` alone answers even when the model can't load. The probe runs every 20 s, for up to 15 minutes, then the container restarts.
 - **Speech-to-text failing on a video's last try:** if the server still answers with an error (HTTP 5xx) on the video's last allowed try (`analysis.media.max_tries`), its frames are analysed without a transcript instead of the whole video failing (the master, 11 Nov). Its `transcript_source` reads `none`. Earlier tries fail and are tried again as usual.
+- **A transcript that repeats itself is cut** (since 22 Dec; on by default, `analysis.media.video.stt_max_repeats: 4`), whichever speech model wrote it. A model that loses the thread writes one phrase, or one letter, over and over.
+  - A phrase of up to 30 words that comes more than 4 times in a row is kept 4 times, and "…" marks the cut. A letter (or up to 4 letters) written more than 10 times in a row inside a word is kept 3 times.
+  - It happens before the text is stored, published or sent to the AI. The stored result says how many characters went (`transcript_cut`); the published transcript has the "…".
+  - Captions from the platform aren't touched. `0` turns it off.
+  - `sb_analysis_transcripts_cut_total{model}` counts them. A share that rises after a change of speech model speaks against the new one.
 - **Trying failed videos again:** `sb-analysis media-retry --reason transcribe [--platform tiktok] [--since 120h] [--min-left 6h]` counts the media files that failed with that text in their error, and how many still have `--min-left` before their deadline. Add `--apply` to put those back from their first try. It prints counts only.
 - **A media job cut by a shutdown** (a deploy or restart) goes back to the queue at once without losing a try (since 11 Nov; before, it counted as a failure).
 - **Limits:**
@@ -291,7 +296,8 @@ Videos are transcribed by a speech-to-text server inside the cluster: **Speaches
 - **To look:**
   - `sb_analysis_media_pending{type="video"}`: the videos waiting;
   - `sb_analysis_transcriptions_total{outcome}`: calls that worked or failed;
-  - `sb_analysis_stt_deferred_total`: videos put back while the slot was busy.
+  - `sb_analysis_stt_deferred_total`: videos put back while the slot was busy;
+  - `sb_analysis_transcripts_cut_total{model}`: transcripts in which the model repeated itself.
 - **Alerts:**
   - `AnalysisVideoBacklogGrowing`: the video backlog has grown for an hour;
   - `AnalysisTranscriptionsFailing`: at least 3 speech-to-text calls failed in 30 minutes, more than 10% of them (since 13 Nov; any single error fired it before, often of a video that then succeeded).
