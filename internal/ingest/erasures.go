@@ -11,6 +11,7 @@ import (
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/adapter"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ametrics"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/kafka"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/topics"
@@ -62,14 +63,23 @@ func (c *Erasures) Run(ctx context.Context) error {
 }
 
 // Handle handles a batch of records in order. A record that isn't a valid
-// personal-data erasure is counted and passed over; a store failure stops
-// the batch, to be retried.
+// personal-data erasure is counted and passed over, and kept as refused when
+// its request can be answered (lifecycle.erasure_outcomes.v1); a store
+// failure stops the batch, to be retried.
 func (c *Erasures) Handle(ctx context.Context, recs []*kgo.Record) error {
 	for _, r := range recs {
 		e, err := adapter.DecodeLifecycleErasure(r.Value)
 		if err != nil {
 			ametrics.Erasures.WithLabelValues("invalid").Inc()
-			slog.Warn("erasures: record passed over", "offset", r.Offset, "partition", r.Partition, "err", err)
+			var bad *adapter.InvalidErasure
+			refused := errors.As(err, &bad) && bad.Answerable()
+			slog.Warn("erasures: record passed over", "offset", r.Offset, "partition", r.Partition, "answered", refused, "err", err)
+			if refused {
+				if err := c.store.RefuseInvalidErasure(ctx, core.PersonalErasure{RequestID: bad.RequestID, EventID: bad.EventID,
+					OrderRef: bad.OrderRef, Subject: bad.Subject, Platform: bad.Platform}); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		if e == nil {
@@ -78,6 +88,11 @@ func (c *Erasures) Handle(ctx context.Context, recs []*kgo.Record) error {
 		stats, err := c.store.ErasePersonal(ctx, *e, c.consumer)
 		if err != nil {
 			return fmt.Errorf("erasure %s: %w", e.RequestID, err)
+		}
+		if stats["refused"] > 0 {
+			ametrics.Erasures.WithLabelValues("refused").Inc()
+			slog.Error("analysis: personal-data erasure refused: its replacement ID already stands for another subject", "request", e.RequestID)
+			continue
 		}
 		ametrics.Erasures.WithLabelValues(e.Subject).Inc()
 		slog.Info("analysis: personal-data erasure", "request", e.RequestID, "subject", e.Subject, "stats", stats)

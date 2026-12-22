@@ -77,6 +77,7 @@ future normalisers ──content.item.v1────────┤
 fb.media.ready.v1 ──► media worker: S3 → resize / ffmpeg key frames + STT → vision model
                        → media_analyses (+ logo mentions) → ack via outbox
 lifecycle.erasure.v1 ──► erasure handler: delete personal data, replace the subject, suppress it
+                       → once all is finished: lifecycle.erasure_outcomes.v1 via outbox
 fb.erasure.v1, content.erasure.v1 ──► recorded only (D-098)
 rollup job (dirty days) ──► rollup_* tables            future: ClickHouse ◄── analysis.result.v1
 ```
@@ -593,6 +594,7 @@ Example retrieval returns at most 20 texts per call, with phones and e-mails mas
   - **person** (`person:<n>`, the "erase a person" action): delete the faces linked to the person, their person record and proposals; their groups open again. Media stay;
   - **suppression:** a keyed hash of an erased account's ID (HMAC-SHA256, `ANALYSIS_ERASURE_HASH_KEY`) maps to its replacement in `erasure_suppressions`. Later content is stored under the same replacement; a later profile, candidate, picture or banner is dropped. Writes take the erasure lock shared and an apply records its suppression under it exclusively first, so nothing written in between escapes. The request keeps the hash, not the ID, once applied;
   - **republishing (E2), in the erasure's transaction:** each contract item rewritten is published again on `analysis.result.v1` under the replacement, without names, with `analysis_version` + 1; its current analysis is copied to that new stored version (the earlier one stays, not current; mentions move), so stored and published numbers match. The account's files and those of its rewritten items are published again on `analysis.media.v1` with version + 1 (`media_analyses.version`, migration 00028; a re-analysis now increments it too). Waiting outbox records for those items and files, its pictures, author flags and candidate scores are dropped. `analysis.author.v1` is no longer sent for the subject or any replacement ID (not compacted, so no tombstone). A replay rewrites no row, so republishes nothing;
+  - **answer** (22 Dec, `lifecycle.erasure_outcomes.v1`, contracts v1.15.0): in `apply` only, once everything is finished: `DONE`, `NOTHING_HELD` or `REFUSED` with a reason. What the erasure's transaction leaves to other jobs (rollup days, face records, the location, crops) is noted in `erasure_waits` or its own queue, and the outbox must have sent all that was queued by then. Never the subject or the replacement in it;
   - **redactions** (the master, 20 Dec, under D-098 and "privacy check off"): a `redacted` comment keeps its stored text, media and results whatever the mode, and is counted as redacted. fbs's comments have no author names here (only a hashed key), so nothing else is cleared;
   - **`fb.erasure.v1`, `content.erasure.v1`:** recorded only, never applied (D-098). Subjects erased before D-098 in `erased_subjects` stay suppressed;
   - **ClickHouse:** the platform rewrites its copy from the same topic.

@@ -29,6 +29,7 @@ func registered(t *testing.T) map[string]bool {
 		AnalysisMedia, AnalysisMediaAtRisk,
 		AnalysisMediaPending, AnalysisTranscriptions, AnalysisSTTDeferred, AnalysisTranscriptsCut, AnalysisKurdishVideos,
 		AnalysisOutboxBacklog, AnalysisPublished, AnalysisPublishFailed, AnalysisOutboxHeld, AnalysisErasures, AnalysisRollupDays, AnalysisRateFallback,
+		AnalysisErasureAnswer, AnalysisErasureUnansw, AnalysisErasuresWait, AnalysisErasureRepl,
 		AnalysisClientSources, AnalysisClientSourcesBehind,
 		KafkaProduce, KafkaCommitted, KafkaHandlerPanics} {
 		ch := make(chan *prometheus.Desc, 4)

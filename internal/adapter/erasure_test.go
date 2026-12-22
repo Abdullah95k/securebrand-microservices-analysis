@@ -1,10 +1,12 @@
 package adapter
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/abdullah95k/securebrand-contracts/conformance"
 	lifecyclev1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/lifecycle/v1"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -29,7 +31,8 @@ func lifecycleRecord(t *testing.T, edit func(*lifecyclev1.Erasure)) []byte {
 
 // TestDecodeLifecycleErasure: an account's personal-data erasure with its
 // replacement, and a person's, are decoded; a tombstone gives nil; anything
-// else is refused, and the error never names the subject.
+// else is refused, as the contract's own check refuses it, and the error never
+// names the subject. It says what an answer needs when the record does.
 func TestDecodeLifecycleErasure(t *testing.T) {
 	e, err := DecodeLifecycleErasure(lifecycleRecord(t, nil))
 	if err != nil {
@@ -49,8 +52,24 @@ func TestDecodeLifecycleErasure(t *testing.T) {
 	if e, err := DecodeLifecycleErasure(nil); e != nil || err != nil {
 		t.Fatalf("tombstone: %+v %v", e, err)
 	}
+	noAnswer := map[string]bool{"no request id": true, "no subject type": true, "request names an account": true, "request names a person": true,
+		"unknown platform": true}
 	for name, edit := range map[string]func(*lifecyclev1.Erasure){
-		"no request id":       func(m *lifecyclev1.Erasure) { m.RequestId = "" },
+		"no request id":            func(m *lifecyclev1.Erasure) { m.RequestId = "" },
+		"no event id":              func(m *lifecyclev1.Erasure) { m.EventId = "" },
+		"no order":                 func(m *lifecyclev1.Erasure) { m.OwnerOrderRef = "" },
+		"bare order":               func(m *lifecyclev1.Erasure) { m.OwnerOrderRef = "D-098/" },
+		"no time":                  func(m *lifecyclev1.Erasure) { m.RequestedAt = nil },
+		"empty platform":           func(m *lifecyclev1.Erasure) { m.Platform = "" },
+		"another platform's":       func(m *lifecyclev1.Erasure) { m.Platform = "ig" },
+		"request names an account": func(m *lifecyclev1.Erasure) { m.RequestId = "er:" + m.GetSubjectId() },
+		"request names a person": func(m *lifecyclev1.Erasure) {
+			m.SubjectType, m.SubjectId, m.Platform, m.ReplacementId = lifecyclev1.SubjectType_SUBJECT_TYPE_PERSON, "person:42", "", ""
+			m.RequestId = "person:42"
+		},
+		"unknown platform": func(m *lifecyclev1.Erasure) {
+			m.Platform, m.SubjectId, m.ReplacementId = "zz", "zz:account:1", "zz:account:erased:a"
+		},
 		"no scope":            func(m *lifecyclev1.Erasure) { m.Scope = lifecyclev1.ErasureScope_ERASURE_SCOPE_UNSPECIFIED },
 		"no subject type":     func(m *lifecyclev1.Erasure) { m.SubjectType = lifecyclev1.SubjectType_SUBJECT_TYPE_UNSPECIFIED },
 		"no replacement":      func(m *lifecyclev1.Erasure) { m.ReplacementId = "" },
@@ -78,6 +97,17 @@ func TestDecodeLifecycleErasure(t *testing.T) {
 		}
 		if id := m.GetSubjectId(); id != "" && strings.Contains(err.Error(), id) {
 			t.Errorf("%s: the error names the subject: %v", name, err)
+		}
+		if conformance.Erasure(&m, conformance.Options{}) == nil && !core.NamesSubject(m.GetRequestId()) {
+			t.Errorf("%s: refused, but it passes the contract's check", name)
+		}
+		var bad *InvalidErasure
+		if !errors.As(err, &bad) || bad.Answerable() == noAnswer[name] {
+			t.Errorf("%s: %#v answerable %v", name, err, bad.Answerable())
+			continue
+		}
+		if bad.Answerable() && (bad.RequestID != "r1" || bad.Subject == core.ErasureAccount && bad.Platform != "tt" && name != "another platform's") {
+			t.Errorf("%s: %+v", name, *bad)
 		}
 	}
 	if _, err := DecodeLifecycleErasure([]byte{0xff, 0xff}); err == nil {

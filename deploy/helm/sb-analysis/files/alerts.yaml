@@ -128,6 +128,21 @@ groups:
           summary: Kafka keeps refusing some analysis records
           description: Records wait in the outbox and are tried again; sb_analysis_publish_failed_total shows the topic. Usually the Kafka user may not write that topic. The other records keep flowing.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#outbox
+      - alert: AnalysisErasureUnanswered
+        expr: max(sb_analysis_erasure_answers_waiting) > 0
+        for: 6h
+        labels: {severity: warning}
+        annotations:
+          summary: A person's erasure isn't finished, or its answer isn't out
+          description: The portal still shows "not yet". Something the erasure waits for isn't done (rollups, face records, face crops, the outbox), or Kafka refuses lifecycle.erasure_outcomes.v1.
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#erasure
+      - alert: AnalysisErasureRefused
+        expr: sum(increase(sb_analysis_erasure_answers_total{result=~"refused_.*"}[1h])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: A person's erasure request was refused
+          description: It isn't tried again, so the person's data stays. "sb-analysis erasures list" shows the request and the reason; the portal has to send it again, corrected.
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#erasure
       - alert: AnalysisRateLimitNotShared
         expr: sum by (provider) (rate(sb_analysis_rate_limit_fallback_total[10m])) > 0
         for: 10m

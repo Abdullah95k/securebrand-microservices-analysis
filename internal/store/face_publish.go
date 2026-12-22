@@ -67,6 +67,10 @@ func (s *Store) PublishFaces(ctx context.Context, limit int) (FacePublishStats, 
 		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtext('analysis.face_publish'))`).Scan(&ok); err != nil || !ok {
 			return err
 		}
+		waits, err := erasureWaits(ctx, tx, waitFace)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `DELETE FROM analysis.face_publish_queue WHERE id IN (
 				SELECT id FROM analysis.face_publish_queue ORDER BY id LIMIT $1)
 			RETURNING topic, key`, limit)
@@ -93,6 +97,7 @@ func (s *Store) PublishFaces(ctx context.Context, limit int) (FacePublishStats, 
 			return err
 		}
 		now := time.Now().UTC()
+		var settled []int64 // the erasures' waits for records that need no more
 		for _, topic := range facePubOrder {
 			ks := keys[topic]
 			if len(ks) == 0 {
@@ -104,12 +109,16 @@ func (s *Store) PublishFaces(ctx context.Context, limit int) (FacePublishStats, 
 				return fmt.Errorf("%s records: %w", topic, err)
 			}
 			for _, k := range ks {
+				waiting := st.Waiting
 				if err := sendFaceRecord(ctx, tx, topic, k, recs[k], held[k], now, &st); err != nil {
 					return err
 				}
+				if st.Waiting == waiting { // not held back: what is out there is up to date
+					settled = append(settled, waits[topic+":"+k]...)
+				}
 			}
 		}
-		return nil
+		return settleWaits(ctx, tx, settled)
 	})
 	return st, err
 }

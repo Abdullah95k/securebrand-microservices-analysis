@@ -9,6 +9,7 @@ import (
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/app"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
 
 // erasuresCmd lists the erasure requests received, or applies a
@@ -32,10 +33,10 @@ func erasuresCmd(args []string) error {
 				return err
 			}
 			w := tabwriter.NewWriter(os.Stdout, 2, 4, 2, ' ', 0)
-			_, _ = fmt.Fprintln(w, "RECEIVED (Iraq time)\tREQUEST\tSUBJECT\tMODE\tAPPLIED")
+			_, _ = fmt.Fprintln(w, "RECEIVED (Iraq time)\tREQUEST\tSUBJECT\tMODE\tAPPLIED\tANSWER")
 			for _, r := range rows {
-				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%v\n", r.ReceivedAt.In(a.Store.Loc).Format("2006-01-02 15:04"), r.RequestID,
-					r.Subject, r.Mode, r.Done)
+				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%v\t%s\n", r.ReceivedAt.In(a.Store.Loc).Format("2006-01-02 15:04"), r.RequestID,
+					r.Subject, r.Mode, r.Done, erasureAnswer(r))
 			}
 			return w.Flush()
 		case "apply":
@@ -58,9 +59,29 @@ func erasuresCmd(args []string) error {
 			if err != nil {
 				return err
 			}
+			if stats["refused"] > 0 {
+				return fmt.Errorf("erasure %s refused: its replacement ID already stands for another subject; it has to be sent again with a new one", *request)
+			}
 			fmt.Printf("erasure %s applied: %v\n", *request, stats)
 			return nil
 		}
 		return fmt.Errorf("erasures: unknown %q (want list or apply)", sub)
 	})
+}
+
+// erasureAnswer is what the portal was told about a request
+// (lifecycle.erasure_outcomes.v1), for the list: "-" while there is nothing
+// to answer yet, "waiting" while the answer is still to be queued.
+func erasureAnswer(r store.RecordedErasure) string {
+	switch {
+	case r.Answer != "":
+		return r.Answer
+	case r.Subject != core.ErasureAccount && r.Subject != core.ErasurePerson:
+		return "-"
+	case r.Refusal != "":
+		return "waiting (" + store.ErasureAnswerRefused + r.Refusal + ")"
+	case r.Done:
+		return "waiting"
+	}
+	return "-"
 }

@@ -563,11 +563,11 @@ analysis:
   privacy:
     mask_pii: true         # phones and e-mails masked before text leaves
     mask_tagged_users: true # tagged people's names become "@user" before text leaves
-  # What an erasure event (fb.erasure.v1) does here. The contract's
-  # lifecycle.erasure.v1 is dormant (no erasure process yet).
-  # The owner keeps all data: "record" stores the request and deletes
-  # nothing; "apply" applies lifecycle.erasure.v1 requests (D-098), only
-  # with hash_key; "off" ignores it. fb.erasure.v1 is recorded only.
+  # What an erasure event does here. The owner keeps all data: "record"
+  # stores the request and deletes nothing; "apply" applies
+  # lifecycle.erasure.v1 requests (D-098), only with hash_key, and answers
+  # each on lifecycle.erasure_outcomes.v1 once it is finished; "off" ignores
+  # it. fb.erasure.v1 is recorded only.
   erasure:
     mode: record
     # lifecycle.erasure.v1 (contracts v1.8.0, the owner's D-098): a

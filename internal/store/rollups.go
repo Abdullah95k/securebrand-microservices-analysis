@@ -57,6 +57,11 @@ func (s *Store) RecomputeDay(ctx context.Context, day time.Time) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(4200102, $1)`, int32(d.Unix()/86400)); err != nil {
 			return err
 		}
+		// The erasures applied so far need no more from this day once it is
+		// rebuilt: what follows reads their changes.
+		if _, err := tx.Exec(ctx, `DELETE FROM analysis.erasure_waits WHERE kind = $1 AND ref = $2`, waitDay, d.Format(time.DateOnly)); err != nil {
+			return err
+		}
 		for _, q := range []string{
 			`DELETE FROM analysis.rollup_entity_daily WHERE day = $1`,
 			`DELETE FROM analysis.rollup_entity_topic_daily WHERE day = $1`,

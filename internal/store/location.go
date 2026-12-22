@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -405,6 +406,10 @@ func (s *Store) PublishLocations(ctx context.Context, limit int, public bool) (L
 		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtext('analysis.location_publish'))`).Scan(&ok); err != nil || !ok {
 			return err
 		}
+		waits, err := erasureWaits(ctx, tx, waitLocation)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `DELETE FROM analysis.location_publish_queue WHERE id IN (
 				SELECT id FROM analysis.location_publish_queue ORDER BY id LIMIT $1)
 			RETURNING account_id`, limit)
@@ -435,6 +440,7 @@ func (s *Store) PublishLocations(ctx context.Context, limit int, public bool) (L
 			return err
 		}
 		now := time.Now().UTC()
+		var settled []int64 // the erasures' waits for these accounts
 		for _, id := range ids {
 			r, ok := locs[id]
 			erased := !ok // only an erasure deletes a decided location
@@ -444,8 +450,11 @@ func (s *Store) PublishLocations(ctx context.Context, limit int, public bool) (L
 			if err := sendLocation(ctx, tx, id, r, ok, erased, now, &st); err != nil {
 				return err
 			}
+			if len(waits) > 0 {
+				settled = append(settled, waits[hex.EncodeToString(s.SubjectHash(id))]...)
+			}
 		}
-		return nil
+		return settleWaits(ctx, tx, settled)
 	})
 	return st, err
 }

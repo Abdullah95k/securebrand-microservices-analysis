@@ -70,6 +70,11 @@ const (
 	// for good. Read by its own consumer group
 	// (analysis.erasure.consumer_group).
 	LifecycleErasure = "lifecycle.erasure.v1"
+	// Our answer to each of those requests (contracts v1.15.0), compacted,
+	// keyed "<request_id>:analysis": done, nothing held, or refused. Sent in
+	// analysis.erasure.mode "apply" only, once everything is finished. It
+	// never names the subject.
+	LifecycleErasureOutcomes = "lifecycle.erasure_outcomes.v1"
 	// Faces (REQ-028, contracts v1.9.0), all compacted: the faces of each
 	// media item (key: the media ID), the unknown groups (fg:<N>), the
 	// known people (person:<n>; a tombstone when erased) and the proposals

@@ -151,9 +151,16 @@ func (s *Store) ErasePersonal(ctx context.Context, e core.PersonalErasure, consu
 	default:
 		// Record mode, or apply mode without the hash key: it waits, and
 		// is applied once both are there.
+		// A request refused before and sent again, corrected, takes the
+		// refused one's place.
 		_, err := s.DB.Exec(ctx, `INSERT INTO analysis.erasures (request_id, subject, subject_key, mode, stats, event_id, platform,
 				replacement_id, order_ref, received_at)
-			VALUES ($1, $2, $3, 'record', '{"recorded": 1}', $4, $5, $6, $7, now()) ON CONFLICT (request_id) DO NOTHING`,
+			VALUES ($1, $2, $3, 'record', '{"recorded": 1}', $4, $5, $6, $7, now())
+			ON CONFLICT (request_id) DO UPDATE SET subject = EXCLUDED.subject, subject_key = EXCLUDED.subject_key, mode = 'record',
+				stats = EXCLUDED.stats, event_id = EXCLUDED.event_id, platform = EXCLUDED.platform,
+				replacement_id = EXCLUDED.replacement_id, order_ref = EXCLUDED.order_ref, received_at = now(),
+				done_at = NULL, refusal = NULL
+			WHERE analysis.erasures.refusal IS NOT NULL`,
 			e.RequestID, e.Subject, e.SubjectID, e.EventID, e.Platform, nilIfEmpty(e.ReplacementID), e.OrderRef)
 		return map[string]int64{"recorded": 1}, err
 	}
@@ -170,7 +177,8 @@ func (s *Store) PendingErasures(ctx context.Context) (int, error) {
 
 // ApplyPendingErasures applies up to limit requests that record mode kept,
 // oldest first, once analysis.erasure.mode is "apply". Without
-// analysis.erasure.hash_key they wait. It returns how many were applied.
+// analysis.erasure.hash_key they wait. It returns how many were applied; one
+// refused isn't counted, and doesn't hold back the next.
 func (s *Store) ApplyPendingErasures(ctx context.Context, limit int, consumer string) (int, error) {
 	if len(s.ErasureKey) == 0 {
 		return 0, nil
@@ -190,27 +198,36 @@ func (s *Store) ApplyPendingErasures(ctx context.Context, limit int, consumer st
 	if err != nil {
 		return 0, err
 	}
-	for i, e := range pending {
-		if _, err := s.applyPersonal(ctx, e, consumer); err != nil {
-			return i, fmt.Errorf("erasure %s: %w", e.RequestID, err)
+	n := 0
+	for _, e := range pending {
+		stats, err := s.applyPersonal(ctx, e, consumer)
+		if err != nil {
+			return n, fmt.Errorf("erasure %s: %w", e.RequestID, err)
+		}
+		if stats["refused"] == 0 {
+			n++
 		}
 	}
-	return len(pending), nil
+	return n, nil
 }
 
 // ApplyErasureRequest applies one request that record mode kept, by its
 // request ID: the owner's explicit order, whatever the mode.
 func (s *Store) ApplyErasureRequest(ctx context.Context, requestID, consumer string) (map[string]int64, error) {
 	var e core.PersonalErasure
+	var refusal string
 	err := s.DB.QueryRow(ctx, `SELECT request_id, coalesce(event_id, ''), subject, coalesce(platform, ''), coalesce(subject_key, ''),
-			coalesce(replacement_id, ''), coalesce(order_ref, '')
+			coalesce(replacement_id, ''), coalesce(order_ref, ''), coalesce(refusal, '')
 		FROM analysis.erasures WHERE request_id = $1 AND subject IN ('account', 'person')`, requestID).
-		Scan(&e.RequestID, &e.EventID, &e.Subject, &e.Platform, &e.SubjectID, &e.ReplacementID, &e.OrderRef)
+		Scan(&e.RequestID, &e.EventID, &e.Subject, &e.Platform, &e.SubjectID, &e.ReplacementID, &e.OrderRef, &refusal)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("no personal-data erasure request %q", requestID)
 	}
 	if err != nil {
 		return nil, err
+	}
+	if refusal != "" {
+		return nil, fmt.Errorf("erasure %s was refused (%s): it has to be sent again, corrected", e.RequestID, refusal)
 	}
 	if e.SubjectID == "" {
 		return map[string]int64{"already_done": 1}, nil
@@ -221,7 +238,8 @@ func (s *Store) ApplyErasureRequest(ctx context.Context, requestID, consumer str
 // applyPersonal applies one request. An account's suppression entry is
 // recorded first, alone under the erasure lock; then its data is erased
 // and replaced. A failure between the two leaves the request waiting, to
-// be applied again.
+// be applied again. An account whose replacement ID already stands for
+// another subject is refused (stats "refused"): nothing is erased.
 func (s *Store) applyPersonal(ctx context.Context, e core.PersonalErasure, consumer string) (map[string]int64, error) {
 	if len(s.ErasureKey) == 0 {
 		return nil, ErrNoErasureKey
@@ -236,6 +254,17 @@ func (s *Store) applyPersonal(ctx context.Context, e core.PersonalErasure, consu
 		err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('analysis.erasure'))`); err != nil {
 				return err
+			}
+			// Two people's content must never run together under one ID.
+			var taken bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.erasure_suppressions WHERE replacement_id = $2 AND subject_hash <> $1)
+					AND NOT EXISTS (SELECT 1 FROM analysis.erasure_suppressions WHERE subject_hash = $1)`,
+				hash, e.ReplacementID).Scan(&taken); err != nil {
+				return err
+			}
+			if taken {
+				stats = map[string]int64{"refused": 1}
+				return refuseErasure(ctx, tx, e, core.ErasureReplacementTaken)
 			}
 			// The first replacement recorded for a subject stays: content
 			// already stored under it must keep matching later content.
@@ -252,12 +281,21 @@ func (s *Store) applyPersonal(ctx context.Context, e core.PersonalErasure, consu
 		if err != nil {
 			return nil, err
 		}
+		if stats != nil {
+			return stats, nil // refused
+		}
 		err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+			if err := holdPublishers(ctx, tx); err != nil {
+				return err
+			}
 			var err error
 			if stats, err = s.eraseAccount(ctx, tx, e.SubjectID, e.ReplacementID, consumer); err != nil {
 				return err
 			}
-			return upsertErasure(ctx, tx, e, hash, stats)
+			if err := upsertErasure(ctx, tx, e, hash, stats); err != nil {
+				return err
+			}
+			return recordWaits(ctx, tx, e, hash)
 		})
 		return stats, err
 	case core.ErasurePerson:
@@ -266,11 +304,17 @@ func (s *Store) applyPersonal(ctx context.Context, e core.PersonalErasure, consu
 			return nil, fmt.Errorf("erasure %s: a person subject is person:<n>", e.RequestID)
 		}
 		err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+			if err := holdPublishers(ctx, tx); err != nil {
+				return err
+			}
 			var err error
 			if stats, err = erasePerson(ctx, tx, n); err != nil {
 				return err
 			}
-			return upsertErasure(ctx, tx, e, hash, stats)
+			if err := upsertErasure(ctx, tx, e, hash, stats); err != nil {
+				return err
+			}
+			return recordWaits(ctx, tx, e, hash)
 		})
 		return stats, err
 	}
@@ -279,10 +323,12 @@ func (s *Store) applyPersonal(ctx context.Context, e core.PersonalErasure, consu
 
 // upsertErasure records a request as applied (stats set) or being applied
 // (stats nil: the subject stays, and the request waits, until its data is
-// erased).
+// erased). Applied, it is answered again (AnswerErasures); something found by
+// an earlier pass still counts as found.
 func upsertErasure(ctx context.Context, tx pgx.Tx, e core.PersonalErasure, hash []byte, stats map[string]int64) error {
 	var sb []byte
 	var done *time.Time
+	found := false
 	subject := &e.SubjectID
 	if stats != nil {
 		var err error
@@ -291,15 +337,20 @@ func upsertErasure(ctx context.Context, tx pgx.Tx, e core.PersonalErasure, hash 
 		}
 		now := time.Now()
 		done, subject = &now, nil
+		for _, n := range stats {
+			found = found || n > 0
+		}
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO analysis.erasures (request_id, subject, subject_key, mode, stats, event_id, platform,
-			replacement_id, order_ref, subject_hash, done_at, received_at)
-		VALUES ($1, $2, $3, 'apply', coalesce($4, '{}'::jsonb), $5, $6, $7, $8, $9, $10, now())
-		ON CONFLICT (request_id) DO UPDATE SET subject_key = EXCLUDED.subject_key, mode = 'apply',
-			stats = coalesce($4, analysis.erasures.stats), replacement_id = EXCLUDED.replacement_id,
-			subject_hash = EXCLUDED.subject_hash, done_at = EXCLUDED.done_at`,
+			replacement_id, order_ref, subject_hash, done_at, received_at, applied_at, found)
+		VALUES ($1, $2, $3, 'apply', coalesce($4, '{}'::jsonb), $5, $6, $7, $8, $9, $10, now(),
+			CASE WHEN $10::timestamptz IS NOT NULL THEN now() END, $11)
+		ON CONFLICT (request_id) DO UPDATE SET subject = EXCLUDED.subject, subject_key = EXCLUDED.subject_key, mode = 'apply',
+			stats = coalesce($4, analysis.erasures.stats), platform = EXCLUDED.platform, replacement_id = EXCLUDED.replacement_id,
+			subject_hash = EXCLUDED.subject_hash, done_at = EXCLUDED.done_at, applied_at = EXCLUDED.applied_at,
+			found = analysis.erasures.found OR EXCLUDED.found, refusal = NULL, outbox_mark = NULL, answered_at = NULL`,
 		e.RequestID, e.Subject, subject, sb, nilIfEmpty(e.EventID), nilIfEmpty(e.Platform), nilIfEmpty(e.ReplacementID),
-		nilIfEmpty(e.OrderRef), hash, done)
+		nilIfEmpty(e.OrderRef), hash, done, found)
 	return err
 }
 
@@ -358,15 +409,19 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 	if withdrawn {
 		stats["audience_mix"] = 1
 	}
-	// Its profile pictures and banners: the files' jobs (pending ones are
+	// Its profile pictures and banners, and the covers of the sounds it made
+	// (core.MediaJob.Describes): the files' jobs (pending ones are
 	// acknowledged, so the collector deletes them), their analysis and
-	// their faces. Only these media are owned by an account (a content
-	// file's owner is its item), so their analysis and faces are found
-	// even without the job.
+	// their faces. Only these media are owned by an account or a sound (a
+	// content file's owner is its item), so their analysis and faces are
+	// found even without the job.
 	rows, err := tx.Query(ctx, `SELECT media_id FROM analysis.media_jobs
 			WHERE owner_content_id = $1 AND role IN ('profile_picture', 'banner')
+				OR source_id = $1 AND kind = 'image' AND owner_content_id LIKE '%:audio:%'
 		UNION SELECT media_id FROM analysis.media_analyses WHERE owner_content_id = $1
-		UNION SELECT media_id FROM analysis.face_media WHERE owner_content_id = $1`, id)
+				OR source_id = $1 AND kind = 'image' AND owner_content_id LIKE '%:audio:%'
+		UNION SELECT media_id FROM analysis.face_media WHERE owner_content_id = $1
+				OR source_id = $1 AND kind = 'image' AND owner_content_id LIKE '%:audio:%'`, id)
 	if err != nil {
 		return nil, err
 	}

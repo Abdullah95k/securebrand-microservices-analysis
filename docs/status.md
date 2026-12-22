@@ -1120,3 +1120,11 @@
 - **22 Dec, 15:29 Iraq time: the master is pinning `6b8c14f`** in place of `1e48430`. `skip_kurdish`, both Cohere servers and the image comparison stay off. One migration comes with it (`00045`, from #143).
 - **22 Dec, 15:33 Iraq time: the embedding models are compared** (the master's runs): Harrier 0.6B first, BGE-M3 close behind and faster, Qwen3 out. OpenAI stays (D-094) until it is measured on the same sets, which waits for the owner. Tables: [`evaluation.md`](analysis/evaluation.md), "Embeddings".
 - **22 Dec, 15:34 Iraq time: the test of the Cohere engine has not run.** It waits for the owner's permission in this session. Both Cohere servers stay off until it has.
+- **22 Dec, 15:41 Iraq time: those entries merged** (#148, `75d9727`).
+- **22 Dec, 16:32 Iraq time: the master asks for an answer to each erasure** (contracts v1.15.0), needed before erasures are switched to `apply`: the portal shows our staff from it that a person's data is gone.
+- **22 Dec, 16:48 Iraq time: the answers are built** (`lifecycle.erasure_outcomes.v1`). Production stays in `record`, where nothing is sent.
+  - **Sent only when all is finished:** the database, the face crops in the bucket, and everything published again. Until then there is no answer, which means "not yet".
+  - **A request that can't be applied is refused, with the reason:** the record is wrong, or its replacement ID already stands for somebody else. It erases nothing until it is sent again, corrected.
+  - **The log line is safe:** it holds only "account" or "person", never the ID (the master's correction of 16:30).
+  - **A gap closed:** the cover of a sound a person made is often their profile picture, and it was kept. It now goes with them, when the collector names the sound's maker. No sound's title or artist is kept.
+  - **New:** migration `00046`, two metrics, two alerts, and a column in `sb-analysis erasures list`. Runbook: "Erasure".
