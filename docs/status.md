@@ -1128,3 +1128,8 @@
   - **The log line is safe:** it holds only "account" or "person", never the ID (the master's correction of 16:30).
   - **A gap closed:** the cover of a sound a person made is often their profile picture, and it was kept. It now goes with them, when the collector names the sound's maker. No sound's title or artist is kept.
   - **New:** migration `00046`, two metrics, two alerts, and a column in `sb-analysis erasures list`. Runbook: "Erasure".
+- **22 Dec, 16:58 Iraq time: the erasure answers are merged** (#149, `da32dc4`). Not pinned: the master takes the next one, so that analysis changes once.
+- **22 Dec, 17:04 Iraq time: the stored covers of TikTok sounds lose their account** (the master's request of 17:01). The collector had put the author of a post there, not the sound's maker, so erasing somebody who only used a song would have deleted another person's cover.
+  - **Migration `00047`** empties the account and changes nothing else. On the new, empty database it does nothing; on a restored old one it corrects what is there. It has to run before the first record from a collector with the fix; the master pins both together.
+  - **Nothing disappears for our team:** faces, analyses and pictures stay, and no view or list finds a sound's cover by that account.
+  - **A known limit:** a cover whose maker nobody told us isn't found by an erasure.
