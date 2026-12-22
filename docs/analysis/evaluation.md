@@ -259,6 +259,35 @@ python3 scripts/analysis/belebele-pairs.py <folder with the two files> questions
 - **A model that doesn't beat letter matching clearly isn't worth a server.**
 - Whole passages against whole passages are left out: every article appears once, so that would be too easy to tell models apart.
 
+**Step 1's results for our own models** (run by the master session, 22 December 2026; no paid call, no data of ours):
+
+| Model | `halves`: right text first | `questions`: right text first | `halves`: same-story AUC (95%) | Texts a second, 4 CPU cores |
+|---|---|---|---|---|
+| **Harrier 0.6B** | **74.5%** | 78.0% | **89.2** (87.2 to 91.0) | 3.6 |
+| Harrier 0.6B with an instruction | 70.6% | 77.6% | the same | |
+| BGE-M3 | 69.5% | **81.6%** | 86.2 (83.8 to 88.3) | **5.9** |
+| Qwen3 0.6B | 63.4% | 74.3% | 85.4 (82.8 to 87.7) | 3.8 |
+| Qwen3 0.6B with an instruction | 64.8% | 77.3% | the same | |
+| Letter matching | 47% | 69% | | |
+
+The same questions compared one by one, without an instruction (paired, 20,000 draws). No range includes zero, so every difference is more than chance:
+
+| Set | Better | Than | Points (95%) |
+|---|---|---|---|
+| `halves` | Harrier | BGE-M3 | 4.9 (1.2 to 8.6) |
+| `halves` | Harrier | Qwen3 | 11.1 (7.0 to 15.0) |
+| `halves` | BGE-M3 | Qwen3 | 6.2 (2.7 to 9.7) |
+| `questions` | BGE-M3 | Harrier | 3.6 (1.1 to 6.1) |
+| `questions` | Harrier | Qwen3 | 3.7 (1.1 to 6.2) |
+| `questions` | BGE-M3 | Qwen3 | 7.2 (4.7 to 9.8) |
+
+- **By the rule above, Harrier 0.6B comes first.** BGE-M3 is close behind, better at search and about 1.6 times as fast. Qwen3 is out.
+- **All three beat letter matching** by at least 16 points on `halves`; on `questions` Qwen3 beats it by 5 only.
+- **An instruction before the question** makes Harrier worse at grouping, and Qwen3 slightly better. Harrier goes without one.
+- **Not known yet:** how OpenAI's model, today's choice (D-094), does on the same two sets. That is about $0.03 and waits for the owner's yes, so nothing changes until then.
+- **What these figures can't say:** the texts are encyclopedia-like passages that people translated, not posts, and the models may have seen them in training.
+- **How it was run:** 32-bit numbers on CPU. The vector is the last token's for Harrier and Qwen3, and the first token's for BGE-M3.
+
 ## Speech-to-text (videos)
 
 Iraqi-dialect transcription quality is unknown, so it is measured before choosing.
