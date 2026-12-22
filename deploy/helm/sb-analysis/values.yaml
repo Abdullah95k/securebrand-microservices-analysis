@@ -143,6 +143,9 @@ whisper:
   # Startup checks (a transcription of a second of silence) every 20s; 45
   # allows 15 minutes to start and load the model.
   startupFailureThreshold: 45
+  # Where the servers may run (empty: anywhere).
+  nodeSelector: {}
+  tolerations: []
 
 # An own embedding server for the embed role (D-086, the owner, 20 Dec
 # 2026): Hugging Face's text-embeddings-inference on CPU, serving one
@@ -168,6 +171,9 @@ embed:
   resources:
     requests: {cpu: "4", memory: 5Gi}
     limits: {memory: 6Gi}
+  # Where the server may run (empty: anywhere).
+  nodeSelector: {}
+  tolerations: []
   # Up to an hour for the first start's download (startup probe every 20 s).
   startupFailureThreshold: 180
 
@@ -201,11 +207,86 @@ faces:
   resources:
     requests: {cpu: "1", memory: 1Gi}
     limits: {memory: 1536Mi}
+  # Where the servers may run (empty: anywhere).
+  nodeSelector: {}
+  tolerations: []
   # The crops' bucket name, a key of platformCredentials.secret (the master:
   # securebrand-prod-faces, analysis's S3 key reads and writes it). Read only
   # with platformCredentials.enabled; optional, so the pods start without it
   # (the media worker then finds no faces and says so).
   bucketKey: S3_BUCKET_FACES
+
+# Model servers of our own (the master's request, 22 Dec 2026), to test and
+# later run open models in place of paid ones: one server per entry, each
+# with its own pod, volume (the model, downloaded once) and Service. Empty:
+# none run. An entry is also a provider of its name
+# (analysis.providers.<name>), but no route uses it until one is changed.
+# docs/runbooks/analysis.md, "Model servers of our own", has examples.
+#
+#   modelServers:
+#     post-model:
+#       device: cuda
+#       gpuMemoryShare: 0.8
+#       image: {repository: vllm/vllm-openai, digest: "sha256:..."}
+#       model: {id: owner/name, revision: <the commit, 40 characters>}
+#       args: ["--model=$(MODEL_PATH)", "--served-model-name=$(MODEL_ID)",
+#              "--gpu-memory-utilization=$(GPU_MEMORY_SHARE)"]
+#
+# enabled: false in an entry turns it off. Everything under
+# modelServerDefaults can be set in an entry too, except cuda; a value there
+# replaces the default whole (maps and lists aren't merged).
+modelServers: {}
+modelServerDefaults:
+  # cpu, or cuda: an NVIDIA graphics card, with the values under cuda below.
+  device: cpu
+  # The image that downloads the model, when the server's own has no Python
+  # with huggingface_hub (llama.cpp): {repository, digest}.
+  fetchImage: {}
+  # The model repository's files to download (patterns). For GGUF, name the
+  # one wanted: such repositories hold many sizes of the same model.
+  files: ["*"]
+  # The server's command ([] = the image's own) and arguments. They may use
+  # $(MODEL_PATH) (the files on the volume), $(MODEL_ID), $(MODEL_REVISION)
+  # and, on a card, $(GPU_MEMORY_SHARE).
+  command: []
+  args: []
+  # More environment variables, name: value. Never a key or a token.
+  env: {}
+  # Whether the server speaks OpenAI's API and becomes a provider.
+  provider: true
+  # The container's port (the Service's is always 8000) and health check.
+  port: 8000
+  healthPath: /health
+  # Startup checks every 20 s: 90 allow 30 minutes to load the model.
+  startupFailureThreshold: 90
+  # The user the server runs as; the volume is made writable for it.
+  user: 1000
+  shm: 1Gi
+  storage: {size: 40Gi, storageClassName: ""}
+  resources:
+    requests: {cpu: "2", memory: 8Gi}
+    limits: {memory: 24Gi}
+  fetchResources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 3Gi}
+  # Where the server may run (empty: anywhere).
+  nodeSelector: {}
+  tolerations: []
+  runtimeClassName: ""
+  # With device: cuda, required: the part of the card's memory the server
+  # may take. Servers sharing a card aren't kept apart by Kubernetes or the
+  # card: each must be told its part, in its arguments.
+  gpuMemoryShare: 0
+  # Requested by each server on a card: the name NVIDIA's device plugin
+  # gives the node's cards, or their shares.
+  gpu: {resource: nvidia.com/gpu, count: 1}
+  # In place of the values above with device: cuda.
+  cuda:
+    runtimeClassName: nvidia
+    nodeSelector: {}
+    tolerations: [{key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}]
+    # Cards the servers have together: their shares may add up to it.
+    cards: 1
 
 # The owner's keyword list for the keyword variants (the owner, 20 Dec
 # 2026): a Secret the platform's bootstrap writes (never in git), one

@@ -73,6 +73,9 @@ spec:
       {{- with $.Values.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with include "sba.placement" $w | trim }}
+      {{- . | nindent 6 }}
+      {{- end }}
       # The image's own user (ubuntu, 1000); the volume is made writable
       # for it.
       securityContext:

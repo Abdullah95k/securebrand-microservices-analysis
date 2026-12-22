@@ -261,6 +261,62 @@ Videos are transcribed by a speech-to-text server inside the cluster: **Speaches
   - check the volume (`kubectl get pvc`);
   - check that `analysis.providers.whisper.base_url` (set by the chart) reaches the Service.
 
+## Model servers of our own
+
+Built 22 December 2026 (the master's request), to test open models and later run them in place of paid ones. **Empty by default: none run, and no route uses one.** The template has never run on a real card yet.
+
+One entry under `modelServers` in the chart's values is one server, with its own Deployment, volume and Service (`http://<release>-model-<name>:8000`). The engine is any public image with an HTTP health check: vLLM on a graphics card, llama.cpp on CPU.
+
+A model on the graphics card, read by an OpenAI-compatible engine:
+
+```yaml
+modelServers:
+  post-model:
+    device: cuda
+    gpuMemoryShare: 0.8
+    image: {repository: vllm/vllm-openai, digest: "sha256:<digest>"}
+    model: {id: <owner>/<name>, revision: <commit, 40 characters>}
+    args:
+      - --model=$(MODEL_PATH)
+      - --served-model-name=$(MODEL_ID)
+      - --gpu-memory-utilization=$(GPU_MEMORY_SHARE)
+      - --max-model-len=16384
+```
+
+The same kind of model on CPU, with llama.cpp. Slow, but enough to measure accuracy:
+
+```yaml
+modelServers:
+  post-model-cpu:
+    image: {repository: ghcr.io/ggml-org/llama.cpp, digest: "sha256:<digest>"}   # its "server" image
+    # llama.cpp's image can't download the model: Speaches' CPU image does.
+    fetchImage: {repository: ghcr.io/speaches-ai/speaches, digest: "sha256:<whisper.image.digest>"}
+    model: {id: <owner>/<name>-gguf, revision: <commit>}
+    files: ["<one size>.gguf", "mmproj-<one size>.gguf"]
+    args: ["--model", "$(MODEL_PATH)/<one size>.gguf", "--mmproj", "$(MODEL_PATH)/mmproj-<one size>.gguf",
+           "--alias", "$(MODEL_ID)", "--host", "0.0.0.0", "--port", "8000"]
+```
+
+- **Pinned:** the image by digest and the model by commit; anything else is refused when the chart renders. The init container downloads that commit once, checks each file against Hugging Face's checksum, and the server then runs offline. A model that brings its own code (vLLM's `--trust-remote-code`) therefore runs only the code of that commit: read it before pinning.
+- **Only what is needed:** `files` limits the download. GGUF repositories hold the same model in many sizes. Give the volume (`storage.size`, default 40Gi) room for two versions if the commit will change: the old one is removed only after the new one is in place.
+- **On a card** (`device: cuda`):
+  - the server asks for one `nvidia.com/gpu`, which is a share of the card when the NVIDIA device plugin divides it (time-slicing);
+  - it uses the RuntimeClass `nvidia`, tolerates the taint `nvidia.com/gpu`, and in production goes to the node labelled `securebrand.io/role=gpu`.
+- **The card's memory is not divided for us.** Each server sees all of it, so each states its part in `gpuMemoryShare` and **must be given it in its arguments**: `--gpu-memory-utilization=$(GPU_MEMORY_SHARE)` for vLLM. The chart refuses shares that add up to more than the card. `whisper`, `faces` and `embed` aren't counted: they run on CPU.
+- **As a provider:** each entry becomes `analysis.providers.<name>` (turn it off with `provider: false` for a server without OpenAI's API). Timeouts, prices and limits go in `config.analysis` as for any provider. To use it, a route names it, with `lane: realtime`, because such a server has no batch lane. That is a separate change, each with the owner's yes.
+- **If the server is away:**
+  - posts, images and comments go to the route's `fallback_provider`, at the real-time price (twice the batch price): set the route's `daily_usd` first;
+  - embeddings wait, because two models' vectors can't be compared;
+  - speech waits, or near its deadline a video goes on with its frames only. Audio doesn't leave our servers.
+- **Our own images can't be pulled on the GPU server yet** (the platform's registry listens on the main server only; the master, 22 December). Public images work.
+- **Never put a key or token in `env`:** values are in git. A model that needs a Hugging Face login isn't supported.
+
+**Where a server may run:** `whisper`, `faces` and `embed` also take `nodeSelector` and `tolerations` (empty: anywhere).
+
+**Turning one off:** `enabled: false`, or remove the entry. Its volume holds only the downloaded model.
+
+**Check first on a real card:** the pod becomes Ready; `nvidia-smi` shows the memory each server really takes next to its share; and a server restarted while the others run still finds its share free.
+
 ## Dead letters
 
 Items that failed `analysis.limits.max_attempts` times are in `analysis.dead_letters` with the last error, and `sb_analysis_dead_letters` counts them.
