@@ -301,7 +301,22 @@ Today's server (Speaches 0.8.3) turns voice detection on by itself. It has no re
 - **Not settled:** nano against the tuned Whisper (4.5, −1.4 to 8.2), and Whisper's two modes (0.5, −2.4 to 4.4).
 - **Limits:** the typed text of at least two clips is probably incomplete, which counts the same for all. Speeds are rough, because other work ran beside them. The set has no clip without speech.
 
-Longer clips (45 to 60 seconds) and clips without speech are being measured in this repository's session. **Nothing is switched: that is the owner's decision.**
+**The result on longer clips** (this repository's session, 22 December): 60 stretches of the same set, 45 to 60 seconds each (48 minutes, about 6,200 words), and 6 clips without speech. Temperature 0 for all.
+
+| Server | Word errors % (95% interval) | Character errors % | Looped clips | Invented text on 6 clips without speech | Speed (× real time, 3 CPU cores) |
+|---|---|---|---|---|---|
+| Cohere Transcribe 2.0 | 29.2 (25.8–33.0) | 12.9 | 1 | 0 | 3.9 |
+| Cohere 2.0 nano | 32.1 (28.4–36.3) | 14.1 | 0 | 0 | 5.2 |
+| Whisper turbo, as in production | 48.2 (42.8–54.4) | 26.8 | 4 | 1 | 2.1 |
+| Whisper turbo, batched | 49.5 (43.9–55.6) | 28.2 | 5 | 1 | 2.6 |
+
+- **The order is the same as on short clips,** and the errors are about the same for each server.
+- **Cohere 2.0 is better than today's Whisper by 19.0 points** clip by clip (15.5 to 23.0), and than nano by 2.9 (1.9 to 4.1). Nano is better than today's Whisper by 16.1 (13.0 to 19.5).
+- **Batched mode doesn't help Whisper on longer clips either** (1.4 points worse, −0.9 to 3.6: not a real difference). It is somewhat faster.
+- **Loops:** neither Whisper mode is free of them. Six clips without speech are too few to say how often each invents text.
+- **Limits:** the first three ran while other work used the processor, so the speeds are rough. The tuned Whisper wasn't in this run. Names weren't scored, because the set doesn't mark them. Our own videos, with music and bad sound, will be harder for every server.
+
+**So far nothing speaks against Cohere 2.0** as the replacement for Whisper. Its licence, and nano's, is Apache 2.0 (their model cards). Before a switch: its speed and memory on the real server, and a look at our own videos' transcripts by someone who understands Iraqi. **Nothing is switched: that is the owner's decision.**
 
 ```bash
 sb-eval speech --clips clips.jsonl --out transcripts.jsonl --url http://127.0.0.1:8000/v1 --model <model> --system <name in the report>

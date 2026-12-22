@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 14:50 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 14:57 (Iraq time).*
 
 ## Where it stands
 
@@ -1088,9 +1088,13 @@
 - **22 Dec, 13:58 Iraq time: the master's first real comparison of speech systems** (120 short clips): Cohere 2.0 gets 28.2% of the words wrong, its small version 33.3%, Whisper turbo in batched mode 46.0%. All three differences are real. Its other runs go on, and nothing is switched.
 - **22 Dec, 14:19 Iraq time: the master's answers.** It pins `1e48430` once, so QR codes, screenshots and news cards go in together. QR codes are planned on at the pin; the other two stay off until someone on the owner's side has looked at a sample. How well Haiku answers them goes to the owner with the accuracy test (under $1).
 - **22 Dec, 14:27 Iraq time: all five speech systems are measured on short clips** (the master; table in [`evaluation.md`](analysis/evaluation.md)). Cohere 2.0 is best with 28.2% of the words wrong, against 46.5% for today's Whisper. The master proposes it as the first choice, if the longer clips and those without speech measured here don't speak against it. Nothing is switched.
-- **22 Dec, 14:50 Iraq time: a second model can read the same images** (D-108; the pull request is open), off by default: `analysis.media.compare`.
+- **22 Dec, 14:41 Iraq time: a second model can read the same images** (merged, #143, `8e339c5`; D-108), off by default: `analysis.media.compare`.
   - **What it does:** after Haiku's result is stored, a model on our own server gets the same small copy and the same question. Its answers go to a table of their own (migration 00045), and `sb-analysis media-compare report` compares them: counts and scores only.
   - **Limits, in the code:** 1,000 images at most, 30 minutes at most for one, a server of our own only, one picture at a time.
   - **Better than planned:** no file waits for the second model, because the copy is already in memory. The normal result is stored first and never changes.
   - **Not tried with a real model yet.** It needs a server for one, which the owner decides.
   - **New metric:** `sb_analysis_media_comparisons_total`.
+- **22 Dec, 14:57 Iraq time: the speech test on longer clips is done** (four systems, 60 clips of 45 to 60 seconds and 6 without speech; table in [`evaluation.md`](analysis/evaluation.md)).
+  - **Cohere 2.0 is best again:** 29.2% of the words wrong, its small version 32.1%, today's Whisper 48.2%, Whisper in batched mode 49.5%.
+  - **Batched mode isn't worth a change:** no real difference on short or longer clips.
+  - **Nothing speaks against Cohere 2.0** as the master's first choice. Nothing is switched; the owner decides.
