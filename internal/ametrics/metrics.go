@@ -7,6 +7,7 @@ import "github.com/abdullah95k/securebrand-microservices-analysis/internal/platf
 var (
 	Ingested          = metrics.AnalysisIngested
 	Undecodable       = metrics.AnalysisUndecodable
+	Tombstones        = metrics.AnalysisTombstones
 	IngestPaused      = metrics.AnalysisIngestPaused
 	IngestPostsPaused = metrics.AnalysisIngestPostsPaused
 	Analyzed          = metrics.AnalysisAnalyzed

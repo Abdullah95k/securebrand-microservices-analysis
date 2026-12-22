@@ -99,22 +99,31 @@ func (s *Store) countReplaced(kind string, n int) {
 }
 
 // suppressItems puts the replacement of each erased account an item names
-// in its place, and returns how many items changed.
-func (s *Store) suppressItems(ctx context.Context, tx pgx.Tx, items []*core.Item) (int, error) {
+// in its place, also where a post filed under the account's number does
+// (core.AccountPost), and returns how many items changed. gone are the
+// items that are such a post themselves: they aren't stored.
+func (s *Store) suppressItems(ctx context.Context, tx pgx.Tx, items []*core.Item) (n int, gone map[string]bool, err error) {
 	if len(s.ErasureKey) == 0 || len(items) == 0 {
-		return 0, nil
+		return 0, nil, nil
 	}
 	var ids []string
 	for _, it := range items {
-		ids = append(ids, it.AccountIDs()...)
+		ids = append(append(ids, it.AccountIDs()...), core.PostAccount(it.ContentID), core.PostAccount(it.ThreadID))
 	}
 	sup, err := s.suppressions(ctx, tx, ids)
 	if err != nil || len(sup) == 0 {
-		return 0, err
+		return 0, nil, err
 	}
-	n := 0
+	gone = map[string]bool{}
 	for _, it := range items {
+		if _, ok := sup[core.PostAccount(it.ContentID)]; ok {
+			gone[it.ContentID] = true
+			continue
+		}
 		changed := false
+		if rep, ok := sup[core.PostAccount(it.ThreadID)]; ok {
+			changed = it.ReplacePost(it.ThreadID, core.ErasedPost(rep))
+		}
 		for _, id := range it.AccountIDs() {
 			if rep, ok := sup[id]; ok && it.ReplaceAccount(id, rep) {
 				changed = true
@@ -124,7 +133,7 @@ func (s *Store) suppressItems(ctx context.Context, tx pgx.Tx, items []*core.Item
 			n++
 		}
 	}
-	return n, nil
+	return n, gone, nil
 }
 
 // ErasePersonal handles a lifecycle.erasure.v1 request as
@@ -393,6 +402,15 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 			return nil, err
 		}
 	}
+	// What was filed as a post under its number goes; the comments on it
+	// and its files move off that ID.
+	post, erasedPost := core.AccountPost(id), core.ErasedPost(rep)
+	var filed accountPost
+	if post != "" {
+		if filed, err = eraseAccountPost(ctx, tx, post, erasedPost, stats); err != nil {
+			return nil, err
+		}
+	}
 	// The content stays, under rep. The items first: their keys find their
 	// analyses (every version) and their rollup days.
 	rows, err = tx.Query(ctx, `UPDATE analysis.content_items SET
@@ -418,9 +436,22 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 		return nil, err
 	}
 	stats["items"] = int64(len(keys))
+	// The comments moved off its post are published again too, each once.
+	own := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		own[k.contentID] = true
+	}
+	for _, k := range filed.comments {
+		if !own[k.contentID] {
+			keys = append(keys, k)
+		}
+	}
 	ats := make([]time.Time, len(keys))
 	ids := make([]string, len(keys))
 	days := map[time.Time]bool{}
+	for _, at := range filed.days {
+		days[s.Day(at)] = true
+	}
 	for i, k := range keys {
 		ats[i], ids[i] = k.createdAt, k.contentID
 		days[s.Day(k.createdAt)] = true
@@ -458,6 +489,7 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 		return nil, fmt.Errorf("erase media_analyses: %w", err)
 	}
 	stats["media_analyses"] += int64(len(media))
+	media = append(media, filed.media...)
 	for _, q := range []struct{ name, sql string }{
 		{"mentions", `UPDATE analysis.entity_mentions SET source_id = $2 WHERE source_id = $1`},
 		{"", `UPDATE analysis.analysis_queue SET source_id = $2 WHERE source_id = $1`},
@@ -486,7 +518,7 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 	if portal > 0 {
 		stats["portal_sources"] = portal
 	}
-	held, err := replaceHolds(ctx, tx, id, rep)
+	held, err := replaceHolds(ctx, tx, id, rep, post, erasedPost)
 	if err != nil {
 		return nil, err
 	}
@@ -523,11 +555,13 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 
 // replaceHolds rewrites the held comments (D-093) that name the account id,
 // as their source, author or an account they mention: rep takes its place,
-// and its names go.
-func replaceHolds(ctx context.Context, tx pgx.Tx, id, rep string) (int64, error) {
+// and its names go. Those on the post filed under its number (post, "" for
+// none) move to erasedPost.
+func replaceHolds(ctx context.Context, tx pgx.Tx, id, rep, post, erasedPost string) (int64, error) {
 	rows, err := tx.Query(ctx, `SELECT content_id, item FROM analysis.comment_holds
 		WHERE source_id = $1 OR author_key = $2::bytea OR item->'Accounts' @> jsonb_build_array(jsonb_build_object('ID', $1::text))
-		FOR UPDATE`, id, []byte(id))
+			OR post_id = NULLIF($3, '')
+		FOR UPDATE`, id, []byte(id), post)
 	if err != nil {
 		return 0, err
 	}
@@ -549,12 +583,14 @@ func replaceHolds(ctx context.Context, tx pgx.Tx, id, rep string) (int64, error)
 			return 0, fmt.Errorf("held comment: %w", err)
 		}
 		it.ReplaceAccount(id, rep)
+		it.ReplacePost(post, erasedPost)
 		rec, err := json.Marshal(&it)
 		if err != nil {
 			return 0, err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE analysis.comment_holds SET source_id = $2, author_key = $3, item = $4, updated_at = now()
-			WHERE content_id = $1`, h.id, it.SourceID, nilIfEmptyBytes(it.AuthorKey), rec); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE analysis.comment_holds SET source_id = $2, author_key = $3, item = $4,
+				post_id = CASE WHEN post_id = $5 THEN $6 ELSE post_id END, updated_at = now()
+			WHERE content_id = $1`, h.id, it.SourceID, nilIfEmptyBytes(it.AuthorKey), rec, post, erasedPost); err != nil {
 			return 0, err
 		}
 	}

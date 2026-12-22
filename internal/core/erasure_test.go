@@ -28,3 +28,31 @@ func TestReplaceAccountDropsAuthorLocation(t *testing.T) {
 		t.Errorf("the author's went with the source: %+v", it)
 	}
 }
+
+// A post filed under its account's own number names the account; other
+// platforms' posts, replacements and odd IDs never do.
+func TestAccountPost(t *testing.T) {
+	for account, post := range map[string]string{
+		"fb:account:777":         "fb:post:777",
+		"fb:account:erased:ab12": "",
+		"fb:account:":            "",
+		"fb:account:77x":         "",
+		"tt:account:777":         "",
+		"":                       "",
+	} {
+		if got := AccountPost(account); got != post {
+			t.Errorf("AccountPost(%q) = %q, want %q", account, got, post)
+		}
+		if post != "" && PostAccount(post) != account {
+			t.Errorf("PostAccount(%q) = %q, want %q", post, PostAccount(post), account)
+		}
+	}
+	for _, id := range []string{"fb:post:erased:ab12", "tt:post:777", "fb:comment:777", ""} {
+		if got := PostAccount(id); got != "" {
+			t.Errorf("PostAccount(%q) = %q, want none", id, got)
+		}
+	}
+	if got := ErasedPost("fb:account:erased:ab12"); got != "fb:post:erased:ab12" {
+		t.Errorf("ErasedPost = %q", got)
+	}
+}

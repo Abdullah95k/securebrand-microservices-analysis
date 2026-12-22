@@ -87,3 +87,48 @@ func (m *MediaJob) ReplaceAccount(old, rep string) bool {
 	}
 	return changed
 }
+
+// Until 22 December 2026 fbs filed some Facebook posts under their own
+// account's number: "fb:post:<n>" for the account "fb:account:<n>". A number
+// is never both an account's and a post's, so such an ID is no post's: it
+// names the account.
+const (
+	fbAccountPrefix = "fb:account:"
+	fbPostPrefix    = "fb:post:"
+)
+
+// AccountPost is the ID a post filed under the account's own number has;
+// "" for an account of another platform, or an erased one.
+func AccountPost(account string) string { return swapPrefix(account, fbAccountPrefix, fbPostPrefix) }
+
+// PostAccount is the account a post's ID would name, were it filed under
+// that account's number; "" for another platform's post.
+func PostAccount(post string) string { return swapPrefix(post, fbPostPrefix, fbAccountPrefix) }
+
+func swapPrefix(id, old, prefix string) string {
+	n, ok := strings.CutPrefix(id, old)
+	if !ok || n == "" || strings.Trim(n, "0123456789") != "" {
+		return ""
+	}
+	return prefix + n
+}
+
+// ErasedPost is the ID that takes the place of a post filed under an erased
+// account's number, for the comments on it and its files:
+// "fb:post:erased:<random>", from the account's replacement
+// "fb:account:erased:<random>". It is no post's. fbs sends the comments
+// again under the same one.
+func ErasedPost(rep string) string { return fbPostPrefix + strings.TrimPrefix(rep, fbAccountPrefix) }
+
+// ReplacePost puts rep in place of the post old as the item's thread and
+// parent, and reports whether anything changed.
+func (it *Item) ReplacePost(old, rep string) bool {
+	changed := false
+	if old != "" && it.ThreadID == old {
+		it.ThreadID, changed = rep, true
+	}
+	if old != "" && it.ParentID == old {
+		it.ParentID, changed = rep, true
+	}
+	return changed
+}

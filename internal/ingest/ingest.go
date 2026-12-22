@@ -235,6 +235,13 @@ func (c *Consumer) Flush(ctx context.Context, recs []*kgo.Record) error {
 	)
 	for _, r := range recs {
 		topic := strings.TrimPrefix(r.Topic, c.prefix)
+		if len(r.Value) == 0 {
+			// A tombstone: the collector withdrew the key, as for an erased
+			// account. What is stored stays; erasing it is
+			// lifecycle.erasure.v1's (ErasePersonal).
+			ametrics.Tombstones.WithLabelValues(topic).Inc()
+			continue
+		}
 		evs, err := c.dec.Decode(topic, r.Value)
 		if err != nil {
 			// Logged with position only: a payload holds personal data.
