@@ -345,7 +345,7 @@ Today's server (Speaches 0.8.3) turns voice detection on by itself. It has no re
 - **Loops:** neither Whisper mode is free of them. The first count (4 and 5) missed those that repeat one letter, 146 to 444 times, because the scoring folds repeated letters; the report counts them since 22 December. The word errors don't change. The loop guard (`analysis.media.video.stt_max_repeats`) shortens 5 of today's Whisper's texts and 7 of the batched ones, none of Cohere's, and leaves every score about the same: it removes noise, it doesn't make a model hear better. Six clips without speech are too few to say how often each invents text.
 - **Limits:** the first three ran while other work used the processor, so the speeds are rough. The tuned Whisper wasn't in this run. Names weren't scored, because the set doesn't mark them. Our own videos, with music and bad sound, will be harder for every server.
 
-**So far nothing speaks against Cohere 2.0** as the replacement for Whisper. Its licence, and nano's, is Apache 2.0 (their model cards). Before a switch: our worker has to cut the sound (below), then its speed and memory on the real server, and a look at our own videos' transcripts by someone who understands Iraqi. **Nothing is switched: that is the owner's decision.**
+**So far nothing speaks against Cohere 2.0** as the replacement for Whisper. Its licence, and nano's, is Apache 2.0 (their model cards). Before a switch: its speed and memory on the real server, and a look at our own videos' transcripts by someone who understands Iraqi. **Nothing is switched: that is the owner's decision.**
 
 ### The converted models
 
@@ -373,7 +373,8 @@ The figures above come from the published models run with their own code. In pro
 - **Music and noise:** 40 stretches of the same recordings, 13 minutes, where neither the annotators nor a speech detector (Silero) found speech. Nano wrote 57 words on 4 of them, the large model 48 on 3. Nearly all are on two stretches where both wrote text; on the longer one 22 of about 36 words are the same in the same order, so somebody probably speaks or sings there (nobody has listened). The rest is 7 words and 1. No speech detector is needed so far; the set has little loud music, though, and TikTok has more.
 - **Speed:** nano 5.8 × real time and the large model 1.8, with nothing else running. The published model's own code was more than twice as fast as llama.cpp for the large one. By that, a normal day of TikTok videos would need very roughly 12 to 25 cores with the large model, 4 to 8 with nano and 8 to 19 with today's Whisper.
 
-**Proposed to the master:** build the cutting in our worker, off by default, and start with nano, because of the cores. The owner decides.
+**Built on 22 December,** off by default (`analysis.media.video.stt_split_seconds`, package `internal/speech`): its cuts are the same as in this test, sample by sample, in all 67 sound files. `sb-eval speech --split 34` sends clips the same way. Nano is proposed as the first one to switch to, because of the cores; the owner decides.
+- **Measured with the worker's own code** (nano, all 106 clips and stretches): 31.9% word errors (28.2 to 36.1), as in the test (0.0 points apart, −0.2 to 0.3). No text on the 6 clips without speech, and 59 words on 4 of the 40 stretches without speech (57 in the test). None of the 165 pieces reached the text limit, and none failed.
 
 ```bash
 sb-eval speech --clips clips.jsonl --out transcripts.jsonl --url http://127.0.0.1:8000/v1 --model <model> --system <name in the report>

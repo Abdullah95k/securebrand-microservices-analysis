@@ -290,6 +290,14 @@ func (c *Consumer) Flush(ctx context.Context, recs []*kgo.Record) error {
 				ametrics.Ingested.WithLabelValues(platform, k).Add(float64(v))
 			}
 		}
+		for outcome, v := range map[string]int64{"looked": st.Names.Comments, "named": st.Names.Named, "extra": st.Names.Extra} {
+			if v > 0 {
+				ametrics.NamesComments.WithLabelValues(outcome).Add(float64(v))
+			}
+		}
+		if st.NamesNew > 0 {
+			ametrics.NamesReads.WithLabelValues("new").Add(float64(st.NamesNew))
+		}
 		for reason, v := range st.Reads {
 			if v > 0 {
 				ametrics.CommentReads.WithLabelValues(platform, reason).Add(float64(v))

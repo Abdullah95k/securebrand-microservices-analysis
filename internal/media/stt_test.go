@@ -1,22 +1,29 @@
 package media_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/abdullah95k/securebrand-contracts/conformance"
 	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
 
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ametrics"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/media"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/speech"
 )
 
 // TestWorkerNoSpeechServerLosesNoTry: with no speech-to-text server
@@ -204,5 +211,128 @@ func TestWorkerCutsARepeatingTranscript(t *testing.T) {
 		if !strings.Contains(sent, c.want) {
 			t.Errorf("limit %d: the model didn't get the stored transcript", c.limit)
 		}
+	}
+}
+
+// longVideo is a small video whose sound is a tone of the given length with
+// a pause of half a second at 30 s.
+func longVideo(t *testing.T, seconds int) []byte {
+	t.Helper()
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	p := filepath.Join(t.TempDir(), "long.mp4")
+	out, err := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", fmt.Sprintf("testsrc=duration=%d:size=160x90:rate=2", seconds),
+		"-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=440:duration=%d,volume=0:enable='between(t,30,30.5)'", seconds),
+		"-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", p).CombinedOutput()
+	if err != nil {
+		t.Skipf("cannot generate a test video: %v %s", err, out)
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// TestWorkerSendsSoundInPieces: with stt_split_seconds the speech model gets
+// pieces, their texts are joined, and the stored result says how it was cut.
+// At 0 (Whisper) it gets the sound exactly as extracted, once, and the
+// result has nothing new in it.
+func TestWorkerSendsSoundInPieces(t *testing.T) {
+	b := longVideo(t, 50)
+	for _, split := range []int{34, 0} {
+		st, w, fp, objs := setupWith(t, func(a *config.Analysis) { a.Media.Video.STTSplitSeconds = split })
+		ctx := context.Background()
+		objs["b/v"] = b
+		var heard [][]byte
+		var names []string
+		limits := 0
+		fp.Hear = func(audio []byte, name string, limit int) (string, bool, error) {
+			heard, names = append(heard, audio), append(names, name)
+			limits += limit
+			return []string{"هلا بيكم", "مع السلامة"}[len(heard)-1], len(heard) == 2, nil
+		}
+		sent := testutil.ToFloat64(ametrics.SpeechPieces.WithLabelValues("", "sent"))
+		full := testutil.ToFloat64(ametrics.SpeechPieces.WithLabelValues("", "at_limit"))
+		v := job("v", "video")
+		v.DurationMS = 50000
+		if _, err := st.InsertMediaJobs(ctx, []*core.MediaJob{v}, "analysis"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Once(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var transcript, pieces string
+		if err := st.DB.QueryRow(ctx, `SELECT coalesce(transcript, ''), coalesce(result->>'transcript_pieces', '')
+			FROM analysis.media_analyses WHERE media_id = 'v'`).Scan(&transcript, &pieces); err != nil {
+			t.Fatal(err)
+		}
+		if split > 0 {
+			if transcript != "هلا بيكم مع السلامة" || pieces != `{"rule": "pause-1", "sent": 2, "at_limit": 1}` {
+				t.Errorf("in pieces: %q %s", transcript, pieces)
+			}
+			if len(heard) != 2 || names[0] != "audio.wav" || limits != 2*speech.MaxTokens {
+				t.Errorf("in pieces: %d calls, %v, limits %d", len(heard), names, limits)
+			}
+			if a, b := testutil.ToFloat64(ametrics.SpeechPieces.WithLabelValues("", "sent"))-sent,
+				testutil.ToFloat64(ametrics.SpeechPieces.WithLabelValues("", "at_limit"))-full; a != 2 || b != 1 {
+				t.Errorf("counted %v sent, %v at the limit", a, b)
+			}
+			continue
+		}
+		path := filepath.Join(t.TempDir(), "v.mp4")
+		if err := os.WriteFile(path, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f, err := media.ExtractFrames(ctx, "ffmpeg", path, t.TempDir(), 50000, 3, 320, w.Cfg.Video.MaxSeconds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(heard) != 1 || names[0] != "audio.mp3" || limits != 0 || !bytes.Equal(heard[0], f.Audio) || len(f.Audio) == 0 {
+			t.Errorf("whole: %d calls, %v, limit %d, the sound as extracted: %v", len(heard), names, limits, len(heard) == 1 && bytes.Equal(heard[0], f.Audio))
+		}
+		if transcript != "هلا بيكم" || pieces != "" {
+			t.Errorf("whole: %q %s", transcript, pieces)
+		}
+	}
+}
+
+// TestWorkerOnePieceFails: when the server fails on one piece, the whole try
+// fails and comes back later; no transcript with a hole is stored.
+func TestWorkerOnePieceFails(t *testing.T) {
+	st, w, fp, objs := setupWith(t, func(a *config.Analysis) { a.Media.Video.STTSplitSeconds = 34 })
+	ctx := context.Background()
+	objs["b/v"] = longVideo(t, 50)
+	calls := 0
+	fp.Hear = func([]byte, string, int) (string, bool, error) {
+		if calls++; calls == 2 {
+			return "", false, &provider.Error{Status: 500, Retryable: true, Err: errors.New("Internal Server Error")}
+		}
+		return "كلام", false, nil
+	}
+	if _, err := st.InsertMediaJobs(ctx, []*core.MediaJob{job("v", "video")}, "analysis"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Once(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if state, tries, in := due(t, st, "v"); state != "pending" || tries != 1 || in <= 0 {
+		t.Fatalf("%s, %d tries, due in %v; want tried again later", state, tries, in)
+	}
+	var stored int
+	if err := st.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.media_analyses`).Scan(&stored); err != nil || stored != 0 {
+		t.Fatalf("%d results stored %v", stored, err)
+	}
+	// The next try starts again from the first piece.
+	if _, err := st.DB.Exec(ctx, `UPDATE analysis.media_jobs SET not_before = now()`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Once(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var transcript string
+	if err := st.DB.QueryRow(ctx, `SELECT coalesce(transcript, '') FROM analysis.media_analyses`).Scan(&transcript); err != nil || transcript != "كلام كلام" || calls != 4 {
+		t.Fatalf("%q after %d calls %v", transcript, calls, err)
 	}
 }

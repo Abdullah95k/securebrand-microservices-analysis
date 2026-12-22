@@ -26,6 +26,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/prompt"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider/registry"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/speech"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
 )
@@ -709,6 +710,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 	// counts toward the budget, so the check comes before transcribing.
 	var transcript, transcriptLang, transcriptSource string
 	var transcriptCut int
+	var pieces *core.TranscriptPieces
 	var stt provider.Transcriber
 	var sttModel string
 	minutes := AudioMinutes(audio)
@@ -742,13 +744,29 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 	}
 	if stt != nil {
 		start := time.Now()
-		text, err := stt.Transcribe(ctx, audio, "audio.mp3", w.Cfg.Video.STTLanguage)
+		var text string
+		var err error
+		if most := w.Cfg.Video.STTSplitSeconds; most > 0 {
+			var n core.TranscriptPieces
+			text, n, err = speech.Transcribe(ctx, stt, w.Cfg.Video.FFmpeg, audio, w.Cfg.Video.STTLanguage, most)
+			pieces = &n
+		} else {
+			text, err = stt.Transcribe(ctx, audio, "audio.mp3", w.Cfg.Video.STTLanguage)
+		}
+		if err != nil {
+			pieces = nil // no transcript, or none yet
+		}
 		switch {
 		case err == nil:
 			ametrics.Transcribed.WithLabelValues(w.Cfg.Video.STTProvider, "ok").Inc()
 			text, transcriptCut = textnorm.CutLoops(text, w.Cfg.Video.STTMaxRepeats)
 			if transcriptCut > 0 {
 				ametrics.TranscriptsCut.WithLabelValues(sttModel).Inc()
+			}
+			if pieces != nil {
+				ametrics.SpeechPieces.WithLabelValues(sttModel, "sent").Add(float64(pieces.Sent))
+				ametrics.SpeechPieces.WithLabelValues(sttModel, "skipped").Add(float64(pieces.Skipped))
+				ametrics.SpeechPieces.WithLabelValues(sttModel, "at_limit").Add(float64(pieces.AtLimit))
 			}
 			transcript = textnorm.Truncate(text, 20000)
 			transcriptLang, transcriptSource = w.Cfg.Video.STTLanguage, sttModel
@@ -825,7 +843,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 	ownCards(j, &mr)
 	countCards(route, &mr, problems.Dropped)
 	mr.QRCodes = codes
-	mr.Transcript, mr.TranscriptCut = transcript, transcriptCut
+	mr.Transcript, mr.TranscriptCut, mr.TranscriptPieces = transcript, transcriptCut, pieces
 	if transcript != "" {
 		// The contract wants both with every transcript: "und"
 		// (undetermined) when the language isn't known.

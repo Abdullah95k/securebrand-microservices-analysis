@@ -156,6 +156,25 @@ func TestMediaCompare(t *testing.T) {
 	}
 }
 
+// analysis.media.video.stt_split_seconds: off by default (Whisper cuts for
+// itself); a cut needs its 10 seconds, and no model here takes over 35.
+func TestSTTSplitSeconds(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := c.Analysis.Media.Video.STTSplitSeconds; n != 0 {
+		t.Errorf("default %d, want 0", n)
+	}
+	for n, ok := range map[int]bool{-1: false, 0: true, 19: false, 20: true, 34: true, 35: true, 36: false} {
+		cc := *c
+		cc.Analysis.Media.Video.STTSplitSeconds = n
+		if err := cc.Validate(); (err == nil) != ok {
+			t.Errorf("%d: %v", n, err)
+		}
+	}
+}
+
 // analysis.media.video.stt_max_repeats: on by default (the master, 22 Dec);
 // under three, ordinary speech would be cut.
 func TestSTTMaxRepeats(t *testing.T) {
@@ -677,6 +696,42 @@ func TestClientSourcesDefaults(t *testing.T) {
 	}
 	c.Analysis.Clients.ConsumerGroup = ""
 	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "analysis.client_sources") {
+		t.Fatalf("no group: %v", err)
+	}
+}
+
+// analysis.tracked_names (contracts v1.16.0, owner D-112): off, with its
+// own consumer group, by default; on, it needs a group.
+func TestTrackedNamesDefaults(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := c.Analysis.Names; n.Enabled || n.Apply || n.ConsumerGroup != "analysis-tracked-names" || n.DailyLimit != 20_000 ||
+		n.HeldDays != 30 || len(n.Release) != 0 || len(n.HoldBack) != 0 {
+		t.Fatalf("defaults %+v", n)
+	}
+	c.Analysis.Names.Apply = true
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "analysis.tracked_names.apply") {
+		t.Fatalf("apply without enabled: %v", err)
+	}
+	c.Analysis.Names.Enabled = true
+	if err := c.Validate(); err != nil {
+		t.Fatalf("on with the defaults: %v", err)
+	}
+	c.Analysis.Names.Release, c.Analysis.Names.HoldBack = []string{"01-ab/0"}, []string{"01-ab/12"}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("a person's choices: %v", err)
+	}
+	for _, bad := range []string{"", "12", "/12", "01-ab/", "01-ab/-1", "01-ab/x"} {
+		c.Analysis.Names.HoldBack = []string{bad}
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "analysis.tracked_names.hold_back") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	c.Analysis.Names.HoldBack = nil
+	c.Analysis.Names.ConsumerGroup = ""
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "analysis.tracked_names") {
 		t.Fatalf("no group: %v", err)
 	}
 }

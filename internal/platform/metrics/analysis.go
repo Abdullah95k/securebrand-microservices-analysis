@@ -100,6 +100,7 @@ var (
 	AnalysisTranscriptions      = analysisCounter("transcriptions_total", "Speech-to-text calls by provider and outcome (ok, error; unavailable: no server reachable, the video comes back later without losing a try; frames_only: no slot or server near the video's deadline, analysed from its frames alone).", "provider", "outcome")
 	AnalysisSTTDeferred         = analysisCounter("stt_deferred_total", "Videos put back for later because speech-to-text was busy (analysis.media.video.stt_concurrency) or no server could be reached.")
 	AnalysisTranscriptsCut      = analysisCounter("transcripts_cut_total", "Transcripts in which the speech model repeated itself and the repeats were cut (analysis.media.video.stt_max_repeats), by speech model.", "model")
+	AnalysisSpeechPieces        = analysisCounter("speech_pieces_total", "Pieces of sound for a speech model that takes only so much at a time (analysis.media.video.stt_split_seconds), of the videos transcribed, by speech model and outcome (sent; skipped: silent, or too short for a word; at_limit: of those sent, whose text reached the limit and probably breaks off).", "model", "outcome")
 	AnalysisKurdishVideos       = analysisCounter("kurdish_videos_total", "Videos without captions whose speech is probably Kurdish, which no speech model here knows, by what says so (post: its text; account: its latest posts) and outcome (transcribed: as if it were Arabic; no_transcript: left empty, as analysis.media.video.skip_kurdish does).", "by", "outcome")
 
 	// Candidate scores (the owner, 20 Dec 2026).
@@ -137,6 +138,21 @@ var (
 	AnalysisClientSourcesComments = analysisGauge("client_sources_comments_per_day", "Comments a day on the pages the portal's organisations list, averaged over the whole days of the last 30 the comment network covers (client_sources_comment_days), from the comment network (every comment, read or not), refreshed daily; NaN while it covers none.")
 	AnalysisClientSourcesUSD      = analysisGauge("client_sources_est_usd_per_day", "The estimated AI cost a day of reading every post and comment of the pages the portal's organisations list, at real-time prices (the last 7 days' real-time cost per item for each route, else twice the batch figure), refreshed daily; posts only while client_sources_comment_days is 0.")
 	AnalysisClientSourcesDays     = analysisGauge("client_sources_comment_days", "The whole days of the last 30 the comment network covers, which client_sources_comments_per_day is averaged over; 0: comments not measured yet.")
+
+	// The names the portal's organisations follow (D-112): never a name.
+	AnalysisNamesRecords  = analysisCounter("tracked_names_records_total", "Records of portal.tracked_names.v1, by outcome (stored: the set held now; repeated: the set held already; older: not newer than the set held, passed over; invalid: failed the contract or had no value, passed over, the last good set kept).", "outcome")
+	AnalysisNamesBehind   = analysisGauge("tracked_names_behind", "Records of portal.tracked_names.v1 not yet stored, from the last fetch.")
+	AnalysisNames         = analysisGauge("tracked_names", "Names in the set held (0: none, or no set yet).")
+	AnalysisNamesWarning  = analysisGaugeVec("tracked_names_warning", "1 while the set held looks like a fault in the portal, by kind (empty: no name in it; halved: for a day after it came, it lost more than half of the names before it).", "kind")
+	AnalysisNamesComments = analysisCounter("tracked_names_comments_total", "Comments seen for the first time, by what looking for the set's names found (looked: looked through; named: held one; extra: held one and nothing else had them read).", "outcome")
+	AnalysisNamesState    = analysisGaugeVec("tracked_names_state", "Names in the set held, by state (new: too few comments counted yet to judge it, not read; trial: read, not 7 whole days counted yet; over: held back, in more than 1% of all comments before it passed; passed: read; released, held: a person's choice). Without analysis.tracked_names.apply: what would be.", "state")
+	AnalysisNamesLoud     = analysisGauge("tracked_names_loud", "Names that passed and are in more than 1% of a day's comments (today's once 10,000 are counted, else yesterday's): still read.")
+	AnalysisNamesReads    = analysisCounter("tracked_names_reads_total", "Comments read only because they hold a name of the set (analysis.tracked_names.apply), by kind (new: as they came; held: later, from those held unread).", "kind")
+	AnalysisNamesUsed     = analysisGauge("tracked_names_limit_used", "The part of today's limit (analysis.tracked_names.daily_limit) used, 0 to 1.")
+	AnalysisNamesWaiting  = analysisGauge("tracked_names_waiting", "Held comments that hold a name of the set and wait to be read.")
+	AnalysisNamesCommon   = analysisGauge("tracked_names_common", "Names found in more than 1% of all comments, refreshed daily: an everyday word, or a brand much talked about.")
+	AnalysisNamesExtra    = analysisGauge("tracked_names_extra_per_day", "Comments a day that hold a name and that nothing else has us read, over the last 7 whole days counted, refreshed daily (NaN: no whole day counted yet).")
+	AnalysisNamesUSD      = analysisGauge("tracked_names_est_usd_per_day", "What reading those comments would cost a day, at the last 7 days' cost of a comment, refreshed daily (NaN: not measured yet).")
 
 	// Reading the loud comments (owner D-093).
 	AnalysisCommentReads  = analysisCounter("comment_reads_total", "Comments stored to be read, by platform and reason (brand: names a tracked entity or a keyword tied to one; hot: on a hot-tier account's post; top: among its post's top comments by likes plus replies; sample: the fixed share of the rest).", "platform", "reason")

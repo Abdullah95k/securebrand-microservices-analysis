@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -197,8 +198,22 @@ func (p *Provider) Complete(ctx context.Context, req provider.Request) (*provide
 
 // Transcribe sends audio to /audio/transcriptions.
 func (p *Provider) Transcribe(ctx context.Context, audio []byte, filename, language string) (string, error) {
+	text, _, err := p.transcribe(ctx, audio, filename, language, 0)
+	return text, err
+}
+
+// TranscribePiece is Transcribe with a limit on the text. A server that
+// doesn't say how many tokens it wrote never reports a full text.
+func (p *Provider) TranscribePiece(ctx context.Context, audio []byte, filename, language string, maxTokens int) (string, bool, error) {
+	text, tokens, err := p.transcribe(ctx, audio, filename, language, maxTokens)
+	return text, maxTokens > 0 && tokens >= maxTokens, err
+}
+
+// transcribe returns the text and the tokens it took, if the server says so.
+// maxTokens 0: no limit, and nothing about it in the request.
+func (p *Provider) transcribe(ctx context.Context, audio []byte, filename, language string, maxTokens int) (string, int, error) {
 	if p.transcribeModel == "" {
-		return "", errors.New("openaicompat: no transcribe_model configured")
+		return "", 0, errors.New("openaicompat: no transcribe_model configured")
 	}
 	var buf bytes.Buffer
 	ct := ""
@@ -206,24 +221,30 @@ func (p *Provider) Transcribe(ctx context.Context, audio []byte, filename, langu
 		w := multipart.NewWriter(&buf)
 		fw, err := w.CreateFormFile("file", filename)
 		if err != nil {
-			return "", err
+			return "", 0, err
 		}
 		if _, err := fw.Write(audio); err != nil {
-			return "", err
+			return "", 0, err
 		}
 		_ = w.WriteField("model", p.transcribeModel)
 		if language != "" {
 			_ = w.WriteField("language", language)
 		}
 		_ = w.WriteField("response_format", "json")
+		if maxTokens > 0 {
+			_ = w.WriteField("max_tokens", strconv.Itoa(maxTokens))
+		}
 		if err := w.Close(); err != nil {
-			return "", err
+			return "", 0, err
 		}
 		ct = w.FormDataContentType()
 	}
 	body := buf.Bytes()
 	var out struct {
-		Text string `json:"text"`
+		Text  string `json:"text"`
+		Usage struct {
+			OutputTokens int `json:"output_tokens"`
+		} `json:"usage"`
 	}
 	send := func(base string) error {
 		return p.do(ctx, base, "/audio/transcriptions", ct, func() io.Reader { return bytes.NewReader(body) }, &out)
@@ -231,11 +252,11 @@ func (p *Provider) Transcribe(ctx context.Context, audio []byte, filename, langu
 	if p.servers == nil {
 		if err := send(p.baseURL); err != nil {
 			if unreachable(err) {
-				return "", fmt.Errorf("%w: %w", provider.ErrUnavailable, err)
+				return "", 0, fmt.Errorf("%w: %w", provider.ErrUnavailable, err)
 			}
-			return "", err
+			return "", 0, err
 		}
-		return out.Text, nil
+		return out.Text, out.Usage.OutputTokens, nil
 	}
 	// A pool: wait for a free server, so each transcribes one video at a
 	// time (a Service balances connections, not requests, and connections
@@ -248,7 +269,7 @@ func (p *Provider) Transcribe(ctx context.Context, audio []byte, filename, langu
 	for {
 		base, err := p.take(ctx, deadline)
 		if err != nil {
-			return "", err
+			return "", 0, err
 		}
 		err = send(base)
 		if err != nil && unreachable(err) {
@@ -258,9 +279,9 @@ func (p *Provider) Transcribe(ctx context.Context, audio []byte, filename, langu
 		p.servers <- base
 		if err != nil {
 			// Which server answered so: the pool's servers are separate pods.
-			return "", fmt.Errorf("server %s: %w", hostName(base), err)
+			return "", 0, fmt.Errorf("server %s: %w", hostName(base), err)
 		}
-		return out.Text, nil
+		return out.Text, out.Usage.OutputTokens, nil
 	}
 }
 

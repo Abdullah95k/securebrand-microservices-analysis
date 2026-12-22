@@ -349,24 +349,32 @@ sb-analysis media-compare report
 
 ## Changing the speech model
 
-Built 22 December 2026 (the master's request), **off by default: Whisper writes the transcripts until the owner says otherwise.** Two other models are ready in `values-production.yaml` under `modelServers`: `cohere` (Cohere Transcribe 2.0, the choice) and `cohere-nano` (its small version, the fallback). Why these two: [`evaluation.md`](../analysis/evaluation.md).
+Built 22 December 2026 (the master's request), **off by default: Whisper writes the transcripts until the owner says otherwise.** Two other models are ready in `values-production.yaml` under `modelServers`: `cohere` (the small version of Cohere Transcribe 2.0, nano) and `cohere-large` (the large one). **The small one goes first** (the owner, 22 December 2026); the large one stays ready. Why these two: [`evaluation.md`](../analysis/evaluation.md).
 
-**Don't switch yet: our workers can't feed this engine.** Tried on 22 December 2026 with public clips in a development container ([`evaluation.md`](../analysis/evaluation.md), "The converted models"): it is as accurate as the published models, but
-- **it refuses sound over about 35 seconds** (HTTP 400), and a refusal fails the whole video, pictures too. Our worker has to cut the sound into pieces first. Not built;
-- **the small model writes nonsense on complete silence** (3,467 words for 30 seconds). A trace of noise, too quiet to hear, stops it. Our worker has to add it;
-- **the large model is slow on a processor:** 1.7 to 1.8 times real time with 4 cores, nano 4.9 to 5.8. Nano is proposed as the first one to switch to; the owner decides.
+**Tested on 22 December 2026 with public clips in a development container** ([`evaluation.md`](../analysis/evaluation.md), "The converted models"): with this engine both are as accurate as the published models. The large one makes about 3 points fewer word errors, but is slow on a processor (1.7 to 1.8 times real time with 4 cores, nano 4.9 to 5.8). When to switch is the owner's last yes, after the checks below.
 
-After that, check on the real server:
+**Before the switch, on the real server:**
 - the speed, and the memory next to its limit;
-- transcripts of our own videos next to Whisper's, read by someone who understands Iraqi.
+- about 30 of our own videos, some with loud music, next to Whisper's transcripts, read by someone who understands Iraqi. `sb-eval speech --url ... --split 34` sends clips the way the workers do.
 
 **To switch:**
-1. Start the server: `modelServers.cohere.enabled: true`. It downloads the model once (2.3 GB; nano about half a gigabyte) and becomes Ready. Whisper still does the work.
-2. When it is Ready, name it: `speechServer: cohere`. The chart then sets the address, the model, one video at a time and a call of up to 20 minutes, as for Whisper.
+1. Start the server: `modelServers.cohere.enabled: true`. It downloads the model once (about half a gigabyte; the large one 2.3 GB) and becomes Ready. Whisper still does the work.
+2. When it is Ready, name it: `speechServer: cohere` (`cohere-large` for the large one). The chart then sets the address, the model, one video at a time and a call of up to 20 minutes, as for Whisper.
+
+**The sound goes there in pieces** (`splitSeconds: 34` in the server's entry, which sets `analysis.media.video.stt_split_seconds`). These models hear 35 seconds at a time, and llama.cpp refuses more. Whisper gets the whole sound, as always.
+- **How it is cut** (rule `pause-1`): at most 34 seconds, in the middle of the longest pause of the last 10. Silent pieces (nothing louder than −55 dBFS), and a rest under a fifth of a second, aren't sent. A trace of noise, too quiet to hear, is added, because nano writes nonsense on complete silence.
+- **If one piece fails, the whole try fails** and the video comes back later, as for any failed transcription. No transcript has a hole.
+- **The stored result says so:** `transcript_pieces` holds the rule, the pieces sent, those skipped, and those at the text limit. The published transcript doesn't (the contract has no field for it).
+- **Counted:** `sb_analysis_speech_pieces_total{model,outcome}`, with `sent`, `skipped` and `at_limit` (part of `sent`). Failed tries are in `sb_analysis_transcriptions_total{provider,outcome="error"}`, as for Whisper.
+
+**When `at_limit` rises:** a piece's text stopped at 600 tokens, about three times what half a minute of fast speech needs. The model lost the thread there, and that text breaks off or repeats itself. A few are normal with music. Above about 1 in 100 pieces sent over a day (a starting value, not measured on our videos):
+1. Look at `sb_analysis_transcripts_cut_total` for the same model. If it rises too, the model is repeating itself.
+2. Check that the server's arguments still have `--temp 0`, and that neither its image nor its model has changed.
+3. If both are as they were, go back to Whisper (below) and look at the videos concerned: their stored results have `at_limit` in `transcript_pieces`.
 
 **To go back:** `speechServer: ""`. Whisper's servers keep running all along, so nothing has to start first. Turn them off only once the new model has proved itself.
 
-- **Which model wrote a transcript:** `transcript_source` holds the server's name (`whisper`, `cohere`, `cohere-nano`), in the stored result and on `analysis.media.v1`. `analysis.provider_requests` has the full model name.
+- **Which model wrote a transcript:** `transcript_source` holds the model's full name (`ggml-org/cohere-transcribe-2.0-nano-GGUF`, for example), in the stored result and on `analysis.media.v1`. `analysis.provider_requests` has the server's name too.
 - **Old transcripts stay as they are.** Only videos analysed after the switch use the new model.
 - **A server that is off can't be named:** the chart refuses to render, so a half-made change never reaches the workers.
 - **Both models are Arabic here:** `stt_language: ar` is sent as for Whisper; empty lets the model tell the language itself.
@@ -948,6 +956,75 @@ Each portal organisation's pages (`portal.client_sources.v1`, contracts v1.13.0,
   - The totals are also refreshed daily in the ingest role while `analysis.client_sources.enabled` is on, at start and then every 24 hours, with the same rule: `sb_analysis_client_sources_pages`, `sb_analysis_client_sources_comment_days` (the whole days covered), `sb_analysis_client_sources_comments_per_day` (NaN while no day is covered) and `sb_analysis_client_sources_est_usd_per_day` (posts only while no day is covered). Every ingest pod counts the same totals: use `max()`, not `sum()`.
   - **Reading the figures without cluster access:** the report Job and the daily refresh log one JSON line, counts only (`analysis: client sources report` and `analysis: the portal's organisation sets counted`), readable in Loki: `pages`, `no_collection_yet`, `ours`, `posts_per_day`, `comment_days`, then either `with_comments`, `comments_per_day` and `est_usd_per_day`, or `comments: not yet measured` and `est_usd_per_day_posts_only`; and each route's `usd_per_<route>` and `<route>_basis`.
 
+## Tracked names
+
+The names the portal's organisations follow, their brands and competitors, as one list (`portal.tracked_names.v1`, contracts v1.16.0, owner D-112). A comment that holds one is to be read, not only our sample. Two switches, both off by default:
+
+| Setting (`analysis.tracked_names`) | Default | What it does |
+|---|---|---|
+| `enabled` | false | The list is stored, comments are counted by it and each name is judged. Nothing is read, so it costs nothing. Turn it on once the topic is there; the platform makes the topic, we never create topics. |
+| `apply` | false | Comments that hold a name are read (reason `brand`). **The owner turns it on**, with the report's figures. |
+| `daily_limit` | 20000 | At most this many comments a day are read only for a name |
+| `held_days` | 30 | How far back comments held unread are read |
+| `release`, `hold_back` | none | A person's choice about one name, as `<event_id>/<place>` |
+| `consumer_group` | `analysis-tracked-names` | |
+
+To stop the reading, turn `apply` off and leave `enabled` on: the counts go on, and the held comments are searched again once it is back on. Its budget is the comments' own: the daily cap and the comment route's cap hold as before.
+
+**The set**
+- **Each record is the whole list** and replaces the one before. One that isn't newer, fails the contract or has no value is passed over, and the last good set stays.
+- **A name that leaves the list loses its text at once** in our database (`analysis.tracked_names`); its counts stay under a number. The contract asks for this: all names together show who the clients are. A backup of our Postgres holds the names of its day.
+- **No name is in a log, a metric, a prompt, an agent view or a report.** A name is its place in the record's list, counted from 0, with the record's `event_id`. The portal's staff can look up which name that is.
+- **A new set is looked for** within half a minute of being stored.
+
+**How a name is found:** the contract's own rule (`contracts.NameIndex`), which the portal uses too. Whole words, next to each other, however they are written in Arabic; about 0.01 ms a comment, whatever the number of names.
+
+**Whether a name is read** (judged every 5 minutes; the report shows it)
+
+| State | Read | When |
+|---|---|---|
+| `new` | no | Fewer than 10,000 comments counted: too few to judge it. Its comments wait, they aren't lost. |
+| `trial` | yes | In at most 1% of all comments, not 7 whole days counted yet |
+| `over` | **no** | In more than 1% of all comments before it passed: most likely an everyday word. It is judged on, and read once its last 7 days are at or under 1%. |
+| `passed` | yes | 7 whole days at or under 1%. **Never held back by itself after that:** a brand in a crisis stays read, and an alert says so. |
+| `released`, `held` | yes, no | A person's choice, before all of the above |
+
+- **To release a name or hold it back,** take the `event_id` and the place from the log or the report and add `<event_id>/<place>` to `release` or `hold_back`; never the name. The choice stays with that name when a newer list moves it. Taken out again, the name is judged by its counts.
+- **A name that leaves the list and comes back is a new name:** judged again, and a choice about it has to be made again. If the portal sends an empty list by mistake, that goes for all of them (alert `AnalysisTrackedNamesSuspicious`).
+
+**In what order comments are read, with `apply` on**
+1. **New ones, as they come,** at normal priority. One in our sample is read as `brand` too and takes no part of the limit.
+2. **Those held unread** over the last 30 days, newest first, at background priority like the sample: once after the switch, later for each new name and for what the limit left over.
+   - They leave room for the day's new ones: as many as came on the busiest of the last 7 days, for the part of the day that is left.
+   - They wait while 2,000 items wait at background priority, for example when the day's budget is spent.
+- **No name takes more than half of the limit while others wait.** What it has beyond that goes last.
+- The limit can be passed by less than one batch of comments per ingest pod.
+- Held comments need `analysis.comments.always_top` above 0. With 0, unread comments aren't stored, so only new ones can be read.
+
+**The report:** `sb-analysis tracked-names report [--days 7] [--cost-days 7] [--limit 50]`. Read-only, counts only. On a new server no comment has been paid for yet: give a price with `--price 0.0001` (US dollars).
+- **In total:** comments looked through, those with a name, those among them that nothing else has us read (`extra`), and what reading them would cost at the last days' cost of a comment.
+- **By name**, those in the most comments first: its share of all comments, and `over 1%` above that (an everyday word, or a brand much talked about), or `too few comments to tell` below 10,000.
+- **On the first day already:** when a new set comes, it is counted over the latest comments stored, up to 100,000.
+- **Whole days only:** the day counting began is left out, and so is a name's first day.
+- **Each comment counts once,** when it first comes. While `analysis.comments.always_top` is 0, unread comments aren't stored, so one sent again counts again.
+- **Before anything is collected:** `--texts FILE` counts over comment texts from a file, one a line, or from standard input with `--texts -`. Which of them we would have read anyway isn't known then, except for the sample's share. From outside the cluster:
+
+```bash
+kubectl -n analysis exec -i deploy/<release>-analysis -- sb-analysis tracked-names report --texts - < comments.txt
+```
+
+- **Without cluster access:** the ingest role logs the totals at start and then every 24 hours (`analysis: tracked names report`), and sets the metrics below.
+
+- **The switch's cost:** the report also says what is left without the names held back, about how many held comments the switch would read once, and, with `apply` on, what was read today and what waits.
+
+**Alerts**
+- `AnalysisTrackedNameHeldBack`: a new name is in too many comments and isn't read. If it is a real brand, release it; if it is an everyday word, put it in `hold_back`, and the alert ends. The log line `a tracked name is held back` has its place.
+- `AnalysisTrackedNameLoud`: a name that passed is in more than 1% of a day's comments. It stays read. Most likely the brand is much talked about: tell whoever looks after that client. The log line `a tracked name is in many of the day's comments` has its place.
+- `AnalysisTrackedNamesLimit`: the day's limit is used up; the rest waits for the next days. Day after day: raise `daily_limit` (the owner decides, it is money), or hold back a name that is no brand.
+- `AnalysisTrackedNamesBehind`: a record has waited 10 minutes. Check the logs for `tracked names: batch failed`.
+- `AnalysisTrackedNamesInvalid`: a record failed the contract. Tell the client service.
+- `AnalysisTrackedNamesSuspicious`: the list is empty, or lost more than half of its names (shown for a day). It is used as it is: ask the client service whether it is meant.
+
 ## Erasure
 
 Personal data is erased from **`lifecycle.erasure.v1`** requests (contracts v1.8.0, the owner's D-098): "not delete the posts and their data, just delete the personal information". The ingest role reads the topic in its own consumer group, `analysis-erasure` (`analysis.erasure.consumer_group`; the platform grants it Read). `fb.erasure.v1` and `content.erasure.v1` requests are **recorded only, never applied** (D-098), whatever the mode.
@@ -1182,6 +1259,11 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 | `sb_analysis_dialect_model_id`, `sb_analysis_dialect_model_bytes` | the dialect model the ingest role loaded (0: none) and its memory |
 | `sb_analysis_client_sources_records_total{outcome}`, `sb_analysis_client_sources_behind`, `sb_analysis_client_sources_syncs_total` | the portal's organisation sets ([Client sources](#client-sources)): records by outcome (stored, applied, closed, repeated, invalid, unanswered), records not yet stored, apply switch syncs at start |
 | `sb_analysis_client_sources_pages`, `sb_analysis_client_sources_comment_days`, `sb_analysis_client_sources_comments_per_day`, `sb_analysis_client_sources_est_usd_per_day` | the portal's organisation sets' totals, refreshed daily ([Client sources](#client-sources)): pages listed (each once), the whole days of the last 30 the comment network covers, comments a day over them (NaN while 0), the estimated AI cost a day at real-time prices (posts only while 0); the same in every ingest pod (`max()`) |
+| `sb_analysis_tracked_names_records_total{outcome}`, `sb_analysis_tracked_names_behind`, `sb_analysis_tracked_names`, `sb_analysis_tracked_names_warning{kind}` | the names the portal's organisations follow ([Tracked names](#tracked-names)): records by outcome (stored, repeated, older, invalid), records not yet stored, names held, and 1 for a set that is `empty` or `halved` |
+| `sb_analysis_tracked_names_comments_total{outcome}` | comments seen for the first time: `looked` through, `named` (hold a name), `extra` (nothing else has them read) |
+| `sb_analysis_tracked_names_state{state}`, `sb_analysis_tracked_names_loud` | names by state ([Tracked names](#tracked-names)), and those that passed and are in more than 1% of a day's comments |
+| `sb_analysis_tracked_names_reads_total{kind}`, `sb_analysis_tracked_names_limit_used`, `sb_analysis_tracked_names_waiting` | comments read only for a name (`new` as they came, `held` later), the part of the day's limit used, held comments that wait to be read |
+| `sb_analysis_tracked_names_common`, `sb_analysis_tracked_names_extra_per_day`, `sb_analysis_tracked_names_est_usd_per_day` | refreshed daily: names in more than 1% of all comments, extra comments a day and what reading them would cost (NaN: not measured yet); the same in every ingest pod (`max()`) |
 | `sb_analysis_queue_depth`, `sb_analysis_queue_oldest_seconds` | queue by lane and route |
 | `sb_analysis_spent_today_usd`, `sb_analysis_budget_paused` | budget |
 | `sb_analysis_media_total`, `sb_analysis_media_ttl_at_risk` | media outcomes and deadlines |

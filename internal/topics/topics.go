@@ -64,6 +64,13 @@ const (
 	// compacted, keyed by the action's ID: applied, or refused with a
 	// class; its first outcome, sent again unchanged. No names, no text.
 	AnalysisFaceActionOutcomes = "analysis.face_action_outcomes.v1"
+	// The names the portal's organisations follow, as one list over all of
+	// them (contracts v1.16.0, owner D-112), compacted, one partition, one
+	// key (TrackedNamesKey). Read by its own consumer group
+	// (analysis.tracked_names.consumer_group) when
+	// analysis.tracked_names.enabled; no name is ever logged.
+	PortalTrackedNames = "portal.tracked_names.v1"
+	TrackedNamesKey    = "all"
 	// The posts' and comments' counts (key: the post ID); the comments'
 	// rank them among their post's comments, when
 	// analysis.comments.metrics_topic (owner D-093).

@@ -259,6 +259,10 @@ modelServerDefaults:
   env: {}
   # Whether the server speaks OpenAI's API and becomes a provider.
   provider: true
+  # Used only for the server speechServer names: the longest sound, in
+  # seconds, the model takes at a time. The workers then cut a video's sound
+  # into such pieces (analysis.media.video.stt_split_seconds). 0: whole.
+  splitSeconds: 0
   # The container's port (the Service's is always 8000) and health check.
   port: 8000
   healthPath: /health

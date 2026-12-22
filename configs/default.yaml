@@ -450,6 +450,34 @@ analysis:
     enabled: false
     consumer_group: analysis-client-sources
     apply: false
+  # The names the portal's organisations follow, their brands and
+  # competitors, as one list (portal.tracked_names.v1, contracts v1.16.0,
+  # owner D-112). Read by the ingest role in its own consumer group, from
+  # the start. On, the current set is stored and every new comment is looked
+  # through and counted by it: how many hold a name, and how many of those
+  # nothing else would have us read ("sb-analysis tracked-names report", with
+  # the cost). Off until the topic is there.
+  # apply, turned by the owner: those comments are read (reason brand). Off,
+  # it costs nothing.
+  # - A new name is judged first: in more than 1% of all comments (10,000
+  #   counted at least) it is held back, as most likely an everyday word. It
+  #   passes after 7 whole days at or under 1%; then it is never held back by
+  #   itself, however much it is talked about.
+  # - release, hold_back: a person's choice about one name, each entry
+  #   "<event_id>/<place>", as the report and the log give them: never the
+  #   name itself.
+  # - daily_limit: at most this many comments a day are read only for a name:
+  #   those that arrive first, then those held unread over the last held_days
+  #   days, at background priority like the sample. A name takes at most half
+  #   of it while others wait. The daily budget holds as well.
+  tracked_names:
+    enabled: false
+    consumer_group: analysis-tracked-names
+    apply: false
+    daily_limit: 20000
+    held_days: 30
+    release: []
+    hold_back: []
   media:
     enabled: true
     consumer: analysis     # fbs's acks (fb.media.processed.v1); the contract's carry "sb-analysis"
@@ -546,6 +574,11 @@ analysis:
       # more than this many times in a row are cut to this many, and the
       # result says so (transcript_cut). 0 = off.
       stt_max_repeats: 4
+      # Some speech models hear only so much at a time: Cohere Transcribe 2.0
+      # takes 35 seconds. Set (34 for it), the sound goes there in pieces of at
+      # most this length, cut in pauses; silent pieces aren't sent. The result
+      # says so (transcript_pieces). 0 = whole, as Whisper wants it.
+      stt_split_seconds: 0
       # No speech model here knows Kurdish and would write Arabic-looking text
       # nobody said. true: a video that is probably Kurdish (its post's text,
       # else the account's latest posts) is analysed without a transcript.

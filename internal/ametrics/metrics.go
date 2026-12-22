@@ -89,6 +89,7 @@ var (
 	Transcribed       = metrics.AnalysisTranscriptions
 	STTDeferred       = metrics.AnalysisSTTDeferred
 	TranscriptsCut    = metrics.AnalysisTranscriptsCut
+	SpeechPieces      = metrics.AnalysisSpeechPieces
 	KurdishVideos     = metrics.AnalysisKurdishVideos
 	OutboxBacklog     = metrics.AnalysisOutboxBacklog
 	Published         = metrics.AnalysisPublished
@@ -113,6 +114,25 @@ var (
 	ClientSourcesComments = metrics.AnalysisClientSourcesComments
 	ClientSourcesUSD      = metrics.AnalysisClientSourcesUSD
 	ClientSourcesDays     = metrics.AnalysisClientSourcesDays
+)
+
+// The names the portal's organisations follow (portal.tracked_names.v1,
+// D-112): counts only, never a name.
+var (
+	NamesRecords  = metrics.AnalysisNamesRecords
+	NamesBehind   = metrics.AnalysisNamesBehind
+	Names         = metrics.AnalysisNames
+	NamesWarning  = metrics.AnalysisNamesWarning
+	NamesComments = metrics.AnalysisNamesComments
+	NamesState    = metrics.AnalysisNamesState
+	NamesLoud     = metrics.AnalysisNamesLoud
+	NamesReads    = metrics.AnalysisNamesReads
+	NamesUsed     = metrics.AnalysisNamesUsed
+	NamesWaiting  = metrics.AnalysisNamesWaiting
+	// Refreshed daily.
+	NamesCommon = metrics.AnalysisNamesCommon
+	NamesExtra  = metrics.AnalysisNamesExtra
+	NamesUSD    = metrics.AnalysisNamesUSD
 )
 
 // The portal's face actions refused, by class (contracts v1.13.0).

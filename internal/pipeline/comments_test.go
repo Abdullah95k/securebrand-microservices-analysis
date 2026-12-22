@@ -89,6 +89,50 @@ func TestPlanReadReasons(t *testing.T) {
 	}
 }
 
+// TestPlanTrackedNames (owner D-112): once a set is held, a comment is
+// looked through for its names and counted by them; it is read as before.
+// A post isn't looked through, nor anything without a set.
+func TestPlanTrackedNames(t *testing.T) {
+	e := setup(t, nil)
+	ctx := context.Background()
+	item := func(kind, text string) *core.Item {
+		return &core.Item{ContentID: "fb:x:1", Platform: "facebook", Kind: kind, SourceID: "fb:page:1", ThreadID: "fb:post:1",
+			Text: text, Status: core.StatusVisible}
+	}
+	if p := e.p.Plan(item(core.KindComment, "korek")); p.Looked || p.Names != nil {
+		t.Fatalf("no set: %+v", p)
+	}
+	if _, err := e.s.StoreNameSet(ctx, store.NameSet{EventID: "e1", SentAt: time.Now(), Names: []string{"korek", "zain"}}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := e.s.LoadNames(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.p.SetNames(f)
+	if p := e.p.Plan(item(core.KindReply, "Zain or KOREK?")); !p.Looked || len(p.Names) != 2 || p.ReadNames != nil || p.Read != "" ||
+		p.Priority != core.PriorityNormal {
+		t.Errorf("two names, not judged yet: %+v", p)
+	}
+	if _, err := e.s.JudgeNames(ctx, time.Now(), []store.NameChoice{{EventID: "e1", Place: 0}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if f, err = e.s.LoadNames(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.p.SetNames(f)
+	// Whether it is read for it is Ingest's to say: the day has a limit.
+	if p := e.p.Plan(item(core.KindReply, "Zain or KOREK?")); len(p.Names) != 2 || len(p.ReadNames) != 1 || p.ReadNames[0] != p.Names[0] || p.Read != "" {
+		t.Errorf("one of them released: %+v", p)
+	}
+	if p := e.p.Plan(item(core.KindComment, "hello")); !p.Looked || p.Names != nil {
+		t.Errorf("no name: %+v", p)
+	}
+	if p := e.p.Plan(item(core.KindPost, "korek")); p.Looked || p.Names != nil {
+		t.Errorf("a post: %+v", p)
+	}
+}
+
 // TestBudgetSampleReserve: while the comment sample is below 1, it may use
 // only analysis.comments.sample_budget_share of the day's cap, and of each
 // route's cap; at 1 there is no reserve.

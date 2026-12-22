@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 20:28 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 22:50 (Iraq time).*
 
 ## Where it stands
 
@@ -1147,3 +1147,27 @@
 - **22 Dec, 20:28 Iraq time: the test of the Cohere engine is finished,** and the results and one proposal are with the master.
   - **With cuts in the pauses and a trace of noise** both models stay as accurate as the published ones, and the small one no longer writes nonsense on silence. On music and noise they invent next to nothing.
   - **The large model is slow on a processor** (1.7 to 1.8 times real time with 4 cores; the small one about three times as fast). Proposed: build the cutting in our worker, off by default, and start with the small model. Nothing is built or switched before the master's yes and the owner's.
+- **22 Dec, 20:35 Iraq time: the test's results are merged** (#152, `81985ee`): settings that nothing uses yet, and documents.
+- **22 Dec, 20:40 Iraq time: our worker can cut the sound** (the master's yes of 20:31), off by default. Whisper gets exactly the same request as before; a test compares it byte for byte.
+  - **Setting:** `analysis.media.video.stt_split_seconds`, 0 by default. The chart sets 34 when `speechServer` names a Cohere server (`splitSeconds` in the server's entry).
+  - **The stored result says how it was made** (`transcript_pieces`: the rule, pieces sent, skipped, at the text limit). It isn't on `analysis.media.v1`: the contract has no field for it.
+  - **New metric:** `sb_analysis_speech_pieces_total`. What to do when `at_limit` rises is in the runbook, "Changing the speech model".
+  - **The owner decides** which Cohere model goes first; nano is proposed. Both servers stay off.
+  - **Measured with the worker's own code** on all public clips: 31.9% word errors with the small model, as in the test.
+- **22 Dec, 20:35 Iraq time: GitHub runs no checks:** "your account is locked due to a billing issue". Only the owner can lift it. Nothing is merged until the checks have run.
+- **22 Dec, 20:49 Iraq time: the plan for the clients' names (D-112) is agreed** (the master), in two pull requests, both off by default. Changes to our plan:
+  - Only a new name can be held back for being in more than 1% of all comments; one that has passed never is by itself, so a brand in a crisis stays read. A person can release or hold back a name.
+  - A daily limit of 20,000 extra comments: new comments first, and no name takes more than half while others wait.
+- **22 Dec, 20:54 Iraq time: the first of the two is built:** it only counts (`analysis.tracked_names.enabled`, contracts v1.16.0, migration 00049). Nothing is read for a name yet.
+  - **The report:** `sb-analysis tracked-names report`, in total and by a name's place in the list, with the cost; also over comment texts from a file, for figures before anything is collected. No name is in a log, a metric or a report.
+  - **A name that leaves the portal's list loses its text in our database at once,** as the contract asks; its counts stay.
+  - **Runbook:** "Tracked names". New metrics `sb_analysis_tracked_names*`, three alerts.
+- **22 Dec, 21:10 Iraq time: the second is built too** (`analysis.tracked_names.apply`, migration 00050), off by default: comments that hold a name are read, with the guard, the daily limit and a person's choices as agreed. **The owner turns it on.**
+  - **Comments held unread over the last 30 days** are read as well, once after the switch and for each new name, at background priority.
+  - **Tried at full size** on this machine: 10,000 names judged in 0.3 s; 300,000 held comments searched in 1.7 s.
+  - **Three more alerts:** a new name held back, a name much talked about (it stays read), the day's limit used up. Runbook: "Tracked names".
+- **22 Dec, 21:18 Iraq time: the master agrees with every choice in it,** and asks for one pull request with all three parts (the sound cutting, counting and reading by names): #153, merged with a merge commit.
+- **22 Dec, 22:42 Iraq time: the owner chooses the small Cohere model to go first** (through the master); the large one stays ready.
+  - **In the chart `cohere` is now the small model** and `cohere-large` the large one, so the switch stays one value: `speechServer: cohere`. Neither server has ever run, so nothing in use changes. Both stay off.
+  - **Before the switch:** speed, memory and about 30 of our own videos next to Whisper's transcripts on the real server, then the owner's last yes.
+- **22 Dec, 22:44 Iraq time: GitHub runs the checks again** (the master).

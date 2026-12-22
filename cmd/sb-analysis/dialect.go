@@ -55,7 +55,12 @@ func openStore(fs *flag.FlagSet, args []string) func() (*store.Store, func(), er
 		if err != nil {
 			loc = time.UTC
 		}
-		return store.New(db, loc), db.Close, nil
+		st := store.New(db, loc)
+		st.CommentShare = cfg.Analysis.Comments.SampleShare
+		if n := cfg.Analysis.Names; n.Apply {
+			st.NamesLimit, st.NamesHeldDays = n.DailyLimit, n.HeldDays
+		}
+		return st, db.Close, nil
 	}
 }
 

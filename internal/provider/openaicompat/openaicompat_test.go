@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -128,6 +130,41 @@ func TestTranscribe(t *testing.T) {
 	}
 	if _, err := New(Config{BaseURL: srv.URL}).Transcribe(context.Background(), nil, "a", ""); err == nil {
 		t.Fatal("transcription without a model accepted")
+	}
+}
+
+// Whole sound is sent exactly as before pieces came (22 Dec 2026): file,
+// model, language and format, nothing about a text limit. A piece adds the
+// limit, and the server's count says whether the text reached it.
+func TestTranscribeRequest(t *testing.T) {
+	var body, boundary string
+	tokens := 599
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		_, params, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		body, boundary = string(b), params["boundary"]
+		_, _ = fmt.Fprintf(w, `{"text":"x","usage":{"type":"tokens","output_tokens":%d}}`, tokens)
+	}))
+	defer srv.Close()
+	p := New(Config{BaseURL: srv.URL, TranscribeModel: "whisper-1"})
+	want := "--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.mp3\"\r\nContent-Type: application/octet-stream\r\n\r\nAUDIO\r\n" +
+		"--B\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nwhisper-1\r\n" +
+		"--B\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\nar\r\n" +
+		"--B\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\njson\r\n"
+	if _, err := p.Transcribe(context.Background(), []byte("AUDIO"), "audio.mp3", "ar"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.ReplaceAll(body, boundary, "B"); got != want+"--B--\r\n" {
+		t.Fatalf("whole sound: %q", got)
+	}
+	for _, tokens = range []int{599, 600} {
+		text, full, err := p.TranscribePiece(context.Background(), []byte("AUDIO"), "audio.mp3", "ar", 600)
+		if err != nil || text != "x" || full != (tokens == 600) {
+			t.Fatalf("%d tokens: %q full=%v %v", tokens, text, full, err)
+		}
+	}
+	if got := strings.ReplaceAll(body, boundary, "B"); got != want+"--B\r\nContent-Disposition: form-data; name=\"max_tokens\"\r\n\r\n600\r\n--B--\r\n" {
+		t.Fatalf("a piece: %q", got)
 	}
 }
 

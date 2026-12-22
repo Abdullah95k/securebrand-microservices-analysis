@@ -44,13 +44,13 @@ whisper:
   storage: {size: 10Gi, storageClassName: do-block-storage}
 
 # Cohere Transcribe 2.0, to take over from Whisper (the master, 22 December
-# 2026, on the owner's word), and its small version, the fallback. Both off:
+# 2026, on the owner's word). "cohere" is its small version, nano, which goes
+# first (the owner, 22 December 2026); "cohere-large" stays ready. Both off:
 # the switch is the owner's. First enabled: true, and once the server is
-# Ready, speechServer: cohere (or cohere-nano). Back: speechServer: "".
+# Ready, speechServer: cohere. Back: speechServer: "".
 # docs/runbooks/analysis.md, "Changing the speech model".
-# DON'T NAME ONE YET: llama.cpp refuses sound over about 35 seconds for these
-# models, so most videos would fail. Our workers have to cut it first (tested
-# on 22 December 2026: docs/analysis/evaluation.md, "The converted models").
+# Tested on public clips (22 December 2026: docs/analysis/evaluation.md, "The
+# converted models"), not yet on the real server: read the runbook first.
 speechServer: ""
 modelServers:
   cohere:
@@ -62,29 +62,31 @@ modelServers:
     fetchImage: &fetch
       repository: ghcr.io/speaches-ai/speaches
       digest: sha256:21e3df06d842fb7802ab470dd77c25f0e8c0d22950e8d8c6ae886e851af53ef8
-    model: {id: ggml-org/cohere-transcribe-2.0-GGUF, revision: b26fe47af11efd31155c56ae45299a56840fcfb8}
-    # The 8-bit files (2.3 GB): as accurate as the published model, half the
-    # size of the BF16 ones and about 1.4 times as fast.
-    files: [cohere-transcribe-2.0-Q8_0.gguf, mmproj-cohere-transcribe-2.0-Q8_0.gguf]
-    # --temp 0: without it the server picks words by chance (0.8).
-    args: ["--model", "$(MODEL_PATH)/cohere-transcribe-2.0-Q8_0.gguf",
-           "--mmproj", "$(MODEL_PATH)/mmproj-cohere-transcribe-2.0-Q8_0.gguf", "--temp", "0",
-           "--alias", "$(MODEL_ID)", "--host", "0.0.0.0", "--port", "8000",
-           "--threads", "4", "--parallel", "1", "--timeout", "1200"]
-    storage: {size: 15Gi, storageClassName: ""}
-    resources: {requests: {cpu: "4", memory: 6Gi}, limits: {cpu: "5", memory: 10Gi}}
-  cohere-nano:
-    enabled: false
-    image: *llamacpp
-    fetchImage: *fetch
     model: {id: ggml-org/cohere-transcribe-2.0-nano-GGUF, revision: b136349f147af4160b079e667e00601eda37a4a8}
+    # The 8-bit files: as accurate as the published model, smaller than the
+    # BF16 ones and about 1.4 times as fast.
     files: [cohere-transcribe-2.0-nano-Q8_0.gguf, mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf]
+    # --temp 0: without it the server picks words by chance (0.8).
     args: ["--model", "$(MODEL_PATH)/cohere-transcribe-2.0-nano-Q8_0.gguf",
            "--mmproj", "$(MODEL_PATH)/mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf", "--temp", "0",
            "--alias", "$(MODEL_ID)", "--host", "0.0.0.0", "--port", "8000",
            "--threads", "3", "--parallel", "1", "--timeout", "1200"]
+    splitSeconds: 34 # it hears 35 at a time, and llama.cpp refuses more
     storage: {size: 5Gi, storageClassName: ""}
     resources: {requests: {cpu: "2", memory: 2Gi}, limits: {cpu: "4", memory: 5Gi}}
+  cohere-large:
+    enabled: false
+    image: *llamacpp
+    fetchImage: *fetch
+    model: {id: ggml-org/cohere-transcribe-2.0-GGUF, revision: b26fe47af11efd31155c56ae45299a56840fcfb8}
+    files: [cohere-transcribe-2.0-Q8_0.gguf, mmproj-cohere-transcribe-2.0-Q8_0.gguf] # 2.3 GB
+    args: ["--model", "$(MODEL_PATH)/cohere-transcribe-2.0-Q8_0.gguf",
+           "--mmproj", "$(MODEL_PATH)/mmproj-cohere-transcribe-2.0-Q8_0.gguf", "--temp", "0",
+           "--alias", "$(MODEL_ID)", "--host", "0.0.0.0", "--port", "8000",
+           "--threads", "4", "--parallel", "1", "--timeout", "1200"]
+    splitSeconds: 34
+    storage: {size: 15Gi, storageClassName: ""}
+    resources: {requests: {cpu: "4", memory: 6Gi}, limits: {cpu: "5", memory: 10Gi}}
 
 # Model servers on a graphics card go to the GPU server, by the platform's
 # label (the master, 22 December 2026). None run there yet.

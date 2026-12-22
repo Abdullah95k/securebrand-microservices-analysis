@@ -186,3 +186,52 @@ groups:
           summary: The portal sent organisation sets that fail the contract
           description: Each was passed over and the organisation's last good set kept; the acknowledgement names the record (rejected_event_id) unless it had no readable organisation or event ID (unanswered). Tell the client service.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#client-sources
+      # The names the portal's organisations follow (portal.tracked_names.v1,
+      # D-112): the consumer behind, records passed over for failing the
+      # contract, and a set that looks like a fault in the portal.
+      - alert: AnalysisTrackedNamesBehind
+        expr: max(sb_analysis_tracked_names_behind) > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: A new set of tracked names has waited more than 10 minutes to be stored
+          description: 'The consumer is stuck or failing (check its logs for "tracked names: batch failed"). Until it catches up, comments are looked through for the older set.'
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#tracked-names
+      - alert: AnalysisTrackedNamesInvalid
+        expr: sum(increase(sb_analysis_tracked_names_records_total{outcome="invalid"}[30m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: The portal sent a set of tracked names that fails the contract
+          description: It was passed over and the last good set kept. Tell the client service; the log has the record's offset.
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#tracked-names
+      - alert: AnalysisTrackedNamesSuspicious
+        expr: max by (kind) (sb_analysis_tracked_names_warning) == 1
+        labels: {severity: warning}
+        annotations:
+          summary: "The set of tracked names looks wrong ({{ $labels.kind }})"
+          description: "empty: the portal sent a list with no name in it. halved: more than half of the names before it are gone (shown for a day). The set is used as it is; ask the client service whether it is meant."
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#tracked-names
+      - alert: AnalysisTrackedNameHeldBack
+        expr: max(sb_analysis_tracked_names_state{state="over"}) > 0
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} new tracked name(s) held back: each is in more than 1% of all comments"
+          description: Most likely an everyday word. Its place in the list is in the log and in "sb-analysis tracked-names report". If it is a real brand, release it (analysis.tracked_names.release); if not, put it in hold_back, and this alert ends.
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#tracked-names
+      - alert: AnalysisTrackedNameLoud
+        expr: max(sb_analysis_tracked_names_loud) > 0
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} tracked name(s) in more than 1% of a day's comments"
+          description: It stays read, up to half of the day's limit while other names wait. Most likely a brand much talked about; its place in the list is in the log. If it is no brand, hold it back (analysis.tracked_names.hold_back).
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#tracked-names
+      - alert: AnalysisTrackedNamesLimit
+        expr: max(sb_analysis_tracked_names_limit_used) >= 1
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: The day's limit of comments read for a tracked name is used up
+          description: The others wait, unread, for the next days (the newest first). If this happens day after day, raise analysis.tracked_names.daily_limit, or hold back a name that is no brand.
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#tracked-names

@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	// Timezone data for analysis.timezone: the distroless image has none.
@@ -58,6 +59,7 @@ type Analysis struct {
 	Audience     AnalysisAudience     `koanf:"audience"`
 	Dialect      AnalysisDialect      `koanf:"dialect"`
 	Clients      AnalysisClients      `koanf:"client_sources"`
+	Names        AnalysisNames        `koanf:"tracked_names"`
 	Privacy      AnalysisPrivacy      `koanf:"privacy"`
 	Erasure      AnalysisErasure      `koanf:"erasure"`
 	Rollups      Rollups              `koanf:"rollups"`
@@ -406,10 +408,43 @@ type AnalysisAudience struct {
 	Mix AnalysisAudienceMix `koanf:"mix"`
 }
 
-// AnalysisDialect configures the local language and dialect detector at
-// ingest (owner D-101, L2b; docs/master/location-plan.md section 4): each
-// comment row of the comment network gets its text's label, never the
-// text, and the audience mix's languages come from all of them.
+// AnalysisNames configures the names the portal's organisations follow
+// (portal.tracked_names.v1, contracts v1.16.0, owner D-112), read by the
+// ingest role in its own consumer group. Enabled, the current set is stored,
+// comments are counted by it and each name is judged; none is read for it
+// while Apply is off.
+type AnalysisNames struct {
+	Enabled       bool   `koanf:"enabled"`
+	ConsumerGroup string `koanf:"consumer_group"`
+	// Apply: comments that hold a name are read (reason brand). Turned by
+	// the owner.
+	Apply bool `koanf:"apply"`
+	// DailyLimit: at most this many comments a day are read only for a
+	// name, those that arrive first, then those held unread. HeldDays: how
+	// far back the held ones are read.
+	DailyLimit int64 `koanf:"daily_limit"`
+	HeldDays   int   `koanf:"held_days"`
+	// Release and HoldBack are a person's choices about single names, each
+	// "<event_id>/<place>": the record's event_id and the name's place in
+	// its list, from 0; never the name. A released name is read however
+	// common it is; one held back isn't read (in both lists: held back).
+	Release  []string `koanf:"release"`
+	HoldBack []string `koanf:"hold_back"`
+}
+
+// NameChoice reads one entry of AnalysisNames.Release or HoldBack.
+func NameChoice(s string) (eventID string, place int, err error) {
+	i := strings.LastIndexByte(s, '/')
+	if i <= 0 {
+		return "", 0, fmt.Errorf("%q: want <event_id>/<place>", s)
+	}
+	place, err = strconv.Atoi(s[i+1:])
+	if err != nil || place < 0 {
+		return "", 0, fmt.Errorf("%q: the place is the name's position in the list, from 0", s)
+	}
+	return s[:i], place, nil
+}
+
 // AnalysisClients configures the portal's organisation sources
 // (portal.client_sources.v1, contracts v1.13.0, owner D-102): every page an
 // organisation lists, its own and those it watches, read by the ingest role
@@ -424,6 +459,10 @@ type AnalysisClients struct {
 	Apply bool `koanf:"apply"`
 }
 
+// AnalysisDialect configures the local language and dialect detector at
+// ingest (owner D-101, L2b; docs/master/location-plan.md section 4): each
+// comment row of the comment network gets its text's label, never the
+// text, and the audience mix's languages come from all of them.
 type AnalysisDialect struct {
 	// Enabled: the ingest role labels the rows (with
 	// analysis.audience.enabled, whose rows they are).
@@ -839,6 +878,10 @@ type VideoConfig struct {
 	// a row is cut to this many, and one letter written over and over to
 	// three (textnorm.CutLoops). 0 = transcripts stay as they come.
 	STTMaxRepeats int `koanf:"stt_max_repeats"`
+	// STTSplitSeconds: the sound goes to the speech model in pieces of at
+	// most this length, cut in pauses (package speech), for models that take
+	// no more: 34 for Cohere Transcribe 2.0. 0 = whole, as Whisper wants it.
+	STTSplitSeconds int `koanf:"stt_split_seconds"`
 	// SkipKurdish leaves the transcript of a probably Kurdish video without
 	// captions empty (transcript_source "none"): no speech model here knows
 	// Kurdish. Off, such videos are only counted.
@@ -1113,6 +1156,19 @@ func (a *Analysis) Validate() error {
 	if c := a.Clients; c.Enabled && c.ConsumerGroup == "" {
 		errs = append(errs, errors.New("analysis.client_sources needs consumer_group when enabled"))
 	}
+	if n := a.Names; n.Enabled && n.ConsumerGroup == "" {
+		errs = append(errs, errors.New("analysis.tracked_names needs consumer_group when enabled"))
+	}
+	if n := a.Names; n.Apply && (!n.Enabled || n.DailyLimit < 1 || n.HeldDays < 1) {
+		errs = append(errs, errors.New("analysis.tracked_names.apply needs enabled, and daily_limit and held_days >= 1"))
+	}
+	for key, list := range map[string][]string{"release": a.Names.Release, "hold_back": a.Names.HoldBack} {
+		for _, c := range list {
+			if _, _, err := NameChoice(c); err != nil {
+				errs = append(errs, fmt.Errorf("analysis.tracked_names.%s: %w", key, err))
+			}
+		}
+	}
 	if d := a.Dialect; d.Enabled && (!a.Audience.Enabled || d.ModelID < 0 || d.MinConfidence < 0 || d.MinConfidence > 1 || d.MaxModelMiB < 1) {
 		errs = append(errs, errors.New("analysis.dialect needs analysis.audience.enabled, model_id >= 0, min_confidence from 0 to 1, and max_model_mib >= 1 when enabled"))
 	}
@@ -1139,6 +1195,11 @@ func (a *Analysis) Validate() error {
 	// Under three, ordinary speech would be cut ("no, no, no").
 	if n := a.Media.Video.STTMaxRepeats; n != 0 && (n < 3 || n > 100) {
 		errs = append(errs, errors.New("analysis.media.video.stt_max_repeats must be 0 (off) or from 3 to 100"))
+	}
+	// A cut is looked for in a piece's last 10 seconds, and the text limit of
+	// a piece (speech.MaxTokens) is made for about half a minute.
+	if n := a.Media.Video.STTSplitSeconds; n != 0 && (n < 20 || n > 35) {
+		errs = append(errs, errors.New("analysis.media.video.stt_split_seconds must be 0 (off) or from 20 to 35"))
 	}
 	if a.Media.Video.Enabled && a.Media.Video.STTProvider != "" {
 		p, ok := a.Providers[a.Media.Video.STTProvider]
