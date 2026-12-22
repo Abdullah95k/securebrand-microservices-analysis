@@ -374,6 +374,7 @@ The figures above come from the published models run with their own code. In pro
 - **Speed:** nano 5.8 × real time and the large model 1.8, with nothing else running. The published model's own code was more than twice as fast as llama.cpp for the large one. By that, a normal day of TikTok videos would need very roughly 12 to 25 cores with the large model, 4 to 8 with nano and 8 to 19 with today's Whisper.
 
 **Built on 22 December,** off by default (`analysis.media.video.stt_split_seconds`, package `internal/speech`): its cuts are the same as in this test, sample by sample, in all 67 sound files. `sb-eval speech --split 34` sends clips the same way. Nano is proposed as the first one to switch to, because of the cores; the owner decides.
+- **Measured with the worker's own code** (nano, all 106 clips and stretches): 31.9% word errors (28.2 to 36.1), as in the test (0.0 points apart, −0.2 to 0.3). No text on the 6 clips without speech, and 59 words on 4 of the 40 stretches without speech (57 in the test). None of the 165 pieces reached the text limit, and none failed.
 
 ```bash
 sb-eval speech --clips clips.jsonl --out transcripts.jsonl --url http://127.0.0.1:8000/v1 --model <model> --system <name in the report>

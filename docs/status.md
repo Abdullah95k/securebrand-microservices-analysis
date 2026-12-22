@@ -1153,3 +1153,4 @@
   - **The stored result says how it was made** (`transcript_pieces`: the rule, pieces sent, skipped, at the text limit). It isn't on `analysis.media.v1`: the contract has no field for it.
   - **New metric:** `sb_analysis_speech_pieces_total`. What to do when `at_limit` rises is in the runbook, "Changing the speech model".
   - **The owner decides** which Cohere model goes first; nano is proposed. Both servers stay off.
+  - **Measured with the worker's own code** on all public clips: 31.9% word errors with the small model, as in the test.
