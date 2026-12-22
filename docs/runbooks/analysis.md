@@ -301,6 +301,39 @@ Videos are transcribed by a speech-to-text server inside the cluster: **Speaches
   - check the volume (`kubectl get pvc`);
   - check that `analysis.providers.whisper.base_url` (set by the chart) reaches the Service.
 
+## A second model on the same images (D-108)
+
+A test, **off by default**: a model on our own server reads up to 1,000 images after Haiku has, and a report compares the two. What it does and doesn't do: "Our own models" in [the evaluation notes](../analysis/evaluation.md).
+
+1. **Start the model's server** (next section). On the shared server this is heavy work: it needs the owner's yes, a limit on its processors, and a quiet hour.
+2. **Turn it on** in the values. The provider's `timeout` must be at least as long as the comparison's.
+
+```yaml
+config:
+  analysis:
+    providers:
+      own-images:
+        kind: openai_compat
+        base_url: http://<release>-model-<name>:8000/v1
+        timeout: 10m
+        max_retries: 0
+    media:
+      compare: {enabled: true, provider: own-images, model: <owner>/<name>, share: 0.05, max_images: 1000, timeout: 10m}
+```
+
+3. **Follow it:** `sb_analysis_media_comparisons_total{outcome}`. `ok` is an answer; `invalid`, `cut_short`, `refused` and `timeout` are the model's failures, and are kept as such; `busy` images were left out; `full` means the test is over. Many `error`: the server can't be reached.
+4. **Read the result:**
+
+```bash
+sb-analysis media-compare report
+```
+
+5. **Turn it off** when it says `full`, and stop the server.
+
+- **`share`:** the model takes one image at a time, so a larger share only means more `busy`. A model that needs a minute an image reads 1,000 in about 17 hours.
+- **An erasure** that removes a picture's analysis removes its comparison too.
+- **A new prompt version** during the test starts a second report, since the two models must have had the same question.
+
 ## Model servers of our own
 
 Built 22 December 2026 (the master's request), to test open models and later run them in place of paid ones. **Empty by default: none run, and no route uses one.** The template has never run on a real card yet.

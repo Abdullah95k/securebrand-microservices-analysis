@@ -83,6 +83,8 @@ func main() {
 		err = facesCmd(args)
 	case "dialect":
 		err = dialectCmd(args)
+	case "media-compare":
+		err = mediaCompareCmd(args)
 	case "client-sources":
 		err = clientSourcesCmd(args)
 	case "help", "-h", "--help":
@@ -97,7 +99,7 @@ func main() {
 	}
 }
 
-const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources] [flags]
+const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|media-compare] [flags]
   run            run the service (--roles ingest,pipeline,media,relay,rollup; default all)
   migrate        apply the analysis migrations
   entities       import [--file f] | review [--min-seen n] | resolve --norm n --type t --action accept|merge|reject [--entity-id id] [--name n]
@@ -135,7 +137,9 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
                  | models [--limit 10]: the models kept
   client-sources report [--days 30] [--cost-days 7]: the portal's organisation sets (D-102), per organisation and in
                  total: pages listed, with comments, ours already, comments and posts a day from the comment network,
-                 and the estimated AI cost a day at real-time prices (read-only; counts only, never a page ID)`
+                 and the estimated AI cost a day at real-time prices (read-only; counts only, never a page ID)
+  media-compare  report [--model m]: how far a second model agrees with today's on the same images (D-108,
+                 analysis.media.compare; read-only; counts and scores only)`
 
 // withApp loads the config (flags parsed into fs first), opens the
 // analysis database and runs fn.

@@ -90,6 +90,10 @@ type Worker struct {
 	sttOnce sync.Once
 	// claims counts this process's claims, for deadline_share's turns.
 	claims atomic.Uint64
+	// comparing is held while a second model reads a picture; compares are
+	// those readings (compare.go).
+	comparing sync.Mutex
+	compares  sync.WaitGroup
 	// Faces and Crops: the face server and the crops' bucket (REQ-028);
 	// faces are looked for when both are set (analysis.faces.enabled with
 	// a bucket, and analysis.faces in Postgres).
@@ -339,6 +343,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		}()
 	}
 	wg.Wait()
+	w.compares.Wait()
 	return nil
 }
 
@@ -431,6 +436,7 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 	// The same file (SHA-256) analysed before, under another media ID: its
 	// result is reused, without calling a provider (nor fetching the file,
 	// unless its faces are still to be looked for).
+	var asked provider.Request
 	res, reused, err := w.reuse(ctx, j)
 	if err == nil && reused {
 		if err = w.facesOnly(ctx, j); err == nil {
@@ -438,7 +444,7 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 			return
 		}
 	} else if err == nil {
-		res, err = w.analyse(ctx, j)
+		res, asked, err = w.analyse(ctx, j)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -517,7 +523,9 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 		}
 		return
 	}
-	w.finish(ctx, *res, "analyzed")
+	if w.finish(ctx, *res, "analyzed") && res.SkipReason == "" {
+		w.compare(ctx, j, res, asked)
+	}
 }
 
 // reuse returns the stored analysis of an identical file, for this job; an
@@ -550,24 +558,27 @@ func (w *Worker) reuse(ctx context.Context, j core.MediaJob) (*store.MediaResult
 	return &store.MediaResult{Job: j, Result: res, Prov: prov, OwnerTime: ownerAt, Consumer: w.Cfg.Consumer, ReusedFrom: from}, true, nil
 }
 
-func (w *Worker) finish(ctx context.Context, r store.MediaResult, outcome string) {
+// finish stores a result and acknowledges the file; it reports whether it
+// was stored.
+func (w *Worker) finish(ctx context.Context, r store.MediaResult, outcome string) bool {
 	if err := w.P.Store.FinishMedia(ctx, r); err != nil {
 		slog.Error("analysis: media result not stored", "media", r.Job.MediaID, "err", err)
-		return
+		return false
 	}
 	ametrics.Media.WithLabelValues(r.Job.Kind, outcome).Inc()
+	return true
 }
 
 // analyse fetches the file and runs the vision model (with frames and a
-// transcript for videos).
-func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResult, error) {
+// transcript for videos). It also returns the request answered.
+func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResult, provider.Request, error) {
 	route := core.RouteImage
 	if j.IsVideo() {
 		route = core.RouteVideo
 	}
 	rc, ok := w.P.Cfg.Routes[route]
 	if !ok || !rc.On() {
-		return &store.MediaResult{Job: j, Consumer: w.Cfg.Consumer, SkipReason: "route_disabled:" + route}, nil
+		return &store.MediaResult{Job: j, Consumer: w.Cfg.Consumer, SkipReason: "route_disabled:" + route}, provider.Request{}, nil
 	}
 	// The day's (or the route's) budget already spent: back to the queue
 	// before the file is fetched or decoded, so a paused budget costs no
@@ -576,7 +587,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 	// the file is fetched for them alone first (once: a file whose faces
 	// are known is only linked).
 	if spent, err := w.P.Budget.Exhausted(ctx, route); err != nil {
-		return nil, err
+		return nil, provider.Request{}, err
 	} else if spent {
 		if w.facesOn(j) {
 			if err := w.facesAlone(ctx, j); err != nil {
@@ -584,16 +595,16 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 				slog.Warn("analysis: faces not looked for while the file waits for the budget", "media", j.MediaID, "err", err)
 			}
 		}
-		return nil, errBudget
+		return nil, provider.Request{}, errBudget
 	}
 	owner, err := w.P.Store.OwnerContext(ctx, j.OwnerContentID)
 	if err != nil {
-		return nil, err
+		return nil, provider.Request{}, err
 	}
 	// Its post isn't stored yet: the file waits for it, so the post's text
 	// and captions go with it, before anything is fetched.
 	if err := w.waitForOwner(j, owner); err != nil {
-		return nil, err
+		return nil, provider.Request{}, err
 	}
 	// A video without the platform's captions needs speech-to-text: it
 	// takes a slot before the file is fetched, so a busy server sends it
@@ -608,7 +619,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 		case errors.Is(err, errSTTBusy) && w.nearDeadline(j):
 			framesOnly = true
 		default:
-			return nil, err
+			return nil, provider.Request{}, err
 		}
 	}
 	// The file: a video streams to a temporary file for ffmpeg, an image
@@ -618,14 +629,14 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 	if j.IsVideo() {
 		path, err := w.fetchVideo(ctx, j)
 		if err != nil {
-			return nil, err
+			return nil, provider.Request{}, err
 		}
 		defer func() { _ = os.Remove(path) }()
 		videoPath = path
 	} else {
 		var buf bytes.Buffer
 		if _, err := w.Objects.Fetch(ctx, j.Bucket, j.Key, w.Cfg.ImageMaxBytes, &buf); err != nil {
-			return nil, err
+			return nil, provider.Request{}, err
 		}
 		imageData = buf.Bytes()
 	}
@@ -639,7 +650,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 	if j.IsVideo() {
 		f, err := w.video(ctx, j, videoPath, w.qrFrameSide(j), true)
 		if err != nil {
-			return nil, err
+			return nil, provider.Request{}, err
 		}
 		defer func() { _ = f.Close() }()
 		if w.qrOn(j) {
@@ -650,7 +661,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 		if w.facesOn(j) {
 			if err := w.videoFaces(ctx, j, videoPath, f); err != nil {
 				if w.facesCanWait(j) {
-					return nil, err
+					return nil, provider.Request{}, err
 				}
 				ametrics.FaceFiles.WithLabelValues("missed").Inc()
 				slog.Warn("analysis: faces not looked for, near the file's deadline; analysed without them", "media", j.MediaID, "err", err)
@@ -660,7 +671,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 		for _, img := range f.Images {
 			if shrink {
 				if img, err = Resize(img, w.Cfg.Video.FrameSide, 0); err != nil {
-					return nil, err
+					return nil, provider.Request{}, err
 				}
 			}
 			images = append(images, provider.Image{MediaType: "image/jpeg", Data: img})
@@ -669,7 +680,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 	} else {
 		img, faceImg, full, err := w.readImage(ctx, j, imageData)
 		if err != nil {
-			return nil, err
+			return nil, provider.Request{}, err
 		}
 		if w.qrOn(j) {
 			codes = readImageQR(j, full)
@@ -680,7 +691,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 		if w.facesOn(j) {
 			if err := w.findFaces(ctx, j, faceImg); err != nil {
 				if w.facesCanWait(j) {
-					return nil, err
+					return nil, provider.Request{}, err
 				}
 				ametrics.FaceFiles.WithLabelValues("missed").Inc()
 				slog.Warn("analysis: faces not looked for, near the file's deadline; analysed without them", "media", j.MediaID, "err", err)
@@ -721,7 +732,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 		if err == nil {
 			err = errBudget
 		}
-		return nil, err
+		return nil, provider.Request{}, err
 	}
 	if stt != nil {
 		start := time.Now()
@@ -744,7 +755,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 			noSpeech, speechCost = true, 0
 		case errors.Is(err, provider.ErrUnavailable):
 			ametrics.Transcribed.WithLabelValues(w.Cfg.Video.STTProvider, "unavailable").Inc()
-			return nil, fmt.Errorf("transcribe: %w", err)
+			return nil, provider.Request{}, fmt.Errorf("transcribe: %w", err)
 		case serverError(err) && j.Tries >= w.Cfg.MaxTries:
 			// The video's last try, and the speech-to-text server still
 			// answers with an error: its frames are analysed without a
@@ -756,7 +767,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 			noSpeech, speechCost = true, 0
 		default:
 			ametrics.Transcribed.WithLabelValues(w.Cfg.Video.STTProvider, "error").Inc()
-			return nil, fmt.Errorf("transcribe: %w", err)
+			return nil, provider.Request{}, fmt.Errorf("transcribe: %w", err)
 		}
 	}
 	mask := func(s string) string {
@@ -788,18 +799,18 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 	}
 	resp, prov, model, fallback, err := w.call(ctx, route, rc, req)
 	if err != nil {
-		return nil, err
+		return nil, provider.Request{}, err
 	}
 	cost := w.P.Pricing.Cost(model, resp.Usage, false)
 	w.P.Budget.Add(route, cost)
 	w.record(ctx, req.ID, route, prov, model, fallback, j.MediaID, resp, cost)
 	if resp.Refused {
-		return &store.MediaResult{Job: j, Consumer: w.Cfg.Consumer, SkipReason: "refused:" + model}, nil
+		return &store.MediaResult{Job: j, Consumer: w.Cfg.Consumer, SkipReason: "refused:" + model}, req, nil
 	}
 	tax := w.P.Taxonomy()
 	mr, problems, err := prompt.ParseMedia(resp.Text, tax, reg)
 	if err != nil {
-		return nil, err
+		return nil, provider.Request{}, err
 	}
 	ownCards(j, &mr)
 	countCards(route, &mr, problems.Dropped)
@@ -817,7 +828,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob) (*store.MediaResu
 	return &store.MediaResult{Job: j, Result: mr, OwnerTime: ownerAt, Consumer: w.Cfg.Consumer, CostUSD: cost + speechCost,
 		Prov: core.Provenance{Provider: prov, Model: model, PromptVersion: parts.PromptVersion(), TaxonomyVersion: tax.Version,
 			SchemaVersion: parts.SchemaVersion(), Route: route, Lane: core.LaneRealtime, Fallback: fallback, AnalyzedAt: time.Now().UTC(),
-			RequestID: req.ID}}, nil
+			RequestID: req.ID}}, req, nil
 }
 
 var errBudget = errors.New("media: daily budget reached")

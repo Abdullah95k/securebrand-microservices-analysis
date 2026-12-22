@@ -168,10 +168,20 @@ The owner, 22 December 2026, asked whether two Iraqi Arabic speakers can label t
 
 If those are too few, reading 1,000 comments and 300 posts a second time would cost under $1 (comments: $0.13 per 1,000, measured in November). **It is a paid call, so it waits for the owner's yes.**
 
-**Images and videos:** the acknowledgement doesn't prevent it. The media worker acknowledges a file in the same step that stores the result, so for a sample of files another model can read the same prepared pictures after Haiku and before that step. Not built. It needs:
-- a longer hold on those files than today's 10 minutes, because a model on a CPU is slow and a second worker would otherwise take the file and pay for Haiku again;
-- a time limit, and no effect on the normal result when the other model fails or is late;
-- its answers in a table of their own, never in logs, and no file kept longer than today.
+**Images: a second model reads the same pictures** (built 22 December 2026, `analysis.media.compare`, off by default). Videos aren't compared.
+
+1. The media worker analyses an image as always: the result is stored and published, and the file is acknowledged.
+2. If the image is in the sample, the small copy that Haiku saw is still in the worker's memory. The second model gets that copy with the same question.
+3. Its answer goes into a table of its own, `analysis.media_comparisons`, beside Haiku's. Nothing publishes it, and it changes no result.
+
+- **No file is kept longer than today.** The copy in memory goes when the second model has answered, or after `timeout` (10 minutes by default, 30 at most).
+- **At most 1,000 images,** every model together. To test two models, give the first `max_images: 500` and the second `1000`.
+- **Never a paid service:** the settings are refused unless the provider is a server of our own (`http://`, no API key).
+- **One picture at a time.** While the model is busy, other images are left out, so a slow model never holds up the analysis.
+- **Left out:** profile pictures and banners, and images that the route's fallback model answered.
+- **Kept as a failure of the model:** an answer that isn't the JSON asked for, one cut short, a refusal, and no answer in time. A server that can't be reached counts for nothing.
+
+How to run it: "A second model on the same images" in [the runbook](../runbooks/analysis.md). The report (`sb-analysis media-compare report`) shows counts and scores only: the same sentiment, the words read, logos, names, topics, rare findings by count, and the time for an image.
 
 **A server's address with `--url`:** the service `http://<release>-model-<name>:8000` inside the cluster, or a forwarded port. Input and output files with people's words are refused inside a git checkout.
 
@@ -272,9 +282,26 @@ Today's server (Speaches 0.8.3) turns voice detection on by itself. It has no re
 2. **Where:** in a development container, on a processor, one server at a time. Nothing touches production. The speeds are only comparable with each other.
 3. **The clips file,** outside git, one line a clip: `{"id":"1","audio":"1.wav","text":"<what is said>","names":["<brand, person or place said>"],"group":"<recording>","seconds":12}`. `text` is empty for a clip without speech. `names` can be left out.
 
-**The master session runs it** (22 December), on 120 clips from all 102 recordings: 40 minutes, 5,180 words. Jais-ASR isn't in it: its runtime would have to be built from a changed copy of an outside project. The results go here when they arrive.
+**The master session runs it** (22 December), on 120 clips from all 102 recordings: 40 minutes, 5,180 words. Jais-ASR isn't in it: its runtime would have to be built from a changed copy of an outside project.
 - **Production fixes the temperature at 0,** so Whisper never tries a repeated text again. The test must do the same.
 - **Clips under 30 seconds can't show the difference between today's setting and the batched one:** Whisper works in windows of 30 seconds, and the text before only matters from the second one.
+
+**The result on short clips** (the master, 22 December; public Iraqi YouTube sound, not our own videos):
+
+| Server | Word errors % (95% interval) | Capped % | Character errors % | Looped clips | Speed (× real time, 4 CPU cores) |
+|---|---|---|---|---|---|
+| Cohere Transcribe 2.0 | 28.2 (25.0–31.4) | 28.0 | 12.5 | 1 | 4.3 |
+| Cohere 2.0 nano | 33.3 (27.7–41.4) | 30.8 | 14.9 | 2 | 8.3 |
+| Whisper turbo tuned on Arabic dialects, batched | 37.8 (33.9–41.8) | 37.4 | 16.9 | 2 | 2.3 |
+| Whisper turbo, batched | 46.0 (41.2–50.9) | 45.8 | 23.8 | 3 | 2.5 |
+| Whisper turbo, as in production | 46.5 (41.4–52.2) | 45.3 | 22.5 | 4 | 2.4 |
+
+- **Cohere 2.0 is better than each of the others, clip by clip:** by 18.3 points than today's Whisper (14.7 to 23.2), 9.7 than the tuned one (7.7 to 11.6) and 5.1 than nano (1.5 to 11.4).
+- **The tuned Whisper is 8.7 points better than today's** (5.6 to 12.9).
+- **Not settled:** nano against the tuned Whisper (4.5, −1.4 to 8.2), and Whisper's two modes (0.5, −2.4 to 4.4).
+- **Limits:** the typed text of at least two clips is probably incomplete, which counts the same for all. Speeds are rough, because other work ran beside them. The set has no clip without speech.
+
+Longer clips (45 to 60 seconds) and clips without speech are being measured in this repository's session. **Nothing is switched: that is the owner's decision.**
 
 ```bash
 sb-eval speech --clips clips.jsonl --out transcripts.jsonl --url http://127.0.0.1:8000/v1 --model <model> --system <name in the report>

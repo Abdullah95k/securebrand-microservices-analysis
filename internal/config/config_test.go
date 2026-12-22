@@ -118,6 +118,44 @@ func TestMediaRecentFirst(t *testing.T) {
 	}
 }
 
+// analysis.media.compare (D-108): off by default; on, it asks a server of
+// our own only, never a paid service, about 1,000 images at most.
+func TestMediaCompare(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := c.Analysis.Media.Compare; d.Enabled || d.MaxImages != 1000 || d.Timeout != 10*time.Minute {
+		t.Fatalf("defaults %+v", d)
+	}
+	own := Provider{Kind: "openai_compat", BaseURL: "http://model:8000/v1", Timeout: 10 * time.Minute}
+	for name, edit := range map[string]func(*CompareConfig, *Provider){
+		"":              func(*CompareConfig, *Provider) {},
+		"a key":         func(_ *CompareConfig, p *Provider) { p.APIKey = "x" },
+		"https":         func(_ *CompareConfig, p *Provider) { p.BaseURL = "https://api.example.com/v1" },
+		"another kind":  func(_ *CompareConfig, p *Provider) { p.Kind = "anthropic" },
+		"short timeout": func(_ *CompareConfig, p *Provider) { p.Timeout = time.Minute },
+		"no provider":   func(m *CompareConfig, _ *Provider) { m.Provider = "nobody" },
+		"no model":      func(m *CompareConfig, _ *Provider) { m.Model = "" },
+		"too many":      func(m *CompareConfig, _ *Provider) { m.MaxImages = 1001 },
+		"no share":      func(m *CompareConfig, _ *Provider) { m.Share = 0 },
+		"too long":      func(m *CompareConfig, p *Provider) { m.Timeout, p.Timeout = time.Hour, time.Hour },
+	} {
+		m, p := c.Analysis.Media.Compare, own
+		m.Enabled, m.Provider, m.Model = true, "own", "own-model"
+		edit(&m, &p)
+		cc := *c
+		cc.Analysis.Media.Compare = m
+		cc.Analysis.Providers = map[string]Provider{"own": p}
+		for k, v := range c.Analysis.Providers {
+			cc.Analysis.Providers[k] = v
+		}
+		if err := cc.Validate(); (err == nil) != (name == "") {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+}
+
 // batch.top_up_items as a quoted string, as a gitops values file may set
 // it: "0" turns the top-up off.
 func TestTopUpItemsQuoted(t *testing.T) {

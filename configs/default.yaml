@@ -519,6 +519,21 @@ analysis:
       enabled: false
     news_cards:
       enabled: false
+    # A test (D-108): a second model, on a server of our own, reads a sample
+    # of the images after today's model has. Its answers go to
+    # analysis.media_comparisons and change nothing; "sb-analysis
+    # media-compare report" compares them. One picture at a time, held in
+    # memory for at most timeout; while the model is busy, others are left
+    # out. provider: an openai_compat one of our own (http://, no key), with a
+    # timeout at least as long. max_images ends the test (1,000 at most, every
+    # model together).
+    compare:
+      enabled: false
+      provider: ""
+      model: ""
+      share: 0.05
+      max_images: 1000
+      timeout: 10m
     video:
       enabled: true
       ffmpeg: ffmpeg       # needs the image built with --target analysis-media

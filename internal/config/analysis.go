@@ -785,14 +785,37 @@ type AnalysisMedia struct {
 	// video request (the owner's D-109): a customer's screenshot of a
 	// problem, and a designed news or quote card. No request is added, but
 	// each is a little longer, and the prompt's version changes.
-	Screenshots Switch `koanf:"screenshots"`
-	NewsCards   Switch `koanf:"news_cards"`
+	Screenshots Switch        `koanf:"screenshots"`
+	NewsCards   Switch        `koanf:"news_cards"`
+	Compare     CompareConfig `koanf:"compare"`
 }
 
 // Switch turns one optional part on.
 type Switch struct {
 	Enabled bool `koanf:"enabled"`
 }
+
+// CompareConfig: a second model, on a server of our own, reads a sample of
+// the images after today's model has (the owner's D-108: models are compared
+// with today's, not with people). Its answers are kept in a table of their
+// own and change nothing.
+type CompareConfig struct {
+	Enabled bool `koanf:"enabled"`
+	// Provider is an openai_compat provider of our own (plain http, no
+	// key): never a paid service.
+	Provider string `koanf:"provider"`
+	Model    string `koanf:"model"`
+	// Share of the images in the sample, 0 to 1.
+	Share float64 `koanf:"share"`
+	// MaxImages ends the test: at most MaxCompared, every model together.
+	MaxImages int `koanf:"max_images"`
+	// Timeout is how long a picture is held for the second model.
+	Timeout time.Duration `koanf:"timeout"`
+}
+
+// MaxCompared is the most images a second model may read (the master, 22
+// Dec).
+const MaxCompared = 1000
 
 // QRConfig: the QR codes in images and videos, read by a library here (the
 // owner's D-109). No link in one is opened.
@@ -1078,6 +1101,17 @@ func (a *Analysis) Validate() error {
 	}
 	if q := a.Media.QR; q.Enabled && (q.FrameSide < 256 || q.FrameSide > 4096) {
 		errs = append(errs, errors.New("analysis.media.qr.frame_side must be from 256 to 4096 when enabled"))
+	}
+	if c := a.Media.Compare; c.Enabled {
+		p, ok := a.Providers[c.Provider]
+		if !ok || p.Kind != "openai_compat" || p.APIKey != "" || !strings.HasPrefix(p.BaseURL, "http://") {
+			errs = append(errs, fmt.Errorf("analysis.media.compare.provider %q must name an openai_compat provider of our own in analysis.providers: http:// and no API key", c.Provider))
+		} else if p.Timeout < c.Timeout {
+			errs = append(errs, fmt.Errorf("analysis.providers.%s.timeout must be at least analysis.media.compare.timeout", c.Provider))
+		}
+		if c.Model == "" || c.Share <= 0 || c.Share > 1 || c.MaxImages < 1 || c.MaxImages > MaxCompared || c.Timeout <= 0 || c.Timeout > 30*time.Minute {
+			errs = append(errs, fmt.Errorf("analysis.media.compare needs model, share over 0 and at most 1, max_images from 1 to %d, and timeout over 0 and at most 30m when enabled", MaxCompared))
+		}
 	}
 	if a.Media.RecentFirst < 0 || a.Media.DeadlineWithin < 0 || a.Media.DeadlineShare < 0 || a.Media.DeadlineShare > 1 {
 		errs = append(errs, errors.New("analysis.media.recent_first and deadline_within must be >= 0, deadline_share from 0 to 1"))
