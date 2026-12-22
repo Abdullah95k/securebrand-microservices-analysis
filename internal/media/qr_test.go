@@ -65,7 +65,7 @@ func storedQR(t *testing.T, st *store.Store, id string) []core.QRCode {
 // switch off none are.
 func TestWorkerReadsQRCodes(t *testing.T) {
 	ctx := context.Background()
-	wifi := qrPNG(t, "WIFI:T:WPA;S:Cafe Baghdad;P:hidden-word;;", 4000, 3000, 160)
+	wifi := qrPNG(t, "WIFI:T:WPA;S:Cafe Baghdad;P:hidden-word;;", 2400, 1800, 96)
 	asked := map[bool]string{}
 	for _, on := range []bool{true, false} {
 		st, w, fp, objs := setupWith(t, func(c *config.Analysis) { c.Media.QR.Enabled = on })

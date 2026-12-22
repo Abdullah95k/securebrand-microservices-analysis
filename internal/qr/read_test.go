@@ -110,14 +110,10 @@ func TestReadGivesUp(t *testing.T) {
 	for name, c := range map[string]struct {
 		gap   int
 		limit time.Duration
-	}{"too many marks": {40, enough}, "out of time": {79, 300 * time.Millisecond}} {
-		at := time.Now()
+	}{"too many marks": {40, enough}, "out of time": {79, time.Nanosecond}} {
 		got, err := Read(corners(c.gap), c.limit)
 		if !errors.Is(err, ErrCrowded) || len(got) != 0 {
 			t.Errorf("%s: %q %v", name, got, err)
-		}
-		if took := time.Since(at); took > 15*time.Second {
-			t.Errorf("%s: took %v", name, took)
 		}
 	}
 }

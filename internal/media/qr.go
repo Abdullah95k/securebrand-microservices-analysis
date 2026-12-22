@@ -13,8 +13,9 @@ import (
 )
 
 // qrLimit is how long the QR codes of one file may take. A photo of 12
-// megapixels takes well under a second.
-const qrLimit = 5 * time.Second
+// megapixels takes well under a second. (Tests give it more: they run on
+// busy machines, some with the race detector.)
+var qrLimit = 5 * time.Second
 
 // qrOn reports whether a file's QR codes are read (the owner's D-109):
 // analysis.media.qr on, and not a profile picture or a thumbnail.
