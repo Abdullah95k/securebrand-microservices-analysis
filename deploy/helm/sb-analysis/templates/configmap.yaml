@@ -8,18 +8,25 @@
 {{- $_ := set $whisper "base_url" (printf "http://%s:8000/v1" $base) -}}
 {{- $_ := set $whisper "transcribe_model" .Values.whisper.model.id -}}
 {{- $n := int .Values.whisper.replicas -}}
+{{- $each := int .Values.whisper.concurrency -}}
 {{- if gt $n 1 -}}
-{{- /* More than one: each gets one video at a time (base_urls), and the
-media worker transcribes as many at once as there are servers. */ -}}
+{{- /* More than one: each gets its own videos (base_urls), one at a time or
+whisper.concurrency (per_server). */ -}}
 {{- $urls := list -}}
 {{- range $i := until $n -}}
 {{- $urls = append $urls (printf "http://%s:8000/v1" (ternary $base (printf "%s-%d" $base $i) (eq $i 0))) -}}
 {{- end -}}
 {{- $_ := set $whisper "base_urls" $urls -}}
+{{- if gt $each 1 -}}
+{{- $_ := set $whisper "per_server" $each -}}
+{{- end -}}
+{{- end -}}
+{{- if gt (mul $n $each) 1 -}}
+{{- /* The media worker transcribes as many at once as the servers take. */ -}}
 {{- $media := default (dict) $analysis.media -}}
 {{- $video := default (dict) $media.video -}}
-{{- if lt (int (default 1 $video.stt_concurrency)) $n -}}
-{{- $_ := set $video "stt_concurrency" $n -}}
+{{- if lt (int (default 1 $video.stt_concurrency)) (int (mul $n $each)) -}}
+{{- $_ := set $video "stt_concurrency" (int (mul $n $each)) -}}
 {{- end -}}
 {{- $_ := set $media "video" $video -}}
 {{- $_ := set $analysis "media" $media -}}

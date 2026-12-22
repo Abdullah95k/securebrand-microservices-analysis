@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 03:57 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 12:03 (Iraq time).*
 
 ## Where it stands
 
@@ -1041,3 +1041,13 @@
   - **A post read again under its real ID** takes that ID in place, with its analysis, comments and files. It no longer counts twice, nothing is deleted, and it isn't analysed again unless its text changed.
   - **Limit:** if its text was edited meanwhile and no file matches, both records stay, as before.
   - No migration; no topic, field or schema changed.
+- **22 Dec, 04:02 Iraq time: documents only** (pull request #135, `b939bd4`).
+- **22 Dec, 11:51 Iraq time: the master asked for the speech server to be ready for a graphics card**, before a second server is ordered, and for a plan to test Iraqi and Kurdish speech.
+- **22 Dec: built, off by default** (pull request #136). With today's values the chart's output is unchanged, line for line.
+  - **`whisper.device: cuda`** runs the same server and model on an NVIDIA card. **It has never run on a real card:** the memory and speed figures are other people's tests and estimates, listed with their source in the runbook.
+  - **`whisper.concurrency`** sets how many videos a server takes at once (default 1).
+  - **`nodeSelector` and `tolerations`** for `whisper`, `faces` and `embed`.
+  - **CPU stays the default.** If the card's machine is away, videos wait, or near their deadline go on with their frames only, as today.
+  - **Kurdish isn't among Whisper's languages.** A Kurdish video without captions gets wrong, Arabic-looking text today, because production tells Whisper that every video is Arabic. Nothing is changed yet.
+  - **The speech test is a plan only** (`docs/analysis/evaluation.md`): 45 one-minute clips, people to write the correct text, under $1 of API cost. It waits for the owner.
+  - **Found on the way, fixed:** 9 of the chart checks in CI could never fail. All of them hold.

@@ -2,11 +2,25 @@
 An own speech-to-text server for videos without the platform's captions:
 Speaches (https://github.com/speaches-ai/speaches), OpenAI-compatible
 (POST /v1/audio/transcriptions), with one pinned Whisper model. The audio
-never leaves the cluster. Off by default (whisper.enabled).
+never leaves the cluster. On CPU, or on an NVIDIA graphics card
+(whisper.device). Off by default (whisper.enabled).
 */ -}}
 {{- if .Values.whisper.enabled }}
 {{- $w := .Values.whisper }}
 {{- $base := printf "%s-whisper" (include "sba.fullname" .) }}
+{{- if not (has $w.device (list "cpu" "cuda")) }}
+{{- fail (printf "whisper.device %q must be cpu or cuda" (toString $w.device)) }}
+{{- end }}
+{{- if lt (int $w.concurrency) 1 }}
+{{- fail "whisper.concurrency must be at least 1" }}
+{{- end }}
+{{- $cuda := eq $w.device "cuda" }}
+{{- $image := printf "%s@%s" $w.image.repository (ternary $w.cuda.image.digest $w.image.digest $cuda) }}
+{{- $resources := deepCopy (ternary $w.cuda.resources $w.resources $cuda) }}
+{{- if $cuda }}
+{{- /* A card is requested as a limit (Kubernetes sets the request to it). */}}
+{{- $_ := set $resources "limits" (merge (dict $w.cuda.gpu.resource (int $w.cuda.gpu.count)) (default (dict) $resources.limits)) }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -22,19 +36,22 @@ data:
 {{- /*
 One server per replica (whisper.replicas), each with its own Deployment,
 volume and Service: the model's volume is ReadWriteOnce, and the analysis
-sends each server one video at a time (analysis.providers.whisper.
-base_urls), which a shared Service can't do (it balances connections, not
-requests). The first keeps the names it had with one replica, so adding
-replicas leaves it running as it is.
+sends each server its own number of videos at a time
+(analysis.providers.whisper.base_urls), which a shared Service can't do (it
+balances connections, not requests). The first keeps the names it had with
+one replica, so adding replicas leaves it running as it is.
 */}}
 {{- range $i := until (int $w.replicas) }}
 {{- $name := ternary $base (printf "%s-%d" $base $i) (eq $i 0) }}
 {{- $component := ternary "whisper" (printf "whisper-%d" $i) (eq $i 0) }}
+{{- /* A volume per device: a node's local volume ties the pod to that node,
+so with the card's machine away, device: cpu needs one of its own. */}}
+{{- $volume := ternary (printf "%s-cuda" $name) $name $cuda }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: {{ $name }}
+  name: {{ $volume }}
   labels:
     {{- include "sba.labels" $ | nindent 4 }}
     app.kubernetes.io/component: {{ $component }}
@@ -73,6 +90,14 @@ spec:
       {{- with $.Values.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- if $cuda }}
+      {{- with $w.cuda.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      {{- end }}
+      {{- with include "sba.placement" $w | trim }}
+      {{- . | nindent 6 }}
+      {{- end }}
       # The image's own user (ubuntu, 1000); the volume is made writable
       # for it.
       securityContext:
@@ -85,7 +110,7 @@ spec:
         # Puts the pinned model revision on the volume, once; later
         # starts find it there.
         - name: model
-          image: "{{ $w.image.repository }}@{{ $w.image.digest }}"
+          image: {{ $image | quote }}
           command: ["python", "/scripts/whisper-model.py"]
           env:
             - {name: HF_HOME, value: /data/huggingface}
@@ -106,7 +131,7 @@ spec:
             - {name: tmp, mountPath: /tmp}
       containers:
         - name: whisper
-          image: "{{ $w.image.repository }}@{{ $w.image.digest }}"
+          image: {{ $image | quote }}
           env:
             - {name: HF_HOME, value: /data/huggingface}
             # Offline: the model is loaded only from the volume, at the
@@ -116,10 +141,16 @@ spec:
             - {name: HF_HUB_DISABLE_XET, value: "1"}
             - {name: ENABLE_UI, value: "false"}
             - {name: LOG_LEVEL, value: info}
-            - {name: WHISPER__INFERENCE_DEVICE, value: cpu}
-            - {name: WHISPER__COMPUTE_TYPE, value: {{ $w.computeType | quote }}}
+            - {name: WHISPER__INFERENCE_DEVICE, value: {{ $w.device }}}
+            - {name: WHISPER__COMPUTE_TYPE, value: {{ ternary $w.cuda.computeType $w.computeType $cuda | quote }}}
+            {{- if $cuda }}
+            # The driver compiles the server's GPU code for a card newer than
+            # it (Blackwell), on the first start; kept on the volume, so
+            # later starts don't wait for it.
+            - {name: CUDA_CACHE_PATH, value: /data/cuda-cache}
+            {{- end }}
             - {name: WHISPER__CPU_THREADS, value: {{ $w.cpuThreads | quote }}}
-            - {name: WHISPER__NUM_WORKERS, value: "1"}
+            - {name: WHISPER__NUM_WORKERS, value: {{ $w.concurrency | quote }}}
             # Keep the model in memory between videos.
             - {name: WHISPER__TTL, value: "-1"}
           ports:
@@ -143,7 +174,7 @@ spec:
             periodSeconds: 30
             timeoutSeconds: 10
             failureThreshold: 10
-          resources: {{- toYaml $w.resources | nindent 12 }}
+          resources: {{- toYaml $resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: ["ALL"]}
@@ -153,7 +184,7 @@ spec:
             - {name: scripts, mountPath: /scripts, readOnly: true}
       volumes:
         - name: data
-          persistentVolumeClaim: {claimName: {{ $name }}}
+          persistentVolumeClaim: {claimName: {{ $volume }}}
         - name: scripts
           configMap: {name: {{ $base }}-model}
         - name: tmp

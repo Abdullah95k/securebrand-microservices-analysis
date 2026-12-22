@@ -169,7 +169,9 @@ analysis:
     # An own speech-to-text server with an OpenAI-compatible API (for
     # example faster-whisper with Whisper large-v3-turbo). Cheaper than a
     # per-minute API above ~150M items a year (design section 16); used
-    # only if it passes the Iraqi-dialect transcription test.
+    # only if it passes the Iraqi-dialect transcription test. Several of them:
+    # base_urls (a list) in place of base_url, each taking per_server
+    # transcriptions at once (default 1).
     whisper:
       kind: openai_compat
       base_url: "http://whisper:8000/v1"
@@ -506,7 +508,10 @@ analysis:
       max_seconds: 600
       stt_provider: ""     # e.g. openai or whisper; "" = no transcript
       stt_language: ar
-      stt_concurrency: 1   # transcriptions at once (per media process)
+      # Transcriptions at once (per media process). A video holds its slot
+      # for its whole analysis; the chart raises it to what the whisper
+      # servers take together.
+      stt_concurrency: 1
       # A video that finds no speech-to-text slot this near its deadline is
       # analysed from its frames alone (transcript_source "none") instead of
       # expiring (0 = it always waits for a slot).

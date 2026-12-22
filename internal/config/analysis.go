@@ -615,9 +615,11 @@ type Provider struct {
 	Kind    string `koanf:"kind"`
 	BaseURL string `koanf:"base_url"`
 	// BaseURLs (openai_compat): a pool of identical speech-to-text servers
-	// (the chart's whisper replicas); each takes one transcription at a
-	// time. Set analysis.media.video.stt_concurrency to their number.
-	BaseURLs []string `koanf:"base_urls"`
+	// (the chart's whisper replicas); each takes PerServer transcriptions
+	// at a time (0 = one). Set analysis.media.video.stt_concurrency to what
+	// they take together.
+	BaseURLs  []string `koanf:"base_urls"`
+	PerServer int      `koanf:"per_server"`
 	// APIKey: set through SB_ANALYSIS_ANALYSIS__PROVIDERS__<NAME>__API_KEY or a
 	// secret config file, never in a committed file.
 	APIKey     string        `koanf:"api_key"`
@@ -951,6 +953,9 @@ func (a *Analysis) Validate() error {
 		if p.Kind == "openai_compat" && p.BaseURL == "" && len(p.BaseURLs) == 0 {
 			errs = append(errs, fmt.Errorf("analysis.providers.%s.base_url is required for openai_compat", name))
 		}
+		if p.PerServer < 0 {
+			errs = append(errs, fmt.Errorf("analysis.providers.%s.per_server must be >= 0", name))
+		}
 	}
 	if a.Comments.SampleShare <= 0 || a.Comments.SampleShare > 1 {
 		errs = append(errs, fmt.Errorf("analysis.comments.sample_share %v must be above 0 and at most 1", a.Comments.SampleShare))
@@ -1066,11 +1071,11 @@ func (a *Analysis) Validate() error {
 		if !ok {
 			errs = append(errs, fmt.Errorf("analysis.media.video.stt_provider %q is not in analysis.providers", a.Media.Video.STTProvider))
 		}
-		// A pool of servers takes one video each: fewer transcriptions at
-		// once than servers would leave some idle.
-		if n := len(p.BaseURLs); ok && n > 0 && a.Media.Video.STTConcurrency < n {
-			errs = append(errs, fmt.Errorf("analysis.media.video.stt_concurrency %d is below the %d servers of analysis.providers.%s.base_urls",
-				a.Media.Video.STTConcurrency, n, a.Media.Video.STTProvider))
+		// A pool of servers takes per_server videos each (one by default):
+		// fewer transcriptions at once would leave some idle.
+		if n := len(p.BaseURLs) * max(p.PerServer, 1); ok && n > 0 && a.Media.Video.STTConcurrency < n {
+			errs = append(errs, fmt.Errorf("analysis.media.video.stt_concurrency %d is below the %d transcriptions at once of analysis.providers.%s (%d servers in base_urls)",
+				a.Media.Video.STTConcurrency, n, a.Media.Video.STTProvider, len(p.BaseURLs)))
 		}
 	}
 	if _, err := time.LoadLocation(a.Timezone); err != nil {

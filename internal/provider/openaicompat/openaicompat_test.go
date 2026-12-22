@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -189,6 +190,55 @@ func TestTranscribePoolOneVideoPerServer(t *testing.T) {
 	}
 	if most[0].Load() != 1 || most[1].Load() != 1 || calls.Load() != 3 {
 		t.Fatalf("at most %d and %d at once, %d calls: want 1 per server, 3 calls", most[0].Load(), most[1].Load(), calls.Load())
+	}
+}
+
+// TestTranscribePoolSeveralPerServer: with PerServer, each server of the
+// pool takes that many transcriptions at a time (a graphics card runs several
+// on one model), and the next waits.
+func TestTranscribePoolSeveralPerServer(t *testing.T) {
+	release := make(chan struct{})
+	var busy, most [2]atomic.Int32
+	var calls atomic.Int32
+	var mu sync.Mutex
+	server := func(i int) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			most[i].Store(max(most[i].Load(), busy[i].Add(1)))
+			mu.Unlock()
+			calls.Add(1)
+			defer busy[i].Add(-1)
+			<-release
+			_, _ = io.WriteString(w, `{"text":"ok"}`)
+		}))
+	}
+	a, b := server(0), server(1)
+	defer a.Close()
+	defer b.Close()
+	p := New(Config{BaseURLs: []string{a.URL, b.URL}, PerServer: 3, TranscribeModel: "whisper-1"})
+	done := make(chan error, 8)
+	for range 8 {
+		go func() {
+			_, err := p.Transcribe(context.Background(), []byte("AUDIO"), "a.mp3", "ar")
+			done <- err
+		}()
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for calls.Load() < 6 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if calls.Load() != 6 || busy[0].Load() != 3 || busy[1].Load() != 3 {
+		t.Errorf("%d calls, busy %d and %d: want 3 on each server, 2 waiting", calls.Load(), busy[0].Load(), busy[1].Load())
+	}
+	close(release)
+	for range 8 {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	if most[0].Load() > 3 || most[1].Load() > 3 || calls.Load() != 8 {
+		t.Errorf("at most %d and %d at once, %d calls: want at most 3 per server, 8 calls", most[0].Load(), most[1].Load(), calls.Load())
 	}
 }
 

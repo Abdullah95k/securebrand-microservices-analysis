@@ -215,13 +215,13 @@ A comment stored before (or by an older version) keeps its stored reason, or non
 
 ## Speech-to-text
 
-Videos are transcribed by a speech-to-text server inside the cluster: **Speaches** with Whisper large-v3-turbo, CPU only. The chart's `whisper` component runs it, and production turns it on (the owner, 7 November 2026). The audio never leaves the cluster.
+Videos are transcribed by a speech-to-text server inside the cluster: **Speaches** with Whisper large-v3-turbo, on CPU (or on a graphics card, below). The chart's `whisper` component runs it, and production turns it on (the owner, 7 November 2026). The audio never leaves the cluster.
 
 - **Captions first:** a video whose post has the platform's captions uses them, and isn't sent to Whisper.
 - **More servers** (`whisper.replicas`; a second one is the owner's choice of 11 Nov, D-052):
   - Each server has its own Deployment, 10Gi volume (it downloads the 1.6 GB model once, from huggingface.co) and Service. The first keeps the names it had alone, so adding servers leaves it running.
   - The chart gives the analysis every server's address (`analysis.providers.whisper.base_urls`), and sets `stt_concurrency` to the number of servers.
-  - Each server gets one video at a time: a transcription waits for a free one. A shared Service balances connections, not requests, and connections are reused, so two videos could otherwise land on one server.
+  - Each server gets one video at a time (or `whisper.concurrency`): a transcription waits for a free one. A shared Service balances connections, not requests, and connections are reused, so two videos could otherwise land on one server.
   - Each server requests 2 CPU and 4Gi (limits 3 CPU and 6Gi). Throughput grows with the servers: about 1,000–2,000 TikTok videos a day each, at roughly real time.
   - **A server that can't be reached** (down, or a new replica not ready yet) leaves the pool, with `analysis: speech-to-text server unreachable` in the log. It is tried every 10 s and rejoins as soon as it accepts connections (`... answers again, back in the pool`).
     - A video waits up to 1 minute for a reachable server. If none comes, it goes back to the queue for `stt_retry_after` without losing a try, as when Whisper is busy. This also covers a single server during a restart.
@@ -236,7 +236,7 @@ Videos are transcribed by a speech-to-text server inside the cluster: **Speaches
 - **Trying failed videos again:** `sb-analysis media-retry --reason transcribe [--platform tiktok] [--since 120h] [--min-left 6h]` counts the media files that failed with that text in their error, and how many still have `--min-left` before their deadline. Add `--apply` to put those back from their first try. It prints counts only.
 - **A media job cut by a shutdown** (a deploy or restart) goes back to the queue at once without losing a try (since 11 Nov; before, it counted as a failure).
 - **Limits:**
-  - one transcription at a time per media process and server (`analysis.media.video.stt_concurrency`, raised by the chart to the number of servers);
+  - one transcription at a time per media process and server (`analysis.media.video.stt_concurrency`, raised by the chart to the number of servers times `whisper.concurrency`);
   - the first 10 minutes of a video at most (`max_seconds`).
   - A video that finds the slot taken waits `stt_wait` (5s), then goes back to the queue for `stt_retry_after` (2m) without counting a try: images keep flowing, and the file's deadline still applies.
 - **Slow by nature:** on shared CPUs, Whisper runs at about real time or slower.
@@ -255,11 +255,52 @@ Videos are transcribed by a speech-to-text server inside the cluster: **Speaches
 - **Alerts:**
   - `AnalysisVideoBacklogGrowing`: the video backlog has grown for an hour;
   - `AnalysisTranscriptionsFailing`: at least 3 speech-to-text calls failed in 30 minutes, more than 10% of them (since 13 Nov; any single error fired it before, often of a video that then succeeded).
-- **If it can't keep up:** the options are a smaller Whisper model, CPU-optimized nodes, or a speech-to-text API. Each is a cost choice for the owner.
+- **If it can't keep up:** the options are a graphics card (below), a smaller Whisper model, CPU-optimized nodes, or a speech-to-text API. Each is a cost choice for the owner.
 - **If it fails:**
   - look at the `…-whisper` pod: the init container's log shows the model download, the server's log the calls;
   - check the volume (`kubectl get pvc`);
   - check that `analysis.providers.whisper.base_url` (set by the chart) reaches the Service.
+
+### On a graphics card
+
+Built 22 December 2026, off by default, **never run on a real card yet**. The same server and model, with Speaches' CUDA image:
+
+```yaml
+whisper:
+  device: cuda
+  concurrency: 4                 # videos at once on the card
+  nodeSelector: {securebrand.io/node: gpu}    # your own label
+  tolerations: [{key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}]
+```
+
+- **What the machine needs:** an NVIDIA driver that knows the card, NVIDIA's container toolkit with a RuntimeClass (`whisper.cuda.runtimeClassName`, default `nvidia`; `""` if it is the default runtime), and the NVIDIA device plugin, which offers the card as `nvidia.com/gpu`. The image is about 4 GB to download (the CPU one: 0.85 GB).
+- **`whisper.cuda`** replaces the CPU's image digest, compute type and resources. The CPU's own values stay as they are.
+- **float16, not int8.** CTranslate2, the engine, turned int8 off for Blackwell cards (RTX PRO 4000, RTX 50) after errors, in a later version than this image has (4.5.0). With int8, this image would try it and fail.
+- **One card runs one server.** For more videos at once raise `concurrency`, not `replicas`: each replica asks for a card of its own and otherwise stays Pending.
+- **`concurrency` also sets how many videos the analysis works on.** A video holds its slot for its whole analysis (download, frames, the image model), so with a fast card the slots are the limit, not the card. Keep it below `analysis.media.workers` (production: 8), or no worker is left for images; for more, raise the workers with their memory (384 MiB each).
+- **Its own volume** (`…-whisper-cuda`), so going back to CPU doesn't depend on the card's machine. After a switch the other volume is no longer in the chart; it holds only the downloaded model.
+- **Placement:** `whisper`, `faces` and `embed` each take `nodeSelector` and `tolerations`, on CPU too (empty: anywhere).
+
+**If the card's machine is away:** nothing moves to CPU by itself. As with any whisper server that can't be reached, videos go back to the queue without losing a try, and within 6 hours of their deadline they are analysed from their frames alone. A video being transcribed at that moment fails after at most `timeout` (20 minutes) and loses one try. To transcribe on CPU meanwhile, set `device: cpu`, `concurrency: 1` and a placement that exists; the model is downloaded again (1.6 GB).
+
+**What a 24 GB card allows** (nothing here was measured by us):
+
+| Figure | Value | From |
+|---|---|---|
+| Memory, one video at a time, float16 | 2.5 GB | Measured by others on an RTX 2080 Ti ([model page, discussion 3](https://huggingface.co/deepdml/faster-whisper-large-v3-turbo-ct2/discussions/3)) |
+| Speed, one video at a time, float16 | 13 minutes of audio in 19 s, about 40 times real time | The same test |
+| Memory, 4 at once | about 5–6 GB, at most 10 GB | Estimate: the weights (1.6 GB) are shared, each worker adds up to 0.9 GB; at most = nothing shared |
+| Memory, 8 at once | about 9 GB, at most 20 GB | The same estimate |
+| Speed on an RTX PRO 4000 Blackwell SFF | about 20 times real time, a one-minute video in 3 s | Estimate: half the above, for short videos and a card with less memory bandwidth |
+| 7,700 one-minute videos | about 6.5 hours of the card a day | From that estimate |
+| Videos a day by slots | about 5,800 per slot, 23,000 with 4 | Estimate: 15 s a video for its whole analysis |
+
+So start with `concurrency: 4`. One at a time would probably fall short of 7,700 a day, because of the slot and not the card; more than 4 on one card may bring nothing (CTranslate2's documentation: more workers on one card don't always add speed).
+
+**Check on the card first, before relying on it:**
+1. The pod becomes Ready: its startup check transcribes a second of silence on the card, so it proves that the card, the driver and float16 work together. The first start is slower: this image has no ready-made code for Blackwell, so the driver compiles it, and keeps it on the volume.
+2. `nvidia-smi` while 4 videos run: the memory used.
+3. `sb_analysis_transcriptions_total{outcome}` and the video backlog over a day.
 
 ## Dead letters
 

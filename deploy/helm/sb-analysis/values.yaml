@@ -111,16 +111,30 @@ components:
     pdb: {}
 
 # An own speech-to-text server for videos without the platform's captions:
-# Speaches (OpenAI-compatible) with one pinned Whisper model, CPU only. When
-# on, analysis.providers.whisper points at it; set
-# analysis.media.video.stt_provider: whisper to use it. Off by default.
+# Speaches (OpenAI-compatible) with one pinned Whisper model, on CPU or on
+# an NVIDIA graphics card (device). When on, analysis.providers.whisper
+# points at it; set analysis.media.video.stt_provider: whisper to use it.
+# Off by default.
 whisper:
   enabled: false
   # Servers, each with its own pod, volume (the model, downloaded once) and
-  # Service; the analysis sends each one video at a time, so N servers
-  # transcribe N videos at once (analysis.media.video.stt_concurrency is set
-  # to N). The first keeps the names it had alone.
+  # Service. The analysis sends each one "concurrency" videos at a time, so N
+  # servers transcribe N times that many at once
+  # (analysis.media.video.stt_concurrency is raised to it). The first keeps
+  # the names it had alone.
   replicas: 1
+  # cpu, or cuda: an NVIDIA graphics card, with the values under cuda below
+  # in place of image.digest, computeType and resources. Each device has its
+  # own volume, so going back to cpu doesn't depend on the card's machine.
+  # docs/runbooks/analysis.md, "On a graphics card".
+  device: cpu
+  # Videos one server transcribes at once (WHISPER__NUM_WORKERS): 1 on CPU,
+  # where each would take cpuThreads more. A slot is held for the video's
+  # whole analysis, not only its transcription.
+  concurrency: 1
+  # Where the servers may run (empty: anywhere).
+  nodeSelector: {}
+  tolerations: []
   image:
     repository: ghcr.io/speaches-ai/speaches
     # 0.8.3-cpu, pinned by digest (third-party images run by digest).
@@ -135,6 +149,26 @@ whisper:
   resources:
     requests: {cpu: "2", memory: 4Gi}
     limits: {cpu: "3", memory: 6Gi}
+  # With device: cuda only.
+  cuda:
+    image:
+      # 0.8.3-cuda (CUDA 12.9), the same version as the CPU image. Not
+      # 0.8.3-cuda-12.6.3: CUDA 12.6 is older than the Blackwell cards.
+      digest: sha256:9abc6968a883e77ead9286c38a6ccf3139dcad518b783deeebb7be2ced50e972
+    # float16, not int8: this image's CTranslate2 (4.5.0) takes int8 on a
+    # Blackwell card (RTX PRO 4000, RTX 50) and then fails
+    # (CTranslate2 #1865), and the model's own weights are float16.
+    computeType: float16
+    # Requested by each server: the name the NVIDIA device plugin gives the
+    # node's cards.
+    gpu: {resource: nvidia.com/gpu, count: 1}
+    # The RuntimeClass of NVIDIA's container runtime ("" = the cluster's
+    # default runtime).
+    runtimeClassName: nvidia
+    # The speech filter, decoding and spectrograms still run on CPU.
+    resources:
+      requests: {cpu: "2", memory: 4Gi}
+      limits: {memory: 8Gi}
   # The init container that downloads the model once (streamed to the
   # volume; the limit leaves room for the page cache of a 1.6 GB file).
   modelResources:
@@ -168,6 +202,9 @@ embed:
   resources:
     requests: {cpu: "4", memory: 5Gi}
     limits: {memory: 6Gi}
+  # Where the server may run (empty: anywhere).
+  nodeSelector: {}
+  tolerations: []
   # Up to an hour for the first start's download (startup probe every 20 s).
   startupFailureThreshold: 180
 
@@ -201,6 +238,9 @@ faces:
   resources:
     requests: {cpu: "1", memory: 1Gi}
     limits: {memory: 1536Mi}
+  # Where the servers may run (empty: anywhere).
+  nodeSelector: {}
+  tolerations: []
   # The crops' bucket name, a key of platformCredentials.secret (the master:
   # securebrand-prod-faces, analysis's S3 key reads and writes it). Read only
   # with platformCredentials.enabled; optional, so the pods start without it

@@ -33,7 +33,8 @@ type Provider struct {
 	maxRetries      int
 	transcribeModel string
 	// servers holds the free, reachable speech-to-text servers of a pool
-	// (BaseURLs), nil without one. A server that can't be reached is out
+	// (BaseURLs), each as often as it takes transcriptions at once; nil
+	// without one. A server that can't be reached is out
 	// of it until it accepts connections again.
 	servers    chan string
 	serverWait time.Duration
@@ -45,10 +46,11 @@ type Config struct {
 	Name    string
 	BaseURL string
 	// BaseURLs, when set, is a pool of identical speech-to-text servers
-	// (self-hosted Whisper replicas): each takes one transcription at a
-	// time, and a transcription waits for a free one. Chat completions use
-	// BaseURL, or the first of them.
-	BaseURLs []string
+	// (self-hosted Whisper replicas): each takes PerServer transcriptions
+	// at a time (one by default), and a transcription waits for a free one.
+	// Chat completions use BaseURL, or the first of them.
+	BaseURLs  []string
+	PerServer int
 	// ServerWait is how long a transcription waits for a free, reachable
 	// server of the pool (1 minute by default); ProbeEvery, how often a
 	// server that couldn't be reached is tried again (10 s by default).
@@ -81,9 +83,12 @@ func New(cfg Config) *Provider {
 		p.probeEvery = 10 * time.Second
 	}
 	if len(cfg.BaseURLs) > 0 {
-		p.servers = make(chan string, len(cfg.BaseURLs))
-		for _, u := range cfg.BaseURLs {
-			p.servers <- strings.TrimRight(u, "/")
+		each := max(cfg.PerServer, 1)
+		p.servers = make(chan string, each*len(cfg.BaseURLs))
+		for range each {
+			for _, u := range cfg.BaseURLs {
+				p.servers <- strings.TrimRight(u, "/")
+			}
 		}
 		if p.baseURL == "" {
 			p.baseURL = strings.TrimRight(cfg.BaseURLs[0], "/")
@@ -238,8 +243,8 @@ func (p *Provider) Transcribe(ctx context.Context, audio []byte, filename, langu
 		return out.Text, nil
 	}
 	// A pool: wait for a free server, so each transcribes one video at a
-	// time (a Service balances connections, not requests, and connections
-	// are reused, so two videos could otherwise land on one server). A
+	// time, or PerServer (a Service balances connections, not requests, and
+	// connections are reused, so more could otherwise land on one server). A
 	// server that can't be reached (down, or not ready yet) leaves the pool
 	// until it accepts connections again, and the video waits for another:
 	// at most serverWait in all, then ErrUnavailable, so the caller tries

@@ -144,9 +144,32 @@ The recommendation, with the measured yearly cost at 100M / 300M / 1B items, goe
 
 ## Speech-to-text (videos)
 
-Iraqi-dialect transcription quality is unknown, so measure it before choosing:
-1. Collect 20-30 short public videos with speech.
-2. Write reference transcripts.
-3. Compare the word error rate of `gpt-4o-mini-transcribe` (OpenAI-compatible), Gemini 3.5 Transcribe, and an own Whisper large-v3-turbo server (faster-whisper with an OpenAI-compatible API; provider `whisper` in `configs/default.yaml`).
+Iraqi-dialect transcription quality is unknown, so measure it before choosing. **This is a plan: nothing below is built or paid for without the owner's yes.**
 
-Above ~150M text items a year the own server is the cheaper option (~$2k a year against ~$3.9k on Gemini 3.5 Transcribe at 300M items, ~$13k at 1B; design section 9). It is chosen only if its word error rate is close to the best API's. This harness does not automate the comparison yet.
+**Languages** (checked 22 December 2026):
+
+| | Iraqi Arabic | Kurdish |
+|---|---|---|
+| Whisper (every size) | "Arabic", no dialects | **Not among its 100 languages**, neither Sorani nor Kurmanji (the list in faster-whisper's source) |
+| Gemini 3.5 Transcribe | Its table lists Arabic (Egypt) only | Not listed |
+| OpenAI `gpt-transcribe` | not checked | not checked |
+| Google Chirp 2 | not checked | Sorani (`ckb-IQ`) |
+| ElevenLabs Scribe | not checked | Sorani, no Kurmanji found |
+
+The Whisper row is read from the source. The others come from search results of the providers' pages, which this environment can't open: check them before spending anything.
+
+**A Kurdish video without captions today:** production tells Whisper that every video is Arabic (`stt_language: ar`), so it writes Arabic-looking text for Kurdish speech. That text is stored as the transcript, marked `ar`, and given to the image model as what was said. So it is likely wrong, and nothing marks it as doubtful. How many videos this concerns isn't measured. A video with the platform's captions isn't affected.
+
+**The test:**
+1. **Clips:** 30 public Iraqi videos of about a minute, without captions (news, street interviews, comedy, adverts; Baghdad, Mosul, Basra), and 15 Kurdish ones (10 Sorani, 5 Kurmanji).
+2. **The correct text, written by people:** a native Iraqi speaker for the 30, and a Kurdish speaker for each Kurdish dialect. They type it without seeing a machine's version, which would pull them towards it. About 3–5 hours for the Iraqi clips and 2–3 for the Kurdish ones (estimate). A second person checks 10 clips.
+3. **Compared:** the own Whisper large-v3-turbo, OpenAI's `gpt-transcribe` and Gemini 3.5 Transcribe; for Kurdish also Chirp 2 or Scribe. `gpt-4o-mini-transcribe`, named here before, is due to be shut down on 26 February 2027 (OpenAI's deprecations page, from search results).
+4. **Scores:** word and character error rate after our own text normalisation (dialect has no fixed spelling), and the share of the spoken brand, person and place names that came through. The names matter most to us.
+5. **Cost:** 45 minutes of audio at $0.0051 a minute (Gemini) and $0.0045 (`gpt-transcribe`, from search results) is about $0.45 in all, so under $1. Whisper costs nothing. Chirp and Scribe: price not checked, 15 minutes each.
+6. **To build:** a small `sb-eval` command that runs the clips and scores them.
+
+With about 4,000 spoken Iraqi words, a gap of under roughly 5 points between two services doesn't decide anything (estimate).
+
+**For the owner to decide first:** the test sends the clips' sound to outside companies, while today no audio leaves our systems (decision 20); and it needs people to write the text (decisions 8–9 said no human labeller). The clips and their text never go into git.
+
+Above ~150M text items a year the own server is the cheaper option (~$2k a year against ~$3.9k on Gemini 3.5 Transcribe at 300M items, ~$13k at 1B; design section 9). It is chosen only if its word error rate is close to the best API's.

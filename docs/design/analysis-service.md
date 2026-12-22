@@ -395,7 +395,7 @@ Ingest scales on Kafka lag (KEDA). Pipeline workers are I/O-bound: one or two re
 | Option | Cost |
 |---|---|
 | Gemini 3.5 Transcribe (Vertex) | **$0.0051** a minute (official) |
-| OpenAI `gpt-4o-mini-transcribe` | ~$0.003 a minute (third-party figure, unverified) |
+| OpenAI `gpt-4o-mini-transcribe` | ~$0.003 a minute (third-party figure, unverified). To be shut down on 26 February 2027; OpenAI names `gpt-transcribe` instead, $0.0045 a minute (both from search results, 22 Dec 2026) |
 | `gpt-4o-transcribe` | ~$0.006 a minute (unverified) |
 | Own Whisper large-v3-turbo server (faster-whisper, int8, OpenAI-compatible API, e.g. [`deepdml/faster-whisper-large-v3-turbo-ct2`](https://hf.co/deepdml/faster-whisper-large-v3-turbo-ct2)) on one 8-CPU machine | a fixed ~$2k a year (estimate) |
 
@@ -403,6 +403,8 @@ Ingest scales on Kafka lag (KEDA). Pipeline workers are I/O-bound: one or two re
 - **Own server:** faster-whisper runs large-v2 at ~7-8x real time with int8 on 8 CPU threads (its published benchmark). The turbo model has 4 decoder layers instead of 32 and is faster still. One 8-CPU machine should therefore keep up with the ~43k audio hours a year of 1B items; this is an estimate, and a load test confirms it before use.
 - **Break-even:** ~400k audio minutes a year, i.e. ~150M text items. Below that the API is cheaper and needs no server.
 - **Dialect quality is unknown for both,** and Whisper-class models are weaker on dialects. The evaluation therefore transcribes 20-30 clips with reference transcripts (word error rate) before choosing. Public Iraqi fine-tunes of Whisper exist on Hugging Face but are unproven (a handful of downloads).
+- **Kurdish isn't among Whisper's languages,** so a Kurdish video without captions gets Arabic-looking text today. The test's plan: [evaluation.md](../analysis/evaluation.md), "Speech-to-text".
+- **On a graphics card:** the chart can run the own server on one (`whisper.device: cuda`, off by default); figures and checks in the [runbook](../runbooks/analysis.md), "On a graphics card".
 - **If the transcriber fails,** the video job is retried (up to `media.max_tries`, then acknowledged `FAILED_RETRYABLE` so the producer re-announces the file). An outage of the own server therefore delays videos within the file's lifetime; it does not lose them.
 
 ## 10. Re-analysis (selective, budgeted)

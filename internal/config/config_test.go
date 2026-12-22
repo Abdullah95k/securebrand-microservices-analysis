@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -115,6 +116,43 @@ func TestMediaRecentFirst(t *testing.T) {
 	c.Analysis.Media.RecentFirst = 6 * time.Hour
 	if err := c.Validate(); err != nil {
 		t.Errorf("recent_first 6h refused: %v", err)
+	}
+}
+
+// A pool of speech-to-text servers needs as many transcriptions at once as
+// its servers take together: one each, or per_server each.
+func TestSpeechPoolConcurrency(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Analysis.Media.Video.STTProvider = "whisper"
+	p := c.Analysis.Providers["whisper"]
+	if p.PerServer != 0 || len(p.BaseURLs) != 0 || c.Analysis.Media.Video.STTConcurrency != 1 {
+		t.Fatalf("defaults per_server %d, %d base_urls, stt_concurrency %d; want 0, none, 1", p.PerServer, len(p.BaseURLs), c.Analysis.Media.Video.STTConcurrency)
+	}
+	for _, tc := range []struct {
+		servers, perServer, atOnce int
+		ok                         bool
+	}{
+		{0, 0, 1, true}, // one server, straight to base_url
+		{0, 0, 4, true}, // the same on a graphics card, 4 at once
+		{2, 0, 2, true},
+		{2, 0, 1, false},
+		{2, 4, 8, true},
+		{2, 4, 7, false},
+		{2, -1, 2, false},
+	} {
+		p.BaseURLs = make([]string, tc.servers)
+		for i := range p.BaseURLs {
+			p.BaseURLs[i] = fmt.Sprintf("http://whisper-%d:8000/v1", i)
+		}
+		p.PerServer = tc.perServer
+		c.Analysis.Providers["whisper"] = p
+		c.Analysis.Media.Video.STTConcurrency = tc.atOnce
+		if err := c.Validate(); (err == nil) != tc.ok {
+			t.Errorf("%d servers, per_server %d, stt_concurrency %d: error %v, want accepted %v", tc.servers, tc.perServer, tc.atOnce, err, tc.ok)
+		}
 	}
 }
 
