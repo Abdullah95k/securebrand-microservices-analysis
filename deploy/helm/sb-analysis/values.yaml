@@ -241,6 +241,11 @@ modelServers: {}
 # Whisper. Empty: back to config.analysis.media.video.stt_provider. The
 # whisper servers aren't touched, so either way back is this one value.
 speechServer: ""
+# A test before that switch: another server under modelServers, which hears
+# some of the videos too (config.analysis.media.video.compare: 30 of them, or
+# 72 hours), so that a person can compare both texts. It changes no result.
+# Empty: off.
+speechCompare: ""
 modelServerDefaults:
   # cpu, or cuda: an NVIDIA graphics card, with the values under cuda below.
   device: cpu
@@ -259,9 +264,10 @@ modelServerDefaults:
   env: {}
   # Whether the server speaks OpenAI's API and becomes a provider.
   provider: true
-  # Used only for the server speechServer names: the longest sound, in
-  # seconds, the model takes at a time. The workers then cut a video's sound
-  # into such pieces (analysis.media.video.stt_split_seconds). 0: whole.
+  # Used only for the servers speechServer and speechCompare name: the longest
+  # sound, in seconds, the model takes at a time. The workers then cut a
+  # video's sound into such pieces (analysis.media.video.stt_split_seconds).
+  # 0: whole.
   splitSeconds: 0
   # The container's port (the Service's is always 8000) and health check.
   port: 8000

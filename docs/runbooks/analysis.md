@@ -353,9 +353,7 @@ Built 22 December 2026 (the master's request), **off by default: Whisper writes 
 
 **Tested on 22 December 2026 with public clips in a development container** ([`evaluation.md`](../analysis/evaluation.md), "The converted models"): with this engine both are as accurate as the published models. The large one makes about 3 points fewer word errors, but is slow on a processor (1.7 to 1.8 times real time with 4 cores, nano 4.9 to 5.8). When to switch is the owner's last yes, after the checks below.
 
-**Before the switch, on the real server:**
-- the speed, and the memory next to its limit;
-- about 30 of our own videos, some with loud music, next to Whisper's transcripts, read by someone who understands Iraqi. `sb-eval speech --url ... --split 34` sends clips the way the workers do.
+**Before the switch, on the real server:** the speed, the memory next to its limit, and 30 of our own videos next to Whisper's transcripts, read by someone who understands Iraqi. "The check before the switch" below gives all three.
 
 **To switch:**
 1. Start the server: `modelServers.cohere.enabled: true`. It downloads the model once (about half a gigabyte; the large one 2.3 GB) and becomes Ready. Whisper still does the work.
@@ -379,6 +377,67 @@ Built 22 December 2026 (the master's request), **off by default: Whisper writes 
 - **A server that is off can't be named:** the chart refuses to render, so a half-made change never reaches the workers.
 - **Both models are Arabic here:** `stt_language: ar` is sent as for Whisper; empty lets the model tell the language itself.
 - **On a graphics card later:** `device: cuda` with llama.cpp's CUDA image, or vLLM, in the same entry. The switch doesn't change.
+
+### The check before the switch
+
+Built 22 December 2026 (the master's yes), **off by default**. While Whisper does its work as always, the other model hears some of the same videos too. A person then says which text is better. Nothing that is stored or published for a video changes.
+
+It needs 2 processors (up to 4), 2 GiB of memory (up to 5) and 5 GB of disk for the small model while it runs.
+
+**1. Start the server:** `modelServers.cohere.enabled: true`. Then wait until it is Ready (the model is downloaded once):
+
+```bash
+kubectl -n analysis rollout status deploy/<release>-model-cohere --timeout=30m
+```
+
+**2. Start the comparison:** `speechCompare: cohere`. The chart refuses a server that is off.
+
+**3. See how far it is:** counts and speeds only, both models on the same videos.
+
+```bash
+ssh root@SERVER "k3s kubectl -n analysis exec deploy/<release>-analysis -- sb-analysis speech-compare report"
+```
+
+**4. The memory:** the most the server has used, in bytes (its limit is 5 GiB; the figure can include the model's file in the cache).
+
+```bash
+ssh root@SERVER "k3s kubectl -n analysis exec deploy/<release>-model-cohere -c model-server -- cat /sys/fs/cgroup/memory.peak"
+```
+
+**5. Get the reader's page,** from a computer with the server's SSH key. Only the page goes to standard output; every message goes to standard error.
+
+```bash
+ssh root@SERVER "k3s kubectl -n analysis exec deploy/<release>-analysis -- sb-analysis speech-compare sheet" > speech-sheet.html
+```
+
+- It is one file that loads nothing from outside, in Arabic, for a computer or a phone. Each video has a link to its post, both texts as A and B, and four answers: A, B, equal, both bad. Which model is A changes from video to video, and the page doesn't say.
+- **It holds what people said.** Keep it on that computer, out of git and chats and off GitHub, and delete it when the marks are sent.
+- An error, or no video yet: the file stays empty and the reason is on the screen.
+
+**6. The marks:** the page makes one line, such as `1A 2= 3B 4x`, with no text of any video. It can be sent in a chat.
+
+```bash
+ssh root@SERVER "k3s kubectl -n analysis exec deploy/<release>-analysis -- sb-analysis speech-compare score '1A 2= 3B 4x'"
+```
+
+It says how often each model won, and in words whether that decides it. With 30 videos only a clear difference shows: if one text is better in all 30, one model needs 21 of them. With 20 such videos it needs 15.
+
+**7. Turn it off:** `speechCompare: ""`, and `modelServers.cohere.enabled: false` unless the switch comes next.
+
+**Which videos** (the master, 22 December):
+- Whisper found speech in it. Platform captions, and videos that are probably Kurdish, aren't compared.
+- At most 2 per account.
+- At least 8 of the 30 longer than a minute, and at least 8 with music or noise behind the speech. The last places are kept for these. **Music can't be told from a crowd or traffic:** the check looks at whether something fills the pauses between words. On public recordings with their own music and noise mixed in, it found 7 in 10 at 10 dB under the voice, and was wrong about 1 in 20 without them.
+- At most 3 minutes long, because a person listens to all of them, and with a post that can be linked.
+
+**When it waits or stops:**
+- One video at a time, over all workers. While the model is busy, other videos are left out, so it never has a queue.
+- While more than 5 videos wait for Whisper, no video is sent to it. If the queue never gets that short, the comparison never begins, and `report` says how many wait.
+- It stops at 30 videos, or 72 hours after the first one. An erased video makes its place free again; its number isn't used twice.
+- `sb_analysis_speech_comparisons_total{outcome}` counts it all: `ok`, `failed`, `timeout`, and why the others were left out (`busy`, `behind`, `account_full`, `kind_full`, `not_suitable`, `over`, `unreachable`).
+- To run it again with more videos: raise `config.analysis.media.video.compare.videos` (at most 100) and `stop_after`, which counts from the first video.
+
+**What is kept:** `analysis.speech_comparisons` holds both texts, both times, the length, and which text the page calls A. No account ID is in it. Each row goes with its video's analysis, so an erasure that removes one removes the other. Only `sheet` prints a text; logs, metrics, `report` and `score` never do.
 
 ## Model servers of our own
 

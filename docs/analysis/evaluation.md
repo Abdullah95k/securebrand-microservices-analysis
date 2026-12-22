@@ -376,6 +376,11 @@ The figures above come from the published models run with their own code. In pro
 **Built on 22 December,** off by default (`analysis.media.video.stt_split_seconds`, package `internal/speech`): its cuts are the same as in this test, sample by sample, in all 67 sound files. `sb-eval speech --split 34` sends clips the same way. Nano is proposed as the first one to switch to, because of the cores; the owner decides.
 - **Measured with the worker's own code** (nano, all 106 clips and stretches): 31.9% word errors (28.2 to 36.1), as in the test (0.0 points apart, −0.2 to 0.3). No text on the 6 clips without speech, and 59 words on 4 of the 40 stretches without speech (57 in the test). None of the 165 pieces reached the text limit, and none failed.
 
+**The last check before the switch** compares both on 30 of our own videos, on the real server: "The check before the switch" in [the runbook](../runbooks/analysis.md). It wants 8 with music or noise behind the speech, so that had to be told from the sound:
+- **The measure:** speech falls quiet between words, and something behind it fills those pauses. A video counts as loud when its quiet moments (10th percentile of 20 ms levels) are less than 20 dB under its loud ones (95th).
+- **Tried on 91 to 98 stretches of 45 seconds** from the public recordings, with their own music and noise mixed under the speech: it finds 80% of them at 5 dB under the voice, 68% at 10 dB, 34% at 15 dB. Without anything mixed in it says loud for 4 to 5%, and some of those may really be. Stretches of 8 to 30 seconds give much the same.
+- **It can't tell music from a crowd or traffic.** That would need another model.
+
 ```bash
 sb-eval speech --clips clips.jsonl --out transcripts.jsonl --url http://127.0.0.1:8000/v1 --model <model> --system <name in the report>
 ```

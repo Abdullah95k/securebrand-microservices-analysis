@@ -142,6 +142,7 @@ All tables are empty today.
 | `outbox` | Records waiting to be published | Transient |
 | `media_jobs`, `media_analyses` | Media work and its latest result, with its published version (migration 00028, D-098 E2) | 1 per media file |
 | `media_comparisons` | A test (D-108, off by default): a second model's reading of the same images, beside the answer that counts; no account IDs | At most 1,000 |
+| `speech_comparisons`, `speech_comparison_runs` | A test (22 Dec, off by default; migration 00051): a second speech model's transcript of some videos beside today's, and since when each test runs; no account IDs; goes with the video's analysis | 30 a test |
 | `face_files`, `face_media`, `faces`, `face_groups`, `persons`, `face_proposals`, `face_actions`, `face_crop_deletes`, `face_avatar_days` | Faces (REQ-028, off in production): files looked at, faces kept with their vectors, unknown groups, known people, proposals, every action taken on them with who and its undo (migration 00029), crops to delete, the avatars' daily cap. `faces` and `face_groups` are made at start when faces are on | About 0.8 faces per image (an assumption until measured) |
 | `entities`, `entity_aliases`, `entity_candidates`, `clients`, `client_entities`, `client_sources`, `client_roles` | Entity registry and its growth, client tracking, read-only agent roles | Small |
 | `topics`, `topic_aliases`, `taxonomy_versions` | The growing topic list and its versions | Small |
