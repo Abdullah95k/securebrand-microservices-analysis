@@ -70,7 +70,12 @@ type Problems struct {
 	FixedValues     int
 	DuplicateItems  int
 	UnexpectedItems int
+	// Dropped names the values of a screenshot or a news card that failed a
+	// check, such as a number that isn't in the image's text.
+	Dropped []string
 }
+
+func (p *Problems) drop(field string) { p.Dropped = append(p.Dropped, field) }
 
 // ExtractJSON returns the outermost JSON object of an answer, tolerating
 // code fences and text around it (some OpenAI-compatible servers add them).
@@ -322,7 +327,8 @@ func Entities(in []entityOut, reg *entities.Registry, ppl int, p *Problems) ([]c
 	return out, ppl
 }
 
-// ParseMedia validates an image or video answer.
+// ParseMedia validates an image or video answer. A screenshot or a news
+// card is read when the answer has one, that is, when it was asked for.
 func ParseMedia(raw string, tax *taxonomy.Taxonomy, reg *entities.Registry) (core.MediaResult, Problems, error) {
 	var p Problems
 	js, err := ExtractJSON(raw)
@@ -345,6 +351,8 @@ func ParseMedia(raw string, tax *taxonomy.Taxonomy, reg *entities.Registry) (cor
 		Ents   []entityOut `json:"ents"`
 		Topics []string    `json:"topics"`
 		Flags  []string    `json:"flags"`
+		Shot   []shotOut   `json:"shot"`
+		Card   []cardOut   `json:"card"`
 	}
 	if err := json.Unmarshal([]byte(js), &o); err != nil {
 		return core.MediaResult{}, p, fmt.Errorf("%w: %w", ErrInvalidJSON, err)
@@ -391,6 +399,14 @@ func ParseMedia(raw string, tax *taxonomy.Taxonomy, reg *entities.Registry) (cor
 			p.FixedValues++
 		}
 	}
+	r.Screenshot = screenshot(o.Shot, o.OCR, reg, &p)
+	public := map[string]bool{}
+	for _, e := range o.Ents {
+		if isPublic(e.Type) {
+			public[textnorm.Normalize(e.Name)] = true
+		}
+	}
+	r.NewsCard = newsCard(o.Card, o.OCR, public, reg, &p)
 	return r, p, nil
 }
 

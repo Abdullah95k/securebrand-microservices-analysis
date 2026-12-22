@@ -24,6 +24,8 @@ type Provider struct {
 	Fail func(req provider.Request) error
 	// Refuse, when set, makes the provider refuse matching requests.
 	Refuse func(req provider.Request) bool
+	// Media, when set, answers the image and video requests.
+	Media func(req provider.Request) string
 	// Drop, when set, leaves item i out of a text answer.
 	Drop func(i int) bool
 	// Transcribing, when set, runs inside Transcribe (tests hold a
@@ -83,7 +85,9 @@ func (p *Provider) Complete(_ context.Context, req provider.Request) (*provider.
 	case req.SchemaName == "keyword_variants":
 		r.Text = keywordsAnswer(req)
 	case len(req.Images) > 0 || req.SchemaName == "media":
-		r.Text = mediaAnswer(req)
+		if r.Text = mediaAnswer(req); p.Media != nil {
+			r.Text = p.Media(req)
+		}
 	default:
 		r.Text = p.textAnswer(req)
 	}

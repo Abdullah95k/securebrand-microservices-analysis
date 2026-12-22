@@ -35,7 +35,7 @@ var (
 	AnalysisTokens       = analysisCounter("tokens_total", "Tokens by model, route and kind (input, output, cache_read, cache_write).", "model", "route", "kind")
 	AnalysisCostUSD      = analysisCounter("cost_usd_total", "Spend in USD at list prices, by model and route.", "model", "route")
 	AnalysisFallbacks    = analysisCounter("fallback_total", "Requests served by a route's fallback provider.", "route")
-	AnalysisRepairs      = analysisCounter("output_repairs_total", "Values validation had to fix or drop (invalid_topic, private_person, fixed_value, duplicate_item, unexpected_item).", "route", "kind")
+	AnalysisRepairs      = analysisCounter("output_repairs_total", "Values validation had to fix or drop (invalid_topic, private_person, fixed_value, duplicate_item, unexpected_item; for images and videos dropped_*: a screenshot's or news card's value that failed a check).", "route", "kind")
 	AnalysisRefusals     = analysisCounter("refusals_total", "Requests the model refused.", "route", "model")
 	AnalysisRateFallback = analysisCounter("rate_limit_fallback_total", "Requests limited per process because Valkey, which shares the limit, was unreachable.", "provider")
 	AnalysisFollowUps    = analysisCounter("follow_ups_total", "Items queued for escalation or audit.", "route")
@@ -58,6 +58,8 @@ var (
 
 	// Media.
 	AnalysisMedia        = analysisCounter("media_total", "Media jobs by kind and outcome (analyzed, reused, skipped, failed_retry, failed_permanent; waiting_for_post: put back until its post is stored; provider_unavailable: the provider's circuit was open, put back without a try; unknown_format: an image in a known format not read yet (HEIC, AVIF...), put back for 6 h without a try; no_location: an announcement without a bucket or key, not queued).", "kind", "outcome")
+	AnalysisScreenshots  = analysisCounter("screenshots_total", "Customers' screenshots found in images and videos, by kind.", "kind")
+	AnalysisNewsCards    = analysisCounter("news_cards_total", "News and quote cards found in images and videos, by kind.", "kind")
 	AnalysisMediaAtRisk  = analysisGauge("media_ttl_at_risk", "Pending media jobs within 6h of deletion.")
 	AnalysisMediaPending = analysisGaugeVec("media_pending", "Media jobs waiting to be analysed, by type (image, video).", "type")
 	// QR codes in images and videos (D-109).

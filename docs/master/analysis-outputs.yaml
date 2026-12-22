@@ -81,6 +81,8 @@ messages:
       - {name: author_name, meaning: "that author's display name (latest known)", type: text, example: Ali K, present: sometimes, personal_data: true}
       - {name: people_count, meaning: "people visible (never identified)", type: int32, example: 2, present: always}
       - {name: qr_codes, meaning: "QR codes, each once, read by a library, not by the AI; since contracts v1.14.0 (D-109)", type: "list of QrCode", example: [{kind: QR_KIND_LINK, content: "https://example.iq/offer", domain: example.iq}], present: "sometimes (analysis.media.qr on; off by default)"}
+      - {name: screenshot, meaning: "a customer's screenshot of a problem, or of a speed test; since contracts v1.14.0 (D-109)", type: CustomerScreenshot, example: {kind: SCREENSHOT_KIND_SPEED_TEST, download_mbps: 1.5, confidence: 0.9}, present: "sometimes (analysis.media.screenshots on; off by default)"}
+      - {name: news_card, meaning: "a designed news or quote card: what it says, never whether it is real; since contracts v1.14.0 (D-109)", type: NewsCard, example: {kind: NEWS_CARD_KIND_NEWS, claimed_name: "Example News", headline: "Three new bridges open", confidence: 0.8}, present: "sometimes (analysis.media.news_cards on; off by default)"}
       - {name: sentiment, meaning: "sentiment of the image's message (no calibrated confidence)", type: Sentiment, example: {label: positive, score: 0.5, confidence: 0.7}, present: always}
       - {name: entities, meaning: "entities shown, written or spoken", type: "list of EntityMention (origin image or video)", present: sometimes, notes: "matched_by always ai, match_score the model's confidence"}
       - {name: topics, type: "list of text", example: ["economy.prices"], present: "almost always"}
@@ -270,6 +272,26 @@ nested:
     - {name: entity_id, type: text, present: sometimes}
     - {name: name, type: text, present: always}
     - {name: confidence, type: "float 0..1", present: always}
+  CustomerScreenshot:
+    - {name: kind, type: "enum ScreenshotKind (SCREENSHOT_KIND_SPEED_TEST, NO_SIGNAL, APP_ERROR, FAILED_PAYMENT, SUPPORT_CHAT)", present: always}
+    - {name: entity_id, meaning: "the company or app in the registry", type: text, present: sometimes}
+    - {name: entity_name, type: text, present: sometimes}
+    - {name: download_mbps, type: double, present: "sometimes (unset when not readable)"}
+    - {name: upload_mbps, type: double, present: "sometimes (unset when not readable)"}
+    - {name: ping_ms, type: double, present: "sometimes (unset when not readable)"}
+    - {name: amount, meaning: "a failed payment's", type: double, present: "sometimes (unset when not readable)"}
+    - {name: currency, meaning: "ISO 4217, only with an amount", type: text, present: sometimes}
+    - {name: error_text, meaning: "as written; contact details and long numbers masked", type: text, present: sometimes}
+    - {name: confidence, meaning: "0 to 1, the model's own", type: float, present: always}
+  NewsCard:
+    - {name: kind, type: "enum NewsCardKind (NEWS_CARD_KIND_NEWS, QUOTE)", present: always}
+    - {name: claimed_entity_id, meaning: "the outlet or page named on the card, in the registry", type: text, present: sometimes}
+    - {name: claimed_name, meaning: "as written on the card; it may not have published it", type: text, present: sometimes}
+    - {name: headline, meaning: "the headline or the quoted words, up to 300 characters", type: text, present: always}
+    - {name: speaker_entity_id, meaning: "public persons only", type: text, present: sometimes}
+    - {name: speaker_name, meaning: "public persons only", type: text, present: sometimes}
+    - {name: printed_date, meaning: "YYYY-MM-DD, only when complete", type: text, present: sometimes}
+    - {name: confidence, meaning: "0 to 1, the model's own", type: float, present: always}
   QrCode:
     - {name: kind, type: "enum QrKind (QR_KIND_LINK, PHONE, PAYMENT, WIFI, OTHER)", present: always}
     - {name: content, meaning: "the link, network name, shop name or text; never a password or login secret", type: text, present: sometimes}

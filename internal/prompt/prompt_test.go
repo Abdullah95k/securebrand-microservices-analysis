@@ -68,7 +68,7 @@ func TestSchemaIsStrict(t *testing.T) {
 			}
 		}
 	}
-	if _, raw := decode(t, MediaSchema(tax(t))); !strings.Contains(raw, `"properties":{"logos":`) {
+	if _, raw := decode(t, MediaSchema(tax(t), MediaParts{})); !strings.Contains(raw, `"properties":{"logos":`) {
 		t.Fatalf("media schema order: %s", raw)
 	}
 }
@@ -98,7 +98,7 @@ func TestPercent(t *testing.T) {
 
 func TestSystemPromptIsStable(t *testing.T) {
 	a, b := TextSystem(tax(t)), TextSystem(tax(t))
-	if a != b || !strings.Contains(a, "telecom.network:") || !strings.Contains(MediaSystem(tax(t)), "Never identify anyone") {
+	if a != b || !strings.Contains(a, "telecom.network:") || !strings.Contains(MediaSystem(tax(t), MediaParts{}), "Never identify anyone") {
 		t.Fatal("system prompt must be byte-identical across calls and contain the taxonomy")
 	}
 }

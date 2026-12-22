@@ -117,13 +117,18 @@ func (p *Pipeline) SetTaxonomy(t *taxonomy.Taxonomy) {
 		return
 	}
 	ts := &taxState{tax: t, textSystem: prompt.TextSystem(t), textSchema: prompt.TextSchema(t, false),
-		postSchema: prompt.TextSchema(t, true), mediaSystem: prompt.MediaSystem(t), mediaSchema: prompt.MediaSchema(t)}
+		postSchema: prompt.TextSchema(t, true), mediaSystem: prompt.MediaSystem(t, p.MediaParts()), mediaSchema: prompt.MediaSchema(t, p.MediaParts())}
 	ts.textSchemaLen, ts.postSchemaLen = schemaLen(ts.textSchema), schemaLen(ts.postSchema)
 	p.tax.Store(ts)
 }
 
 // Taxonomy returns the topic list in use.
 func (p *Pipeline) Taxonomy() *taxonomy.Taxonomy { return p.tax.Load().tax }
+
+// MediaParts are the optional questions asked about every image and video.
+func (p *Pipeline) MediaParts() prompt.MediaParts {
+	return prompt.MediaParts{Screenshots: p.Cfg.Media.Screenshots.Enabled, NewsCards: p.Cfg.Media.NewsCards.Enabled}
+}
 
 // MediaPrompt returns the media system prompt and schema of the topic list
 // in use, and the list itself.
@@ -852,12 +857,16 @@ func (p *Pipeline) RecordModels(ctx context.Context) error {
 		if !r.On() {
 			continue
 		}
-		changed, err := p.Store.RecordModelChange(ctx, n, r.Model, prompt.PromptVersion, p.Taxonomy().Version)
+		version := prompt.PromptVersion
+		if n == core.RouteImage || n == core.RouteVideo {
+			version = p.MediaParts().PromptVersion()
+		}
+		changed, err := p.Store.RecordModelChange(ctx, n, r.Model, version, p.Taxonomy().Version)
 		if err != nil {
 			return err
 		}
 		if changed {
-			slog.Info("analysis: route configuration recorded", "route", n, "model", r.Model, "prompt", prompt.PromptVersion,
+			slog.Info("analysis: route configuration recorded", "route", n, "model", r.Model, "prompt", version,
 				"taxonomy", p.Taxonomy().Version)
 		}
 	}

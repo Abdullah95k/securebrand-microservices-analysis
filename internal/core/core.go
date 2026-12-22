@@ -330,6 +330,60 @@ type MediaResult struct {
 	Legal            []string `json:"legal,omitempty"`
 	// QRCodes were read by a library, not by the model (package qr).
 	QRCodes []QRCode `json:"qr_codes,omitempty"`
+	// Screenshot and NewsCard: nil when the image isn't one, or when the
+	// model wasn't asked.
+	Screenshot *Screenshot `json:"screenshot,omitempty"`
+	NewsCard   *NewsCard   `json:"news_card,omitempty"`
+}
+
+// Kinds of a customer's screenshot (the contract's ScreenshotKind, in lower
+// case).
+const (
+	ShotSpeedTest     = "speed_test"
+	ShotNoSignal      = "no_signal"
+	ShotAppError      = "app_error"
+	ShotFailedPayment = "failed_payment"
+	ShotSupportChat   = "support_chat"
+)
+
+// Screenshot is a customer's photo or screenshot of a problem with a
+// company or an app, or of a speed test. Phone, card, account and transfer
+// numbers are masked in it; the model is told to leave the customer's name
+// out. A value that couldn't be read is nil.
+type Screenshot struct {
+	Kind         string   `json:"kind"`
+	EntityID     string   `json:"entity_id,omitempty"`
+	EntityName   string   `json:"entity_name,omitempty"`
+	DownloadMbps *float64 `json:"download_mbps,omitempty"`
+	UploadMbps   *float64 `json:"upload_mbps,omitempty"`
+	PingMS       *float64 `json:"ping_ms,omitempty"`
+	Amount       *float64 `json:"amount,omitempty"`
+	// Currency is an ISO 4217 code, only with an amount.
+	Currency   string  `json:"currency,omitempty"`
+	ErrorText  string  `json:"error_text,omitempty"`
+	Confidence float64 `json:"confidence"`
+}
+
+// Kinds of a news card (the contract's NewsCardKind, in lower case).
+const (
+	CardNews  = "news"
+	CardQuote = "quote"
+)
+
+// NewsCard is what a designed news or quote card says: never that the page
+// it names published it, and never whether it is true.
+type NewsCard struct {
+	Kind string `json:"kind"`
+	// ClaimedID and ClaimedName: the outlet or official page whose name is
+	// on the card, as written there.
+	ClaimedID   string `json:"claimed_entity_id,omitempty"`
+	ClaimedName string `json:"claimed_name,omitempty"`
+	Headline    string `json:"headline"`
+	SpeakerID   string `json:"speaker_entity_id,omitempty"`
+	SpeakerName string `json:"speaker_name,omitempty"`
+	// PrintedDate is YYYY-MM-DD, "" when missing or partial.
+	PrintedDate string  `json:"printed_date,omitempty"`
+	Confidence  float64 `json:"confidence"`
 }
 
 // Kinds of a QR code (the contract's QrKind, in lower case).

@@ -508,6 +508,17 @@ analysis:
     qr:
       enabled: false
       frame_side: 1280
+    # Two more questions in every image and video request (D-109), each with
+    # its own switch: a customer's screenshot of a problem (speed test, no
+    # signal, app error, failed payment, support chat), and a designed news or
+    # quote card. No request is added; both together cost about $0.04 to $0.13
+    # more per 1,000 images (an estimate). Published in
+    # MediaAnalysis.screenshot and .news_card (contracts v1.14.0). With both
+    # off, the model is asked exactly what it was asked before.
+    screenshots:
+      enabled: false
+    news_cards:
+      enabled: false
     video:
       enabled: true
       ffmpeg: ffmpeg       # needs the image built with --target analysis-media

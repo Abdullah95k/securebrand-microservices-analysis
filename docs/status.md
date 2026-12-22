@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 22 December 2026, 13:57 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 22 December 2026, 14:18 (Iraq time).*
 
 ## Where it stands
 
@@ -1073,9 +1073,16 @@
 - **22 Dec, 13:18 Iraq time: those documents merged as `fa97d3a`** (#139), and the master accepted the plan for D-109. Its answers are at the top of [the note](master/image-analyses-plan.md). Next: QR codes, when contract v1.14.0 is tagged; I found nothing to change in its rules.
 - **22 Dec, 13:35 Iraq time: the master session runs the speech test itself.** My own attempt had failed at the start, so nothing was measured here, and I did not repeat it.
 - **22 Dec, 13:47 Iraq time: two additions to the comparison tools, merged as `45c6b11`** (#140). The speech report compares servers clip by clip, so a real difference is no longer called a tie. A script makes the pairs for the first, free step of the embeddings test. The service itself is unchanged.
-- **22 Dec, 13:40 Iraq time: contract v1.14.0 is tagged, and QR codes are built** (D-109, first part), off by default: `analysis.media.qr`. No migration, no new topic, no cost, and the model is asked the same as before.
+- **22 Dec, 14:17 Iraq time: QR codes merged as `509a7de`** (#141, D-109, first part), off by default: `analysis.media.qr`. Contract v1.14.0 was tagged at 13:40. No migration, no new topic, no cost, and the model is asked the same as before.
   - **To turn it on:** `enabled: true` for the media role. It adds `qr_codes` to `analysis.media.v1`; nothing else changes.
   - **Contracts are now v1.14.0.** Two libraries are new: gozxing 0.1.1 (the reader), and golang.org/x/net used directly (domain names).
   - **New metrics:** `sb_analysis_qr_files_total` and `sb_analysis_qr_codes_total`.
   - **Tested on made-up pictures only.** How well it reads real photos (tilted, blurred, a logo in the middle) isn't measured.
 - **22 Dec, 13:40 Iraq time: the master asked for the speech test on longer stretches here:** 60 of 45 to 60 seconds and 6 without speech, with four systems. It is running. The master has the exact sets and the measure for the embeddings test.
+- **22 Dec, 14:20 Iraq time: customer screenshots and news cards are built** (D-109, second part), each with its own switch, off by default: `analysis.media.screenshots` and `analysis.media.news_cards`. No migration, no new topic, no new library, and no extra request to the AI.
+  - **With both off, the AI is asked exactly what it was asked before.** With one on, the prompt's version for images and videos changes (`p5+shot`, `p5+card`, `p5+shot+card`), and `model_changes` records the break.
+  - **Cost with both on:** about $0.04 to $0.13 more per 1,000 images, an estimate. No paid call was made, so **how well Haiku answers these questions isn't measured.** A small sample needs the owner's yes.
+  - **Checked without AI before storing:** a number must be in the image's text, a headline must be the image's own words, a date must show its day and year, and only public persons are named as speakers.
+  - **Not covered:** keeping a customer's name out rests on the AI's instructions alone. Someone should look at a sample before a client sees these fields.
+  - **New metrics:** `sb_analysis_screenshots_total`, `sb_analysis_news_cards_total`, and `dropped_*` in `sb_analysis_output_repairs_total`.
+- **22 Dec, 13:58 Iraq time: the master's first real comparison of speech systems** (120 short clips): Cohere 2.0 gets 28.2% of the words wrong, its small version 33.3%, Whisper turbo in batched mode 46.0%. All three differences are real. Its other runs go on, and nothing is switched.

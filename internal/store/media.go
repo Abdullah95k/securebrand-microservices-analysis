@@ -391,6 +391,16 @@ func mediaEvent(r *MediaResult, version int) *analysisv1.MediaAnalysis {
 		ev.QrCodes = append(ev.QrCodes, &analysisv1.QrCode{Kind: qrKinds[c.Kind], Content: c.Content, Domain: c.Domain, Phone: c.Phone,
 			MerchantId: c.MerchantID, ContentWithheld: c.Withheld, FrameMs: c.FrameMS})
 	}
+	if s := m.Screenshot; s != nil {
+		ev.Screenshot = &analysisv1.CustomerScreenshot{Kind: shotKinds[s.Kind], EntityId: s.EntityID, EntityName: s.EntityName,
+			DownloadMbps: s.DownloadMbps, UploadMbps: s.UploadMbps, PingMs: s.PingMS, Amount: s.Amount, Currency: s.Currency,
+			ErrorText: s.ErrorText, Confidence: float32(s.Confidence)}
+	}
+	if c := m.NewsCard; c != nil {
+		ev.NewsCard = &analysisv1.NewsCard{Kind: cardKinds[c.Kind], ClaimedEntityId: c.ClaimedID, ClaimedName: c.ClaimedName,
+			Headline: c.Headline, SpeakerEntityId: c.SpeakerID, SpeakerName: c.SpeakerName, PrintedDate: c.PrintedDate,
+			Confidence: float32(c.Confidence)}
+	}
 	for _, l := range m.Logos {
 		ev.Logos = append(ev.Logos, &analysisv1.Logo{EntityId: l.ID, Name: l.Name, Confidence: float32(l.Confidence)})
 	}
@@ -402,6 +412,19 @@ func mediaEvent(r *MediaResult, version int) *analysisv1.MediaAnalysis {
 		ev.Entities = append(ev.Entities, em)
 	}
 	return ev
+}
+
+var shotKinds = map[string]analysisv1.ScreenshotKind{
+	core.ShotSpeedTest:     analysisv1.ScreenshotKind_SCREENSHOT_KIND_SPEED_TEST,
+	core.ShotNoSignal:      analysisv1.ScreenshotKind_SCREENSHOT_KIND_NO_SIGNAL,
+	core.ShotAppError:      analysisv1.ScreenshotKind_SCREENSHOT_KIND_APP_ERROR,
+	core.ShotFailedPayment: analysisv1.ScreenshotKind_SCREENSHOT_KIND_FAILED_PAYMENT,
+	core.ShotSupportChat:   analysisv1.ScreenshotKind_SCREENSHOT_KIND_SUPPORT_CHAT,
+}
+
+var cardKinds = map[string]analysisv1.NewsCardKind{
+	core.CardNews:  analysisv1.NewsCardKind_NEWS_CARD_KIND_NEWS,
+	core.CardQuote: analysisv1.NewsCardKind_NEWS_CARD_KIND_QUOTE,
 }
 
 var qrKinds = map[string]analysisv1.QrKind{

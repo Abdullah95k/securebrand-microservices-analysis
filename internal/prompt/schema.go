@@ -109,10 +109,11 @@ func TextSchema(tax *taxonomy.Taxonomy, keywords bool) map[string]any {
 	return object(map[string]any{"items": array(object(props, order))}, []string{"items"})
 }
 
-// MediaSchema is the output schema of the image and video routes.
-func MediaSchema(tax *taxonomy.Taxonomy) map[string]any {
+// MediaSchema is the output schema of the image and video routes. The
+// optional parts come last, after the text they are checked against.
+func MediaSchema(tax *taxonomy.Taxonomy, parts MediaParts) map[string]any {
 	logo := object(map[string]any{"name": str(), "id": str(), "conf": integer()}, []string{"name", "id", "conf"})
-	return object(map[string]any{
+	props := map[string]any{
 		"logos":  array(logo),
 		"ocr":    str(),
 		"desc":   str(),
@@ -124,5 +125,15 @@ func MediaSchema(tax *taxonomy.Taxonomy) map[string]any {
 		"ents":   array(entitySchema()),
 		"topics": array(enum(tax.IDs())),
 		"flags":  array(enum(MediaFlags)),
-	}, []string{"logos", "ocr", "desc", "labels", "people", "sent", "score", "conf", "ents", "topics", "flags"})
+	}
+	order := []string{"logos", "ocr", "desc", "labels", "people", "sent", "score", "conf", "ents", "topics", "flags"}
+	if parts.Screenshots {
+		props["shot"] = shotSchema()
+		order = append(order, "shot")
+	}
+	if parts.NewsCards {
+		props["card"] = cardSchema()
+		order = append(order, "card")
+	}
+	return object(props, order)
 }
