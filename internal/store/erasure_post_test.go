@@ -15,6 +15,7 @@ import (
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/testenv"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/topics"
 )
 
@@ -48,6 +49,7 @@ func rowsNaming(t *testing.T, s *Store, id string) map[string]int {
 // kept names the old ID, whatever arrives later under it, or was in flight.
 func TestErasePersonalAccountPost(t *testing.T) {
 	s := testStore(t)
+	testenv.VersionsFromOne(t, s.DB)
 	s.ErasureKey = []byte(strings.Repeat("k", 32))
 	s.ErasureMode = config.ErasureApply
 	s.CommentTop = 5

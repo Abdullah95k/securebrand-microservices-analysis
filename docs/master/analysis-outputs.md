@@ -23,7 +23,7 @@ How the records are published:
 
 | Field | Meaning | Type | Synthetic example | Always or sometimes |
 |---|---|---|---|---|
-| `event_id` | Unique per result: `<content_id>:<analysis_version>` | text | `fb:comment:900000000000001:2` | always |
+| `event_id` | Unique per result: `<content_id>:<analysis_version>` | text | `fb:comment:900000000000001:29966427` | always |
 | `content_id` | The item: `<platform>:<kind>:<native id>` (replies use `comment`) | text | `fb:comment:900000000000001` | always |
 | `platform` | Platform of the item | enum `securebrand.content.v1.Platform`: FACEBOOK, INSTAGRAM, TIKTOK, X, TELEGRAM, YOUTUBE | `PLATFORM_FACEBOOK` | always |
 | `kind` | Post, comment or reply | enum `ContentKind`: POST, COMMENT, REPLY | `CONTENT_KIND_COMMENT` | always |
@@ -72,7 +72,7 @@ How the records are published:
 | `topics` | Topic IDs | list of text | `["economy.prices"]` | always |
 | `transcript` | Speech-to-text of a video's audio | text | `example transcript` | sometimes (videos, only when speech-to-text is configured; off by default) |
 | `transcript_lang` | The transcript's language | text | — | **never set today** (a gap; see analysis-gaps.md) |
-| `provenance` | How the result was made. **`analysis_version` is always 1 and `input_hash` is empty for media** | `Provenance` | | always |
+| `provenance` | How the result was made. **`input_hash` is empty for media** | `Provenance` | | always |
 | `ad_type` | As for items | text | `own` | sometimes |
 | `legal` | As for items | list of text | `[]` | sometimes |
 | `qr_codes` | The QR codes in the image or video, each once, read by a library, not by the AI (contracts v1.14.0, D-109) | list of `QrCode` (section 6) | kind `QR_KIND_LINK`, domain `example.iq` | sometimes (only with `analysis.media.qr` on; off by default) |
@@ -197,7 +197,7 @@ When a topic is **merged**, sb-analysis rewrites the topic arrays in its own Pos
 | `lane` | batch (half price, minutes to 24 hours) or realtime | text | `batch` | always |
 | `analyzed_at` | When (UTC) | timestamp | `2026-11-04T10:02:00Z` | always |
 | `input_hash` | SHA-256 of the analysed input; equal hashes are never analysed twice | bytes | 32 bytes | items: always; **media: empty** |
-| `analysis_version` | Counter per content ID; increases with each new current result | uint32 | `2` | items: always (≥1); **media: always 1** |
+| `analysis_version` | Grows by one with each new current result of an item or media file. **The first one is the time in minutes since 1970** (since 23 Dec 2026; 1 before that), so it is no count of analyses | uint32 | `29966427` | always (≥1) |
 | `purpose` | `current` (audits are not published) | text | `current` | always |
 | `fallback` | Came from the route's backup provider | bool | `false` | always |
 
@@ -209,7 +209,7 @@ When a topic is **merged**, sb-analysis rewrites the topic arrays in its own Pos
 
 | Event | `analysis_version` | `event_id` | Previous result |
 |---|---|---|---|
-| The item's first analysis | 1 | new | — |
+| The item's first analysis | the time in minutes (1 before 23 Dec 2026) | new | — |
 | **An edit** (the text changes; the input hash differs) | +1 | new | kept in history, no longer current |
 | **An escalation** (a tracked brand's mention that the first model was unsure of, sarcastic or mixed, re-analysed by a stronger model) | +1 | new | kept in history, no longer current |
 | **A re-analysis** (`sb-analysis reanalyze`) with another model, prompt or topic-list version | +1 | new | kept in history, no longer current |
@@ -219,11 +219,11 @@ When a topic is **merged**, sb-analysis rewrites the topic arrays in its own Pos
 **Text results:**
 - sb-analysis's Postgres keeps **every version** (`analysis.analyses`, with `is_current`).
 - On Kafka each version is its own record. **The highest `analysis_version` per `content_id` is current.**
-- `analysis_version` is a counter kept by sb-analysis's database. If that database were ever rebuilt, the counter would restart, so use (`analysis_version`, `analyzed_at`) as the version.
+- `analysis_version` is kept by sb-analysis's database. It starts from the time, so that results of a rebuilt or restored database are above the ones before (migration 00052). In November 2026 it started from 1.
 
 **Media results:**
 - A re-analysis **overwrites** the row in sb-analysis's Postgres and publishes a new record with a new `event_id`.
-- `analysis_version` stays 1, so **use `analyzed_at` as the version for media.** (This is a gap; see analysis-gaps.md.)
+- `analysis_version` works as for text: the highest per media ID is current (since migration 00028; in November 2026 it was always 1).
 
 **Bot flags:** each change is a new record. The latest `scored_at` per author is current.
 
