@@ -596,10 +596,22 @@ type Owner struct {
 	Tags      []textnorm.Span
 	// The post's caption track (contract posts), its language and source.
 	Captions, CaptionsLang, CaptionsSource string
+	// HeldAt is when a comment kept unread (outside the sample) was
+	// published; zero when the owner is stored, or not known here.
+	HeldAt time.Time
+}
+
+// Published is when the owner was published, stored or held (zero: not
+// known).
+func (o Owner) Published() time.Time {
+	if o.Stored {
+		return o.CreatedAt
+	}
+	return o.HeldAt
 }
 
 // OwnerContext returns the owner item of a media job (zero values when the
-// owner is not stored).
+// owner is not stored, but for a held comment's time).
 func (s *Store) OwnerContext(ctx context.Context, ownerID string) (Owner, error) {
 	items, err := s.ItemsByID(ctx, []string{ownerID})
 	if err != nil {
@@ -607,7 +619,12 @@ func (s *Store) OwnerContext(ctx context.Context, ownerID string) (Owner, error)
 	}
 	it, ok := items[ownerID]
 	if !ok {
-		return Owner{}, nil
+		var o Owner
+		if err := s.DB.QueryRow(ctx, `SELECT created_at FROM analysis.comment_holds WHERE content_id = $1`, ownerID).
+			Scan(&o.HeldAt); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return Owner{}, fmt.Errorf("owner held: %w", err)
+		}
+		return o, nil
 	}
 	o := Owner{Stored: true, CreatedAt: it.CreatedAt, Text: it.Text, Tags: it.RemoveSpans}
 	if err := s.DB.QueryRow(ctx, `SELECT coalesce(captions, ''), coalesce(captions_lang, ''), coalesce(captions_source, '')

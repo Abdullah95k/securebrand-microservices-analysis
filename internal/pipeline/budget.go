@@ -23,9 +23,13 @@ type Budget struct {
 	UrgentExempt bool
 	// SampleShare (analysis.comments.sample_budget_share, while the
 	// comment sample is below 1): the share of the daily cap the sample
-	// and backfill (background priority) may use; the rest is kept for
-	// the comments always read (owner D-093). 0 = no reserve.
+	// and history may use; the rest is kept for the comments always read
+	// (owner D-093). 0 = no reserve.
 	SampleShare float64
+	// HistoryShare (analysis.history.budget_share): the share of its
+	// route's cap up to which history is sent; the rest is kept for live
+	// items. 0 or 1 = no reserve.
+	HistoryShare float64
 
 	mu        sync.Mutex
 	day       time.Time
@@ -171,6 +175,33 @@ func (b *Budget) Reserved(ctx context.Context, route string) (bool, error) {
 	defer b.mu.Unlock()
 	return (b.DailyUSD > 0 && b.spent >= b.SampleShare*b.DailyUSD) ||
 		(limit > 0 && b.route[route] >= b.SampleShare*limit), nil
+}
+
+// HistoryWaits reports whether history (core.PriorityHistory, and old
+// posts' files) waits for the rest of the day: the route's spend has
+// reached HistoryShare of its cap, or of the daily cap when the route has
+// none, or the sample waits too (Reserved). The caps of the routes add up
+// to about the day's, so a route's own cap is what its live items need kept.
+func (b *Budget) HistoryWaits(ctx context.Context, route string) (bool, error) {
+	if b == nil {
+		return false, nil
+	}
+	if reserved, err := b.Reserved(ctx, route); err != nil || reserved {
+		return reserved, err
+	}
+	limit := b.RouteUSD[route]
+	if b.HistoryShare <= 0 || b.HistoryShare >= 1 || b.DailyUSD <= 0 && limit <= 0 {
+		return false, nil
+	}
+	if err := b.refresh(ctx); err != nil {
+		return false, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if limit > 0 {
+		return b.route[route] >= b.HistoryShare*limit, nil
+	}
+	return b.spent >= b.HistoryShare*b.DailyUSD, nil
 }
 
 // Add records spend this process just committed to (until the next

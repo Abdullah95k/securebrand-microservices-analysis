@@ -57,7 +57,7 @@ var (
 	AnalysisBatchLastCollect = analysisGauge("batch_last_collect_timestamp_seconds", "When a finished provider batch was last collected (Unix seconds).")
 
 	// Media.
-	AnalysisMedia        = analysisCounter("media_total", "Media jobs by kind and outcome (analyzed, reused, skipped, failed_retry, failed_permanent; waiting_for_post: put back until its post is stored; provider_unavailable: the provider's circuit was open, put back without a try; unknown_format: an image in a known format not read yet (HEIC, AVIF...), put back for 6 h without a try; no_location: an announcement without a bucket or key, not queued).", "kind", "outcome")
+	AnalysisMedia        = analysisCounter("media_total", "Media jobs by kind and outcome (analyzed, reused, skipped, failed_retry, failed_permanent; waiting_for_post: put back until its post is stored; waiting_for_account: an account's picture put back until its first post is stored or monitored_wait is over; history_waits: an old post's file put back for an hour, history's share of the cap being used; provider_unavailable: the provider's circuit was open, put back without a try; unknown_format: an image in a known format not read yet (HEIC, AVIF...), put back for 6 h without a try; no_location: an announcement without a bucket or key, not queued).", "kind", "outcome")
 	AnalysisScreenshots  = analysisCounter("screenshots_total", "Customers' screenshots found in images and videos, by kind.", "kind")
 	AnalysisNewsCards    = analysisCounter("news_cards_total", "News and quote cards found in images and videos, by kind.", "kind")
 	AnalysisMediaAtRisk  = analysisGauge("media_ttl_at_risk", "Pending media jobs within 6h of deletion.")

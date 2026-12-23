@@ -213,7 +213,8 @@ analysis:
   # sample: a fixed share of the rest, in (0, 1] (1 = all), by content ID
   # alone. A comment in none of these is held: its text kept, unread, so
   # it can still be read if it climbs into its post's top comments. While
-  # the share is below 1, the sample waits behind the others and is sent
+  # the share is below 1, the sample waits behind the others (only history,
+  # below, comes after it) and is sent
   # only while today's spend is under sample_budget_share of the daily
   # cap (and the route's spend under that share of the route's cap).
   # Comments already stored are always kept; posts aren't sampled.
@@ -225,6 +226,17 @@ analysis:
     sample_budget_share: 0.8
     metrics_topic: false
     rank_every: 2m
+  # Old items a collector brings in (a first read of an account carries weeks
+  # of its posts): anything published more than after before its collector saw
+  # it, whatever the collector's mark, and anything marked as a backfill
+  # (after 0 = only that). Their pictures and videos too. History waits behind
+  # everything else and is sent only while its route's spend today is under
+  # budget_share of the route's cap (1 = no reserve). Text waits in the queue
+  # and is never dropped; a file is still deleted by its collector at its
+  # deadline.
+  history:
+    after: 72h
+    budget_share: 0.5
   backpressure:
     max_queue: 200000
     resume_queue: 150000
@@ -493,6 +505,9 @@ analysis:
     contract_kinds: [image/content, image/attachment, image/cover, video/content, video/attachment,
                      image/profile_picture, image/banner, youtube:image/thumbnail]
     monitored_roles: [profile_picture, banner]
+    # A followed account's own picture can arrive before its first post is
+    # stored: it waits this long before it is skipped (0 = no wait).
+    monitored_wait: 2h
     thumbnail_max_side: 512
     # Per process; lowered at start to fit the container's memory limit
     # (worker_memory_mib each, after 256 MiB for the rest): 4 fit in 2 GiB.

@@ -16,11 +16,13 @@ type PlatformStats struct {
 	// them), waiting in the queue now, and in the dead letters since.
 	Ingested, Analysed, Refused, Waiting, DeadLetters int64
 	// Of the waiting: InFlight are in a request sent and not answered yet;
-	// Backfill are a collector's backfill (background priority: claimed
-	// after every live item). OldestWaiting is how long the oldest entry
-	// not in flight has waited (0 with none).
-	InFlight, Backfill int64
-	OldestWaiting      time.Duration
+	// Backfill are at background priority or behind it (the comment sample
+	// and history: claimed after every live item), and History, of those,
+	// what was published long before it was seen (analysis.history).
+	// OldestWaiting is how long the oldest entry not in flight has waited
+	// (0 with none).
+	InFlight, Backfill, History int64
+	OldestWaiting               time.Duration
 	// Recent: of the waiting not in flight, those published within the
 	// report's RecentWindow (claimed first: batch.recent_first).
 	Recent int64
@@ -136,12 +138,12 @@ func (s *Store) PlatformCounts(ctx context.Context, since time.Time, recent time
 		{`SELECT split_part(content_id, ':', 1), count(*),
 				coalesce(greatest(extract(epoch FROM now() - min(enqueued_at) FILTER (WHERE request_id IS NULL)), 0), 0)::bigint,
 				count(*) FILTER (WHERE request_id IS NOT NULL), count(*) FILTER (WHERE priority >= ` + strconv.Itoa(core.PriorityBackground) + `),
-				` + recentSQL + `
+				count(*) FILTER (WHERE priority >= ` + strconv.Itoa(core.PriorityHistory) + `), ` + recentSQL + `
 			FROM analysis.analysis_queue WHERE $1::timestamptz IS NOT NULL GROUP BY 1`,
 			func(p string, n []int64) {
 				m := get(p)
-				m.Waiting, m.OldestWaiting, m.InFlight, m.Backfill, m.Recent = n[0], time.Duration(n[1])*time.Second, n[2], n[3], n[4]
-			}, true, 5},
+				m.Waiting, m.OldestWaiting, m.InFlight, m.Backfill, m.History, m.Recent = n[0], time.Duration(n[1])*time.Second, n[2], n[3], n[4], n[5]
+			}, true, 6},
 		{`SELECT split_part(content_id, ':', 1), count(*) FROM analysis.dead_letters WHERE failed_at >= $1 GROUP BY 1`,
 			func(p string, n []int64) { get(p).DeadLetters = n[0] }, true, 1},
 		{`SELECT platform, count(*),

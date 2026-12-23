@@ -62,12 +62,10 @@ func (p *Pipeline) RealtimeOnce(ctx context.Context) (int, error) {
 		if rc, ok := p.Cfg.Routes[route]; !ok || !rc.On() {
 			continue
 		}
-		cctx := ctx
-		if reserved, err := p.Budget.Reserved(ctx, route); err != nil {
+		cctx, err := p.withinShares(ctx, route)
+		if err != nil {
 			errs = append(errs, err)
 			continue
-		} else if reserved {
-			cctx = store.LiveOnly(ctx) // the sample waits (owner D-093)
 		}
 		claimed, err := p.Store.Claim(cctx, core.LaneRealtime, route, p.Cfg.Grouping.MaxItems*2, p.Cfg.Realtime.Lease, p.Cfg.Realtime.Wait)
 		if err != nil {
@@ -82,6 +80,24 @@ func (p *Pipeline) RealtimeOnce(ctx context.Context) (int, error) {
 		}
 	}
 	return total, errors.Join(errs...)
+}
+
+// withinShares narrows a claim of the route to what today's spend leaves
+// room for: past the sample's share of the cap only live entries (the
+// comment sample and history wait; owner D-093), past history's share
+// everything but history.
+func (p *Pipeline) withinShares(ctx context.Context, route string) (context.Context, error) {
+	if reserved, err := p.Budget.Reserved(ctx, route); err != nil {
+		return ctx, err
+	} else if reserved {
+		return store.LiveOnly(ctx), nil
+	}
+	if waits, err := p.Budget.HistoryWaits(ctx, route); err != nil {
+		return ctx, err
+	} else if waits {
+		return store.NoHistory(ctx), nil
+	}
+	return ctx, nil
 }
 
 // RunBatch submits batch-lane items at start and then every
@@ -253,12 +269,9 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 		slog.Info("analysis: batch round skipped: the budget is spent for today", "route", route)
 		return nil
 	}
-	// Past the sample's share of the day's cap, only live entries are
-	// claimed: the comment sample and backfill wait (owner D-093).
-	if reserved, err := p.Budget.Reserved(ctx, route); err != nil {
+	ctx, err := p.withinShares(ctx, route)
+	if err != nil {
 		return err
-	} else if reserved {
-		ctx = store.LiveOnly(ctx)
 	}
 	// Shared across the platforms waiting, so a new collector's items
 	// aren't held behind an older backlog, and the recently published first
