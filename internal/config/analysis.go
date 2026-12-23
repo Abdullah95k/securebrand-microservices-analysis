@@ -50,6 +50,7 @@ type Analysis struct {
 	// ResumeQueue. Posts, media and erasures keep flowing.
 	Backpressure AnalysisBackpressure `koanf:"backpressure"`
 	Comments     AnalysisComments     `koanf:"comments"`
+	History      AnalysisHistory      `koanf:"history"`
 	Media        AnalysisMedia        `koanf:"media"`
 	Embed        AnalysisEmbed        `koanf:"embed"`
 	Faces        AnalysisFaces        `koanf:"faces"`
@@ -684,6 +685,23 @@ type ModelPrice struct {
 	PerMinute float64 `koanf:"per_minute"`
 }
 
+// AnalysisHistory: old items a collector brings in (the master, 23 Dec
+// 2026). A first read of an account carries weeks of its posts; without
+// this they used up each day's budget before the day's new posts came.
+type AnalysisHistory struct {
+	// After: an item published longer than this before its collector saw it
+	// is history, and so are a post's pictures and videos (by when they were
+	// announced). An item its collector marks as a backfill always is; 0 =
+	// only those. History is analysed behind everything else.
+	After time.Duration `koanf:"after"`
+	// BudgetShare: history is sent only while its route's spend today is
+	// under this share of the route's cap (of the daily cap for a route
+	// without its own), so the rest stays for live items, in (0, 1]
+	// (1 = no reserve). It also waits whenever the comment sample does
+	// (comments.sample_budget_share).
+	BudgetShare float64 `koanf:"budget_share"`
+}
+
 // AnalysisComments: which comments are analysed.
 type AnalysisComments struct {
 	// SampleShare is the share of comments analysed, in (0, 1] (1 = all).
@@ -711,8 +729,8 @@ type AnalysisComments struct {
 	// tied to one (its group or spelling resolves to it) or one of its
 	// published variants, is always read.
 	AlwaysBrand bool `koanf:"always_brand"`
-	// SampleBudgetShare: the sample (and backfill, also at background
-	// priority) is sent only while today's spend is under this share of
+	// SampleBudgetShare: the sample (and history, which comes behind it)
+	// is sent only while today's spend is under this share of
 	// the daily cap, and the route's under this share of the route's cap,
 	// so the rest is kept for the comments always read (1 = no reserve).
 	SampleBudgetShare float64 `koanf:"sample_budget_share"`
@@ -775,6 +793,11 @@ type AnalysisMedia struct {
 	// and banners of monitored pages, accounts and channels only. Others
 	// are acknowledged SKIPPED with reason "policy:not_monitored".
 	MonitoredRoles []string `koanf:"monitored_roles"`
+	// MonitoredWait: such a file of an account with no stored item yet
+	// waits this long after it arrived, without counting a try, before it
+	// is skipped: a followed account's own picture can be announced before
+	// its first post is stored. 0 = no wait.
+	MonitoredWait time.Duration `koanf:"monitored_wait"`
 	// ThumbnailMaxSide caps a thumbnail's longer side (0 = image_max_side):
 	// a video's thumbnail needs less detail than a post's photo.
 	ThumbnailMaxSide int `koanf:"thumbnail_max_side"`
@@ -1084,6 +1107,12 @@ func (a *Analysis) Validate() error {
 	}
 	if a.Comments.SampleBudgetShare <= 0 || a.Comments.SampleBudgetShare > 1 {
 		errs = append(errs, fmt.Errorf("analysis.comments.sample_budget_share %v must be above 0 and at most 1", a.Comments.SampleBudgetShare))
+	}
+	if a.History.After < 0 || a.History.BudgetShare <= 0 || a.History.BudgetShare > 1 {
+		errs = append(errs, fmt.Errorf("analysis.history: after %v must be >= 0 and budget_share %v above 0 and at most 1", a.History.After, a.History.BudgetShare))
+	}
+	if a.Media.MonitoredWait < 0 {
+		errs = append(errs, errors.New("analysis.media.monitored_wait must be >= 0"))
 	}
 	if a.Comments.AlwaysTop > 0 && a.Comments.RankEvery <= 0 {
 		errs = append(errs, errors.New("analysis.comments.rank_every must be > 0 when always_top is set"))

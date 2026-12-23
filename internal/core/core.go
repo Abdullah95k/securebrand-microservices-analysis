@@ -45,12 +45,21 @@ const (
 	LaneRealtime = "realtime"
 )
 
-// Queue priorities.
+// Queue priorities. Background is the comment sample; history (IsHistory)
+// comes behind everything else.
 const (
 	PriorityUrgent     = 0
 	PriorityNormal     = 1
 	PriorityBackground = 2
+	PriorityHistory    = 3
 )
+
+// IsHistory reports whether something published at published was already
+// more than after old when it was seen (analysis.history.after; the master,
+// 23 Dec 2026). An unknown time, or after 0, is not history.
+func IsHistory(published, seen time.Time, after time.Duration) bool {
+	return after > 0 && !published.IsZero() && !seen.IsZero() && seen.Sub(published) > after
+}
 
 // Item is a content item, decoded by an adapter from the platform's contract
 // (content.post.v1, content.comment.v1) or from fbs's own fb.* topics.
@@ -89,7 +98,7 @@ type Item struct {
 	CaptionsSource string
 	// Backfill: the collector sent it from a backfill (the contract's
 	// provenance.mode CRAWL_MODE_BACKFILL), not as live work, so it is
-	// analysed behind live items (Pipeline.Plan). Not stored.
+	// history, analysed behind everything else (Pipeline.Plan). Not stored.
 	Backfill bool
 	// Accounts the record names, with their handles and display names: its
 	// account, its author, and the accounts it mentions, tags or has as

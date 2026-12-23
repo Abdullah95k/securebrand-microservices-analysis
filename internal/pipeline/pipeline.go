@@ -82,7 +82,8 @@ func New(st *store.Store, providers *registry.Registry, tax *taxonomy.Taxonomy, 
 	if cfg.Embed.Enabled && cfg.Embed.Provider != "" {
 		routeCaps[core.RouteEmbed] = cfg.Embed.DailyUSD
 	}
-	p.Budget = &Budget{Store: st, DailyUSD: cfg.Budget.DailyUSD, RouteUSD: routeCaps, UrgentExempt: cfg.Budget.UrgentExempt}
+	p.Budget = &Budget{Store: st, DailyUSD: cfg.Budget.DailyUSD, RouteUSD: routeCaps, UrgentExempt: cfg.Budget.UrgentExempt,
+		HistoryShare: cfg.History.BudgetShare}
 	if cfg.Comments.SampleShare < 1 {
 		// The sample waits behind the comments always read (owner D-093).
 		p.Budget.SampleShare = cfg.Comments.SampleBudgetShare
@@ -149,9 +150,12 @@ func (p *Pipeline) Entities() *entities.Registry { return p.entities.Load() }
 // go to the real-time lane (results within minutes): those from a hot-tier
 // account (HotAccounts), and those mentioning an entity a client tracks.
 // Everything else takes its route's lane: the half-price batch lane for
-// posts and comments. A collector's backfill (core.Item.Backfill) is never
-// urgent: it takes the batch lane at background priority, so a claim takes
-// every live item waiting before it (the master, 11 Nov: live first).
+// posts and comments. History is never urgent: an item published more than
+// history.after before its collector saw it, or one the collector marks as
+// a backfill (core.Item.Backfill), takes the batch lane at the last
+// priority, so a claim takes everything else waiting before it (the master,
+// 11 Nov: live first; 23 Dec: by its age, since a first read of an account
+// brings weeks of posts that no collector but YouTube's marks).
 //
 // It also says why a comment is always read (owner D-093), if it is: it
 // names a tracked entity, or a keyword tied to one (brand), or its post's
@@ -167,9 +171,13 @@ func (p *Pipeline) Plan(it *core.Item) store.Plan {
 	comment := it.Kind != core.KindPost
 	hot := p.hot.Hot(it.SourceID)
 	tracked := (comment || p.Cfg.Urgent.TrackedEntities) && p.trackedHit(it.Text)
+	seen := it.ObservedAt
+	if seen.IsZero() {
+		seen = p.now()
+	}
 	switch {
-	case it.Backfill:
-		pl.Lane, pl.Priority = core.LaneBatch, core.PriorityBackground
+	case it.Backfill || core.IsHistory(it.CreatedAt, seen, p.Cfg.History.After):
+		pl.Lane, pl.Priority = core.LaneBatch, core.PriorityHistory
 	case hot || (p.Cfg.Urgent.TrackedEntities && tracked):
 		pl.Lane, pl.Priority = core.LaneRealtime, core.PriorityUrgent
 	}

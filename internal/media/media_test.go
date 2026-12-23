@@ -159,6 +159,7 @@ func setupWith(t *testing.T, edit func(*config.Analysis)) (*store.Store, *media.
 	// Most tests announce files without storing their post; waiting for
 	// the post (owner_wait) has its own tests, which set it back.
 	cfg.Media.OwnerWait = 0
+	cfg.Media.MonitoredWait = 0 // likewise the wait for an account's first post
 	if edit != nil {
 		edit(&cfg)
 	}

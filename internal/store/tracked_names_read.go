@@ -504,7 +504,7 @@ func (s *Store) ReadHeldNames(ctx context.Context, now time.Time, f *NameFinder,
 		// or leaves the list.
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.tracked_name_set WHERE event_id = $1 AND states_at = $2)
 			AND EXISTS (SELECT 1 FROM analysis.tracked_name_waiting)
-			AND (SELECT count(*) FROM (SELECT 1 FROM analysis.analysis_queue WHERE priority >= $3 LIMIT $4) q) < $4`,
+			AND (SELECT count(*) FROM (SELECT 1 FROM analysis.analysis_queue WHERE priority = $3 LIMIT $4) q) < $4`,
 			f.EventID, f.StatesAt, core.PriorityBackground, nameQueueMost).Scan(&ok); err != nil || !ok {
 			return err
 		}

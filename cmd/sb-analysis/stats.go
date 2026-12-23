@@ -82,7 +82,8 @@ func printStats(w io.Writer, r store.PlatformReport, since time.Duration) error 
 			if r.RecentWindow > 0 {
 				recent = fmt.Sprintf(", %d published in the last %g h not sent yet", p.Recent, r.RecentWindow.Hours())
 			}
-			oldest = fmt.Sprintf(" (%d in flight, %d backfill%s; the oldest not sent for %s)", p.InFlight, p.Backfill, recent, waited(p.OldestWaiting))
+			oldest = fmt.Sprintf(" (%d in flight, %d behind the live ones, of them %d history%s; the oldest not sent for %s)",
+				p.InFlight, p.Backfill, p.History, recent, waited(p.OldestWaiting))
 		}
 		fmt.Fprintf(&b, "  items: %d ingested, %d analysed (%d refused), %d waiting%s, %d in dead letters\n",
 			p.Ingested, p.Analysed, p.Refused, p.Waiting, oldest, p.DeadLetters)

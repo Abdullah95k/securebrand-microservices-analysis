@@ -353,8 +353,8 @@ func TestTopUpThreadsBeforePages(t *testing.T) {
 }
 
 // TestBackfillGoesBehindLive: a collector's backfill item takes the batch
-// lane at background priority, even from a hot account, so a claim takes
-// every live item before it, however long it has waited.
+// lane at history's priority, even from a hot account, so a claim takes
+// every other item before it, however long it has waited.
 func TestBackfillGoesBehindLive(t *testing.T) {
 	e := setup(t, func(c *config.Analysis) {
 		c.Batch.MaxItems, c.Batch.TopUpItems = 1, 0
@@ -363,8 +363,8 @@ func TestBackfillGoesBehindLive(t *testing.T) {
 	ctx := context.Background()
 	old := comment(1, "تعليق قديم من النسخ الاحتياطي")
 	old.ContentID, old.ThreadID, old.ParentID, old.SourceID, old.Backfill = "fb:comment:old", "fb:post:8", "fb:post:8", "fb:page:7", true
-	if pl := e.p.Plan(old); pl.Lane != core.LaneBatch || pl.Priority != core.PriorityBackground {
-		t.Fatalf("a hot account's backfill item planned %+v, want the batch lane at background priority", pl)
+	if pl := e.p.Plan(old); pl.Lane != core.LaneBatch || pl.Priority != core.PriorityHistory {
+		t.Fatalf("a hot account's backfill item planned %+v, want the batch lane at history's priority", pl)
 	}
 	live := comment(2, "تعليق جديد")
 	live.ContentID, live.ThreadID, live.ParentID = "fb:comment:live", "fb:post:9", "fb:post:9"
@@ -379,8 +379,8 @@ func TestBackfillGoesBehindLive(t *testing.T) {
 	if n := e.count(t, `SELECT count(*) FROM analysis.analysis_queue WHERE content_id = 'fb:comment:live' AND request_id IS NOT NULL`); n != 1 {
 		t.Fatal("the live comment wasn't claimed first")
 	}
-	if n := e.count(t, `SELECT count(*) FROM analysis.analysis_queue WHERE content_id = 'fb:comment:old' AND request_id IS NULL AND priority = 2`); n != 1 {
-		t.Fatal("the backfill comment was claimed before the live one, or not queued at background priority")
+	if n := e.count(t, `SELECT count(*) FROM analysis.analysis_queue WHERE content_id = 'fb:comment:old' AND request_id IS NULL AND priority = 3`); n != 1 {
+		t.Fatal("the backfill comment was claimed before the live one, or not queued at history's priority")
 	}
 }
 

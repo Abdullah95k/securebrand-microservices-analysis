@@ -138,6 +138,42 @@ type ownerWait struct{ Until time.Time }
 
 func (e *ownerWait) Error() string { return "media: waiting for its post" }
 
+// historyRetryAfter is how long an old post's file waits when history has
+// used its share of the cap (analysis.history.budget_share): it can go on
+// only the next day, or once a cap is raised, and there can be tens of
+// thousands of them, so each looks again rarely.
+const historyRetryAfter = time.Hour
+
+// errHistory: the file belongs to an old post or comment, and history has
+// used its share of the route's cap for today.
+var errHistory = errors.New("media: history waits, its share of the budget is used")
+
+// historyWaits reports whether a file waits as history: its post or comment
+// was published more than history.after before the file was announced, and
+// the route's spend has reached history's share. A file whose post's time
+// isn't known, and an account's own picture, go on as live.
+func (w *Worker) historyWaits(ctx context.Context, route string, j core.MediaJob, owner store.Owner) (bool, error) {
+	if !core.IsHistory(owner.Published(), j.ReceivedAt, w.P.Cfg.History.After) {
+		return false, nil
+	}
+	return w.P.Budget.HistoryWaits(ctx, route)
+}
+
+// accountWait is how much longer a picture of an account with no stored item
+// waits before it is skipped (media.monitored_wait after it arrived): a
+// followed account's own picture can come before its first post is stored,
+// and once acknowledged its file is deleted. 0: it is skipped now.
+func (w *Worker) accountWait(j core.MediaJob) time.Duration {
+	if w.Cfg.MonitoredWait <= 0 || j.ReceivedAt.IsZero() {
+		return 0
+	}
+	until := j.ReceivedAt.Add(w.Cfg.MonitoredWait)
+	if !j.DeleteAfter.IsZero() && j.DeleteAfter.Before(until) {
+		return 0
+	}
+	return max(time.Until(until), 0)
+}
+
 // serverError: the speech-to-text server answered with an HTTP 5xx (it was
 // reached, but couldn't transcribe).
 func serverError(err error) bool {
@@ -416,6 +452,13 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 			}
 			return
 		}
+		if wait := w.accountWait(j); !ok && wait > 0 {
+			ametrics.Media.WithLabelValues(j.Kind, "waiting_for_account").Inc()
+			if rerr := w.P.Store.ReleaseMedia(context.WithoutCancel(ctx), j.MediaID, wait); rerr != nil {
+				slog.Error("analysis: media job not released", "media", j.MediaID, "err", rerr)
+			}
+			return
+		}
 		if !ok {
 			// A commenter's profile picture (the owner's D-097): its faces
 			// are looked for, but it gets no vision description (D-061
@@ -480,6 +523,14 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 		if errors.Is(err, errBudget) {
 			// Not a failure: wait for budget (the TTL still applies).
 			if rerr := w.P.Store.ReleaseMedia(context.WithoutCancel(ctx), j.MediaID, 10*time.Minute); rerr != nil {
+				slog.Error("analysis: media job not released", "media", j.MediaID, "err", rerr)
+			}
+			return
+		}
+		if errors.Is(err, errHistory) {
+			// Not a failure either: live files keep the rest of the cap.
+			ametrics.Media.WithLabelValues(j.Kind, "history_waits").Inc()
+			if rerr := w.P.Store.ReleaseMedia(context.WithoutCancel(ctx), j.MediaID, historyRetryAfter); rerr != nil {
 				slog.Error("analysis: media job not released", "media", j.MediaID, "err", rerr)
 			}
 			return
@@ -575,6 +626,18 @@ func (w *Worker) finish(ctx context.Context, r store.MediaResult, outcome string
 	return true
 }
 
+// facesMeanwhile looks for the faces of a file that waits for the budget:
+// they cost nothing, and the file may be deleted before its turn.
+func (w *Worker) facesMeanwhile(ctx context.Context, j core.MediaJob) {
+	if !w.facesOn(j) {
+		return
+	}
+	if err := w.facesAlone(ctx, j); err != nil {
+		ametrics.FaceFiles.WithLabelValues("unavailable").Inc()
+		slog.Warn("analysis: faces not looked for while the file waits for the budget", "media", j.MediaID, "err", err)
+	}
+}
+
 // analyse fetches the file and runs the vision model (with frames and a
 // transcript for videos). It also returns the request answered, and fills
 // sound with a video's, for the comparison of two speech models.
@@ -596,12 +659,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 	if spent, err := w.P.Budget.Exhausted(ctx, route); err != nil {
 		return nil, provider.Request{}, err
 	} else if spent {
-		if w.facesOn(j) {
-			if err := w.facesAlone(ctx, j); err != nil {
-				ametrics.FaceFiles.WithLabelValues("unavailable").Inc()
-				slog.Warn("analysis: faces not looked for while the file waits for the budget", "media", j.MediaID, "err", err)
-			}
-		}
+		w.facesMeanwhile(ctx, j)
 		return nil, provider.Request{}, errBudget
 	}
 	owner, err := w.P.Store.OwnerContext(ctx, j.OwnerContentID)
@@ -612,6 +670,14 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 	// and captions go with it, before anything is fetched.
 	if err := w.waitForOwner(j, owner); err != nil {
 		return nil, provider.Request{}, err
+	}
+	// An old post's file, once history has used its share of the cap: as
+	// with the budget spent, before anything is fetched.
+	if waits, err := w.historyWaits(ctx, route, j, owner); err != nil {
+		return nil, provider.Request{}, err
+	} else if waits {
+		w.facesMeanwhile(ctx, j)
+		return nil, provider.Request{}, errHistory
 	}
 	// A video without the platform's captions needs speech-to-text: it
 	// takes a slot before the file is fetched, so a busy server sends it

@@ -191,7 +191,7 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 		rows.Close()
 		if len(raise) > 0 {
 			// Sample comments still waiting: read as top, ahead of the
-			// sample.
+			// sample (an old one stays history, behind everything).
 			tag, err := tx.Exec(ctx, `WITH c AS (
 					UPDATE analysis.content_items c SET read_reason = 'top'
 					FROM analysis.content_index i
@@ -199,7 +199,7 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 					  AND c.content_id = i.content_id AND c.read_reason = 'sample'
 					RETURNING c.content_id)
 				UPDATE analysis.analysis_queue q SET priority = $2 FROM c
-				WHERE q.content_id = c.content_id AND q.priority > $2`, raise, core.PriorityNormal)
+				WHERE q.content_id = c.content_id AND q.priority = $3`, raise, core.PriorityNormal, core.PriorityBackground)
 			if err != nil {
 				return err
 			}

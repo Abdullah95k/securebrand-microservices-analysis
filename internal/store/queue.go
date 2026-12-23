@@ -44,28 +44,35 @@ func ItemFault(lastError string) bool {
 const itemFaultSQL = `(coalesce(last_error, '') LIKE 'invalid%' OR coalesce(last_error, '') LIKE 'truncated%'
 	OR coalesce(last_error, '') LIKE 'refused%' OR coalesce(last_error, '') LIKE '%missing from the answer%')`
 
-type liveOnlyKey struct{}
+type maxPriorityKey struct{}
 
 // LiveOnly marks a claim's context so it takes only live entries (urgent
-// or normal priority), never background ones: the comment sample and
-// backfill wait while the day's spend is past their share of the cap
-// (Budget.Reserved; owner D-093).
+// or normal priority), never background ones or history: the comment
+// sample and history wait while the day's spend is past their share of the
+// cap (Budget.Reserved; owner D-093).
 func LiveOnly(ctx context.Context) context.Context {
-	return context.WithValue(ctx, liveOnlyKey{}, true)
+	return context.WithValue(ctx, maxPriorityKey{}, core.PriorityNormal)
+}
+
+// NoHistory marks a claim's context so it takes every entry but history,
+// which waits while its route's spend is past its share of the cap
+// (Budget.HistoryWaits).
+func NoHistory(ctx context.Context) context.Context {
+	return context.WithValue(ctx, maxPriorityKey{}, core.PriorityBackground)
 }
 
 // maxPriority is the lowest priority (highest number) a claim takes.
 func maxPriority(ctx context.Context) int {
-	if live, _ := ctx.Value(liveOnlyKey{}).(bool); live {
-		return core.PriorityNormal
+	if p, ok := ctx.Value(maxPriorityKey{}).(int); ok {
+		return p
 	}
-	return core.PriorityBackground
+	return core.PriorityHistory
 }
 
 // Claim leases up to limit queue entries of a lane and route, oldest first
 // within priority, enqueued at least minAge ago (so a thread's siblings can
 // arrive), and loads their items, returned in that order. With LiveOnly
-// it takes no background entries.
+// it takes no background entries and no history, with NoHistory no history.
 func (s *Store) Claim(ctx context.Context, lane, route string, limit int, lease, minAge time.Duration) ([]Claimed, error) {
 	rows, err := s.DB.Query(ctx, `
 		WITH c AS (
@@ -108,7 +115,7 @@ func (s *Store) Claim(ctx context.Context, lane, route string, limit int, lease,
 // oldest live entries (priority normal or urgent, not background), and
 // whatever is left is claimed oldest first across all of them, as Claim
 // does, so a platform with less than its share leaves the rest to the
-// others and backfill entries still come after every live one. Claiming
+// others and history still comes after every other entry. Claiming
 // only the oldest held a new collector's items behind a backlog of older
 // ones for days (Instagram, 11 Nov).
 //
@@ -631,7 +638,9 @@ func (s *Store) Enqueue(ctx context.Context, items []core.Item, route, lane stri
 	return n, nil
 }
 
-// QueueStats is the depth and oldest age of a lane and route.
+// QueueStats is the depth and oldest age of a lane and route. The age leaves
+// history out: it may wait for days by design (analysis.history), and would
+// hide how long the rest waits.
 type QueueStats struct {
 	Lane, Route string
 	Depth       int64
@@ -640,8 +649,8 @@ type QueueStats struct {
 
 // Stats reports the queue per lane and route.
 func (s *Store) Stats(ctx context.Context) ([]QueueStats, error) {
-	rows, err := s.DB.Query(ctx, `SELECT lane, route, count(*), coalesce(extract(epoch FROM now() - min(enqueued_at)), 0)
-		FROM analysis.analysis_queue GROUP BY lane, route`)
+	rows, err := s.DB.Query(ctx, `SELECT lane, route, count(*), coalesce(extract(epoch FROM now() - min(enqueued_at) FILTER (WHERE priority < $1)), 0)
+		FROM analysis.analysis_queue GROUP BY lane, route`, core.PriorityHistory)
 	if err != nil {
 		return nil, err
 	}
