@@ -4,15 +4,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
+
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/testenv"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/topics"
 )
 
 func plan(it *core.Item) Plan {
@@ -342,6 +347,7 @@ func TestRegistryAndCandidates(t *testing.T) {
 
 func TestReanalysisAndEscalationVersions(t *testing.T) {
 	s := testStore(t)
+	testenv.VersionsFromOne(t, s.DB)
 	ctx := context.Background()
 	at := time.Now().UTC().Add(-time.Hour)
 	it := comment("fb:comment:5", "اسياسيل", at, "a5")
@@ -381,6 +387,55 @@ func TestReanalysisAndEscalationVersions(t *testing.T) {
 	}
 	if model != "strong" || version != 3 {
 		t.Fatalf("current = %s v%d, want strong v3", model, version)
+	}
+}
+
+// TestVersionsStartFromTheTime: the first version of an item or a file is
+// the time in minutes, so it is above any version an earlier database gave
+// it, and each further analysis adds one.
+func TestVersionsStartFromTheTime(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Add(-time.Hour)
+	it := comment("fb:comment:6", "اسياسيل", at, "a6")
+	it.Version = 1 // read through the contract, so it is published
+	started := int(time.Now().Unix() / 60)
+	if _, err := s.Ingest(ctx, []*core.Item{it}, plan); err != nil {
+		t.Fatal(err)
+	}
+	job := &core.MediaJob{MediaID: "fb:media:6", OwnerContentID: it.ContentID, Platform: "facebook", SourceID: "fb:account:1",
+		Kind: "comment_photo", Bucket: "b", Key: "k", AckFormat: core.AckContract}
+	if _, err := s.InsertMediaJobs(ctx, []*core.MediaJob{job}, ContractConsumer); err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range []string{"m1", "m2"} {
+		p := core.Provenance{Provider: "p", Model: model, PromptVersion: "p1", TaxonomyVersion: "t1", AnalyzedAt: time.Now()}
+		if ws, err := s.WriteResults(ctx, []ItemResult{{Item: *it, Route: core.RouteComment, InputHash: it.InputHash(),
+			Result: core.Result{Sentiment: "neutral"}, Prov: p}}, RequestOutcome{}); err != nil || ws.Written != 1 {
+			t.Fatalf("%s: %+v %v", model, ws, err)
+		}
+		if err := s.FinishMedia(ctx, MediaResult{Job: *job, OwnerTime: at, Consumer: ContractConsumer, Prov: p}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ended := int(time.Now().Unix() / 60)
+	items := outboxOf(t, s, topics.AnalysisResult, func() *analysisv1.ItemAnalysis { return &analysisv1.ItemAnalysis{} })
+	media := outboxOf(t, s, topics.AnalysisMedia, func() *analysisv1.MediaAnalysis { return &analysisv1.MediaAnalysis{} })
+	if len(items) != 2 || len(media) != 2 {
+		t.Fatalf("%d results and %d media results published, want 2 and 2", len(items), len(media))
+	}
+	// An item's row counts before its first analysis, a file's from it.
+	first, file := int(items[0].GetProvenance().GetAnalysisVersion()), int(media[0].GetProvenance().GetAnalysisVersion())
+	if first <= started || first > ended+1 || file < started || file > ended {
+		t.Errorf("first versions %d and %d, want the time in minutes (%d to %d)", first, file, started, ended)
+	}
+	for i := range 2 {
+		if v, id := items[i].GetProvenance().GetAnalysisVersion(), items[i].GetEventId(); int(v) != first+i || id != fmt.Sprintf("fb:comment:6:%d", v) {
+			t.Errorf("analysis %d of the comment: version %d, event %s, after a first version %d", i+1, v, id, first)
+		}
+		if v, id := media[i].GetProvenance().GetAnalysisVersion(), media[i].GetEventId(); int(v) != file+i || id != fmt.Sprintf("fb:media:6:%d", v) {
+			t.Errorf("analysis %d of the photo: version %d, event %s, after a first version %d", i+1, v, id, file)
+		}
 	}
 }
 

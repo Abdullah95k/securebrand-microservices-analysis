@@ -19,6 +19,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ingest"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/kafka"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/testenv"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/topics"
 	fbv1 "github.com/abdullah95k/securebrand-microservices/gen/go/securebrand/fb/v1"
 )
@@ -34,6 +35,7 @@ import (
 // published as usual.
 func TestCutOverAdoptsWhatFbAnalysed(t *testing.T) {
 	e := setup(t, nil)
+	testenv.VersionsFromOne(t, e.s.DB)
 	ctx := context.Background()
 	c, err := ingest.New(ingest.Config{Kafka: kafka.ClientConfig{Brokers: []string{"127.0.0.1:1"}}, Group: "test",
 		Decoder: adapter.NewDecoder([]string{"content", "fb"}), Store: e.s, Plan: e.p.Plan, Media: true, Consumer: "analysis"})

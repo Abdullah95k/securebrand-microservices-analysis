@@ -379,9 +379,10 @@ const ContractConsumer = "sb-analysis"
 
 func mediaEvent(r *MediaResult, version int) *analysisv1.MediaAnalysis {
 	m := &r.Result
-	// The first version keeps the ID it always had; later ones (a
-	// re-analysis, or a republish under a replacement ID with the same
-	// analysis time) are told apart by their version.
+	// Version 1 (before migration 00052, when versions counted from 1)
+	// keeps the ID it always had; every other one, a republish under a
+	// replacement ID with the same analysis time included, is told apart
+	// by its version.
 	eventID := r.Job.MediaID + ":" + r.Prov.AnalyzedAt.UTC().Format(time.RFC3339Nano)
 	if version > 1 {
 		eventID = fmt.Sprintf("%s:%d", r.Job.MediaID, version)

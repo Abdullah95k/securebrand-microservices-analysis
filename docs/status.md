@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 23 December 2026, 02:27 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 23 December 2026, 03:25 (Iraq time).*
 
 ## Where it stands
 
@@ -1195,3 +1195,11 @@
   - **Read-only, counts and hours only.** Tried on made-up rows of about the archive's size: 11 seconds with 2 threads and at most 1 GB of memory.
   - **The brand-name cost report can't run yet:** it counts the names the portal sends, and none has come. Once they have, it gets a way to read November's comments from ClickHouse itself; until then they would have to be piped in.
   - **Keyword variants start from nothing,** because they were kept in the old PostgreSQL. At 1 cent a day, 20 to 30 keywords a day get theirs; at the normal budget the whole list follows within hours.
+- **23 Dec, 02:34 Iraq time: the query for November's sound is merged** (#157, `042f844`). At 02:42 the master agreed to a small build for later, after the client's business release: the brand-name cost report and the count of names without an ID then read November from ClickHouse themselves.
+- **23 Dec, about 03:20 Iraq time: the figures, and collection starts** (the master; the owner's D-116). AI budget $10 a day (comments 6.7, posts 0.5, images 3.5, videos 1.3; embeddings and keyword variants inside it), Whisper back to 2 servers, collection a few hours later with a small part of each list.
+  - **November's sound** on the days with data: TikTok 2,182 hours a day, YouTube 595, Instagram 98; Facebook gives no length. Much of it is first reads of old posts.
+  - **The speech server follows the video budget, not the sound:** $1.3 a day pays for about 3,000 videos, or 45 hours of sound, at our estimate of $0.40 per 1,000 (not measured). That is about 1 core with the small Cohere model and 3 with Whisper. At November's $8, about 290 hours a day: 7 cores with the small model, 10 with room to spare. All of TikTok's sound would need about 50.
+- **23 Dec, 03:25 Iraq time: a reading's version starts from the time** (in minutes), no longer from 1 (migration 00052). **The start of collection waits for it** (the master, about 03:25). The four collectors number their records by the time already, so they don't have the fault.
+  - **Why:** the archive and the portal keep an item's highest version, and the counter was only in the old PostgreSQL. Counted from 1 again, a new reading of a November post would lose to the old one wherever November had version 2 or higher.
+  - **Now a new reading always wins,** also after another loss or a restore. It covers posts, comments, images and videos. No contract change: `analysis_version` still grows by one with each reading, but it is no count of readings.
+  - **For information:** our database doesn't know what November read, so a November post collected again is paid for again, within the $10. Posts of the last 48 hours go first.

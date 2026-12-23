@@ -10,6 +10,7 @@ import (
 	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/testenv"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/topics"
 )
 
@@ -41,6 +42,7 @@ func storeResult(t *testing.T, s *Store, it *core.Item) {
 // is the same post.
 func TestRefiledPost(t *testing.T) {
 	s := testStore(t)
+	testenv.VersionsFromOne(t, s.DB)
 	s.CommentTop = 5
 	ctx := context.Background()
 	const filed, realID, second = "fb:post:777002", "fb:post:9101", "fb:post:9102"
@@ -158,6 +160,7 @@ func TestRefiledPost(t *testing.T) {
 // that names the page's number never moves it back.
 func TestRefiledComments(t *testing.T) {
 	s := testStore(t)
+	testenv.VersionsFromOne(t, s.DB)
 	s.CommentTop = 5
 	ctx := context.Background()
 	const filed, realID = "fb:post:777002", "fb:post:9201"

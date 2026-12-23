@@ -16,6 +16,7 @@ import (
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/testenv"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/topics"
 )
 
@@ -44,6 +45,7 @@ func erItem(id, kind, source, author string, at time.Time, accounts ...core.Acco
 // Applying again changes nothing, and finds rows a restore brought back.
 func TestErasePersonalAccount(t *testing.T) {
 	s := facesStore(t)
+	testenv.VersionsFromOne(t, s.DB)
 	s.ErasureKey = []byte(strings.Repeat("k", 32))
 	ctx := context.Background()
 	at := time.Now().UTC().Add(-2 * time.Hour)

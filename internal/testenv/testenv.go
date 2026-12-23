@@ -49,6 +49,18 @@ func Postgres(t testing.TB) *pgxpool.Pool {
 	return pool
 }
 
+// VersionsFromOne makes analysis versions start from 1, as they did before
+// migration 00052, for a test that names them: they start from the time.
+func VersionsFromOne(t testing.TB, db *pgxpool.Pool) {
+	t.Helper()
+	for _, q := range []string{`ALTER TABLE analysis.content_index ALTER COLUMN analysis_version SET DEFAULT 0`,
+		`ALTER TABLE analysis.media_analyses ALTER COLUMN version SET DEFAULT 1`} {
+		if _, err := db.Exec(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func replaceDB(dsn, name string) string {
 	q := ""
 	if i := strings.IndexByte(dsn, '?'); i >= 0 {
