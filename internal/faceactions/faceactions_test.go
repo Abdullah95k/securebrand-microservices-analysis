@@ -98,7 +98,7 @@ func TestMap(t *testing.T) {
 			t.Fatalf("%s: the record fails the contract: %v", c.name, err)
 		}
 		got, reason := Map(c.m)
-		c.want.ID, c.want.Actor = actionID, team
+		c.want.ID, c.want.Actor, c.want.At = actionID, team, c.m.GetOccurredAt().AsTime()
 		if reason != c.reason || !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: got %+v %q, want %+v %q", c.name, got, reason, c.want, c.reason)
 		}

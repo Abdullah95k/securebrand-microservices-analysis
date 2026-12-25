@@ -367,6 +367,46 @@ func TestFaceTombstonesTwice(t *testing.T) {
 	}
 }
 
+// TestFaceVersionsAfterRestore: a record's version is at least the time in
+// minutes, so what goes out after a restore from a backup beats what was
+// sent before it, both for a key the backup had, at an older version, and
+// for one it didn't have.
+func TestFaceVersionsAfterRestore(t *testing.T) {
+	s := facesStore(t)
+	ctx := context.Background()
+	p := mustAct(t, s, FaceAction{Kind: FaceActPersonAdd, Name: "Person One"}).Person
+	key := fmt.Sprintf("person:%d", p)
+	version := func(what string) int {
+		t.Helper()
+		m := lastPub(takeFacePubs(t, s), topics.AnalysisPersons, key)
+		if m == nil || m.msg == nil {
+			t.Fatalf("%s: no record", what)
+		}
+		return int(m.msg.(*analysisv1.Person).GetVersion())
+	}
+	minutes := int(time.Now().Unix() / 60)
+	if v := version("new"); v < minutes || v > minutes+1 {
+		t.Fatalf("first version %d, want the time in minutes (%d)", v, minutes)
+	}
+	for what, q := range map[string]string{
+		"the backup's older version": `UPDATE analysis.face_published SET version = 3 WHERE topic = 'person' AND key = $1`,
+		"not in the backup":          `DELETE FROM analysis.face_published WHERE topic = 'person' AND key = $1`,
+	} {
+		if _, err := s.DB.Exec(ctx, q, fmt.Sprint(p)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.DB.Exec(ctx, `UPDATE analysis.persons SET name = name || '.' WHERE person_id = $1`, p); err != nil {
+			t.Fatal(err)
+		}
+		if v := version(what); v < minutes {
+			t.Fatalf("%s: version %d, want at least %d", what, v, minutes)
+		}
+	}
+	if v := nextFaceVersion(minutes+10, time.Unix(int64(minutes)*60, 0)); v != minutes+11 {
+		t.Fatalf("after a later version: %d, want one more", v)
+	}
+}
+
 // contractFile stores a file's faces under a media item announced through
 // the contract (its job first, as when content.media.ready.v1 is read),
 // of post fb:post:1 in account fb:account:9.

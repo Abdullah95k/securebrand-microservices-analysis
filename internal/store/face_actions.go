@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -176,6 +177,10 @@ type FaceAction struct {
 	// PersonRef: the portal's UUID for the person a define or person_add
 	// makes (DEFINE's person_ref); one person each.
 	PersonRef string
+	// At: when a portal action was taken (its occurred_at); zero: now. A
+	// face, group or proposal made after it is not the one it names
+	// (checkMadeBefore).
+	At time.Time
 	// Answer: a portal action, answered on analysis.face_action_outcomes.v1
 	// when applied (its first outcome, kept in analysis.face_action_outcomes).
 	Answer bool
@@ -574,6 +579,9 @@ func (s *Store) faceAct(ctx context.Context, a *FaceAction) (FaceActionResult, e
 				targets["undo"] = a.Undo
 			} else {
 				sc = &faceScope{}
+				if err := checkMadeBefore(ctx, tx, a); err != nil {
+					return err
+				}
 				if err := planFaceAction(ctx, tx, a, sc); err != nil {
 					return err
 				}
@@ -828,6 +836,34 @@ func readFace(ctx context.Context, tx pgx.Tx, id int64) (group, person *int64, e
 		return nil, nil, "", refuse(RefusedConflict, "face %d is marked not a face", id)
 	}
 	return group, person, embedder, err
+}
+
+// madeBeforeSlack allows for the portal's clock running behind ours.
+const madeBeforeSlack = 5 * time.Minute
+
+// checkMadeBefore refuses an action that names a face, group or proposal
+// made after the action was taken. Their numbers are counted, so after a
+// restore from a backup a number given out since the backup is given again,
+// to something else; the actions read again from portal.face_actions.v1
+// must not reach it.
+func checkMadeBefore(ctx context.Context, tx pgx.Tx, a *FaceAction) error {
+	if a.At.IsZero() {
+		return nil
+	}
+	var what string
+	var id int64
+	err := tx.QueryRow(ctx, `SELECT 'face', face_id FROM analysis.faces WHERE face_id = ANY($1) AND created_at > $4
+		UNION ALL SELECT 'group', group_id FROM analysis.face_groups WHERE group_id = ANY($2) AND first_seen_at > $4
+		UNION ALL SELECT 'proposal', proposal_id FROM analysis.face_proposals WHERE proposal_id = $3 AND created_at > $4
+		LIMIT 1`, append([]int64{a.Face}, a.Faces...), append([]int64{a.Group, a.Into, a.FromGroup}, a.Groups...), a.Proposal,
+		a.At.Add(madeBeforeSlack)).Scan(&what, &id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return refuse(RefusedNotFound, "%s %d was made after the action was taken", what, id)
 }
 
 // planFaceAction checks an action's targets and sets the rows it may
@@ -1097,8 +1133,15 @@ func seedFaces(ctx context.Context, tx pgx.Tx, account string) ([]int64, error) 
 	return pgx.CollectRows(rows, pgx.RowTo[int64])
 }
 
+// personRefSpace makes the person_ref of a person defined without one (the
+// command line's), from the action's ID.
+var personRefSpace = uuid.MustParse("6f1c1f0e-5f0b-4f43-9d0a-3a8f3c0f7c55")
+
 // addPerson makes a known person, noting the entity whose user made it
-// (none when our team did) and the portal's reference for it, if any.
+// (none when our team did) and the portal's reference for it, if any. The
+// person's number comes from that reference (core.PersonNumber); without
+// one, from a reference made from the action's ID, which isn't kept. A
+// number that was ever used, or that an erasure named, is refused.
 func addPerson(ctx context.Context, tx pgx.Tx, a *FaceAction, account string) (int64, error) {
 	if a.PersonRef != "" {
 		var used int64
@@ -1110,10 +1153,21 @@ func addPerson(ctx context.Context, tx pgx.Tx, a *FaceAction, account string) (i
 			return 0, err
 		}
 	}
-	var id int64
-	err := tx.QueryRow(ctx, `INSERT INTO analysis.persons (name, entity_id, account_id, created_by, defined_entity, person_ref)
-		VALUES ($1, nullif($2, ''), nullif($3, ''), $4, $5, nullif($6, '')::uuid) RETURNING person_id`,
-		strings.TrimSpace(a.Name), a.Entity, account, a.Actor.ID, actorLink(a.Actor), a.PersonRef).Scan(&id)
+	ref := a.PersonRef
+	if ref == "" {
+		ref = uuid.NewSHA1(personRefSpace, []byte(a.ID)).String()
+	}
+	id := core.PersonNumber(ref)
+	tag, err := tx.Exec(ctx, `INSERT INTO analysis.person_numbers (person_id) VALUES ($1) ON CONFLICT DO NOTHING`, id)
+	if err != nil {
+		return 0, err
+	}
+	if tag.RowsAffected() == 0 {
+		return 0, refuse(RefusedConflict, "number %d is another person's, or an erased person's", id)
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO analysis.persons (person_id, name, entity_id, account_id, created_by, defined_entity, person_ref)
+		VALUES ($1, $2, nullif($3, ''), nullif($4, ''), $5, $6, nullif($7, '')::uuid)`,
+		id, strings.TrimSpace(a.Name), a.Entity, account, a.Actor.ID, actorLink(a.Actor), a.PersonRef)
 	return id, err
 }
 

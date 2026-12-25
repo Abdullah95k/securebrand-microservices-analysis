@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 25 December 2026, 15:20 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 25 December 2026, 15:25 (Iraq time).*
 
 ## Where it stands
 
@@ -1241,3 +1241,5 @@
 - **25 Dec, about 15:05 Iraq time: erasing a person reaches everything we hold about them.** The master asked (14:57) whether it reaches our copy of the portal's face actions, before the first one is ever sent (`actions.enabled` is off). It did for the person's own actions. Fixed now: people merged into the erased person kept their record and name; the account a person was seeded from stayed in the kept actions, also after that account's own erasure; and a face that staff had moved to somebody else was deleted with the first person. No data was affected: production only records erasures today, it doesn't apply them, and the portal's face actions are off.
 - **25 Dec, 15:07 Iraq time: that is merged** (#165, `be50db4`); the master takes it in this evening.
 - **25 Dec, about 15:20 Iraq time: a tombstone on the four face topics goes out twice,** the second 90 minutes after the first (migration 00057, `analysis.face_published.again_at`). Measured on Kafka 4.4.0: compaction never touches the newest file of a partition, so after one tombstone on a quiet topic the record before it, with the name, stays readable until something else is written. The master agreed (15:11) and gives these topics and `portal.face_actions.v1` `segment.ms` of an hour and `max.compaction.lag.ms` of a day. Next, also agreed: a person's number worked out from the portal's `person_ref`, so that reading `portal.face_actions.v1` again after a restore can't reach the wrong person; to be in before `actions.enabled`.
+- **25 Dec, 15:20 Iraq time: the second tombstone is merged** (#166, `bfc3d6d`).
+- **25 Dec, about 15:25 Iraq time: the portal's face actions can be read again after a restore without reaching the wrong person** (migration 00058; to be in before `actions.enabled`). Three parts. (1) `person:<n>` is worked out from the DEFINE's `person_ref`, and a number is never used twice, nor again after an erasure. (2) An action on a face, group or proposal made after the action was taken is refused as not found, since those numbers are counted and a restore gives some of them again. (3) Found on the way: the face records' versions counted from 1, so after a restore readers, who keep the highest, would have ignored ours; they are now at least the time in minutes, as a reading's version is since 23 Dec. The runbook has the steps after a restore. The records of `analysis.account_location.v1` and `analysis.audience_mix.v1` still count from 1: proposed to the master, not built.
