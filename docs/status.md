@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 25 December 2026, 14:45 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 25 December 2026, 15:05 (Iraq time).*
 
 ## Where it stands
 
@@ -1237,3 +1237,5 @@
 - **25 Dec, 14:14 Iraq time: Facebook's results are merged** (#163, `ec5ff4c`), both switches off. The master takes it in this evening, `publish` first and `publish_stored` in a later change.
 - **25 Dec, 14:31 Iraq time: faces are live** at `1231366`, one server with one worker, 400,000 commenters' pictures a day (the master, 14:42). In the first 9 minutes 3,516 pictures were read and 8 timed out, all in the rush at the start. It reads about 7 pictures a second and is at its limit, so a second worker is suggested: about 300,000 pictures wait, and the first run out from about 04:15 on 26 Dec.
 - **25 Dec, about 14:45 Iraq time: a picture whose face check fails while the budget is spent** now comes back after 2 minutes. Since #162 it waited 2 hours, so in a longer outage of the face server one close to its deadline could have run out.
+- **25 Dec, 14:49 Iraq time: the fix for failed face checks is merged** (#164, `c011365`). The master takes it in with Facebook's results and the second face worker.
+- **25 Dec, about 15:05 Iraq time: erasing a person reaches everything we hold about them.** The master asked (14:57) whether it reaches our copy of the portal's face actions, before the first one is ever sent (`actions.enabled` is off). It did for the person's own actions. Fixed now: people merged into the erased person kept their record and name; the account a person was seeded from stayed in the kept actions, also after that account's own erasure; and a face that staff had moved to somebody else was deleted with the first person. No data was affected: production only records erasures today, it doesn't apply them, and the portal's face actions are off.
