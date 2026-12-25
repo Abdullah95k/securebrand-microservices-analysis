@@ -296,6 +296,90 @@ func TestWorkerFacesBeforeBudget(t *testing.T) {
 	}
 }
 
+// fbFiles is facesSetup with a post of the Facebook page 9 stored, and a
+// func that announces a file as fbs does (without a SHA-256, as those queued
+// before 25 December 2026) and runs the worker once.
+func fbFiles(t *testing.T, edit func(*config.Analysis)) (*store.Store, *finder, *crops, *counting, func() int, func(id, owner, source, kind, role string), func()) {
+	t.Helper()
+	st, w, f, c, objs, calls := facesSetup(t, 1, edit)
+	ctx := context.Background()
+	at := time.Now().UTC().Add(-time.Hour)
+	post := &core.Item{ContentID: "fb:post:1", Platform: "facebook", Kind: core.KindPost, SourceID: "fb:account:9", AuthorID: "fb:account:9",
+		AuthorKey: []byte("9"), AuthorIsSource: true, CreatedAt: at, ObservedAt: at, Text: "عرض جديد", Status: core.StatusVisible, Version: 1}
+	if _, err := st.Ingest(ctx, []*core.Item{post}, w.P.Plan); err != nil {
+		t.Fatal(err)
+	}
+	cnt := &counting{objects: objs}
+	w.Objects = cnt
+	once := func() {
+		t.Helper()
+		if _, err := w.Once(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(id, owner, source, kind, role string) {
+		t.Helper()
+		objs["b/"+id] = pngBytes(t, 100+len(objs), 100)
+		j := &core.MediaJob{MediaID: id, OwnerContentID: owner, Platform: "facebook", SourceID: source, Kind: kind, Role: role, Bucket: "b", Key: id,
+			AckFormat: core.AckFB, DeleteAfter: time.Now().Add(72 * time.Hour)}
+		if _, err := st.InsertMediaJobs(ctx, []*core.MediaJob{j}, "analysis"); err != nil {
+			t.Fatal(err)
+		}
+		once()
+	}
+	return st, f, c, cnt, calls, run, once
+}
+
+// TestWorkerFacesOfFacebookPictures: with faces on, a Facebook commenter's
+// picture gets its face check, within the commenters' daily cap, and no paid
+// description; the followed page's own gets both.
+func TestWorkerFacesOfFacebookPictures(t *testing.T) {
+	st, f, c, _, calls, run, _ := fbFiles(t, func(c *config.Analysis) { c.Faces.AvatarDailyCap = 5 })
+	run("person", "fb:page:77", "fb:page:77", "profile_pic", "profile_picture")
+	var slots int
+	_ = st.DB.QueryRow(context.Background(), `SELECT coalesce(sum(checked), 0) FROM analysis.face_avatar_days`).Scan(&slots)
+	if s, _, _ := jobState(t, st, "person"); s != "skipped" || calls() != 0 || f.count() != 1 || len(c.put) != 1 || slots != 1 {
+		t.Fatalf("a commenter's picture: %s, %d vision calls, %d face calls, %d crops, %d slots: want skipped, 0, 1, 1, 1", s, calls(), f.count(), len(c.put), slots)
+	}
+	run("page", "fb:page:9", "fb:page:9", "profile_pic", "profile_picture")
+	if s, _, _ := jobState(t, st, "page"); s != "done" || calls() != 1 || f.count() != 2 || slots != 1 {
+		t.Fatalf("the page's own picture: %s, %d vision calls, %d face calls: want done, 1, 2", s, calls(), f.count())
+	}
+}
+
+// TestWorkerFacesOnceWithoutSHA: a file queued without its SHA-256, with
+// the budget spent, is fetched once for its faces. It then stays away longer
+// than the usual ten minutes, so the others get their turn, but not past
+// midnight; when it comes back, it isn't fetched again.
+func TestWorkerFacesOnceWithoutSHA(t *testing.T) {
+	st, f, _, cnt, calls, run, once := fbFiles(t, func(c *config.Analysis) { c.Budget.DailyUSD = 1 })
+	ctx := context.Background()
+	if _, err := st.DB.Exec(ctx, `INSERT INTO analysis.provider_requests (request_id, route, lane, provider, model, items, status, cost_usd)
+		VALUES (gen_random_uuid(), 'comment', 'batch', 'fake', 'm', 1, 'done', 2)`); err != nil {
+		t.Fatal(err)
+	}
+	hold := func() time.Duration {
+		t.Helper()
+		var at time.Time
+		if err := st.DB.QueryRow(ctx, `SELECT not_before FROM analysis.media_jobs WHERE media_id = 'photo'`).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return time.Until(at)
+	}
+	run("photo", "fb:post:1", "fb:page:9", "photo", "")
+	want := min(2*time.Hour, time.Until(st.DayStart(time.Now()).AddDate(0, 0, 1)))
+	if h := hold(); h < want-time.Minute || h > want+time.Minute || cnt.fetches != 1 || f.count() != 1 || calls() != 0 {
+		t.Fatalf("waiting for the budget: back in %v (want %v), %d fetches, %d face calls, %d vision calls: want 1, 1, 0", h, want, cnt.fetches, f.count(), calls())
+	}
+	if _, err := st.DB.Exec(ctx, `UPDATE analysis.media_jobs SET not_before = now() WHERE media_id = 'photo'`); err != nil {
+		t.Fatal(err)
+	}
+	once()
+	if s, tries, later := jobState(t, st, "photo"); s != "pending" || tries != 0 || !later || cnt.fetches != 1 || f.count() != 1 {
+		t.Fatalf("back again: %s, %d tries, later %v, %d fetches, %d face calls: want pending, 0, later, no more of either", s, tries, later, cnt.fetches, f.count())
+	}
+}
+
 // TestDeleteCrops: crops an erasure queued are deleted from the bucket; a
 // failure stays queued for later.
 func TestDeleteCrops(t *testing.T) {

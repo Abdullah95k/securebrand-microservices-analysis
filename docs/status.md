@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 25 December 2026, 13:50 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 25 December 2026, 14:05 (Iraq time).*
 
 ## Where it stands
 
@@ -1225,3 +1225,8 @@
 - **25 Dec, about 13:50 Iraq time: we paid to describe Facebook commenters' profile pictures.** The owner's D-097 gives them the face check only. Found while preparing Facebook's results for the portal.
   - **Why:** the rule "profile pictures and banners only of followed accounts" (D-061) held for the contract's files only, and fbs announces commenters' pictures on its own topic since 20 Dec.
   - **The fix:** the rule holds for both. Those already waiting are skipped before any AI call. Metric: `sb_analysis_media_total{kind="profile_pic"}`. How many were paid for is a figure of the server's; the master has the query.
+- **25 Dec, 13:54 Iraq time: the fix for commenters' pictures is merged** (#161, `497d9ec`) and sent to the master to pin. In three days we had paid for 25,119 profile pictures, about $5.50 (the master's count).
+- **25 Dec, 13:55 Iraq time: the owner, through the master:** faces go on "as soon as possible", and Facebook's picture and video results go to the portal's data. The second gets its own pull request, with the decision.
+- **25 Dec, about 14:05 Iraq time: two faults found while checking for that, fixed before faces go on and before erasures are applied:**
+  - **Erasures missed the files fbs announces itself.** They are stored under another form of the account's ID. Nothing was lost or leaked: production only records requests.
+  - **Files waiting for the budget would have been downloaded again and again with faces on.** We dropped the fingerprint fbs sends with each file, and a waiting file came back every 10 minutes, before the last of about 300,000 had their turn.

@@ -409,6 +409,10 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 	if withdrawn {
 		stats["audience_mix"] = 1
 	}
+	// What fbs announced itself is filed under its own form of the ID.
+	if err := adoptFBFiles(ctx, tx, id); err != nil {
+		return nil, err
+	}
 	// Its profile pictures and banners, and the covers of the sounds it made
 	// (core.MediaJob.Describes): the files' jobs (pending ones are
 	// acknowledged, so the collector deletes them), their analysis and
@@ -587,6 +591,35 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 		return nil, err
 	}
 	return stats, nil
+}
+
+// adoptFBFiles files what fbs announced on its own topic (fb.media.ready.v1)
+// for the account id, under "fb:page:<n>", under the contract's form of the
+// ID, so that the erasure finds it: the pages' and commenters' own pictures,
+// the files of the pages' posts and comments, their faces and mentions. The
+// days of the mentions are worked out again. Nothing for another platform.
+func adoptFBFiles(ctx context.Context, tx pgx.Tx, id string) error {
+	forms := core.AccountForms(id)
+	if len(forms) < 2 {
+		return nil
+	}
+	for _, q := range []string{
+		`INSERT INTO analysis.rollup_dirty (day) SELECT DISTINCT day FROM analysis.entity_mentions
+			WHERE source_id = $2 AND $1 <> $2 AND content_id LIKE 'media:%'
+			ON CONFLICT (day) DO UPDATE SET marked_at = now()`,
+		`UPDATE analysis.entity_mentions SET source_id = $1 WHERE source_id = $2 AND content_id LIKE 'media:%'`,
+		`UPDATE analysis.media_jobs SET source_id = $1 WHERE source_id = $2`,
+		`UPDATE analysis.media_jobs SET owner_content_id = $1 WHERE owner_content_id = $2`,
+		`UPDATE analysis.media_analyses SET source_id = $1 WHERE source_id = $2`,
+		`UPDATE analysis.media_analyses SET owner_content_id = $1 WHERE owner_content_id = $2`,
+		`UPDATE analysis.face_media SET source_id = $1 WHERE source_id = $2`,
+		`UPDATE analysis.face_media SET owner_content_id = $1 WHERE owner_content_id = $2`,
+	} {
+		if _, err := tx.Exec(ctx, q, forms[0], forms[1]); err != nil {
+			return fmt.Errorf("erase fbs's files: %w", err)
+		}
+	}
+	return nil
 }
 
 // replaceHolds rewrites the held comments (D-093) that name the account id,

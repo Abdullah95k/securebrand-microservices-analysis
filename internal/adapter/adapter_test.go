@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -79,8 +80,8 @@ func TestFromFBPostAddsLinkTitle(t *testing.T) {
 
 func TestFromFBMediaReadyAndErasure(t *testing.T) {
 	m := FromFBMediaReady(&fbv1.MediaReady{MediaId: "u1", Kind: fbv1.MediaKind_MEDIA_KIND_COMMENT_PHOTO, PostId: 3, PageId: 9,
-		CommentId: ptr(int64(7)), Object: &fbv1.S3Object{Bucket: "b", Key: "k", Size: 10}, DeleteAfter: timestamppb.New(t0)})
-	if m.OwnerContentID != "fb:comment:7" || m.Kind != "comment_photo" || m.Bucket != "b" || m.AckFormat != "fb" || m.IsVideo() {
+		CommentId: ptr(int64(7)), Object: &fbv1.S3Object{Bucket: "b", Key: "k", Size: 10, Sha256: []byte{0xab, 1}}, DeleteAfter: timestamppb.New(t0)})
+	if m.Sha256 != "ab01" || m.OwnerContentID != "fb:comment:7" || m.Kind != "comment_photo" || m.Bucket != "b" || m.AckFormat != "fb" || m.IsVideo() {
 		t.Fatalf("media %+v", m)
 	}
 	if !(&core.MediaJob{Kind: "reel"}).IsVideo() {
@@ -95,6 +96,17 @@ func TestFromFBMediaReadyAndErasure(t *testing.T) {
 		cover.OwnerContentID != "fb:page:9" || cover.Role != "banner" ||
 		postCover.OwnerContentID != "fb:post:3" || postCover.Role != "" {
 		t.Fatalf("page pictures: %+v, %+v; a post's cover: %+v", pic, cover, postCover)
+	}
+	// An erased account's file carries no number, only its replacement, in a
+	// field the fbs module of this build doesn't know (22).
+	gone := &fbv1.MediaReady{MediaId: "g", Kind: fbv1.MediaKind_MEDIA_KIND_PHOTO, PostId: 3}
+	field := protowire.AppendTag(nil, 20, protowire.VarintType)
+	field = protowire.AppendVarint(field, 1)
+	field = protowire.AppendTag(field, 22, protowire.BytesType)
+	field = protowire.AppendString(field, "fb:account:erased:r1")
+	gone.ProtoReflect().SetUnknown(field)
+	if j := FromFBMediaReady(gone); j.SourceID != "fb:account:erased:r1" || j.OwnerContentID != "fb:post:3" {
+		t.Fatalf("an erased account's file: %+v", j)
 	}
 	e := FromFBErasure(&fbv1.ErasureEvent{EventId: "e", SubjectType: fbv1.SubjectType_SUBJECT_TYPE_PAGE, PageId: 9})
 	if e == nil || e.Subject != "source" || e.SourceID != "fb:page:9" || e.RequestID != "e" {

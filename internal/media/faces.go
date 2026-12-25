@@ -156,13 +156,30 @@ func (w *Worker) linkChecked(ctx context.Context, sha string, j core.MediaJob) (
 }
 
 // facesKnown links the job to its file when the file's faces were looked
-// for already, by the announced SHA-256 (no fetch needed).
+// for already, by the announced SHA-256 (no fetch needed). A file announced
+// without one (fbs's, queued before 25 December 2026) is known once this
+// media is linked to a file.
 func (w *Worker) facesKnown(ctx context.Context, j core.MediaJob) (bool, error) {
 	sha := strings.ToLower(j.Sha256)
 	if !validSHA(sha) {
-		return false, nil
+		return w.P.Store.FacesLinked(ctx, j.MediaID)
 	}
 	return w.linkChecked(ctx, sha, j)
+}
+
+// facesHold is how long a file waits for the budget with faces on, once its
+// faces were looked for: long enough that the files whose faces are still to
+// be looked for get their turn, rather than the same ones again and again.
+const facesHold = 2 * time.Hour
+
+// budgetHold is how long a file waits for the day's budget before it is
+// looked at again; never past midnight, when the budget starts again.
+func (w *Worker) budgetHold(j core.MediaJob) time.Duration {
+	if !w.facesOn(j) {
+		return 10 * time.Minute
+	}
+	now := time.Now()
+	return min(facesHold, w.P.Store.DayStart(now).AddDate(0, 0, 1).Sub(now)+time.Second)
 }
 
 // findFaces looks for the faces in an image the worker holds (img: the
