@@ -49,16 +49,27 @@ type FacePublishStats struct {
 	Keys       int            // distinct keys among them
 	Records    map[string]int // records written, by topic name (person, group, proposal, media)
 	Tombstones int            // keys whose row is gone (an erased person, its proposals; an erased account's pictures)
+	Repeated   int            // tombstones sent a second time (tombstoneAgain)
 	Unchanged  int            // keys whose record is as last sent
 	// Held back: proposals naming a face not yet in a published media
 	// item; media items with a face not yet matched.
 	Waiting int
 }
 
+// tombstoneAgain is when a tombstone goes out a second time. Kafka's
+// compaction leaves the newest file of a partition alone, and a new file
+// starts only with a record written segment.ms (an hour on these topics)
+// after the file's first: until then the record before the tombstone stays
+// readable. The second tombstone is that later record, whatever else the
+// topic carries.
+const tombstoneAgain = 90 * time.Minute
+
 // PublishFaces reads up to limit queued keys (oldest first) and writes
 // each one's record as it now stands to the outbox, at its next version,
 // unless it is the same as the last one sent; a key whose row is gone
-// gets a tombstone, if it was ever sent. One pod at a time (an advisory
+// gets a tombstone, if it was ever sent, and the same tombstone again
+// after tombstoneAgain (kept in the table, so a restart doesn't lose it),
+// unless the key has a record again by then. One pod at a time (an advisory
 // lock): another round meanwhile finds nothing to do.
 func (s *Store) PublishFaces(ctx context.Context, limit int) (FacePublishStats, error) {
 	st := FacePublishStats{Records: map[string]int{}}
@@ -118,9 +129,41 @@ func (s *Store) PublishFaces(ctx context.Context, limit int) (FacePublishStats, 
 				}
 			}
 		}
+		if st.Repeated, err = repeatTombstones(ctx, tx, now, limit); err != nil {
+			return err
+		}
 		return settleWaits(ctx, tx, settled)
 	})
 	return st, err
+}
+
+// repeatTombstones sends up to limit tombstones that are due a second
+// time, the longest due first.
+func repeatTombstones(ctx context.Context, tx pgx.Tx, now time.Time, limit int) (int, error) {
+	rows, err := tx.Query(ctx, `UPDATE analysis.face_published SET again_at = NULL WHERE (topic, key) IN (
+			SELECT topic, key FROM analysis.face_published WHERE again_at <= $1 ORDER BY again_at LIMIT $2)
+		RETURNING topic, key`, now, limit)
+	if err != nil {
+		return 0, err
+	}
+	due, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ Topic, Key string }])
+	if err != nil {
+		return 0, err
+	}
+	for _, d := range due {
+		if err := faceTombstone(ctx, tx, d.Topic, d.Key); err != nil {
+			return 0, err
+		}
+	}
+	return len(due), nil
+}
+
+// faceTombstone writes a key's tombstone to the outbox.
+func faceTombstone(ctx context.Context, tx pgx.Tx, topic, key string) error {
+	t := facePubTopics[topic]
+	_, err := tx.Exec(ctx, `INSERT INTO analysis.outbox (topic, key, type, payload) VALUES ($1, $2, $3, NULL)`,
+		t.topic, t.prefix+key, string(proto.MessageName(t.msg)))
+	return err
 }
 
 // facePubKey is the key a queued key's record goes out under: a file of
@@ -199,13 +242,12 @@ func sendFaceRecord(ctx context.Context, tx pgx.Tx, topic, key string, msg proto
 		if !sent || last == nil {
 			return nil
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO analysis.outbox (topic, key, type, payload) VALUES ($1, $2, $3, NULL)`,
-			t.topic, t.prefix+key, string(proto.MessageName(t.msg))); err != nil {
+		if err := faceTombstone(ctx, tx, topic, key); err != nil {
 			return err
 		}
 		st.Tombstones++
-		_, err := tx.Exec(ctx, `UPDATE analysis.face_published SET version = version + 1, hash = NULL, published_at = $3
-			WHERE topic = $1 AND key = $2`, topic, key, now)
+		_, err := tx.Exec(ctx, `UPDATE analysis.face_published SET version = version + 1, hash = NULL, published_at = $3, again_at = $4
+			WHERE topic = $1 AND key = $2`, topic, key, now, now.Add(tombstoneAgain))
 		return err
 	}
 	b, err := proto.MarshalOptions{Deterministic: true}.Marshal(msg)
@@ -224,7 +266,8 @@ func sendFaceRecord(ctx context.Context, tx pgx.Tx, topic, key string, msg proto
 	}
 	st.Records[topic]++
 	_, err = tx.Exec(ctx, `INSERT INTO analysis.face_published (topic, key, version, hash, published_at) VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (topic, key) DO UPDATE SET version = EXCLUDED.version, hash = EXCLUDED.hash, published_at = EXCLUDED.published_at`,
+		ON CONFLICT (topic, key) DO UPDATE SET version = EXCLUDED.version, hash = EXCLUDED.hash, published_at = EXCLUDED.published_at,
+			again_at = NULL`,
 		topic, key, version, sum[:], now)
 	return err
 }
