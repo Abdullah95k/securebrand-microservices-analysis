@@ -336,3 +336,26 @@ func TestWorkerOnePieceFails(t *testing.T) {
 		t.Fatalf("%q after %d calls %v", transcript, calls, err)
 	}
 }
+
+// TestWorkerShutdownKeepsTheAnswer: an answer that came as the pod was
+// told to stop is stored; asked again, it would be paid for twice.
+func TestWorkerShutdownKeepsTheAnswer(t *testing.T) {
+	st, w, fp, objs := setup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	objs["b/img"] = pngBytes(t, 200, 100)
+	if _, err := st.InsertMediaJobs(ctx, []*core.MediaJob{job("img", "image")}, "analysis"); err != nil {
+		t.Fatal(err)
+	}
+	fp.Media = func(provider.Request) string {
+		cancel() // the pod is stopping
+		return says("negative")
+	}
+	if n, err := w.Once(ctx); err != nil || n != 1 {
+		t.Fatalf("%d jobs, %v", n, err)
+	}
+	var state string
+	if err := st.DB.QueryRow(context.Background(), `SELECT state FROM analysis.media_jobs WHERE media_id = 'img'`).Scan(&state); err != nil || state != "done" {
+		t.Fatalf("state %q, %v; want done", state, err)
+	}
+}

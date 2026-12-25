@@ -17,8 +17,9 @@ import (
 //   - the same person: two faces linked to one known person (defined,
 //     linked, confirmed; the seed set of public figures first);
 //   - different people: two faces linked to different known people, and
-//     a face our team rejected as a known person's possible match (against
-//     that person's nearest linked face): the hard cases.
+//     a face or group our team rejected as a known person's possible match
+//     (the face, or the group's cover face, against that person's nearest
+//     linked face): the hard cases.
 //
 // It reads; it changes nothing, settings included.
 
@@ -102,12 +103,14 @@ func (s *Store) CalibrateFaces(ctx context.Context, embedder string, maxPairs in
 			embedder, calibrationFacesPerPerson, maxPairs, sample); err != nil {
 			return err
 		}
-		// A possible match (or seed face) our team rejected: the face
-		// against the person's nearest confirmed face; not if it was
-		// linked to that person after all.
+		// A possible match (or seed face) our team rejected: the face, or
+		// the cover face of the group (a naming brings whole groups, held
+		// already), against the person's nearest confirmed face; not if it
+		// was linked to that person after all.
 		hard, err := similarities(ctx, tx, `SELECT (SELECT max(1 - (r.vector <=> f.vector)) FROM analysis.faces r
 				WHERE r.person_id = p.person_id AND r.match = 'linked' AND r.link_entity IS NULL AND r.embedder = f.embedder)
-			FROM analysis.face_proposals p JOIN analysis.faces f ON f.face_id = p.face_id
+			FROM analysis.face_proposals p LEFT JOIN analysis.face_groups g ON g.group_id = p.group_id AND p.face_id IS NULL
+				JOIN analysis.faces f ON f.face_id = coalesce(p.face_id, g.cover_face_id)
 			WHERE p.state = 'rejected' AND p.kind IN ('possible_match', 'seed') AND f.embedder = $1
 				AND f.person_id IS DISTINCT FROM p.person_id
 				AND EXISTS (SELECT 1 FROM analysis.face_actions x WHERE x.kind = 'reject' AND x.actor_role <> 'entity'

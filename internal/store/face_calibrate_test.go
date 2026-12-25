@@ -95,3 +95,45 @@ func TestCalibrateFaces(t *testing.T) {
 		t.Fatalf("%d actions after the calibration, %d before", n, before)
 	}
 }
+
+// TestCalibrateRejectedGroup: a possible match of a whole group (what a
+// naming brings, of the groups held already) counts as a hard case when our
+// team rejects it, measured by the group's cover face.
+func TestCalibrateRejectedGroup(t *testing.T) {
+	s := facesStore(t)
+	ctx := context.Background()
+	shas := storePeople(t, s, []int{1}, []int{1}, []int{2}, []int{2})
+	if _, err := s.MatchFaces(ctx, testMatch, 100); err != nil {
+		t.Fatal(err)
+	}
+	g1, _, _ := groupOf(t, s, shas[0], 0)
+	g2, _, _ := groupOf(t, s, shas[2], 0)
+	person := mustAct(t, s, FaceAction{Kind: FaceActDefine, Group: g1, Name: "Person One"}).Person
+	propose := func() (id int64) {
+		t.Helper()
+		if err := s.DB.QueryRow(ctx, `INSERT INTO analysis.face_proposals (kind, group_id, person_id, score)
+			VALUES ('possible_match', $1, $2, 0.4) RETURNING proposal_id`, g2, person).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	hard := func() int {
+		t.Helper()
+		c, err := s.CalibrateFaces(ctx, "", 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.Different != c.Hard {
+			t.Fatalf("%+v: one person known, so only rejected matches are of different people", c)
+		}
+		return c.Hard
+	}
+	mustAct(t, s, FaceAction{ID: "no", Kind: FaceActReject, Proposal: propose()})
+	if n := hard(); n != 1 {
+		t.Fatalf("%d hard cases after a rejected group; want 1 (its cover face)", n)
+	}
+	mustAct(t, s, FaceAction{Kind: FaceActUndo, Undo: "no"})
+	if n := hard(); n != 0 {
+		t.Fatalf("%d hard cases once the rejection is undone; want none", n)
+	}
+}

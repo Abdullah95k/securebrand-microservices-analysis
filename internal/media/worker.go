@@ -622,9 +622,24 @@ func (w *Worker) reuse(ctx context.Context, j core.MediaJob) (*store.MediaResult
 	return &store.MediaResult{Job: j, Result: res, Prov: prov, OwnerTime: ownerAt, Consumer: w.Cfg.Consumer, ReusedFrom: from}, true, nil
 }
 
+// storeWithin is how long storing an answer may still take once the pod is
+// told to stop (its grace period is 60 seconds).
+const storeWithin = 20 * time.Second
+
+// keep is a context for storing an answer that is already paid for: it
+// outlives ctx, the pod's, by storeWithin. Lost, the file would wait for
+// its lease to end and be paid for again.
+func keep(ctx context.Context) (context.Context, context.CancelFunc) {
+	kept, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(storeWithin, cancel) })
+	return kept, func() { stop(); cancel() }
+}
+
 // finish stores a result and acknowledges the file; it reports whether it
 // was stored.
 func (w *Worker) finish(ctx context.Context, r store.MediaResult, outcome string) bool {
+	ctx, cancel := keep(ctx)
+	defer cancel()
 	if err := w.P.Store.FinishMedia(ctx, r); err != nil {
 		slog.Error("analysis: media result not stored", "media", r.Job.MediaID, "err", err)
 		return false
@@ -1103,6 +1118,8 @@ func (w *Worker) call(ctx context.Context, route string, rc config.Route, req pr
 
 // record writes the provider request (for the budget and cost reports).
 func (w *Worker) record(ctx context.Context, id, route, prov, model string, fallback bool, mediaID string, resp *provider.Response, cost float64) {
+	ctx, cancel := keep(ctx)
+	defer cancel()
 	rid, _ := uuid.Parse(id)
 	if err := w.P.Store.StartRequest(ctx, store.RequestRow{ID: rid, Route: route, Lane: core.LaneRealtime, Provider: prov, Model: model,
 		Fallback: fallback, ContentIDs: []string{"media:" + mediaID}, InputHashes: [][]byte{{}}, EstCostUSD: cost}); err != nil {
