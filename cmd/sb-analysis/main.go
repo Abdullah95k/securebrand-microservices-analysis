@@ -108,7 +108,8 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
   migrate        apply the analysis migrations
   entities       import [--file f] | review [--min-seen n] | resolve --norm n --type t --action accept|merge|reject [--entity-id id] [--name n]
                  | merge --from id --into id | track --client c --entity id [--role own|competitor|watch] | curate (decide candidates now)
-                 | names [--days 7] [--limit 50000]: how many names without an entity ID stand in their text (counts only, read-only)
+                 | names [--days 7] [--limit 50000]: how many names without an entity ID stand in their text (counts only, read-only);
+                   --archive --from 2026-11-01 --until 2026-12-01 [--sample 20] [--rows N] over the platform's ClickHouse
                  | brands [--state s] [--show]: the brands the portal follows; their names only to a terminal (read-only)
                  | brand --ref r --entity-id id | --new | --refuse: our team's decision about one
   sources        monitor --client c --source fb:page:123
@@ -147,7 +148,8 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
                  and the estimated AI cost a day at real-time prices (read-only; counts only, never a page ID)
   tracked-names  report [--days 7] [--cost-days 7] [--price USD] [--limit 50] [--texts FILE|-]: what reading every comment that holds
                  a name the portal's organisations follow would add and cost (D-112), in total and by a name's place in
-                 the list (read-only; counts only, never a name); --texts counts over comment texts, one a line
+                 the list (read-only; counts only, never a name); --texts counts over comment texts, one a line;
+                 --archive --from 2026-11-01 --until 2026-12-01 [--sample 100] [--rows N] over the platform's ClickHouse
   media-compare  report [--model m]: how far a second model agrees with today's on the same images (D-108,
                  analysis.media.compare; read-only; counts and scores only)
   speech-compare report | sheet | score "1A 2= 3B 4x" [--model m]: a second speech model beside today's on the same videos

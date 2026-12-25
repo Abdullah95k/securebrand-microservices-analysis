@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 23 December 2026, 05:06 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 25 December 2026, 13:26 (Iraq time).*
 
 ## Where it stands
 
@@ -1211,3 +1211,13 @@
   - **History** is what was published more than 3 days before its collector saw it (`analysis.history.after`, 72h, a value). It waits behind everything else and stops at half of each route's cap (`analysis.history.budget_share`, 0.5), pictures and videos too. Migration 00053 moves what already waits. No topic or contract change.
   - **Posts and comments only wait; pictures can be lost:** a collector deletes a file after 72 hours. `sb_analysis_media_ttl_at_risk` shows it coming.
   - **A followed account's own picture** that arrives before its first post now waits 2 hours instead of being skipped for good (`analysis.media.monitored_wait`). One skipped before this comes back when it changes or is announced again.
+- **23 Dec, 05:11 Iraq time: history behind live is merged** (#159, `0a71e0c`), sent to the master at 05:13. Its pin waits in the platform's own pull request, so the server still runs `e0a4e27`, without the rule.
+- **23 Dec, about 05:10 Iraq time: GitHub is locked** for this account because of a payment. No check starts, so nothing is merged. Commits are pushed as usual.
+- **25 Dec, about 12:48 Iraq time: contracts v1.17.0 and the November reports now** (the master, after the owner's "work that is needed regardless of the design should continue"). They come before the client's business release, since the portal's design is paused.
+- **25 Dec, 13:26 Iraq time: all three parts are built;** one pull request, not merged, because no check can run on GitHub. The tests ran here instead, with real Postgres, Valkey, Kafka and ClickHouse. Everything is off until it is switched on. No AI cost.
+  - **Each keyword action gets an answer** on `analysis.keyword_action_outcomes.v1`: applied, unchanged, or refused with a reason. Migration 00054; switch `analysis.keywords.discover.actions.outcomes`.
+  - **The portal's brands get our entity IDs:** `portal.tracked_brands.v1` in, `analysis.tracked_brand_entities.v1` out. Migration 00055; switch `analysis.tracked_brands.enabled`; its own consumer group `analysis-tracked-brands`.
+    - A brand whose name is exactly one entity's is linked to it, and one that nothing fits gets a new entity. The rest waits for our team (`entities brands`, `entities brand`). No name is logged.
+    - Found and fixed on the way: merging two entities made a generic name of the merged one ("زين") a sure name of the other.
+  - **The two reports read November themselves:** `tracked-names report --archive` and `entities names --archive`, as a Job with the read-only login. That login may read 18 million rows an hour and November has 28 million comments, so they take an even sample. Tried on 7 million invented comments: half a second, and 0.52% against the true 0.49%.
+  - **For the platform to make:** the three topics, with read rights on the first and write rights on the other two.

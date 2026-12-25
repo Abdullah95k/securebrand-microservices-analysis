@@ -39,16 +39,24 @@ type UnlinkedNames struct {
 	Other int64
 }
 
+// NewUnlinkedNames gives an empty count for each of UnlinkedNameTypes.
+func NewUnlinkedNames() []UnlinkedNames {
+	out := make([]UnlinkedNames, len(UnlinkedNameTypes))
+	for i, t := range UnlinkedNameTypes {
+		out[i].Type = t
+	}
+	return out
+}
+
 // UnlinkedNames counts the unlinked entries of the newest readings of items
 // published since a time, at most limit entries, by type. Counts only: no
 // name leaves it. Each entry's texts are looked up by their keys: left to
 // itself, Postgres joins this many by reading every stored item.
 func (s *Store) UnlinkedNames(ctx context.Context, since time.Time, limit int) ([]UnlinkedNames, error) {
-	out := make([]UnlinkedNames, len(UnlinkedNameTypes))
+	out := NewUnlinkedNames()
 	at := map[string]*UnlinkedNames{}
-	for i, t := range UnlinkedNameTypes {
-		out[i].Type = t
-		at[t] = &out[i]
+	for i := range out {
+		at[out[i].Type] = &out[i]
 	}
 	err := pgx.BeginTxFunc(ctx, s.DB, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SET LOCAL enable_hashjoin = off; SET LOCAL enable_mergejoin = off"); err != nil {
@@ -69,7 +77,7 @@ func (s *Store) UnlinkedNames(ctx context.Context, since time.Time, limit int) (
 		}
 		var typ, name, text, page, post string
 		_, err = pgx.ForEachRow(rows, []any{&typ, &name, &text, &page, &post}, func() error {
-			at[typ].add(name, text, page, post)
+			at[typ].Add(name, text, page, post)
 			return nil
 		})
 		return err
@@ -77,7 +85,9 @@ func (s *Store) UnlinkedNames(ctx context.Context, since time.Time, limit int) (
 	return out, err
 }
 
-func (u *UnlinkedNames) add(name, text, page, post string) {
+// Add counts one entry by its name and the texts it may stand in: the
+// item's own, the page's name, and the post a comment is under.
+func (u *UnlinkedNames) Add(name, text, page, post string) {
 	u.Entries++
 	if _, err := contracts.NameForms(name); err != nil {
 		u.Unusable++

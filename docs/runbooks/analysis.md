@@ -1247,6 +1247,29 @@ Personal data is erased from **`lifecycle.erasure.v1`** requests (contracts v1.8
   - **Latin, text isn't:** most likely translated. **Written differently:** tidied, shortened or completed. If these two are many, the instruction to the model ("name as written") needs to be stricter.
 - **People policy:** public figures only, always reviewed. Private persons are never stored.
 
+## Reports over the platform's archive
+
+The platform's ClickHouse holds what our own database doesn't, such as November 2026. Two reports can count over an even sample of it, with the read-only login of the Secret `clickhouse-ro`. Read-only, counts only: no name and no text is printed.
+
+| Report | The same over our own database | Takes |
+|---|---|---|
+| `tracked-names`: what reading the comments that hold a portal's name would cost | [Tracked names](#tracked-names) | 1 comment in 100 |
+| `entity-names`: do names without an entity ID stand in their text? | [Entities](#entities-brand-list-and-review) | 1 reading in 20 |
+
+- **As a Job:** a reviewed change in the platform's settings. Each run gets a new `run`; the Job stays, and its log has the counts.
+
+```yaml
+archiveReport.enabled: "true"
+archiveReport.run: "1"
+archiveReport.report: entity-names   # or tracked-names
+```
+
+- **`archiveReport.args`** (the whole list, when changed): `--from` and `--until` (days in UTC, the last not included), `--sample` (one in this many) and `--rows` (the most rows it may read). For `tracked-names` on a new server add `--price`, what one comment costs to read in US dollars (0.000046 was measured on 23 December).
+- **One report an hour.** The login may read 18 million rows an hour, and November alone has 28 million comments. A report reads at most 12 million rows (`entity-names`) or 5 million (`tracked-names`), and never beside the dialect training.
+- **`too many rows to read`:** it stopped before that read. Raise `--sample` to take fewer, or `--rows`.
+- **How sure the figures are:** the sample takes whole blocks spread evenly over the table, and neighbours are often comments under the same post. A share of a few percent is good to about a tenth of itself; a name in fewer than about 100 comments of the sample is only a rough figure.
+- **`tracked-names` reads the names from our Postgres,** so the portal must have sent them.
+
 ## Topics: the growing list
 
 The model proposes topics missing from the list. They are deduplicated at once (same words in English or Arabic, or a brand or person name, which becomes an `@entity` topic) and kept as candidates on the items. Once a day, candidates used by `analysis.topics.approve_min_items` items go to the curation model: synonyms are merged, names rejected, the rest approved, and a new taxonomy version is recorded.
@@ -1380,7 +1403,7 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 | `sb_analysis_keyword_discovery_days_total{outcome}`, `sb_analysis_keyword_discovery_items_total{kind}` | the keyword list that grows: days counted (or failed), items read and matched |
 | `sb_analysis_keyword_candidates_total{source,outcome}`, `sb_analysis_discovered_keywords{state}` | discovered keyword candidates written, and discovered terms by state |
 | `sb_analysis_keyword_checks_total{outcome}`, `sb_analysis_discovered_keyword_changes_total{change}` | the model check of discovered terms, and their lifecycle (activated, deactivated, expired, blocked) |
-| `sb_analysis_keyword_actions_total{action,outcome}` | the portal's keyword actions: applied, unchanged, replayed, stale, refused (by why), invalid |
+| `sb_analysis_keyword_actions_total{action,outcome}` | the portal's keyword actions: applied, unchanged, replayed, stale, refused (by why), invalid; each is answered on `analysis.keyword_action_outcomes.v1` once `outcomes` is on |
 | `sb_analysis_face_actions_total{action,outcome}` | the portal's face actions: applied, replayed, refused, invalid_id, invalid |
 | `sb_analysis_face_action_refusals_total{reason}` | the portal's face actions refused, by class as answered on `analysis.face_action_outcomes.v1` |
 | `sb_analysis_location_records_total{outcome}`, `sb_analysis_location_decided_total{outcome}`, `sb_analysis_location_published_total{outcome}` | account locations ([Account location](#account-location-d-101)): records read, stored or undecodable; accounts decided known, unknown or changed; records, tombstones and unchanged |
