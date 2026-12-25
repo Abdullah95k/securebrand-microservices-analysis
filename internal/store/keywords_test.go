@@ -10,6 +10,7 @@ import (
 	"github.com/abdullah95k/securebrand-contracts/conformance"
 	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
 
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/testenv"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/topics"
 )
 
@@ -21,6 +22,7 @@ import (
 // comes back has its current set published again, under a new event ID.
 func TestKeywordVariantsPublished(t *testing.T) {
 	s := testStore(t)
+	testenv.VersionsFromOne(t, s.DB)
 	ctx := context.Background()
 	zain := Keyword{ID: contracts.KeywordID("zain", "ar", "زين"), Keyword: "زين", Group: "zain", Language: "ar"}
 	baghdad := Keyword{ID: "baghdad:en:baghdad", Keyword: "Baghdad", Group: "baghdad", Language: "en"}

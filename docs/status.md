@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 25 December 2026, 15:25 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 25 December 2026, 15:35 (Iraq time).*
 
 ## Where it stands
 
@@ -1243,3 +1243,8 @@
 - **25 Dec, about 15:20 Iraq time: a tombstone on the four face topics goes out twice,** the second 90 minutes after the first (migration 00057, `analysis.face_published.again_at`). Measured on Kafka 4.4.0: compaction never touches the newest file of a partition, so after one tombstone on a quiet topic the record before it, with the name, stays readable until something else is written. The master agreed (15:11) and gives these topics and `portal.face_actions.v1` `segment.ms` of an hour and `max.compaction.lag.ms` of a day. Next, also agreed: a person's number worked out from the portal's `person_ref`, so that reading `portal.face_actions.v1` again after a restore can't reach the wrong person; to be in before `actions.enabled`.
 - **25 Dec, 15:20 Iraq time: the second tombstone is merged** (#166, `bfc3d6d`).
 - **25 Dec, about 15:25 Iraq time: the portal's face actions can be read again after a restore without reaching the wrong person** (migration 00058; to be in before `actions.enabled`). Three parts. (1) `person:<n>` is worked out from the DEFINE's `person_ref`, and a number is never used twice, nor again after an erasure. (2) An action on a face, group or proposal made after the action was taken is refused as not found, since those numbers are counted and a restore gives some of them again. (3) Found on the way: the face records' versions counted from 1, so after a restore readers, who keep the highest, would have ignored ours; they are now at least the time in minutes, as a reading's version is since 23 Dec. The runbook has the steps after a restore. The records of `analysis.account_location.v1` and `analysis.audience_mix.v1` still count from 1: proposed to the master, not built.
+- **25 Dec, 15:29 Iraq time: that is merged** (#167, `6f1fd7d`); the master takes it in this evening.
+- **25 Dec, about 15:35 Iraq time: after a restore from a backup, every record we publish with a version beats the ones sent before it** (migration 00059). The master agreed (15:27) to two topics and asked for a check of the rest. The rule is the faces' one: one more than the last version, and at least the time in minutes since 1970.
+  - **Changed:** `analysis.account_location.v1`, `analysis.audience_mix.v1`, `analysis.keyword_variants.v1`, `analysis.discovered_keywords.v1`, `analysis.keyword_overrides.v1`, `analysis.candidate_score.v1` and `analysis.client_sources_applied.v1`, which counted from 0 or 1; `analysis.result.v1` and `analysis.media.v1`, which started from the time (migration 00052) but then only added one.
+  - **Not changed, nothing there loses by a number:** the outcomes of face and keyword actions and the brands' entities (no counter; the key's latest value holds), the erasure outcomes (no version; their event ID can come back with a new time), `analysis.author.v1` and `analysis.topic.v1` (ordered by their time).
+  - **No contract change.** Three fields say "Grows by one"; the master adds the sentence "Grows with each change, not always by one" in v1.17.1. Versions already sent stay; the next change of a key takes the new rule.

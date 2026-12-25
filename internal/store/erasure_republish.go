@@ -37,8 +37,8 @@ func republishItems(ctx context.Context, tx pgx.Tx, keys []itemKey) (int64, erro
 	}
 	// The items read through the contract with a current analysis, and
 	// their next version (after every one stored, audits included).
-	rows, err := tx.Query(ctx, `SELECT a.created_at, a.content_id, a.version, greatest(ci.analysis_version,
-			(SELECT max(x.version) FROM analysis.analyses x WHERE x.created_at = k.created_at AND x.content_id = k.content_id)) + 1
+	rows, err := tx.Query(ctx, `SELECT a.created_at, a.content_id, a.version, analysis.next_version(greatest(ci.analysis_version,
+			(SELECT max(x.version) FROM analysis.analyses x WHERE x.created_at = k.created_at AND x.content_id = k.content_id)))
 		FROM unnest($1::timestamptz[], $2::text[]) AS k(created_at, content_id)
 		JOIN analysis.content_items c ON c.created_at = k.created_at AND c.content_id = k.content_id AND c.content_version > 0
 		JOIN analysis.analyses a ON a.created_at = k.created_at AND a.content_id = k.content_id AND a.is_current
@@ -112,14 +112,14 @@ func republishItems(ctx context.Context, tx pgx.Tx, keys []itemKey) (int64, erro
 // republishMedia publishes again the analyses of the media files an
 // erasure touched: those of the account (mediaIDs) and those held by the
 // items it rewrote (itemIDs, whose author it may have been). Each gets its
-// version + 1. Only what was published before: media announced through the
+// next version. Only what was published before: media announced through the
 // contract, and those of fbs's own that were sent (FBSent).
 // It returns how many were.
 func (s *Store) republishMedia(ctx context.Context, tx pgx.Tx, mediaIDs, itemIDs []string) (int64, error) {
 	if len(mediaIDs) == 0 && len(itemIDs) == 0 {
 		return 0, nil
 	}
-	rows, err := tx.Query(ctx, `UPDATE analysis.media_analyses m SET version = m.version + 1
+	rows, err := tx.Query(ctx, `UPDATE analysis.media_analyses m SET version = analysis.next_version(m.version)
 		FROM analysis.media_jobs j
 		WHERE j.media_id = m.media_id AND (j.ack_format = $3 OR m.fb_result = $4) AND (m.media_id = ANY($1) OR m.owner_content_id = ANY($2))
 		RETURNING `+mediaColumns, mediaIDs, itemIDs, core.AckContract, FBSent)

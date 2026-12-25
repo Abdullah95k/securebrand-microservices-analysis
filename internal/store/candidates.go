@@ -242,7 +242,7 @@ func (s *Store) ScoreCandidates(ctx context.Context, limit int, rescore, postsWi
 		type row struct {
 			key, platform, accountID, handle string
 			record, hash                     []byte
-			version                          int
+			next                             int // the version of its next score
 		}
 		var todo []row
 		scan := func(sql string, args ...any) error {
@@ -254,7 +254,7 @@ func (s *Store) ScoreCandidates(ctx context.Context, limit int, rescore, postsWi
 			for rows.Next() {
 				var r row
 				var acc, handle *string
-				if err := rows.Scan(&r.key, &r.platform, &acc, &handle, &r.record, &r.version, &r.hash); err != nil {
+				if err := rows.Scan(&r.key, &r.platform, &acc, &handle, &r.record, &r.next, &r.hash); err != nil {
 					return err
 				}
 				r.accountID, r.handle = deref(acc), deref(handle)
@@ -262,7 +262,7 @@ func (s *Store) ScoreCandidates(ctx context.Context, limit int, rescore, postsWi
 			}
 			return rows.Err()
 		}
-		const cols = `candidate_key, target_platform, account_id, handle, record, version, score_hash`
+		const cols = `candidate_key, target_platform, account_id, handle, record, analysis.next_version(version), score_hash`
 		if err := scan(`SELECT `+cols+` FROM analysis.candidates WHERE dirty
 			ORDER BY checked_at NULLS FIRST, candidate_key LIMIT $1 FOR UPDATE SKIP LOCKED`, limit); err != nil {
 			return err
@@ -306,7 +306,7 @@ func (s *Store) ScoreCandidates(ctx context.Context, limit int, rescore, postsWi
 				}
 				continue
 			}
-			if err := publishCandidateScore(ctx, tx, r.key, r.version+1, &m, in.AccountID, sc, hash); err != nil {
+			if err := publishCandidateScore(ctx, tx, r.key, r.next, &m, in.AccountID, sc, hash); err != nil {
 				return err
 			}
 			run.Published++

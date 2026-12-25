@@ -131,6 +131,7 @@ func setup(t *testing.T) (*store.Store, *keywords.Job, *scripted, string) {
 	if err := store.Migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
+	testenv.VersionsFromOne(t, db)
 	loc, _ := time.LoadLocation("Asia/Baghdad")
 	st := store.New(db, loc)
 	p := &scripted{variants: map[string][]map[string]any{

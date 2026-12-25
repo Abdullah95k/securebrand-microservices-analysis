@@ -326,7 +326,7 @@ func sendAudienceMix(ctx context.Context, tx pgx.Tx, m *audienceMixRow, last aud
 		_, err := tx.Exec(ctx, `UPDATE analysis.audience_mix_published SET seen_window = $2::date WHERE account_id = $1`, m.accountID, endDay)
 		return err
 	}
-	version := last.version + 1
+	version := nextVersion(last.version, now)
 	msg.EventId = fmt.Sprintf("%s:%d", m.accountID, version)
 	msg.WindowEnd = timestamppb.New(end)
 	msg.ComputedAt = timestamppb.New(now)

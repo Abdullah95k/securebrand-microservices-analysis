@@ -273,7 +273,7 @@ func (s *Store) FinishMedia(ctx context.Context, r MediaResult) error {
 				prompt_version = EXCLUDED.prompt_version, taxonomy_version = EXCLUDED.taxonomy_version, description = EXCLUDED.description,
 				text_in_image = EXCLUDED.text_in_image, transcript = EXCLUDED.transcript, logos = EXCLUDED.logos, result = EXCLUDED.result,
 				ad_type = EXCLUDED.ad_type, legal = EXCLUDED.legal, sha256 = EXCLUDED.sha256, reused_from = EXCLUDED.reused_from,
-				version = analysis.media_analyses.version + 1, fb_result = NULL
+				version = analysis.next_version(analysis.media_analyses.version), fb_result = NULL
 			RETURNING version`,
 			j.MediaID, j.OwnerContentID, j.Platform, j.SourceID, j.Kind, r.Prov.AnalyzedAt, r.Prov.Provider, r.Prov.Model,
 			r.Prov.PromptVersion, r.Prov.TaxonomyVersion, r.Result.Description, r.Result.TextInImage, r.Result.Transcript, logos, res,

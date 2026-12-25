@@ -95,6 +95,7 @@ func TestDiscoveryCheck(t *testing.T) {
 	if err := store.Migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
+	testenv.VersionsFromOne(t, db)
 	loc, _ := time.LoadLocation("Asia/Baghdad")
 	s := store.New(db, loc)
 	if _, err := s.SyncKeywords(ctx, []store.Keyword{

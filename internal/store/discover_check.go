@@ -134,7 +134,7 @@ func (s *Store) RecordDiscoveryDecisions(ctx context.Context, meta DecisionMeta,
 					keyword_id = coalesce(keyword_id, CASE WHEN $10 <> '' AND NOT EXISTS (SELECT 1 FROM analysis.discovered_keywords x
 						WHERE x.keyword_id = $10) THEN $10 END),
 					state = CASE WHEN state IN ('blocked', 'active') THEN state WHEN $11 THEN 'accepted' ELSE 'rejected' END,
-					version = version + CASE WHEN state = 'active' THEN 1 ELSE 0 END, updated_at = now()
+					version = CASE WHEN state = 'active' THEN analysis.next_version(version) ELSE version END, updated_at = now()
 				WHERE grp = $1 AND term = $2`,
 				d.Group, d.Term, id, meta.At, next, d.Language, d.Script, d.Ambiguous, d.Score, kid, here); err != nil {
 				return err
@@ -161,7 +161,8 @@ func (s *Store) RecordDiscoveryDecisions(ctx context.Context, meta DecisionMeta,
 					last_matched_at = GREATEST(analysis.discovered_keywords.last_matched_at, EXCLUDED.last_matched_at),
 					state = CASE WHEN analysis.discovered_keywords.state IN ('blocked', 'active') THEN analysis.discovered_keywords.state
 						ELSE 'accepted' END,
-					version = analysis.discovered_keywords.version + CASE WHEN analysis.discovered_keywords.state = 'active' THEN 1 ELSE 0 END,
+					version = CASE WHEN analysis.discovered_keywords.state = 'active'
+						THEN analysis.next_version(analysis.discovered_keywords.version) ELSE analysis.discovered_keywords.version END,
 					updated_at = now()`,
 				d.Group, d.Term, d.ToGroup, id, meta.At, meta.At.Add(meta.RecheckAfter), d.Language, d.Script, d.Ambiguous, d.Score,
 				d.KeywordID); err != nil {
@@ -276,9 +277,9 @@ func (s *Store) SettleDiscovered(ctx context.Context, now time.Time, l Lifecycle
 				FROM st LEFT JOIN capped c ON c.grp = st.grp AND c.term = st.term),
 			upd AS (
 				UPDATE analysis.discovered_keywords d SET state = f.new_state, expires_at = f.new_expires, score = f.new_score,
-					version = d.version + CASE WHEN (d.state = 'active') <> (f.new_state = 'active')
+					version = CASE WHEN (d.state = 'active') <> (f.new_state = 'active')
 						OR (f.new_state = 'active' AND (d.expires_at IS DISTINCT FROM f.new_expires
-							OR abs(coalesce(d.score, 0) - coalesce(f.new_score, 0)) >= 0.01)) THEN 1 ELSE 0 END,
+							OR abs(coalesce(d.score, 0) - coalesce(f.new_score, 0)) >= 0.01)) THEN analysis.next_version(d.version) ELSE d.version END,
 					updated_at = now()
 				FROM final f
 				WHERE d.grp = f.grp AND d.term = f.term AND (d.state <> f.new_state OR d.expires_at IS DISTINCT FROM f.new_expires
@@ -359,7 +360,7 @@ func addOverride(ctx context.Context, tx pgx.Tx, o Override) (bool, error) {
 	lifted := false
 	if o.Action == "block" {
 		tag, err := tx.Exec(ctx, `UPDATE analysis.keyword_overrides SET lifted_at = now(), lifted_by = $3,
-				lifted_by_action = nullif($4, ''), version = version + 1
+				lifted_by_action = nullif($4, ''), version = analysis.next_version(version)
 			WHERE grp = $1 AND term = $2 AND action = 'pin' AND lifted_at IS NULL`, o.Group, o.Term, o.By, o.ActionID)
 		if err != nil {
 			return false, err
@@ -406,7 +407,7 @@ func liftOverride(ctx context.Context, q interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }, o Override) (bool, error) {
 	tag, err := q.Exec(ctx, `UPDATE analysis.keyword_overrides SET lifted_at = now(), lifted_by = $4,
-			lifted_by_action = nullif($5, ''), version = version + 1
+			lifted_by_action = nullif($5, ''), version = analysis.next_version(version)
 		WHERE grp = $1 AND term = $2 AND action = $3 AND lifted_at IS NULL`, o.Group, o.Term, o.Action, o.By, o.ActionID)
 	return tag.RowsAffected() > 0, err
 }

@@ -534,7 +534,7 @@ func sendLocation(ctx context.Context, tx pgx.Tx, id string, r locRow, present, 
 		st.Unchanged++
 		return nil
 	}
-	version++
+	version = nextVersion(version, now)
 	msg.EventId = fmt.Sprintf("%s:%d", id, version)
 	msg.ComputedAt = timestamppb.New(r.computedAt)
 	msg.Provenance = &analysisv1.Provenance{Producer: Producer, ProducerVersion: ProducerVersion, AnalyzedAt: timestamppb.New(now),

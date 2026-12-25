@@ -197,7 +197,7 @@ When a topic is **merged**, sb-analysis rewrites the topic arrays in its own Pos
 | `lane` | batch (half price, minutes to 24 hours) or realtime | text | `batch` | always |
 | `analyzed_at` | When (UTC) | timestamp | `2026-11-04T10:02:00Z` | always |
 | `input_hash` | SHA-256 of the analysed input; equal hashes are never analysed twice | bytes | 32 bytes | items: always; **media: empty** |
-| `analysis_version` | Grows by one with each new current result of an item or media file. **The first one is the time in minutes since 1970** (since 23 Dec 2026; 1 before that), so it is no count of analyses | uint32 | `29966427` | always (≥1) |
+| `analysis_version` | Grows with each new current result of an item or media file: one more, and at least the time in minutes since 1970 (since 25 Dec 2026; from 23 Dec only the first one was the time, before that 1), so it is no count of analyses | uint32 | `29966427` | always (≥1) |
 | `purpose` | `current` (audits are not published) | text | `current` | always |
 | `fallback` | Came from the route's backup provider | bool | `false` | always |
 
@@ -209,10 +209,10 @@ When a topic is **merged**, sb-analysis rewrites the topic arrays in its own Pos
 
 | Event | `analysis_version` | `event_id` | Previous result |
 |---|---|---|---|
-| The item's first analysis | the time in minutes (1 before 23 Dec 2026) | new | — |
-| **An edit** (the text changes; the input hash differs) | +1 | new | kept in history, no longer current |
-| **An escalation** (a tracked brand's mention that the first model was unsure of, sarcastic or mixed, re-analysed by a stronger model) | +1 | new | kept in history, no longer current |
-| **A re-analysis** (`sb-analysis reanalyze`) with another model, prompt or topic-list version | +1 | new | kept in history, no longer current |
+| The item's first analysis | the time in minutes (1 before 23 Dec 2026); below, "grows" is one more, and at least the time in minutes | new | — |
+| **An edit** (the text changes; the input hash differs) | grows | new | kept in history, no longer current |
+| **An escalation** (a tracked brand's mention that the first model was unsure of, sarcastic or mixed, re-analysed by a stronger model) | grows | new | kept in history, no longer current |
+| **A re-analysis** (`sb-analysis reanalyze`) with another model, prompt or topic-list version | grows | new | kept in history, no longer current |
 | The **same** input with the **same** route, model, prompt and topic list (for example, a batch result fetched twice) | unchanged | none | — (duplicate dropped) |
 | A late cheaper result after an escalation | unchanged | none | the escalation stays current |
 
