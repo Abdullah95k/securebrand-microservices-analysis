@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -369,6 +370,10 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 		}
 		return nil
 	}
+	person, err := storedPerson(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
 	// What describes the account: its names and profile, its author flags
 	// and the team's overrides of them, a person's link to it and the
 	// suggestions seeded from it.
@@ -398,17 +403,22 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 	}
 	stats["candidates"] = n
 	// Where it is from (D-101): its observations and location go, and a
-	// tombstone follows if a record went out.
-	if n, err = eraseLocation(ctx, tx, id); err != nil {
-		return nil, err
+	// tombstone follows if a record went out. Who it commented on and who
+	// commented on it (D-101 L5a): its rows and number go. Both are kept
+	// under the handle for a Facebook account that is a code.
+	for _, kept := range slices.Compact([]string{id, person}) {
+		if kept == "" {
+			continue
+		}
+		if n, err = eraseLocation(ctx, tx, kept); err != nil {
+			return nil, err
+		}
+		stats["locations"] += n
+		if n, err = eraseAudience(ctx, tx, kept); err != nil {
+			return nil, err
+		}
+		stats["comment_network"] += n
 	}
-	stats["locations"] = n
-	// Who it commented on and who commented on it (D-101 L5a): its rows
-	// and number go.
-	if n, err = eraseAudience(ctx, tx, id); err != nil {
-		return nil, err
-	}
-	stats["comment_network"] = n
 	// Its audience mix (D-101 L5b): withdrawn at once if one went out.
 	withdrawn, err := eraseAudienceMix(ctx, tx, id)
 	if err != nil {

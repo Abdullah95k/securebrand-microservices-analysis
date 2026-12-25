@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/bots"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/location"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/topics"
 )
 
@@ -175,5 +177,104 @@ func TestDiscoveryCountsPeopleNotCodes(t *testing.T) {
 	}
 	if len(got) != 6 || !slices.Equal(have, want) {
 		t.Fatalf("authors %q, want %q", have, want)
+	}
+}
+
+// TestAudienceCountsPeopleNotCodes: the comment network keeps a Facebook
+// commenter under their handle whatever their code, and the audience mix
+// counts them once. A code without a handle counts for its comments only.
+// Places are kept for the person, and none goes out for a code; a record
+// sent before stays. An erasure takes the person's rows along.
+func TestAudienceCountsPeopleNotCodes(t *testing.T) {
+	s := facesStore(t)
+	s.ErasureKey = []byte(strings.Repeat("k", 32))
+	s.AudienceEdges, s.AudienceKeepDays = true, 60
+	s.CommentShare = 1 // all stored, so the AI's readings can be written
+	ctx := context.Background()
+	now := time.Now()
+	n := now.In(s.Loc)
+	at := time.Date(n.Year(), n.Month(), n.Day(), 12, 0, 0, 0, s.Loc).AddDate(0, 0, -1) // yesterday, in the window
+	const page, handle = "fb:account:7", "fb:handle:some.one"
+	var items []*core.Item
+	add := func(it *core.Item, obs []location.Observation) *core.Item {
+		it.AuthorNameRead, it.AuthorLocation = true, obs
+		items = append(items, it)
+		return it
+	}
+	// One person under three codes, two codes without a handle, five
+	// numbers.
+	coded := add(codeItem("a1", "pfbidA1", "Some.One", "نص", at), iqName)
+	add(codeItem("a2", "pfbidA2", "some.one", "نص", at), iqName)
+	add(codeItem("a3", "pfbidA3", "some.one", "نص", at), iqName)
+	none := add(codeItem("b1", "pfbidB1", "", "نص", at), iqName)
+	add(codeItem("b2", "pfbidB2", "", "نص", at), iqName)
+	for i := range 5 {
+		it := erItem(fmt.Sprintf("fb:comment:n%d", i), core.KindComment, page, fmt.Sprintf("fb:account:10%d", i), at)
+		it.Platform = "facebook"
+		add(it, iqName)
+	}
+	if _, err := s.Ingest(ctx, items, plan); err != nil {
+		t.Fatal(err)
+	}
+	day := at.In(s.Loc).Format(time.DateOnly)
+	if got := audienceRows(t, s); got[page+">"+handle+"@"+day] != 3 || got[page+">fb:account:pfbidB1@"+day] != 1 || len(got) != 8 {
+		t.Fatalf("rows %v", got)
+	}
+	write(t, s, coded, core.Result{Lang: "ar", Dialect: "iraqi"})
+	write(t, s, none, core.Result{Lang: "ar", Dialect: "iraqi"})
+
+	// A place of a code, decided and sent before this counting began, and
+	// changed since.
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.account_locations (account_id, platform, basis, country, confidence, signals, computed_at)
+		VALUES ('fb:account:pfbidB1', 'fb', 1, 'IQ', 0.9, '[]', now())`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.location_published (account_id, version, hash) VALUES ('fb:account:pfbidB1', 3, '\x01')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.location_publish_queue (account_id) VALUES ('fb:account:pfbidB1')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DecideLocations(ctx, 100); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.location_inputs WHERE account_id LIKE 'fb:account:pfbid%'`); n != 0 {
+		t.Fatalf("%d codes have a place kept", n)
+	}
+	st, err := s.PublishLocations(ctx, 100, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Records != 5 || st.Tombstones != 0 || st.Skipped != 2 {
+		t.Fatalf("places sent %+v; want the five numbers', and nothing for a handle or a code", st)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.location_published WHERE account_id = 'fb:account:pfbidB1' AND version = 3 AND hash = '\x01'`); n != 1 {
+		t.Fatal("the record sent for a code before didn't stay as it was")
+	}
+
+	_, got := runAudienceMix(t, s, now)
+	m := got[page].msg
+	if m == nil || m.Comments != 10 || m.Commenters != 6 || m.CommentersLocated != 6 || shares(m.Countries)["IQ"] != 6 || m.CommentersWithLanguage != 1 {
+		t.Fatalf("mix %v; want 10 comments by 6 people, all in Iraq, one with a language", m)
+	}
+
+	if _, err := s.ErasePersonal(ctx, core.PersonalErasure{RequestID: "r1", Subject: "account", SubjectID: "fb:account:pfbidA2", Platform: "facebook",
+		ReplacementID: "fb:account:erased:r1", OrderRef: "D-098/r1", RequestedAt: at}, "analysis"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApplyErasureRequest(ctx, "r1", "analysis"); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`SELECT count(*) FROM analysis.account_numbers WHERE account_id = '` + handle + `'`,
+		`SELECT count(*) FROM analysis.location_inputs WHERE account_id = '` + handle + `'`,
+		`SELECT count(*) FROM analysis.account_locations WHERE account_id = '` + handle + `'`,
+	} {
+		if n := count(t, s, q); n != 0 {
+			t.Errorf("%d rows left after the erasure: %s", n, q)
+		}
+	}
+	if got := audienceRows(t, s); len(got) != 7 {
+		t.Errorf("rows after the erasure %v", got)
 	}
 }

@@ -389,7 +389,7 @@ type LocationPublishStats struct {
 	Records    int // records written
 	Tombstones int // accounts whose record was withdrawn (erased, or not public)
 	Unchanged  int // records as last sent
-	Skipped    int // unknown and never sent, not public, or not an account ID
+	Skipped    int // unknown and never sent, not public, or not an account's lasting ID
 }
 
 // PublishLocations writes up to limit queued accounts' locations to the
@@ -491,6 +491,12 @@ func locationRows(ctx context.Context, tx pgx.Tx, ids []string) (map[string]locR
 // (a tombstone) keeps the account's version, so an event ID is never used
 // twice; an erased account's (its row gone, erased: true) is forgotten.
 func sendLocation(ctx context.Context, tx pgx.Tx, id string, r locRow, present, erased bool, now time.Time, st *LocationPublishStats) error {
+	if isCode(id) && !erased {
+		// A code is one day's ID of a person: no record goes out for it
+		// since 25 Dec 2026, and one sent before stays as it is.
+		st.Skipped++
+		return nil
+	}
 	var last []byte
 	version := 0
 	err := tx.QueryRow(ctx, `SELECT version, hash FROM analysis.location_published WHERE account_id = $1 FOR UPDATE`, id).Scan(&version, &last)
