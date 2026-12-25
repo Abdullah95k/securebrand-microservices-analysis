@@ -383,9 +383,10 @@ func publishCandidateScore(ctx context.Context, tx pgx.Tx, key string, version i
 		return err
 	}
 	rel := sc.GetRelevance()
+	// No inputs: an account known by its ID only, without evidence.
 	if _, err := tx.Exec(ctx, `INSERT INTO analysis.candidate_scores (candidate_key, version, event_id, candidate_event_id, account_id,
 			score, band, matched_keyword_ids, matched_rules, matched_entity_ids, topics, topic_matches, inputs, score_hash, scored_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, coalesce($13::text[], '{}'), $14, $15)`,
 		key, version, sc.EventId, sc.CandidateEventId, nilIfEmpty(accountID), rel.GetScore(), sc.GetBand(),
 		nilIfNone(rel.GetMatchedKeywordIds()), nilIfNone(rel.GetMatchedRules()), nilIfNone(sc.GetMatchedEntityIds()),
 		nilIfNone(sc.GetTopics()), tm, sc.GetInputs(), hash, now); err != nil {

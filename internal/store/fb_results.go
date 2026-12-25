@@ -47,27 +47,57 @@ func publishedID(mediaID string) string {
 // fbPublished is a file of fbs's own under the contract's IDs, and FBSent or
 // why its result isn't published.
 func fbPublished(ctx context.Context, tx pgx.Tx, j core.MediaJob) (core.MediaJob, string, error) {
+	j, outcome := fbIDs(j)
+	if outcome != FBSent || ownerKind(j.OwnerContentID) != "account" {
+		return j, outcome, nil
+	}
+	followed, err := followedAccounts(ctx, tx, []string{j.OwnerContentID})
+	if err == nil && !followed[j.OwnerContentID] {
+		outcome = FBNotFollowed
+	}
+	return j, outcome, err
+}
+
+// fbIDs is a file of fbs's own under the contract's IDs, and FBSent or which
+// one it has no form for. An account's own picture goes out only when the
+// account is followed (followedAccounts).
+func fbIDs(j core.MediaJob) (core.MediaJob, string) {
 	j.MediaID, j.OwnerContentID, j.SourceID = publishedID(j.MediaID), accountID(j.OwnerContentID), accountID(j.SourceID)
 	switch {
 	case !fbFile.MatchString(j.MediaID):
-		return j, FBNoFileID, nil
+		return j, FBNoFileID
 	case !fbOwner.MatchString(j.OwnerContentID):
-		return j, FBNoOwnerID, nil
+		return j, FBNoOwnerID
 	case !fbAccount.MatchString(j.SourceID):
-		return j, FBNoAccountID, nil
-	case ownerKind(j.OwnerContentID) != "account":
-		return j, FBSent, nil
+		return j, FBNoAccountID
 	}
-	// An account's own picture: followed accounts' only.
-	var followed bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.content_items WHERE source_id = ANY($1))`,
-		core.AccountForms(j.OwnerContentID)).Scan(&followed); err != nil {
-		return j, "", fmt.Errorf("facebook result: %w", err)
+	return j, FBSent
+}
+
+// followedAccounts says which of the accounts are followed: we have a post
+// or comment filed under them, in either form of their ID. Each is looked up
+// in the index (LATERAL ... LIMIT 1), so the whole table is never read.
+func followedAccounts(ctx context.Context, tx pgx.Tx, accounts []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(accounts) == 0 {
+		return out, nil
 	}
-	if !followed {
-		return j, FBNotFollowed, nil
+	var ids, forms []string
+	for _, a := range accounts {
+		for _, f := range core.AccountForms(a) {
+			ids, forms = append(ids, a), append(forms, f)
+		}
 	}
-	return j, FBSent, nil
+	rows, err := tx.Query(ctx, `SELECT x.id FROM unnest($1::text[], $2::text[]) x(id, form)
+		CROSS JOIN LATERAL (SELECT 1 FROM analysis.content_items WHERE source_id = x.form LIMIT 1) c`, ids, forms)
+	if err != nil {
+		return nil, fmt.Errorf("followed accounts: %w", err)
+	}
+	var id string
+	if _, err := pgx.ForEachRow(rows, []any{&id}, func() error { out[id] = true; return nil }); err != nil {
+		return nil, fmt.Errorf("followed accounts: %w", err)
+	}
+	return out, nil
 }
 
 // publishFB publishes the result r of a file of fbs's own, or leaves it out,
@@ -238,23 +268,29 @@ func ownerTime(ctx context.Context, tx pgx.Tx, owner string) (time.Time, error) 
 // fbUnreadable: the face server couldn't read the file, so it has no record.
 const fbUnreadable = "unreadable"
 
-func markFBFaces(ctx context.Context, tx pgx.Tx, mediaID, outcome string) error {
-	_, err := tx.Exec(ctx, `UPDATE analysis.face_media SET fb_result = $2 WHERE media_id = $1`, mediaID, outcome)
+func markFBFaces(ctx context.Context, tx pgx.Tx, mediaIDs []string, outcome string) error {
+	if len(mediaIDs) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `UPDATE analysis.face_media SET fb_result = $2 WHERE media_id = ANY($1)`, mediaIDs, outcome)
 	return err
 }
 
-// queueVisibleFaces queues what a file's first published media item changes
-// for readers: its faces' groups, which count it, and the open proposals
-// waiting for it.
-func queueVisibleFaces(ctx context.Context, tx pgx.Tx, sha string) error {
+// queueVisibleFaces queues what the first published media item of these
+// files changes for readers: their faces' groups, which count it, and the
+// open proposals waiting for it.
+func queueVisibleFaces(ctx context.Context, tx pgx.Tx, shas []string) error {
+	if len(shas) == 0 {
+		return nil
+	}
 	_, err := tx.Exec(ctx, `INSERT INTO analysis.face_publish_queue (topic, key)
-		SELECT 'group', f.group_id::text FROM analysis.faces f WHERE f.sha256 = $1 AND f.group_id IS NOT NULL
+		SELECT 'group', f.group_id::text FROM analysis.faces f WHERE f.sha256 = ANY($1) AND f.group_id IS NOT NULL
 		UNION SELECT 'proposal', p.proposal_id::text FROM analysis.face_proposals p JOIN analysis.faces f ON f.face_id = p.face_id
-		WHERE p.state = 'open' AND f.sha256 = $1
+		WHERE p.state = 'open' AND f.sha256 = ANY($1)
 		UNION SELECT 'proposal', p.proposal_id::text FROM analysis.face_proposals p JOIN analysis.faces f ON f.group_id = p.group_id
-		WHERE p.state = 'open' AND f.sha256 = $1
+		WHERE p.state = 'open' AND f.sha256 = ANY($1)
 		UNION SELECT 'proposal', p.proposal_id::text FROM analysis.face_proposals p JOIN analysis.faces f ON f.group_id = p.other_group_id
-		WHERE p.state = 'open' AND f.sha256 = $1`, sha)
+		WHERE p.state = 'open' AND f.sha256 = ANY($1)`, shas)
 	return err
 }
 

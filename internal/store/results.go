@@ -423,6 +423,27 @@ func outbox(ctx context.Context, tx pgx.Tx, topic, key string, msg proto.Message
 	return err
 }
 
+// outboxRow is a record for the outbox; a nil payload is a tombstone.
+type outboxRow struct {
+	topic, key, typ string
+	payload         []byte
+}
+
+// outboxRows writes many records at once, in their order.
+func outboxRows(ctx context.Context, tx pgx.Tx, rows []outboxRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	ts, ks, types, ps := make([]string, len(rows)), make([]string, len(rows)), make([]string, len(rows)), make([][]byte, len(rows))
+	for i, r := range rows {
+		ts[i], ks[i], types[i], ps[i] = r.topic, r.key, r.typ, r.payload
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO analysis.outbox (topic, key, type, payload)
+		SELECT topic, key, type, payload FROM unnest($1::text[], $2::text[], $3::text[], $4::bytea[]) WITH ORDINALITY x(topic, key, type, payload, n)
+		ORDER BY n`, ts, ks, types, ps)
+	return err
+}
+
 // nilIfNone stores an empty list as NULL (no flag).
 func nilIfNone(xs []string) []string {
 	if len(xs) == 0 {

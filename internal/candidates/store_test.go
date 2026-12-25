@@ -2,6 +2,7 @@ package candidates
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -279,5 +280,52 @@ func TestCandidatePostsRead(t *testing.T) {
 	}
 	if len(sc.GetMatchedEntityIds()) != 0 {
 		t.Errorf("entities %v: posts don't add to the name, bio and evidence's entities", sc.GetMatchedEntityIds())
+	}
+}
+
+// TestCandidateKnownByIDOnly: an account found with an ID and nothing else
+// (no name, handle, bio, evidence or analysed post) gets a score that read
+// nothing, low and not dropped; it doesn't hold up the others of its batch
+// (25 Dec: its empty inputs were refused by the table, and every batch with
+// it failed).
+func TestCandidateKnownByIDOnly(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	if err := s.EnsureWindow(ctx, time.Now(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	reg := testScorer().Entities
+	job := &Job{Store: s, Entities: func() *entities.Registry { return reg }, Cfg: config.AnalysisCandidates{Enabled: true,
+		Batch: 10, Every: time.Minute, RescoreEvery: time.Hour, High: 0.7, Medium: 0.4, PostsWindow: 24 * time.Hour, PostsLimit: 50}}
+	var cs []core.Candidate
+	for i, a := range []*contentv1.AccountRef{{Platform: "yt", Id: "yt:account:UCbare"}, {Platform: "yt", Id: "yt:account:UCnamed", DisplayName: "Fake Shop"}} {
+		m := &discoveryv1.Candidate{EventId: fmt.Sprintf("evt-bare-%d", i), TargetPlatform: "yt", Account: a, FoundAt: timestamppb.Now(),
+			FoundBy: "yts", Source: discoveryv1.Source_SOURCE_PROFILE_LINK}
+		raw, err := proto.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := adapter.FromCandidate(m, raw)
+		c.Key = a.GetId()
+		cs = append(cs, *c)
+	}
+	if n, err := s.UpsertCandidates(ctx, cs); err != nil || n != 2 {
+		t.Fatalf("candidates %d, %v", n, err)
+	}
+	if run, err := job.Run(ctx); err != nil || run.Published != 2 {
+		t.Fatalf("run %+v, %v: want both scored", run, err)
+	}
+	for _, r := range outboxRecs(t, s) {
+		sc := decodeScore(t, r.payload)
+		want := []string{InputName}
+		if r.key == "yt:account:UCbare" {
+			want = nil
+		}
+		if !slices.Equal(sc.GetInputs(), want) || sc.GetBand() != BandLow {
+			t.Errorf("%s: inputs %v, band %q: want %v and low", r.key, sc.GetInputs(), sc.GetBand(), want)
+		}
+	}
+	if n, err := s.CandidatesPending(ctx); err != nil || n != 0 {
+		t.Errorf("%d still waiting, %v", n, err)
 	}
 }
