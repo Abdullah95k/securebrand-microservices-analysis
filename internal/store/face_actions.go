@@ -528,8 +528,8 @@ func (s *Store) faceAct(ctx context.Context, a *FaceAction) (FaceActionResult, e
 		if err := facesReady(ctx, tx); err != nil {
 			return err
 		}
-		// The matcher and the proposals job wait (they try the same
-		// locks and skip a round).
+		// The matcher skips a round (it tries the same lock); the
+		// proposals job waits between two of its batches.
 		for _, l := range []string{"analysis.face_match", "analysis.face_proposals"} {
 			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, l); err != nil {
 				return err
@@ -1791,6 +1791,15 @@ func restoreFaces(ctx context.Context, tx pgx.Tx, ch *faceChanges, now faceSnap,
 			}
 			if linked {
 				return refuse(RefusedConflict, "person %d has faces linked since: unlink them first", id)
+			}
+			// The matches proposed for them since go too; named again,
+			// they are looked for again.
+			if _, err := tx.Exec(ctx, `UPDATE analysis.face_proposals SET state = 'stale', decided_at = now(), decided_by = $2
+				WHERE state = 'open' AND person_id = $1`, id, by); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM analysis.face_compared WHERE person_id = $1`, id); err != nil {
+				return err
 			}
 		}
 		if _, err := tx.Exec(ctx, `UPDATE analysis.persons SET withdrawn_at = CASE WHEN $2 THEN now() END, account_id = $3, merged_into = $4,

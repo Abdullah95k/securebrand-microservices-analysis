@@ -360,6 +360,10 @@ func idStr(prefix string, id *int64) string {
 	return prefix + strconv.FormatInt(*id, 10)
 }
 
+// withdrawnName stands in the record of a person whose naming was undone, in
+// place of the name: the contract's check wants one that isn't empty.
+const withdrawnName = "withdrawn"
+
 // personRecords builds the persons' records. defined_by_entity_id is the
 // entity whose user defined the person, while none of its links is
 // confirmed by our team.
@@ -390,6 +394,12 @@ func personRecords(ctx context.Context, tx pgx.Tx, ids []int64) (map[int64]proto
 		into := "" // a merged person is withdrawn; undone, both clear
 		if withdrawn != nil {
 			into = idStr("person:", merged)
+			if merged == nil {
+				// A naming that was taken back: the name leaves the topic
+				// (the master, 25 Dec). It stays here, for the undo to be
+				// undone; the record carries it again then.
+				name = withdrawnName
+			}
 		}
 		out[id] = &analysisv1.Person{PersonId: idStr("person:", &id), Name: name, EntityId: entity,
 			ReferenceFaces: uint32(refs), Groups: uint32(groups), // #nosec G115 -- counts
