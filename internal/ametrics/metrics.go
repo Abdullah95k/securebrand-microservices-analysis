@@ -60,6 +60,8 @@ var (
 	FaceProposals     = metrics.AnalysisFaceProposals
 	FacesUnmatched    = metrics.AnalysisFacesUnmatched
 	FacesSamePicture  = metrics.AnalysisFacesSamePicture
+	FacesRegrouped    = metrics.AnalysisFacesRegrouped
+	FacesRegroupLeft  = metrics.AnalysisFacesRegroupLeft
 	FacesPublished    = metrics.AnalysisFacesPublished
 	FacePublishQueue  = metrics.AnalysisFacePublishQueue
 	KeywordRuns       = metrics.AnalysisKeywordRuns

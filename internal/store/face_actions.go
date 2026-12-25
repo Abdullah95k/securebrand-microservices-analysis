@@ -657,6 +657,11 @@ func (s *Store) faceAct(ctx context.Context, a *FaceAction) (FaceActionResult, e
 			VALUES ($1, $2, $3, $4, nullif($5, ''), $6, $7, $8, $9)`, a.ID, a.Kind, a.Actor.ID, a.Actor.Role, a.Actor.Entity, tj, a.Note, cj, undoes); err != nil {
 			return err
 		}
+		if a.Kind == FaceActMove || a.Kind == FaceActUnlink {
+			if _, err := tx.Exec(ctx, keepTakenOut+` AND a.action_id = $1) x `+takenOutRows, a.ID); err != nil {
+				return fmt.Errorf("keep what was taken out: %w", err)
+			}
+		}
 		if undoes != nil {
 			if _, err := tx.Exec(ctx, `UPDATE analysis.face_actions SET undone_by = $2 WHERE action_id = $1`, a.Undo, a.ID); err != nil {
 				return err

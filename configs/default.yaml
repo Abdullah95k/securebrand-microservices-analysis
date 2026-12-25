@@ -348,6 +348,9 @@ analysis:
       join_one: 0.70      # a group of one face (or of copies of one picture)
       join_rise: 0.05     # join and join_one rise this much per tenfold of faces above 100,000
       merge: 0.65         # two groups' centres (and join_mean between their faces): a merge proposed, never done alone
+      regroup: 0          # group the stored faces again under these lines: a round number, each runs once; 0: no
+      regroup_back: 0     # put that round back instead: every face to the group it was in
+      regroup_batch: 1000 # faces a step, a step every `every` at most
       neighbours: 10
       single_days: 90     # a one-face group unseen this long leaves the search index
       batch: 200          # faces matched per round, a round every `every`

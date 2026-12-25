@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -710,18 +711,48 @@ func (a *App) faceCrops(fc config.AnalysisFaces) media.Crops {
 func (a *App) faceMatching(m config.FaceMatch) []func(context.Context) error {
 	p := store.FaceMatchParams{Link: float32(m.Link), Possible: float32(m.Possible), Join: float32(m.Join), JoinOne: float32(m.JoinOne),
 		JoinMean: float32(m.JoinMean), JoinRise: float32(m.JoinRise),
-		Merge: float32(m.Merge), AutoLink: m.AutoLink, Neighbours: m.Neighbours, SingleDays: m.SingleDays}
+		Merge: float32(m.Merge), AutoLink: m.AutoLink, Neighbours: m.Neighbours, SingleDays: m.SingleDays, Round: m.Regroup}
+	proposals := func(ctx context.Context) error {
+		st, err := a.Store.ProposeFaces(ctx, p)
+		ametrics.FaceProposals.WithLabelValues("merge").Add(float64(st.Merge))
+		ametrics.FaceProposals.WithLabelValues("possible_match").Add(float64(st.Possible))
+		if st.Groups > 0 {
+			slog.Info("analysis: face groups looked at for proposals", "groups", st.Groups, "merge", st.Merge,
+				"possible", st.Possible, "left_index", st.Unsearchable)
+		}
+		return err
+	}
+	again := &faceRegroup{store: a.Store, p: p, m: m, back: m.RegroupBack > 0}
+	again.pending.Store(m.RegroupBack > 0 || m.Regroup > 0)
 	match := func(ctx context.Context) error {
 		return Every(ctx, "face-match", m.Every, func(ctx context.Context) error {
 			// Round after round while a whole batch was waiting.
-			for ctx.Err() == nil {
-				st, err := a.Store.MatchFaces(ctx, p, m.Batch)
-				if err != nil {
+			waiting := func() error {
+				for ctx.Err() == nil {
+					st, err := a.Store.MatchFaces(ctx, p, m.Batch)
+					if err != nil {
+						return err
+					}
+					countFaceMatches(st)
+					if st.Faces < m.Batch {
+						break
+					}
+				}
+				return nil
+			}
+			if err := waiting(); err != nil {
+				return err
+			}
+			if again.pending.Load() {
+				if err := again.step(ctx); err != nil {
 					return err
 				}
-				countFaceMatches(st)
-				if st.Faces < m.Batch {
-					break
+				if !again.pending.Load() {
+					// Suggestions for the groups as they are now.
+					return proposals(ctx)
+				}
+				if err := waiting(); err != nil {
+					return err
 				}
 			}
 			n, err := a.Store.UnmatchedFaces(ctx)
@@ -733,14 +764,10 @@ func (a *App) faceMatching(m config.FaceMatch) []func(context.Context) error {
 	}
 	propose := func(ctx context.Context) error {
 		return Every(ctx, "face-proposals", m.ProposeEvery, func(ctx context.Context) error {
-			st, err := a.Store.ProposeFaces(ctx, p)
-			ametrics.FaceProposals.WithLabelValues("merge").Add(float64(st.Merge))
-			ametrics.FaceProposals.WithLabelValues("possible_match").Add(float64(st.Possible))
-			if st.Groups > 0 {
-				slog.Info("analysis: face groups looked at for proposals", "groups", st.Groups, "merge", st.Merge,
-					"possible", st.Possible, "left_index", st.Unsearchable)
+			if again.pending.Load() {
+				return nil // the groups are being taken apart; the matcher's loop looks once they're done
 			}
-			return err
+			return proposals(ctx)
 		})
 	}
 	// Somebody just named or confirmed is looked for among the groups held
@@ -787,6 +814,51 @@ func (a *App) faceMatching(m config.FaceMatch) []func(context.Context) error {
 // facePublishBatch is how many queued changes one round of the face
 // publish job reads.
 const facePublishBatch = 1000
+
+// faceRegroup groups the stored faces again (analysis.faces.match.regroup),
+// or puts a round back (regroup_back), a step at a time between two rounds
+// of the matcher. The database knows how far a round is, so a restart or
+// another pod goes on with it.
+type faceRegroup struct {
+	store   *store.Store
+	p       store.FaceMatchParams
+	m       config.FaceMatch
+	back    bool        // a round still to put back, before a new one starts
+	pending atomic.Bool // something is left to do, as far as this pod knows
+}
+
+func (r *faceRegroup) step(ctx context.Context) error {
+	var st store.FaceRegroupStats
+	var err error
+	round, what := r.m.Regroup, "released"
+	switch {
+	case r.back:
+		round, what = r.m.RegroupBack, "back"
+		st, err = r.store.PutFacesBack(ctx, round, r.m.RegroupBatch)
+	case r.m.Regroup > r.m.RegroupBack:
+		st, err = r.store.RegroupFaces(ctx, r.p, round, r.m.RegroupBatch)
+	default:
+		st.Done = true // the round asked for is the one put back
+	}
+	if err != nil || st.Busy {
+		return err
+	}
+	ametrics.FacesRegrouped.WithLabelValues(what).Add(float64(st.Faces))
+	ametrics.FacesRegrouped.WithLabelValues("kept").Add(float64(st.Kept))
+	ametrics.FacesRegroupLeft.Set(float64(st.Left))
+	if !st.Done {
+		slog.Info("analysis: faces grouped again", "round", round, "what", what, "groups", st.Groups, "faces", st.Faces,
+			"kept", st.Kept, "suggestions_closed", st.Suggestions, "faces_left", st.Left)
+		return nil
+	}
+	slog.Info("analysis: faces grouped again: nothing left to do", "round", round, "what", what)
+	if r.back && r.m.Regroup > r.m.RegroupBack {
+		r.back = false
+		return nil // the next round follows
+	}
+	r.pending.Store(false)
+	return nil
+}
 
 // countFaceMatches adds a matcher round to the metrics.
 func countFaceMatches(st store.FaceMatchStats) {

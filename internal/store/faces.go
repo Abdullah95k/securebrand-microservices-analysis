@@ -138,6 +138,36 @@ func (s *Store) EnsureFaces(ctx context.Context) error {
 			// F4 part 2: a video face's frame, as the 0-based index among
 			// the frames checked (Face.frame); 0 for an image.
 			`ALTER TABLE analysis.faces ADD COLUMN IF NOT EXISTS frame integer NOT NULL DEFAULT 0`,
+			// Grouping the stored faces again (26 Dec, RegroupFaces): the
+			// last round a group was made in or taken apart by, and where
+			// each face was before, to put a round back.
+			`ALTER TABLE analysis.face_groups ADD COLUMN IF NOT EXISTS regrouped integer NOT NULL DEFAULT 0`,
+			`CREATE TABLE IF NOT EXISTS analysis.face_regroups (
+				round       integer NOT NULL,
+				face_id     bigint NOT NULL REFERENCES analysis.faces ON DELETE CASCADE,
+				group_id    bigint NOT NULL REFERENCES analysis.face_groups,
+				match       text,
+				match_score real,
+				group_score real,
+				searchable  boolean NOT NULL,
+				released_at timestamptz NOT NULL DEFAULT now(),
+				back_at     timestamptz,                    -- put back, or looked at and kept
+				kept        boolean NOT NULL DEFAULT false, -- not put back: a person's hand was on it since
+				PRIMARY KEY (round, face_id)
+			)`,
+			`CREATE INDEX IF NOT EXISTS face_regroups_face ON analysis.face_regroups (face_id)`,
+			`CREATE INDEX IF NOT EXISTS face_regroups_left ON analysis.face_regroups (round, group_id) WHERE back_at IS NULL`,
+			// What a person took out, to never suggest it again: a face out
+			// of a group, or from a person. Filled by the actions; the
+			// ones from before the table are read once.
+			`CREATE TABLE IF NOT EXISTS analysis.face_taken_out (
+				face_id   bigint NOT NULL REFERENCES analysis.faces ON DELETE CASCADE,
+				group_id  bigint,
+				person_id bigint,
+				taken_at  timestamptz NOT NULL DEFAULT now(),
+				UNIQUE NULLS NOT DISTINCT (face_id, group_id, person_id)
+			)`,
+			keepTakenOut + ` AND NOT EXISTS (SELECT 1 FROM analysis.face_taken_out)) x ` + takenOutRows,
 		} {
 			if _, err := tx.Exec(ctx, q); err != nil {
 				return err
