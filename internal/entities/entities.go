@@ -7,6 +7,7 @@ package entities
 import (
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -38,6 +39,11 @@ type Alias struct {
 	Alias     string
 	EntityID  string
 	Ambiguous bool
+	// Portal: known only from the portal's brands (portal.tracked_brands.v1).
+	// It links a name like any other alias, but never takes one that an
+	// entity has of its own, makes no comment be read as naming a tracked
+	// entity, and opens no tagged name.
+	Portal bool
 }
 
 // Registry is an immutable snapshot; the service swaps in a new one when
@@ -49,14 +55,17 @@ type Registry struct {
 	aliases map[string][]string // normalised alias -> entity ids
 	// ambiguous marks (normalised alias, entity id) pairs that are generic.
 	ambiguous map[string]bool
-	maxN      int
+	// portal marks the pairs known only from the portal's brands.
+	portal map[string]bool
+	maxN   int
 }
 
 func pairKey(norm, id string) string { return norm + "\x00" + id }
 
 // New builds a registry snapshot. merged maps merged ids to their target.
 func New(ents []Entity, aliases []Alias, merged map[string]string) *Registry {
-	r := &Registry{entities: map[string]*Entity{}, merged: merged, aliases: map[string][]string{}, ambiguous: map[string]bool{}}
+	r := &Registry{entities: map[string]*Entity{}, merged: merged, aliases: map[string][]string{}, ambiguous: map[string]bool{},
+		portal: map[string]bool{}}
 	if r.merged == nil {
 		r.merged = map[string]string{}
 	}
@@ -88,9 +97,31 @@ func New(ents []Entity, aliases []Alias, merged map[string]string) *Registry {
 			add(e.NameAR, e.ID, false)
 		}
 	}
+	portal := map[string][]string{} // normalised spelling -> entity ids
 	for _, a := range aliases {
-		if _, ok := r.entities[a.EntityID]; ok {
+		if _, ok := r.entities[a.EntityID]; !ok {
+			continue
+		}
+		if !a.Portal {
 			add(a.Alias, a.EntityID, a.Ambiguous)
+		} else if norm := textnorm.Normalize(a.Alias); !slices.Contains(portal[norm], a.EntityID) {
+			portal[norm] = append(portal[norm], a.EntityID)
+		}
+	}
+	// A spelling from the portal that is an entity's own sure name stays
+	// that entity's. One that is a generic name, or comes for several
+	// entities, is ambiguous.
+	for norm, ids := range portal {
+		own := slices.Clone(r.aliases[norm])
+		if slices.ContainsFunc(own, func(id string) bool { return !r.ambiguous[pairKey(norm, id)] }) {
+			continue
+		}
+		slices.Sort(ids)
+		for _, id := range ids {
+			if !slices.Contains(own, id) {
+				add(norm, id, len(own) > 0 || len(ids) > 1)
+				r.portal[pairKey(norm, id)] = true
+			}
 		}
 	}
 	return r
@@ -103,7 +134,7 @@ func (r *Registry) Ambiguous(name string) bool {
 		return false
 	}
 	found := false
-	for _, k := range nameKeys(name) {
+	for _, k := range NameKeys(name) {
 		for _, id := range r.aliases[k] {
 			if !r.ambiguous[pairKey(k, id)] {
 				return false
@@ -118,14 +149,14 @@ func (r *Registry) Ambiguous(name string) bool {
 // that is neither only ambiguous nor a private person or a place. Tagged
 // accounts with such names (brands, public figures) stay readable when tags
 // are hidden. A place's name doesn't count, because it is often a person's
-// too (صلاح الدين, ميسان).
+// too (صلاح الدين, ميسان); nor does a spelling known only from the portal.
 func (r *Registry) Known(name string) bool {
 	if r == nil {
 		return false
 	}
-	for _, k := range nameKeys(name) {
+	for _, k := range NameKeys(name) {
 		for _, id := range r.aliases[k] {
-			if r.ambiguous[pairKey(k, id)] {
+			if r.ambiguous[pairKey(k, id)] || r.portal[pairKey(k, id)] {
 				continue
 			}
 			if e, ok := r.entities[id]; ok && e.Type != "person_private" && e.Type != "place" {
@@ -136,9 +167,9 @@ func (r *Registry) Known(name string) bool {
 	return false
 }
 
-// nameKeys are the alias keys a name can match: normalised, and with a
+// NameKeys are the alias keys a name can match: normalised, and with a
 // leading clitic removed from its first word.
-func nameKeys(name string) []string {
+func NameKeys(name string) []string {
 	norm := textnorm.Normalize(name)
 	keys := []string{norm}
 	if f := strings.Fields(norm); len(f) > 0 {
@@ -163,8 +194,9 @@ func (r *Registry) Get(id string) (*Entity, bool) {
 }
 
 // Similar returns up to n entities whose name or aliases resemble name
-// (word trigram similarity), most similar first, as "id: Name / الاسم".
-func (r *Registry) Similar(name string, n int) []string {
+// (word trigram similarity), most similar first, as "id: Name / الاسم",
+// without those in skip.
+func (r *Registry) Similar(name string, n int, skip map[string]bool) []string {
 	if r == nil {
 		return nil
 	}
@@ -185,7 +217,7 @@ func (r *Registry) Similar(name string, n int) []string {
 		}
 		score /= float64(max(len(q), len(at)))
 		for _, id := range ids {
-			if e, ok := r.Get(id); ok && score > best[e.ID] {
+			if e, ok := r.Get(id); ok && !skip[e.ID] && score > best[e.ID] {
 				best[e.ID] = score
 			}
 		}
@@ -222,6 +254,8 @@ func (r *Registry) Len() int { return len(r.entities) }
 
 // Match is an entity found in a text by one of its aliases. Ambiguous:
 // only generic aliases matched (the model decides from the context).
+// Tracked: a client tracks it, and it wasn't found only by a spelling from
+// the portal.
 type Match struct {
 	EntityID  string
 	Name      string
@@ -239,20 +273,28 @@ func (r *Registry) Find(text string) []Match {
 	toks := textnorm.Tokens(textnorm.Normalize(text))
 	at := map[string]int{}
 	var out []Match
+	var by []foundBy
 	hit := func(key string) {
 		for _, id := range r.aliases[key] {
 			e, ok := r.Get(id)
 			if !ok {
 				continue
 			}
-			amb := r.ambiguous[pairKey(key, id)]
-			if i, ok := at[e.ID]; ok {
-				// An unambiguous alias anywhere in the text settles it.
-				out[i].Ambiguous = out[i].Ambiguous && amb
-				continue
+			i, ok := at[e.ID]
+			if !ok {
+				i = len(out)
+				at[e.ID] = i
+				out = append(out, Match{EntityID: e.ID, Name: e.Name, Tracked: e.Tracked})
+				by = append(by, foundBy{})
 			}
-			at[e.ID] = len(out)
-			out = append(out, Match{EntityID: e.ID, Name: e.Name, Tracked: e.Tracked, Ambiguous: amb})
+			switch sure, portal := !r.ambiguous[pairKey(key, id)], r.portal[pairKey(key, id)]; {
+			case sure && portal:
+				by[i].portalSure = true
+			case sure:
+				by[i].ownSure = true
+			case !portal:
+				by[i].ownGeneric = true
+			}
 		}
 	}
 	for i := range toks {
@@ -270,9 +312,18 @@ func (r *Registry) Find(text string) []Match {
 			}
 		}
 	}
+	for i, b := range by {
+		// An unambiguous alias anywhere in the text settles it.
+		out[i].Ambiguous = !b.ownSure && !b.portalSure
+		out[i].Tracked = out[i].Tracked && (b.ownSure || b.ownGeneric && !b.portalSure)
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].EntityID < out[j].EntityID })
 	return out
 }
+
+// foundBy is what found an entity in a text: aliases of its own, or
+// spellings from the portal.
+type foundBy struct{ ownSure, ownGeneric, portalSure bool }
 
 // Link resolves a model-reported entity to a registry id: a hinted or
 // returned id that exists (following merges), else an exact unambiguous
@@ -288,7 +339,7 @@ func (r *Registry) Link(id, name string) string {
 			return e.ID
 		}
 	}
-	for _, k := range nameKeys(name) {
+	for _, k := range NameKeys(name) {
 		if ids := r.aliases[k]; len(ids) == 1 && !r.ambiguous[pairKey(k, ids[0])] {
 			if e, ok := r.Get(ids[0]); ok {
 				return e.ID

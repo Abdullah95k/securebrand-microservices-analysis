@@ -12,6 +12,8 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/archive"
 )
 
 // The tables as the platform has them, with only the columns read here
@@ -45,7 +47,7 @@ type textRow struct {
 // testCH gives a ClickHouse database with the platform's tables and a login
 // made as analysis_ro is (readonly 2, the same caps and an hourly quota of
 // rows read), or skips without SB_TEST_CH_ADDR.
-func testCH(t *testing.T) (admin driver.Conn, db string, ro CHConfig) {
+func testCH(t *testing.T) (admin driver.Conn, db string, ro archive.Config) {
 	t.Helper()
 	addr := os.Getenv("SB_TEST_CH_ADDR")
 	if addr == "" {
@@ -90,7 +92,7 @@ func testCH(t *testing.T) (admin driver.Conn, db string, ro CHConfig) {
 	host, port, _ := strings.Cut(addr, ":")
 	var p int
 	_, _ = fmt.Sscan(port, &p)
-	return admin, db, CHConfig{Host: host, Port: p, Database: db, User: ru, Password: "ro-pass"}
+	return admin, db, archive.Config{Host: host, Port: p, Database: db, User: ru, Password: "ro-pass"}
 }
 
 func insertAnalyses(t *testing.T, admin driver.Conn, db string, rows []analysisRow) {
@@ -168,7 +170,7 @@ func TestClickHouse(t *testing.T) {
 	insertTexts(t, admin, db, "comments", comments)
 	insertTexts(t, admin, db, "posts", []textRow{{"fb", "fb:post:5", "إن الشركة تعلن عن افتتاح فرعها الجديد", dec, 1}})
 
-	if _, err := CHConfigFromEnv(func(string) string { return "" }); err == nil {
+	if _, err := archive.ConfigFromEnv(func(string) string { return "" }); err == nil {
 		t.Fatal("a config without a host")
 	}
 	src, err := OpenCH(ctx, ro)

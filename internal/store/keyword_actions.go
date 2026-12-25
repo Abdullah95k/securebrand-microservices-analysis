@@ -87,12 +87,20 @@ func (s *Store) KeywordTerm(ctx context.Context, id string) (Override, bool, err
 //     is not asked about it before askAgainAfter, unless its items grow.
 //
 // The lifecycle pass that follows (SettleDiscovered) publishes the
-// changes.
+// changes. With KeywordOutcomes the action is answered in the same
+// transaction, a replay with its first outcome.
 func (s *Store) ApplyKeywordAction(ctx context.Context, a KeywordAction, askAgainAfter time.Duration) (string, error) {
 	outcome := ""
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('analysis.keyword_actions'))`); err != nil {
+		if err := lockKeywordActions(ctx, tx); err != nil {
 			return err
+		}
+		if s.KeywordOutcomes {
+			// Also one refused as malformed: its first outcome stays.
+			if done, err := answeredBefore(ctx, tx, a.ActionID); err != nil || done {
+				outcome = ActionReplayed
+				return err
+			}
 		}
 		var seen bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.keyword_actions WHERE action_id = $1)`, a.ActionID).
@@ -111,12 +119,15 @@ func (s *Store) ApplyKeywordAction(ctx context.Context, a KeywordAction, askAgai
 		if a.Refused == "" {
 			grp, term = &a.Target.Group, &a.Target.Term
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO analysis.keyword_actions (action_id, action, occurred_at, actor_user_id, actor_role,
+		var at time.Time
+		if err := tx.QueryRow(ctx, `INSERT INTO analysis.keyword_actions (action_id, action, occurred_at, actor_user_id, actor_role,
 				actor_entity_id, surface, client_build, keyword_id, spelling, grp, language, entity_id, reason, target_grp, target_term, outcome)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING applied_at`,
 			a.ActionID, a.Action, a.OccurredAt, a.ActorUserID, a.ActorRole, a.ActorEntityID, a.Surface, a.ClientBuild, a.KeywordID,
-			a.Spelling, a.Group, a.Language, a.EntityID, a.Reason, grp, term, outcome)
-		return err
+			a.Spelling, a.Group, a.Language, a.EntityID, a.Reason, grp, term, outcome).Scan(&at); err != nil || !s.KeywordOutcomes {
+			return err
+		}
+		return keepKeywordOutcome(ctx, tx, a.ActionID, outcome, a.termID(), at)
 	})
 	return outcome, err
 }

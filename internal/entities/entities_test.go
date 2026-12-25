@@ -189,3 +189,58 @@ func TestKnown(t *testing.T) {
 		t.Fatal("nil registry knows a name")
 	}
 }
+
+// TestPortalSpellings: a spelling known only from the portal's brands links
+// a name, but never takes an entity's own name, makes no generic name sure,
+// tells of no tracked entity, and opens no tagged name.
+func TestPortalSpellings(t *testing.T) {
+	r := New([]Entity{
+		{ID: "asiacell", Name: "Asiacell", Type: "brand", Tracked: true},
+		{ID: "zain-iraq", Name: "Zain Iraq", Type: "brand", Tracked: true},
+		{ID: "korek", Name: "Korek", Type: "brand"},
+		{ID: "baghdad", Name: "Baghdad", Type: "place"},
+	}, []Alias{
+		{Alias: "zain", EntityID: "zain-iraq", Ambiguous: true},
+		{Alias: "asia net", EntityID: "asiacell", Portal: true},
+		{Alias: "korek", EntityID: "asiacell", Portal: true},    // korek's own name
+		{Alias: "baghdad", EntityID: "zain-iraq", Portal: true}, // a place's
+		{Alias: "zain", EntityID: "korek", Portal: true},        // generic already
+		{Alias: "zain", EntityID: "zain-iraq", Portal: true},    // its own, generic
+		{Alias: "z card", EntityID: "zain-iraq", Portal: true},
+		{Alias: "one line", EntityID: "zain-iraq", Portal: true}, // two brands'
+		{Alias: "one line", EntityID: "korek", Portal: true},
+		{Alias: "gone", EntityID: "missing", Portal: true},
+	}, nil)
+	for name, want := range map[string]string{"Asia Net": "asiacell", "korek": "korek", "baghdad": "baghdad", "zain": "", "z card": "zain-iraq",
+		"one line": "", "gone": ""} {
+		if got := r.Link("", name); got != want {
+			t.Errorf("Link(%q) = %q, want %q", name, got, want)
+		}
+	}
+	for text, want := range map[string]Match{
+		"asia net":          {EntityID: "asiacell", Name: "Asiacell"},
+		"asia net asiacell": {EntityID: "asiacell", Name: "Asiacell", Tracked: true},
+		"z card":            {EntityID: "zain-iraq", Name: "Zain Iraq"},
+		// Its own generic name and a sure spelling of the portal's: it is
+		// zain-iraq, but only the portal says so.
+		"zain z card": {EntityID: "zain-iraq", Name: "Zain Iraq"},
+	} {
+		got := r.Find(text)
+		if text == "zain z card" { // korek is offered for "zain" too
+			if len(got) != 2 || got[0] != (Match{EntityID: "korek", Name: "Korek", Ambiguous: true}) {
+				t.Errorf("Find(%q) = %+v", text, got)
+				continue
+			}
+			got = got[1:]
+		}
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("Find(%q) = %+v, want %+v", text, got, want)
+		}
+	}
+	if !r.Known("asiacell") || r.Known("asia net") {
+		t.Error("a tagged person's name is opened by a spelling of the portal's")
+	}
+	if got := r.Similar("asiacel", 1, map[string]bool{"asiacell": true}); len(got) != 0 {
+		t.Errorf("an entity to be left out is shown: %v", got)
+	}
+}

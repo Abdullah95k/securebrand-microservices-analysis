@@ -6,10 +6,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	contracts "github.com/abdullah95k/securebrand-contracts"
+
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
 )
 
 // KeywordsPromptVersion is recorded with every keyword's variants, and is
@@ -178,11 +179,4 @@ func ParseKeywords(raw string, in []KeywordInput, maxVariants int) (map[string][
 
 // Script is "arabic" when the spelling has a letter in Arabic script,
 // "latin" otherwise.
-func Script(s string) string {
-	for _, r := range s {
-		if unicode.Is(unicode.Arabic, r) && unicode.IsLetter(r) {
-			return "arabic"
-		}
-	}
-	return "latin"
-}
+func Script(s string) string { return textnorm.SpellingScript(s) }

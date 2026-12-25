@@ -44,13 +44,8 @@ func NewOverride(action, spelling, group, lang, by, note string) (store.Override
 	if action != "pin" && action != "block" {
 		return o, nil
 	}
-	o.Language, o.Script = keywords.Language(lang), prompt.Script(spelling)
-	switch {
-	case o.Language == "ar" && o.Script == "latin":
-		o.Language = "ar-Latn"
-	case o.Language == "ar-Latn" && o.Script == "arabic":
-		o.Language = "ar"
-	}
+	o.Script = prompt.Script(spelling)
+	o.Language = store.TermLanguage(keywords.Language(lang), o.Script)
 	switch o.Language {
 	case "ar", "ar-Latn", "ckb", "kmr", "en":
 	default:
@@ -144,6 +139,12 @@ func (a *Actions) ApplyKeywordActions(ctx context.Context, ms []*portalv1.Keywor
 			"published", st.Published, "withdrawn", st.Withdrawn, "overrides", st.Overrides)
 	}
 	return nil
+}
+
+// RefuseRecord answers an action whose record fails the contract but names a
+// well-formed action ID, when outcomes are published.
+func (a *Actions) RefuseRecord(ctx context.Context, actionID string) error {
+	return a.Store.RefuseKeywordRecord(ctx, actionID)
 }
 
 func (a *Actions) now() time.Time {

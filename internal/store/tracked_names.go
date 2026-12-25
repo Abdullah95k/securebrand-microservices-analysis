@@ -387,6 +387,14 @@ func (s *Store) CountStoredNames(ctx context.Context, f *NameFinder, limit int) 
 	return c.NameTotals, done, nil
 }
 
+// CountText counts one comment's text (an empty one is left out). Whether it
+// would have been read anyway isn't known: Extra stays 0.
+func (f *NameFinder) CountText(c *NameCounts, text string) {
+	if strings.TrimSpace(text) != "" {
+		c.add(f.Find(text), false)
+	}
+}
+
 // CountTexts counts f's names over comment texts, one a line (empty lines
 // left out). Which of them would have been read anyway isn't known: Extra
 // stays 0.
@@ -395,9 +403,7 @@ func (f *NameFinder) CountTexts(r io.Reader) (NameCounts, error) {
 	br := bufio.NewReader(r)
 	for {
 		line, err := br.ReadString('\n')
-		if strings.TrimSpace(line) != "" {
-			c.add(f.Find(line), false)
-		}
+		f.CountText(&c, line)
 		if errors.Is(err, io.EOF) {
 			return c, nil
 		}

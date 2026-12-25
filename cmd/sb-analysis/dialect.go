@@ -14,6 +14,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/archive"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/dialect"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/dialecttrain"
@@ -106,7 +107,7 @@ func dialectTrainCmd(args []string) error {
 		return err
 	}
 
-	chc, err := dialecttrain.CHConfigFromEnv(os.Getenv)
+	chc, err := archive.ConfigFromEnv(os.Getenv)
 	if err != nil {
 		return err
 	}

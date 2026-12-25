@@ -334,6 +334,26 @@ dialectTrain:
     requests: {cpu: 500m, memory: 512Mi}
     limits: {memory: 1Gi}
 
+# A report over an even sample of the platform's ClickHouse, for a time our
+# own Postgres doesn't hold (docs/runbooks/analysis.md "Reports over the
+# platform's archive"): entity-names (the names without an entity ID) or
+# tracked-names (what reading by the portal's names would cost). A Job with
+# the Secret clickhouse-ro; read-only, counts only. Off. Each run is a
+# reviewed change that sets run to a new value (the Job's name). It reads at
+# most --rows rows: 12 million for entity-names, 5 million for tracked-names,
+# of the login's 18 million an hour, so one report an hour, and none beside
+# the dialect training.
+archiveReport:
+  enabled: false
+  run: "1"
+  report: entity-names
+  secret: clickhouse-ro
+  args: ["--from", "2026-11-01", "--until", "2026-12-01"]
+  activeDeadlineSeconds: 3600
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
 # The report on the portal's organisation sets (D-102;
 # docs/runbooks/analysis.md "Client sources"): a Job running "sb-analysis
 # client-sources report", per organisation (by its ID) and in total: pages

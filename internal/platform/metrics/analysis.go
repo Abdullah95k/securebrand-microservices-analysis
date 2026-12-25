@@ -140,6 +140,11 @@ var (
 	AnalysisClientSourcesUSD      = analysisGauge("client_sources_est_usd_per_day", "The estimated AI cost a day of reading every post and comment of the pages the portal's organisations list, at real-time prices (the last 7 days' real-time cost per item for each route, else twice the batch figure), refreshed daily; posts only while client_sources_comment_days is 0.")
 	AnalysisClientSourcesDays     = analysisGauge("client_sources_comment_days", "The whole days of the last 30 the comment network covers, which client_sources_comments_per_day is averaged over; 0: comments not measured yet.")
 
+	// The brands the portal follows (portal.tracked_brands.v1): never a name.
+	AnalysisBrandsRecords = analysisCounter("tracked_brands_records_total", "Records of portal.tracked_brands.v1, by outcome (linked, under_review, refused: the brand's state now; forgotten: a tombstone; repeated: the record held already; older: not newer than the one held, passed over; invalid: failed the contract, refused, or passed over where a good one is held; unanswered: named no brand or event).", "outcome")
+	AnalysisBrandsBehind  = analysisGauge("tracked_brands_behind", "Records of portal.tracked_brands.v1 not yet stored, from the last fetch.")
+	AnalysisBrands        = analysisGaugeVec("tracked_brands", "Brands the portal follows, by state (linked: has its entity ID; under_review: our team decides; refused), refreshed every minute.", "state")
+
 	// The names the portal's organisations follow (D-112): never a name.
 	AnalysisNamesRecords  = analysisCounter("tracked_names_records_total", "Records of portal.tracked_names.v1, by outcome (stored: the set held now; repeated: the set held already; older: not newer than the set held, passed over; invalid: failed the contract or had no value, passed over, the last good set kept).", "outcome")
 	AnalysisNamesBehind   = analysisGauge("tracked_names_behind", "Records of portal.tracked_names.v1 not yet stored, from the last fetch.")

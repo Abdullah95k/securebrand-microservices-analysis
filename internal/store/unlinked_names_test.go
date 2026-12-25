@@ -25,7 +25,7 @@ func TestUnlinkedNamesPlaces(t *testing.T) {
 		{"too short", "X", "X is slow", "", "", UnlinkedNames{Unusable: 1}},
 	} {
 		var got UnlinkedNames
-		got.add(c.name, c.text, c.page, c.post)
+		got.Add(c.name, c.text, c.page, c.post)
 		c.want.Entries = 1
 		if got != c.want {
 			t.Errorf("%s: got %+v, want %+v", c.why, got, c.want)

@@ -1,0 +1,55 @@
+{{- if .Values.archiveReport.enabled }}
+{{- /* A report over an even sample of what the platform's ClickHouse holds, for
+a time analysis's own Postgres doesn't (November 2026), read with analysis's
+own login (the Secret's CLICKHOUSE_* keys). archiveReport.report names it:
+entity-names ("sb-analysis entities names --archive") or tracked-names
+("sb-analysis tracked-names report --archive"; it reads the portal's list of
+names from Postgres). Read-only, counts only, never a name or a text. Each
+run is a reviewed change that sets archiveReport.run to a new value: the
+Job's name, so a finished Job is never changed. Old Jobs are kept, not
+pruned (their logs hold the counts, also in Loki). */}}
+{{- $commands := dict "entity-names" (list "entities" "names" "--archive") "tracked-names" (list "tracked-names" "report" "--archive") }}
+{{- $command := get $commands .Values.archiveReport.report }}
+{{- if not $command }}{{ fail "archiveReport.report is entity-names or tracked-names" }}{{ end }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "sba.fullname" . }}-archive-report-{{ required "archiveReport.run names the run (a new value for each run)" .Values.archiveReport.run }}
+  labels: {{- include "sba.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
+spec:
+  # A failed run isn't tried again by itself: it would read its rows again.
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ .Values.archiveReport.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "sba.selector" (dict "root" . "name" "archive-report") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: archive-report
+          image: {{ include "sba.image" (dict "root" .) | quote }}
+          imagePullPolicy: {{ include "sba.pullPolicy" (dict "root" .) }}
+          args: {{- toJson (concat $command .Values.archiveReport.args) | nindent 12 }}
+          env: {{- include "sba.env" . | nindent 12 }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.archiveReport.secret }}
+            {{- if .Values.secretEnv.existingSecret }}
+            - secretRef:
+                name: {{ .Values.secretEnv.existingSecret }}
+            {{- end }}
+          resources: {{- toYaml .Values.archiveReport.resources | nindent 12 }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts: {{- include "sba.volumeMounts" . | nindent 12 }}
+      volumes: {{- include "sba.volumesFor" (dict "root" . "configMap" (printf "%s-config" (include "sba.fullname" .))) | nindent 8 }}
+{{- end }}

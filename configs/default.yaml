@@ -395,6 +395,11 @@ analysis:
       actions:
         enabled: true
         consumer_group: analysis-keyword-actions
+        # Every action is answered on analysis.keyword_action_outcomes.v1
+        # (contracts v1.17.0): applied, unchanged, or refused with a class;
+        # those applied before this was on too, once. Off until the platform
+        # has the topic.
+        outcomes: false
   # Candidate scores (the owner, 20 Dec 2026): a relevance score for every
   # account discovery finds (discovery.candidate.v1), on
   # analysis.candidate_score.v1; no model, no cost. Bands: high from 0.7,
@@ -490,6 +495,18 @@ analysis:
     held_days: 30
     release: []
     hold_back: []
+  # The brands the portal follows, each with its names (portal.tracked_brands.v1,
+  # contracts v1.17.0). Read by the ingest role in its own consumer group,
+  # from the start. Each is tied to an entity of the registry, one it has or
+  # a new one, and answered with the entity's ID on
+  # analysis.tracked_brand_entities.v1, so the portal finds the brand in the
+  # readings. Where the names fit several entities, or something that is no
+  # brand, our team decides ("sb-analysis entities brands" and "entities
+  # brand"). It decides nothing about which comments are read. Off until the
+  # platform has both topics.
+  tracked_brands:
+    enabled: false
+    consumer_group: analysis-tracked-brands
   media:
     enabled: true
     consumer: analysis     # fbs's acks (fb.media.processed.v1); the contract's carry "sb-analysis"

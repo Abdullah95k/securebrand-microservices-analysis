@@ -780,3 +780,21 @@ func TestTrackedNamesDefaults(t *testing.T) {
 		t.Fatalf("no group: %v", err)
 	}
 }
+
+func TestTrackedBrands(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := c.Analysis.Brands; b != (AnalysisBrands{ConsumerGroup: "analysis-tracked-brands"}) || c.Analysis.Keywords.Discover.Actions.Outcomes {
+		t.Fatalf("not off by default: %+v, outcomes %v", b, c.Analysis.Keywords.Discover.Actions.Outcomes)
+	}
+	t.Setenv("SB_ANALYSIS_ANALYSIS__TRACKED_BRANDS__CONSUMER_GROUP", "")
+	if _, err := Load(""); err != nil {
+		t.Errorf("off, no group: %v", err)
+	}
+	t.Setenv("SB_ANALYSIS_ANALYSIS__TRACKED_BRANDS__ENABLED", "true")
+	if _, err := Load(""); err == nil {
+		t.Error("on without a consumer group accepted")
+	}
+}
