@@ -555,3 +555,77 @@ func TestCommentTakesTheReplacement(t *testing.T) {
 		}
 	}
 }
+
+// TestFirstWriterMigration: migration 00061 brings the first writer back
+// where a later ID took its place, and fills the keys. What the columns
+// held is kept: the migration can be undone. An erasure deletes it.
+func TestFirstWriterMigration(t *testing.T) {
+	s := facesStore(t)
+	s.ErasureKey = []byte(strings.Repeat("k", 32))
+	ctx := context.Background()
+	at := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	// Reading an item makes the month's partition.
+	if _, err := s.Ingest(ctx, []*core.Item{erItem("tt:post:1", core.KindPost, "tt:account:1", "tt:account:1", at)}, plan); err != nil {
+		t.Fatal(err)
+	}
+	migrateTo(t, s, 60)
+	type writer struct{ id, key string }
+	old := map[string]writer{
+		"fb:comment:edited": {"fb:account:pfbidB", "fb:account:pfbidA"},
+		"fb:comment:hashed": {"fb:account:42", "\x01\x02\x03"},
+		"fb:comment:nokey":  {"fb:account:43", ""},
+		"fb:comment:same":   {"fb:account:44", "fb:account:44"},
+		"fb:comment:hidden": {"", ""},
+	}
+	for id, w := range old {
+		if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.content_items (created_at, content_id, platform, kind, source_id, text, status, first_seen_at, last_seen_at, author_id, author_key)
+			VALUES ($1, $2, 'facebook', 'comment', 'fb:account:7', 'نص', 'visible', now(), now(), NULLIF($3, ''), $4)`,
+			at, id, w.id, nilIfEmptyBytes([]byte(w.key))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want map[string]writer) {
+		t.Helper()
+		for id, w := range want {
+			var got writer
+			var key []byte
+			if err := s.DB.QueryRow(ctx, `SELECT coalesce(author_id, ''), author_key FROM analysis.content_items WHERE content_id = $1`, id).
+				Scan(&got.id, &key); err != nil {
+				t.Fatal(err)
+			}
+			if got.key = string(key); got != w {
+				t.Fatalf("%s: %q, want %q", id, got, w)
+			}
+		}
+	}
+	first := map[string]writer{
+		"fb:comment:edited": {"fb:account:pfbidA", "fb:account:pfbidA"},
+		"fb:comment:hashed": {"fb:account:42", "fb:account:42"},
+		"fb:comment:nokey":  {"fb:account:43", "fb:account:43"},
+		"fb:comment:same":   {"fb:account:44", "fb:account:44"},
+		"fb:comment:hidden": {"", ""},
+	}
+	migrateTo(t, s, 61)
+	check(first)
+	migrateTo(t, s, 60)
+	check(old)
+	migrateTo(t, s, 61)
+	check(first)
+	if n := count(t, s, `SELECT count(*) FROM analysis.replaced_writers`); n != 3 {
+		t.Fatalf("%d replaced writers kept, want 3", n)
+	}
+	// Erased, no ID of the person stays; the others' rows do.
+	if _, err := s.ErasePersonal(ctx, core.PersonalErasure{RequestID: "r1", Subject: "account", SubjectID: "fb:account:pfbidA", Platform: "facebook",
+		ReplacementID: "fb:account:erased:r1", OrderRef: "D-098/r1", RequestedAt: at}, "analysis"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApplyErasureRequest(ctx, "r1", "analysis"); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.replaced_writers`); n != 2 {
+		t.Fatalf("%d replaced writers after the erasure, want 2", n)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.content_items WHERE author_id LIKE 'fb:account:pfbid%'`); n != 0 {
+		t.Fatal("the person's ID is still there")
+	}
+}
