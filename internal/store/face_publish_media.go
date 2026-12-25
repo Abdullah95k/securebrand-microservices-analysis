@@ -40,6 +40,17 @@ func frac(v float32, side int) float32 {
 	return min(max(v/float32(side), 0), 1)
 }
 
+// mediaFaces is a media item's record being built.
+type mediaFaces struct {
+	job           core.MediaJob // its IDs as stored
+	sha           string
+	width, height int
+	contract      bool   // announced through the contract
+	checked       bool   // its file was read
+	was           string // face_media.fb_result before
+	msg           *analysisv1.MediaFaces
+}
+
 // mediaRecords builds analysis.media_faces.v1's records: one per media item
 // announced through the contract whose file's faces were looked for. A
 // media item gone (its job or its link to its file: an erased account's
@@ -52,19 +63,24 @@ func frac(v float32, side int) float32 {
 //     apart from its group (a reader takes the group's person otherwise);
 //   - held: a face the matcher hasn't reached yet (no group); the record
 //     goes once it has.
-func mediaRecords(ctx context.Context, tx pgx.Tx, ids []string) (map[string]proto.Message, map[string]bool, error) {
+//
+// With fbs (analysis.media.facebook_results.publish), the files fbs
+// announced itself too, under the contract's IDs: posts', comments' and
+// followed accounts' own, not a commenter's own picture. What became of each
+// is kept in face_media.fb_result; one sent before goes on being sent.
+func mediaRecords(ctx context.Context, tx pgx.Tx, ids []string, fbs bool) (map[string]proto.Message, map[string]bool, error) {
 	type file struct {
 		width, height int
-		msgs          []*analysisv1.MediaFaces
+		msgs          []*mediaFaces
 	}
 	rows, err := tx.Query(ctx, `SELECT DISTINCT ON (j.media_id) j.media_id, coalesce(j.owner_content_id, ''), coalesce(j.source_id, ''),
 			j.kind, coalesce(j.role, ''), ff.sha256, ff.detector, ff.embedder, ff.width, ff.height, ff.frames, ff.found,
-			ff.small, ff.turned, ff.over_limit, ff.blurred, ff.duplicate
+			ff.small, ff.turned, ff.over_limit, ff.blurred, ff.duplicate, ff.status, j.ack_format = $2, coalesce(m.fb_result, '')
 		FROM analysis.media_jobs j
 		JOIN analysis.face_media m ON m.media_id = j.media_id
 		JOIN analysis.face_files ff ON ff.sha256 = m.sha256
-		WHERE j.media_id = ANY($1) AND j.ack_format = $2 AND ff.status = $3
-		ORDER BY j.media_id, m.linked_at DESC`, ids, core.AckContract, FacesChecked)
+		WHERE j.media_id = ANY($1) AND (j.ack_format = $2 OR $4 OR m.fb_result = '`+FBSent+`')
+		ORDER BY j.media_id, ff.status = $3 DESC, m.linked_at DESC`, ids, core.AckContract, FacesChecked, fbs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -72,32 +88,58 @@ func mediaRecords(ctx context.Context, tx pgx.Tx, ids []string) (map[string]prot
 	held := map[string]bool{}
 	files := map[string]*file{}
 	var shas []string
+	var all []*mediaFaces
 	for rows.Next() {
-		var id, owner, account, kind, role, sha, detector, embedder string
-		var width, height, frames, found, small, turned, over, blurred, dup int64
-		if err := rows.Scan(&id, &owner, &account, &kind, &role, &sha, &detector, &embedder, &width, &height, &frames, &found,
-			&small, &turned, &over, &blurred, &dup); err != nil {
+		x := &mediaFaces{}
+		var kind, detector, embedder, status string
+		var frames, found, small, turned, over, blurred, dup int64
+		if err := rows.Scan(&x.job.MediaID, &x.job.OwnerContentID, &x.job.SourceID, &kind, &x.job.Role, &x.sha, &detector, &embedder,
+			&x.width, &x.height, &frames, &found, &small, &turned, &over, &blurred, &dup, &status, &x.contract, &x.was); err != nil {
 			rows.Close()
 			return nil, nil, err
 		}
+		x.checked = status == FacesChecked
 		// #nosec G115 -- counts
-		m := &analysisv1.MediaFaces{MediaId: id, OwnerId: owner, OwnerKind: ownerKind(owner), Platform: core.PlatformCode(id),
-			AccountId: account, Type: contractMediaType(kind), Role: contractMediaRole(role),
+		x.msg = &analysisv1.MediaFaces{Type: contractMediaType(kind), Role: contractMediaRole(x.job.Role),
 			Frames: uint32(max(frames, 1)), FacesFound: uint32(found), Detector: detector, Embedder: embedder,
 			Skipped: &analysisv1.FaceSkips{Small: uint32(small), Turned: uint32(turned), OverLimit: uint32(over),
 				Blurred: uint32(blurred), Duplicate: uint32(dup)}}
-		out[id] = m
-		f := files[sha]
-		if f == nil {
-			f = &file{width: int(width), height: int(height)}
-			files[sha] = f
-			shas = append(shas, sha)
-		}
-		f.msgs = append(f.msgs, m)
+		all = append(all, x)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
+	}
+	for _, x := range all {
+		id, j := x.job.MediaID, x.job
+		if !x.contract {
+			var outcome string
+			if j, outcome, err = fbPublished(ctx, tx, x.job); err != nil {
+				return nil, nil, err
+			}
+			if outcome == FBSent && !x.checked {
+				outcome = fbUnreadable
+			}
+			if outcome != FBSent && x.was != FBSent {
+				if err := markFBFaces(ctx, tx, id, outcome); err != nil {
+					return nil, nil, err
+				}
+				continue
+			}
+		}
+		if !x.checked {
+			continue
+		}
+		x.msg.MediaId, x.msg.OwnerId, x.msg.OwnerKind = j.MediaID, j.OwnerContentID, ownerKind(j.OwnerContentID)
+		x.msg.Platform, x.msg.AccountId = core.PlatformCode(j.MediaID), j.SourceID
+		out[id] = x.msg
+		f := files[x.sha]
+		if f == nil {
+			f = &file{width: x.width, height: x.height}
+			files[x.sha] = f
+			shas = append(shas, x.sha)
+		}
+		f.msgs = append(f.msgs, x)
 	}
 	if len(shas) == 0 {
 		return out, held, nil
@@ -126,13 +168,14 @@ func mediaRecords(ctx context.Context, tx pgx.Tx, ids []string) (map[string]prot
 			return nil, nil, err
 		}
 		f := files[sha]
-		for _, m := range f.msgs {
+		for _, item := range f.msgs {
+			m := item.msg
 			switch {
 			case match != nil && *match == FaceNotFace:
 				m.Skipped.NotFace++
 				continue
 			case match == nil || group == nil:
-				held[m.GetMediaId()] = true
+				held[item.job.MediaID] = true
 				continue
 			}
 			x := &analysisv1.Face{FaceId: idStr("face:", &faceID), Frame: uint32(max(frame, 0)), // #nosec G115 -- an index
@@ -156,5 +199,22 @@ func mediaRecords(ctx context.Context, tx pgx.Tx, ids []string) (map[string]prot
 			m.Faces = append(m.Faces, x)
 		}
 	}
-	return out, held, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	for _, f := range files {
+		for _, x := range f.msgs {
+			if x.contract || x.was == FBSent || held[x.job.MediaID] {
+				continue
+			}
+			if err := markFBFaces(ctx, tx, x.job.MediaID, FBSent); err != nil {
+				return nil, nil, err
+			}
+			if err := queueVisibleFaces(ctx, tx, x.sha); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+	return out, held, nil
 }

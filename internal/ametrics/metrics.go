@@ -39,6 +39,8 @@ var (
 	MediaAtRisk       = metrics.AnalysisMediaAtRisk
 	MediaPending      = metrics.AnalysisMediaPending
 	QRFiles           = metrics.AnalysisQRFiles
+	FBResults         = metrics.AnalysisFBResults
+	FBWaiting         = metrics.AnalysisFBWaiting
 	MediaComparisons  = metrics.AnalysisMediaComparisons
 	SpeechComparisons = metrics.AnalysisSpeechComparisons
 	QRCodes           = metrics.AnalysisQRCodes

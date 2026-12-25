@@ -595,6 +595,19 @@ analysis:
       share: 0.05
       max_images: 1000
       timeout: 10m
+    # The results of the pictures and videos fbs announces on its own topic
+    # (fb.media.ready.v1) on analysis.media.v1 too, under the contract's IDs.
+    # The owner said yes on 25 Dec 2026 (decision 17 of docs/owner/
+    # analysis-decisions.md); the platform turns it on. Off: they stay in our
+    # database, and the portal's doesn't get them. publish sends new ones as
+    # they are made; publish_stored sends those stored before, once each,
+    # looking at stored_batch a minute, without any AI call (publish has to be
+    # on). Left out, and counted: a file without one of the contract's IDs,
+    # and the picture of an account that isn't followed.
+    facebook_results:
+      publish: false
+      publish_stored: false
+      stored_batch: 500
     video:
       enabled: true
       ffmpeg: ffmpeg       # needs the image built with --target analysis-media

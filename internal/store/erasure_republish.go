@@ -2,8 +2,6 @@ package store
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
@@ -114,7 +112,8 @@ func republishItems(ctx context.Context, tx pgx.Tx, keys []itemKey) (int64, erro
 // republishMedia publishes again the analyses of the media files an
 // erasure touched: those of the account (mediaIDs) and those held by the
 // items it rewrote (itemIDs, whose author it may have been). Each gets its
-// version + 1. Only media announced through the contract are published.
+// version + 1. Only what was published before: media announced through the
+// contract, and those of fbs's own that were sent (FBSent).
 // It returns how many were.
 func (s *Store) republishMedia(ctx context.Context, tx pgx.Tx, mediaIDs, itemIDs []string) (int64, error) {
 	if len(mediaIDs) == 0 && len(itemIDs) == 0 {
@@ -122,68 +121,43 @@ func (s *Store) republishMedia(ctx context.Context, tx pgx.Tx, mediaIDs, itemIDs
 	}
 	rows, err := tx.Query(ctx, `UPDATE analysis.media_analyses m SET version = m.version + 1
 		FROM analysis.media_jobs j
-		WHERE j.media_id = m.media_id AND j.ack_format = $3 AND (m.media_id = ANY($1) OR m.owner_content_id = ANY($2))
-		RETURNING m.media_id, coalesce(m.owner_content_id, ''), m.platform, coalesce(m.source_id, ''), m.kind, m.analyzed_at,
-			m.provider, m.model, m.prompt_version, m.taxonomy_version, m.result, m.version`, mediaIDs, itemIDs, core.AckContract)
+		WHERE j.media_id = m.media_id AND (j.ack_format = $3 OR m.fb_result = $4) AND (m.media_id = ANY($1) OR m.owner_content_id = ANY($2))
+		RETURNING `+mediaColumns, mediaIDs, itemIDs, core.AckContract, FBSent)
 	if err != nil {
 		return 0, fmt.Errorf("republish media: %w", err)
 	}
-	type row struct {
-		r       MediaResult
-		version int
-	}
-	var out []row
-	for rows.Next() {
-		var x row
-		var res []byte
-		j, p := &x.r.Job, &x.r.Prov
-		if err := rows.Scan(&j.MediaID, &j.OwnerContentID, &j.Platform, &j.SourceID, &j.Kind, &p.AnalyzedAt, &p.Provider, &p.Model,
-			&p.PromptVersion, &p.TaxonomyVersion, &res, &x.version); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		if err := json.Unmarshal(res, &x.r.Result); err != nil {
-			rows.Close()
-			return 0, fmt.Errorf("republish media %s: stored result: %w", j.MediaID, err)
-		}
-		p.Route = core.RouteImage
-		if j.IsVideo() {
-			p.Route = core.RouteVideo
-		}
-		out = append(out, x)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, err
+	out, err := scanMedia(rows)
+	if err != nil {
+		return 0, fmt.Errorf("republish media: %w", err)
 	}
 	if len(out) == 0 {
 		return 0, nil
 	}
 	keys := make([]string, len(out))
 	for i := range out {
-		keys[i] = out[i].r.Job.MediaID
+		keys[i] = publishedID(out[i].r.Job.MediaID)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM analysis.outbox WHERE topic = $1 AND key = ANY($2)`, topics.AnalysisMedia, keys); err != nil {
 		return 0, fmt.Errorf("republish media: pending records: %w", err)
 	}
+	var n int64
 	for i := range out {
 		x := &out[i]
-		// The owner item's creation time finds its author for the record.
-		var ownerTime time.Time
-		if x.r.Job.OwnerContentID != "" {
-			err := tx.QueryRow(ctx, `SELECT created_at FROM analysis.content_index WHERE content_id = $1`, x.r.Job.OwnerContentID).
-				Scan(&ownerTime)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return 0, err
-			}
-		}
-		ev := mediaEvent(&x.r, x.version)
-		if err := mediaNames(ctx, tx, ev, ownerTime); err != nil {
+		if x.r.OwnerTime, err = ownerTime(ctx, tx, x.r.Job.OwnerContentID); err != nil {
 			return 0, err
 		}
-		if err := outbox(ctx, tx, topics.AnalysisMedia, x.r.Job.MediaID, ev); err != nil {
+		if x.r.Job.AckFormat == core.AckContract {
+			err = publishMedia(ctx, tx, &x.r, x.version)
+			n++
+		} else {
+			var outcome string
+			if outcome, err = publishFB(ctx, tx, x.r, x.version); outcome == FBSent {
+				n++
+			}
+		}
+		if err != nil {
 			return 0, err
 		}
 	}
-	return int64(len(out)), nil
+	return n, nil
 }

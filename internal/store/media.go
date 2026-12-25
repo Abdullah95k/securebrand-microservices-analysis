@@ -235,7 +235,9 @@ func (s *Store) FinishMedia(ctx context.Context, r MediaResult) error {
 			return err
 		}
 	}
-	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+	var fb string // what became of the result of a file of fbs's own
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		fb = ""
 		j := &r.Job
 		if own, err := s.suppressClaimed(ctx, tx, j); err != nil || own {
 			return err
@@ -271,7 +273,7 @@ func (s *Store) FinishMedia(ctx context.Context, r MediaResult) error {
 				prompt_version = EXCLUDED.prompt_version, taxonomy_version = EXCLUDED.taxonomy_version, description = EXCLUDED.description,
 				text_in_image = EXCLUDED.text_in_image, transcript = EXCLUDED.transcript, logos = EXCLUDED.logos, result = EXCLUDED.result,
 				ad_type = EXCLUDED.ad_type, legal = EXCLUDED.legal, sha256 = EXCLUDED.sha256, reused_from = EXCLUDED.reused_from,
-				version = analysis.media_analyses.version + 1
+				version = analysis.media_analyses.version + 1, fb_result = NULL
 			RETURNING version`,
 			j.MediaID, j.OwnerContentID, j.Platform, j.SourceID, j.Kind, r.Prov.AnalyzedAt, r.Prov.Provider, r.Prov.Model,
 			r.Prov.PromptVersion, r.Prov.TaxonomyVersion, r.Result.Description, r.Result.TextInImage, r.Result.Transcript, logos, res,
@@ -312,19 +314,23 @@ func (s *Store) FinishMedia(ctx context.Context, r MediaResult) error {
 			WHERE media_id = $1`, j.MediaID); err != nil {
 			return err
 		}
-		// Published only for media announced through the contract; results
-		// of fbs's own media stay in Postgres.
-		if j.AckFormat == core.AckContract {
-			ev := mediaEvent(&r, version)
-			if err := mediaNames(ctx, tx, ev, r.OwnerTime); err != nil {
-				return err
-			}
-			if err := outbox(ctx, tx, topics.AnalysisMedia, j.MediaID, ev); err != nil {
-				return err
-			}
+		// Published for media announced through the contract; results of
+		// fbs's own media stay in Postgres unless FBResults is on.
+		switch {
+		case j.AckFormat == core.AckContract:
+			err = publishMedia(ctx, tx, &r, version)
+		case s.FBResults:
+			fb, err = publishFB(ctx, tx, r, version)
+		}
+		if err != nil {
+			return err
 		}
 		return ackTx(ctx, tx, j, r.Consumer, "processed", "", "")
 	})
+	if err == nil && fb != "" {
+		s.countFB(map[string]int{fb: 1})
+	}
+	return err
 }
 
 // mediaAuthor is the account a file is from, given its owner (o) and source

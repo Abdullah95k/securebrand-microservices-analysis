@@ -79,6 +79,8 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	st.ErasureMode = cfg.Analysis.Erasure.Mode
 	st.ErasureKey = cfg.Analysis.Erasure.Key()
 	st.Replaced = func(kind string, n int) { ametrics.ErasureReplaced.WithLabelValues(kind).Add(float64(n)) }
+	st.FBResults = cfg.Analysis.Media.FacebookResults.Publish
+	st.FBResult = func(outcome string, n int) { ametrics.FBResults.WithLabelValues(outcome).Add(float64(n)) }
 	st.CommentShare = cfg.Analysis.Comments.SampleShare
 	st.CommentTop = cfg.Analysis.Comments.AlwaysTop
 	if n := cfg.Analysis.Names; n.Apply {
@@ -510,6 +512,11 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 					return err
 				})
 			})
+			if fb := cfg.Media.FacebookResults; fb.Publish {
+				fns = append(fns, func(ctx context.Context) error {
+					return Every(ctx, "facebook-results", time.Minute, a.facebookResults(fb, cfg.Faces.Enabled))
+				})
+			}
 			if cfg.Topics.Dynamic {
 				cur := a.Curator()
 				fns = append(fns, func(ctx context.Context) error {
@@ -588,6 +595,41 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 		})
 	})
 	return fns, nil
+}
+
+// facebookResults sends out a batch of the stored results of fbs's own files
+// (with publish_stored), queues their faces found before for the face publish
+// job, and shows how many of both wait.
+func (a *App) facebookResults(cfg config.FacebookResultsConfig, faces bool) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if cfg.PublishStored {
+			if _, err := a.Store.PublishStoredFB(ctx, cfg.StoredBatch); err != nil {
+				return err
+			}
+		}
+		waiting, err := a.Store.StoredFBWaiting(ctx)
+		if err != nil {
+			return err
+		}
+		ametrics.FBWaiting.Reset()
+		for kind, n := range waiting {
+			ametrics.FBWaiting.WithLabelValues(kind).Set(float64(n))
+		}
+		if !faces {
+			return nil
+		}
+		if cfg.PublishStored {
+			if _, err := a.Store.QueueStoredFBFaces(ctx, cfg.StoredBatch); err != nil {
+				return err
+			}
+		}
+		n, err := a.Store.StoredFBFacesWaiting(ctx)
+		if err != nil {
+			return err
+		}
+		ametrics.FBWaiting.WithLabelValues("faces").Set(float64(n))
+		return nil
+	}
 }
 
 // Every runs fn now and then every interval (a minute when unset).

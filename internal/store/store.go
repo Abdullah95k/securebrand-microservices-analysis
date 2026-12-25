@@ -35,6 +35,11 @@ type Store struct {
 	// Replaced, when set, counts records that named an erased account
 	// as they arrived, by kind (items, pictures, profiles, candidates).
 	Replaced func(kind string, n int)
+	// FBResults is analysis.media.facebook_results.publish: the results of
+	// the files fbs announces on its own topic go out on analysis.media.v1
+	// too. FBResult, when set, counts them by outcome (FBSent, ...).
+	FBResults bool
+	FBResult  func(outcome string, n int)
 	// CommentShare is analysis.comments.sample_share: the share of new
 	// comments stored and analysed (0 = all).
 	CommentShare float64

@@ -864,6 +864,21 @@ type AnalysisMedia struct {
 	Screenshots Switch        `koanf:"screenshots"`
 	NewsCards   Switch        `koanf:"news_cards"`
 	Compare     CompareConfig `koanf:"compare"`
+	// FacebookResults: the results of the files fbs announces on its own
+	// topic (inputs fb and fb-media).
+	FacebookResults FacebookResultsConfig `koanf:"facebook_results"`
+}
+
+// FacebookResultsConfig: fbs's own files' results on analysis.media.v1,
+// under the contract's IDs. Off, they stay in our database only. The owner's
+// yes: decision 17 of docs/owner/analysis-decisions.md (25 Dec 2026).
+type FacebookResultsConfig struct {
+	// Publish: new results go out as they are made.
+	Publish bool `koanf:"publish"`
+	// PublishStored: those stored before go out once, StoredBatch a minute,
+	// without any AI call. It needs Publish.
+	PublishStored bool `koanf:"publish_stored"`
+	StoredBatch   int  `koanf:"stored_batch"`
 }
 
 // Switch turns one optional part on.
@@ -1240,6 +1255,9 @@ func (a *Analysis) Validate() error {
 	}
 	if q := a.Media.QR; q.Enabled && (q.FrameSide < 256 || q.FrameSide > 4096) {
 		errs = append(errs, errors.New("analysis.media.qr.frame_side must be from 256 to 4096 when enabled"))
+	}
+	if f := a.Media.FacebookResults; f.PublishStored && (!f.Publish || f.StoredBatch < 1 || f.StoredBatch > 5000) {
+		errs = append(errs, errors.New("analysis.media.facebook_results: publish_stored needs publish, and stored_batch from 1 to 5000"))
 	}
 	if c := a.Media.Compare; c.Enabled {
 		p, ok := a.Providers[c.Provider]

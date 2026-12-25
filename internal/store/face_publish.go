@@ -104,13 +104,13 @@ func (s *Store) PublishFaces(ctx context.Context, limit int) (FacePublishStats, 
 				continue
 			}
 			st.Keys += len(ks)
-			recs, held, err := faceRecords(ctx, tx, topic, ks)
+			recs, held, err := faceRecords(ctx, tx, topic, ks, s.FBResults)
 			if err != nil {
 				return fmt.Errorf("%s records: %w", topic, err)
 			}
 			for _, k := range ks {
 				waiting := st.Waiting
-				if err := sendFaceRecord(ctx, tx, topic, k, recs[k], held[k], now, &st); err != nil {
+				if err := sendFaceRecord(ctx, tx, topic, facePubKey(topic, k), recs[k], held[k], now, &st); err != nil {
 					return err
 				}
 				if st.Waiting == waiting { // not held back: what is out there is up to date
@@ -123,11 +123,20 @@ func (s *Store) PublishFaces(ctx context.Context, limit int) (FacePublishStats, 
 	return st, err
 }
 
+// facePubKey is the key a queued key's record goes out under: a file of
+// fbs's own is queued under its bare UUID.
+func facePubKey(topic, key string) string {
+	if topic == facePubMedia {
+		return publishedID(key)
+	}
+	return key
+}
+
 // faceRecords builds the records of one topic's keys, and says which are
 // held back.
-func faceRecords(ctx context.Context, tx pgx.Tx, topic string, keys []string) (map[string]proto.Message, map[string]bool, error) {
+func faceRecords(ctx context.Context, tx pgx.Tx, topic string, keys []string, fbs bool) (map[string]proto.Message, map[string]bool, error) {
 	if topic == facePubMedia {
-		return mediaRecords(ctx, tx, keys)
+		return mediaRecords(ctx, tx, keys, fbs)
 	}
 	var ids []int64
 	for _, k := range keys {
@@ -317,19 +326,23 @@ func linkReview(person *int64, entity *string, rejected bool) (string, analysisv
 	return *entity, analysisv1.LinkReview_LINK_REVIEW_PENDING
 }
 
-// faceInPublishedMedia: the face is in a media item announced through the
-// contract, so a reader finds it on analysis.media_faces.v1.
+// facePublished: a media item (its job j, its link m to its file) is on
+// analysis.media_faces.v1: announced through the contract, or a file of
+// fbs's own that went out (analysis.media.facebook_results).
+const facePublished = `(j.ack_format = 'contract' OR m.fb_result = 'sent')`
+
+// faceInPublishedMedia: the face is in a published media item, so a reader
+// finds it on analysis.media_faces.v1.
 const faceInPublishedMedia = `EXISTS (SELECT 1 FROM analysis.face_media m JOIN analysis.media_jobs j ON j.media_id = m.media_id
-	WHERE m.sha256 = f.sha256 AND j.ack_format = 'contract')`
+	WHERE m.sha256 = f.sha256 AND ` + facePublished + `)`
 
 // groupRecords builds the groups' records. Their media and cover count
-// only the media published on analysis.media_faces.v1 (those announced
-// through the contract): the cover is the group's best face among them.
+// only the media published on analysis.media_faces.v1 (facePublished): the cover is the group's best face among them.
 func groupRecords(ctx context.Context, tx pgx.Tx, ids []int64) (map[int64]proto.Message, error) {
 	rows, err := tx.Query(ctx, `SELECT g.group_id, g.state, g.person_id, g.merged_into, g.faces, g.first_seen_at, g.last_seen_at,
 			g.link_entity, g.link_rejected,
 			(SELECT count(DISTINCT j.media_id) FROM analysis.faces f JOIN analysis.face_media m ON m.sha256 = f.sha256
-				JOIN analysis.media_jobs j ON j.media_id = m.media_id AND j.ack_format = 'contract' WHERE f.group_id = g.group_id),
+				JOIN analysis.media_jobs j ON j.media_id = m.media_id AND `+facePublished+` WHERE f.group_id = g.group_id),
 			(SELECT f.face_id FROM analysis.faces f WHERE f.group_id = g.group_id AND `+faceInPublishedMedia+`
 				ORDER BY f.face_id = g.cover_face_id DESC, f.quality DESC, f.face_id LIMIT 1)
 		FROM analysis.face_groups g WHERE g.group_id = ANY($1)`, ids)

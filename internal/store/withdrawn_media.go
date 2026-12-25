@@ -124,6 +124,10 @@ func (s *Store) erasePictures(ctx context.Context, tx pgx.Tx, pics []string, con
 	for k, v := range fs {
 		stats["picture_"+k] += v
 	}
+	keys := make([]string, len(pics))
+	for i, p := range pics {
+		keys[i] = publishedID(p)
+	}
 	for _, q := range []struct {
 		name, sql string
 		args      []any
@@ -135,7 +139,7 @@ func (s *Store) erasePictures(ctx context.Context, tx pgx.Tx, pics []string, con
 			WHERE content_id = ANY(SELECT 'media:' || m FROM unnest($1::text[]) AS m)`, []any{pics}},
 		{"picture_analyses", `DELETE FROM analysis.media_analyses WHERE media_id = ANY($1)`, []any{pics}},
 		{"pictures", `DELETE FROM analysis.media_jobs WHERE media_id = ANY($1)`, []any{pics}},
-		{"", `DELETE FROM analysis.outbox WHERE topic = $2 AND key = ANY($1)`, []any{pics, topics.AnalysisMedia}},
+		{"", `DELETE FROM analysis.outbox WHERE topic = $2 AND key = ANY($1)`, []any{keys, topics.AnalysisMedia}},
 	} {
 		tag, err := tx.Exec(ctx, q.sql, q.args...)
 		if err != nil {

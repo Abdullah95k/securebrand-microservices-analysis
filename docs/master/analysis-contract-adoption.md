@@ -57,7 +57,7 @@ The contract's `securebrand.analysis.v1`, plain protobuf, with the headers `sb-t
 
 ### fbs's own `fb.*` topics
 
-Results of items read from `fb.*` (`analysis.inputs: [fb]`) stay in Postgres. They have no contract IDs and no envelope version, so they would fail the contract's checks. fbs's media acks still go to `fb.media.processed.v1`.
+Results of items read from `fb.*` (`analysis.inputs: [fb]`) stay in Postgres. They have no contract IDs and no envelope version, so they would fail the contract's checks. **Since 25 Dec, except pictures and videos** (the owner): with `analysis.media.facebook_results.publish` on, the results of `fb.media.ready.v1`'s files go to `analysis.media.v1` under the contract's IDs (runbook, "Media"). fbs's media acks still go to `fb.media.processed.v1`.
 
 This is also what the proposed "early-running switch" needed. **Whether production runs on `fb.*` before REQ-022 is finished is still the owner's decision**; production stays at 0 replicas until then.
 
