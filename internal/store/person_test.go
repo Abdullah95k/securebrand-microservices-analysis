@@ -10,7 +10,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	contracts "github.com/abdullah95k/securebrand-contracts"
 	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
+
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/bots"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/location"
@@ -170,7 +172,8 @@ func TestDiscoveryCountsPeopleNotCodes(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"fb:handle:some.one", "fb:handle:some.one", "", "fb:account:42", "fb:handle:some.one", ""}
+	person := handleID(contracts.FacebookHandleSHA256("some.one"))
+	want := []string{person, person, "", "fb:account:42", person, ""}
 	var have []string
 	for _, text := range []string{"نص اول", "نص ثاني", "نص ثالث", "نص رابع", "نص خامس", "نص سادس"} {
 		have = append(have, got[text])
@@ -194,7 +197,8 @@ func TestAudienceCountsPeopleNotCodes(t *testing.T) {
 	now := time.Now()
 	n := now.In(s.Loc)
 	at := time.Date(n.Year(), n.Month(), n.Day(), 12, 0, 0, 0, s.Loc).AddDate(0, 0, -1) // yesterday, in the window
-	const page, handle = "fb:account:7", "fb:handle:some.one"
+	const page = "fb:account:7"
+	handle := handleID(contracts.FacebookHandleSHA256("someone"))
 	var items []*core.Item
 	add := func(it *core.Item, obs []location.Observation) *core.Item {
 		it.AuthorNameRead, it.AuthorLocation = true, obs

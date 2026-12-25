@@ -91,7 +91,7 @@ func (c *Erasures) Handle(ctx context.Context, recs []*kgo.Record) error {
 		}
 		if stats["refused"] > 0 {
 			ametrics.Erasures.WithLabelValues("refused").Inc()
-			slog.Error("analysis: personal-data erasure refused: its replacement ID already stands for another subject", "request", e.RequestID)
+			slog.Error("analysis: personal-data erasure refused: its replacement ID already stands for another subject, or more accounts have its handle than one person can", "request", e.RequestID)
 			continue
 		}
 		ametrics.Erasures.WithLabelValues(e.Subject).Inc()

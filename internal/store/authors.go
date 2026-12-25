@@ -34,7 +34,7 @@ type BotRun struct {
 // repetition or coordination: thousands of people write the same "تم".
 // Authors are people (personKey): a Facebook writer known only by a code
 // is left out.
-const authorSignals = `
+var authorSignals = `
 WITH w AS MATERIALIZED (
   SELECT * FROM (
     SELECT c.platform, ` + personKey + ` AS author_key, c.author_key AS item_key, c.created_at, c.content_id, c.kind, c.source_id,
@@ -238,11 +238,11 @@ func writeAuthor(ctx context.Context, tx pgx.Tx, a core.AuthorSignals, sc int, l
 // codeOverrides gives the newest decision made on any code of each
 // Facebook person counted by their handle ("" is back to the score).
 func codeOverrides(ctx context.Context, tx pgx.Tx) (map[string]string, error) {
-	rows, err := tx.Query(ctx, `SELECT DISTINCT ON (1) $2 || lower(p.handle), coalesce(o.override, '')
+	rows, err := tx.Query(ctx, `SELECT DISTINCT ON (1) $2 || `+handleHash("p.handle")+`, coalesce(o.override, '')
 		FROM (SELECT id, override, decided_at, CASE WHEN position(convert_to($1, 'UTF8') IN author_key) = 1
 				THEN convert_from(author_key, 'UTF8') END AS account_id
 			FROM analysis.author_overrides WHERE platform = 'facebook') o
-		JOIN analysis.accounts p ON p.account_id = o.account_id AND p.handle <> ''
+		JOIN analysis.accounts p ON p.account_id = o.account_id AND replace(p.handle, '.', '') <> ''
 		ORDER BY 1, o.decided_at DESC, o.id DESC`, codePrefix, handlePrefix)
 	if err != nil {
 		return nil, err
