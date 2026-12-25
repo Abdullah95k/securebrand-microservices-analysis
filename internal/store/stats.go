@@ -90,7 +90,10 @@ type PlatformReport struct {
 	// what the estimate prices requests at where measured (RouteMeasures
 	// over the last day); elsewhere DefaultOutPerItem tokens an item and
 	// the prefix as a cache miss.
-	Spend             []RouteSpend
+	Spend []RouteSpend
+	// Shares is today's spend by platform code of the routes whose rounds
+	// share the money equally (SpendByPlatform).
+	Shares            map[string]map[string]float64
 	DailyCap          float64
 	RouteCaps         map[string]float64
 	Measures          map[string]RouteMeasure

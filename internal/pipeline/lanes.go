@@ -173,7 +173,8 @@ func (p *Pipeline) SubmitBatches(ctx context.Context) error {
 // oldest items holds one or two items of most threads and pages, and
 // Groups packs only what was claimed. Items retried after a fault of their
 // own answer (sent alone) don't take part, nor does the post route (long
-// posts pack together whatever their page).
+// posts pack together whatever their page). The platforms' threads and pages
+// take turns (byTurns), so the limit doesn't go to one platform.
 func (p *Pipeline) topUp(ctx context.Context, route string, claimed []store.Claimed) ([]store.Claimed, error) {
 	limit, per := p.Cfg.Batch.TopUpItems, p.Cfg.Grouping.MaxItems
 	if limit <= 0 || per <= 1 || route == core.RoutePost {
@@ -227,11 +228,12 @@ func (k *keyRoom) add(key string) {
 	k.have[key]++
 }
 
-// room is each key with room left under per, and how much.
+// room is each key with room left under per, and how much, the platforms
+// taking turns.
 func (k *keyRoom) room(per int) ([]string, []int) {
 	var keys []string
 	var room []int
-	for _, key := range k.order {
+	for _, key := range byTurns(k.order) {
 		if n := per - k.have[key]; n > 0 {
 			keys, room = append(keys, key), append(room, n)
 		}
@@ -428,7 +430,18 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 		slog.Info("analysis: batch submitted", "route", route, "model", model, "batch", id, "requests", len(chunk))
 		return false, nil
 	}
-	for gi, g := range groups {
+	// The platforms take turns by what each has had of the route's money
+	// today, so wherever the day's money ends, it was shared equally.
+	spent, err := p.Store.SpendByPlatform(ctx, route, p.Store.DayStart(p.now()))
+	if err != nil {
+		return giveBack(err)
+	}
+	queue := newTurns(groups, spent)
+	for {
+		g, ok := queue.next()
+		if !ok {
+			break
+		}
 		b, err := p.build(ctx, g, model)
 		if err != nil {
 			return giveBack(err)
@@ -436,16 +449,16 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 		id := uuid.New()
 		b.req.ID = id.String()
 		est, worst := p.estimate(ctx, route, b, true)
-		ok, err := p.Budget.Allow(ctx, route, est, false)
+		allowed, err := p.Budget.Allow(ctx, route, est, false)
 		if err != nil {
 			return giveBack(err)
 		}
-		if !ok {
+		if !allowed {
 			// Over the route's or the day's cap: this group and the ones
 			// not built yet wait, in one release rather than a build and a
 			// release per group.
-			var rest []string
-			for _, r := range groups[gi:] {
+			rest := ids(g.items)
+			for _, r := range queue.rest() {
 				rest = append(rest, ids(r.items)...)
 			}
 			if err := p.Store.ReleaseUnsent(ctx, rest, route, 10*time.Minute); err != nil {
@@ -459,6 +472,7 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 			break
 		}
 		p.Budget.Add(route, est)
+		queue.paid(g, est)
 		row := store.RequestRow{ID: id, Route: route, Lane: core.LaneBatch, Provider: prov, Model: model,
 			ContentIDs: ids(b.items), InputHashes: b.hashes, EstCostUSD: est, EstMaxUSD: worst}
 		if err := p.Store.StartRequest(ctx, row); err != nil {
@@ -469,7 +483,7 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 		}
 		reqs = append(reqs, pending{row: row, req: b.req, g: g})
 		if len(reqs) >= size {
-			if done, err := send(groups[gi+1:]); done || err != nil {
+			if done, err := send(queue.rest()); done || err != nil {
 				return err
 			}
 		}

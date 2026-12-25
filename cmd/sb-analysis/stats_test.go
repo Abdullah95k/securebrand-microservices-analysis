@@ -174,6 +174,7 @@ func TestStatsRequestsAndUrgentSetup(t *testing.T) {
 		t.Fatalf("backfills %v %v, want none", r.Backfills, err)
 	}
 	r.DailyCap, r.RouteCaps = 60, map[string]float64{"comment": 30}
+	r.Shares = map[string]map[string]float64{"comment": {"tt": 0.12, "fb": 0.13}, "post": {}}
 	var out bytes.Buffer
 	if err := printStats(&out, r, 24*time.Hour); err != nil {
 		t.Fatal(err)
@@ -188,6 +189,7 @@ func TestStatsRequestsAndUrgentSetup(t *testing.T) {
 		"real-time lane rules: 1 hot accounts in the config; 2 accounts monitored by 2 clients; 1 entities tracked",
 		"spend today (Iraq day, as the budget counts it): $0.25 of $60.00; worst case $1.50 (every request in flight missing the cache)",
 		"  comment: $0.25 of $30.00 (answered $0.00; 1 requests in flight expected at $0.25, $1.50 at worst); worst case $1.50; new requests priced with output at 150 tokens an item and the prompt as a cache miss (the defaults: under 100 answered in the last day)",
+		"answered in the last day)\n    by platform: facebook $0.13, tiktok $0.12\n",
 		"  post: $0.00 (answered $0.00; 0 requests in flight expected at $0.00, $0.00 at worst); worst case $0.00; new requests priced with output at 312 tokens an item and the prompt 97% read from the cache (measured over the last day's 240 answered)",
 		"page backfill (short posts queued before 00011 given their page, for the page top-up): not started yet",
 		"queue now, comment route, by tries counted: 2 none, 2 one, 0 two, 1 three or more; 1 last failed on their own answer (sent alone)",

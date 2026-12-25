@@ -245,6 +245,9 @@ type group struct {
 	route  string
 	items  []core.Item
 	urgent bool
+	// priority is its most urgent item's (core.PriorityUrgent first), for
+	// the order a batch round sends its requests in (turns).
+	priority int
 }
 
 // Groups packs claimed items into requests: a thread's items together (up
@@ -267,13 +270,15 @@ func (p *Pipeline) Groups(ctx context.Context, route string, cs []store.Claimed)
 	var out []group
 	for _, c := range cs {
 		if soloRetry(c) {
-			out = append(out, group{route: route, items: []core.Item{c.Item}, urgent: c.Priority == core.PriorityUrgent})
+			out = append(out, group{route: route, items: []core.Item{c.Item}, urgent: c.Priority == core.PriorityUrgent, priority: c.Priority})
 			continue
 		}
 		key := c.Item.ThreadID
 		switch {
 		case route == core.RoutePost:
-			key = "" // long posts pack together, each with its page
+			// Long posts pack together, each with its page: a platform's own
+			// only, so a request's money is one platform's (turns).
+			key = "\x00posts:" + core.PlatformCode(c.Item.ContentID)
 		case c.Item.Kind == core.KindPost:
 			key = "\x00post:" + c.Item.SourceID // short or escalated posts: by page, for the page context
 		}
@@ -302,13 +307,13 @@ func (p *Pipeline) Groups(ctx context.Context, route string, cs []store.Claimed)
 			if dedupRoute(route) && c.Item.Kind != core.KindPost {
 				k = dupKey(&c.Item, c.Item.InputHash())
 				if at, ok := leader[k]; ok {
-					if at < 0 {
-						g.items = append(g.items, c.Item)
-						g.urgent = g.urgent || urgent
-					} else {
-						out[at].items = append(out[at].items, c.Item)
-						out[at].urgent = out[at].urgent || urgent
+					to := &g
+					if at >= 0 {
+						to = &out[at]
 					}
+					groupPriority(to, c)
+					to.items = append(to.items, c.Item)
+					to.urgent = to.urgent || urgent
 					continue
 				}
 			}
@@ -317,6 +322,7 @@ func (p *Pipeline) Groups(ctx context.Context, route string, cs []store.Claimed)
 				flush()
 			}
 			g.route = route
+			groupPriority(&g, c)
 			g.items = append(g.items, c.Item)
 			g.urgent = g.urgent || urgent
 			chars += n
