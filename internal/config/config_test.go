@@ -156,6 +156,31 @@ func TestMediaCompare(t *testing.T) {
 	}
 }
 
+// analysis.media.facebook_results: both off by default; the
+// stored ones go out only with the new ones.
+func TestFacebookResults(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := c.Analysis.Media.FacebookResults; f != (FacebookResultsConfig{StoredBatch: 500}) {
+		t.Fatalf("defaults %+v", f)
+	}
+	for f, ok := range map[FacebookResultsConfig]bool{
+		{Publish: true, StoredBatch: 500}:                       true,
+		{Publish: true, PublishStored: true, StoredBatch: 500}:  true,
+		{PublishStored: true, StoredBatch: 500}:                 false,
+		{Publish: true, PublishStored: true}:                    false,
+		{Publish: true, PublishStored: true, StoredBatch: 5001}: false,
+	} {
+		cc := *c
+		cc.Analysis.Media.FacebookResults = f
+		if err := cc.Validate(); (err == nil) != ok {
+			t.Errorf("%+v: %v", f, err)
+		}
+	}
+}
+
 // analysis.media.video.compare: off by default, 30 videos or 72 hours; on,
 // it asks another speech model than today's, on a server of our own.
 func TestSpeechCompare(t *testing.T) {

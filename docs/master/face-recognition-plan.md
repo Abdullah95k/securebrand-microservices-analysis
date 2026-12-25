@@ -406,7 +406,7 @@ Contracts v1.9.0 (tagged 20 Dec, `54ad9e9`) took this note's review: `Face.frame
   - a person's `reference_faces` (confirmed faces used for matching) and `groups` (linked groups);
   - `defined_by_entity_id`: the entity whose user defined the person (new column `persons.defined_entity`), until any of its links is confirmed by our team;
   - a group's `link_review`: confirmed (our team's), pending or rejected (an entity's, with `link_entity_id`);
-  - a group's `media` and `cover_face_id` among media announced through the contract only, since fbs's own media aren't published; a reader always finds the cover;
+  - a group's `media` and `cover_face_id` among published media only; a reader always finds the cover;
   - a merge proposal's direction as accepting does it (the smaller group into the larger);
   - a confirm_link proposal's entity and a seed proposal's account, now kept on the proposal (new columns), a fbs page as `fb:account:<id>`;
   - `decided_at` only when accepted or rejected; `decided_by_action_id` when the deciding action's ID is a UUID (the portal's).
@@ -417,7 +417,7 @@ Contracts v1.9.0 (tagged 20 Dec, `54ad9e9`) took this note's review: `Face.frame
 ## 20. Built: F4 part 2 (media faces published)
 
 The fourth topic, and the test through Kafka:
-- **Topic:** `analysis.media_faces.v1` (key: the media ID), compacted, through the outbox, for media items announced through the contract only (fbs's own media aren't published). Every record passes the contract's checks in the tests.
+- **Topic:** `analysis.media_faces.v1` (key: the media ID), compacted, through the outbox, for media items announced through the contract, and since 25 Dec fbs's own with `analysis.media.facebook_results.publish` on (runbook, "Publishing"). Every record passes the contract's checks in the tests.
 - **When:** a file without faces at once; a file with faces once the matcher has placed every one of them, so a reader never sees a face without its group. Again, at the next version, when one of its faces is matched, moved, merged with its group, marked not a face, or linked or unlinked (through its group too: the contract asks only for a face's own changes, and the extra records are harmless), and when its job's account or owner changes (an erasure's replacement ID). Its job gone (an erased account's profile pictures and banners): a tombstone.
 - **How:** the same queue and job as part 1. The trigger on `analysis.face_media` now also queues the media item when it is linked to its file or unlinked; the trigger on `analysis.faces` queues the file's media items when a face's group, person, match, link or frame changes; a new trigger on `analysis.media_jobs` (made at start with the face tables; migration 00031 removes it on the way down) queues a media item when its job comes for a file already checked, changes or goes.
 - **Fields:** the item, account, type and role from its job; frames, faces found, the skips by reason (`not_face` counts the faces marked not a face, which leave the list); each face's box as fractions of the picture (cut at its edges), detection score, quality, group, match and score, and crop key. A face's `person_id` (with `link_entity_id` and `link_review`) only when it is linked apart from its group.

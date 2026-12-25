@@ -75,7 +75,8 @@ func recordWaits(ctx context.Context, tx pgx.Tx, e core.PersonalErasure, hash []
 	}{
 		{waitDay, `SELECT to_char(day, 'YYYY-MM-DD') FROM analysis.rollup_dirty WHERE marked_at = now()`, nil},
 		{waitFace, `SELECT DISTINCT q.topic || ':' || q.key FROM analysis.face_publish_queue q
-			JOIN analysis.face_published p ON p.topic = q.topic AND p.key = q.key
+			JOIN analysis.face_published p ON p.topic = q.topic
+				AND p.key = CASE WHEN q.topic = 'media' AND q.key NOT LIKE '%:%' THEN 'fb:media:' || q.key ELSE q.key END
 			WHERE q.queued_at = now() AND p.hash IS NOT NULL`, nil},
 		{waitLocation, `SELECT $3::text WHERE EXISTS (SELECT 1 FROM analysis.location_published WHERE account_id = $4 AND hash IS NOT NULL)`,
 			[]any{hex.EncodeToString(hash), e.SubjectID}},

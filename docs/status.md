@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 25 December 2026, 14:05 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 25 December 2026, 14:10 (Iraq time).*
 
 ## Where it stands
 
@@ -1227,7 +1227,10 @@
   - **The fix:** the rule holds for both. Those already waiting are skipped before any AI call. Metric: `sb_analysis_media_total{kind="profile_pic"}`. How many were paid for is a figure of the server's; the master has the query.
 - **25 Dec, 13:54 Iraq time: the fix for commenters' pictures is merged** (#161, `497d9ec`) and sent to the master to pin. In three days we had paid for 25,119 profile pictures, about $5.50 (the master's count).
 - **25 Dec, 13:55 Iraq time: the owner, through the master:** faces go on "as soon as possible", and Facebook's picture and video results go to the portal's data. The second gets its own pull request, with the decision.
-- **25 Dec, about 14:05 Iraq time: two faults found while checking for that, fixed before faces go on and before erasures are applied:**
+- **25 Dec, about 14:00 Iraq time: two faults found while checking for that, fixed before faces go on and before erasures are applied:**
   - **Erasures missed the files fbs announces itself.** They are stored under another form of the account's ID. Nothing was lost or leaked: production only records requests.
   - **Files waiting for the budget would have been downloaded again and again with faces on.** We dropped the fingerprint fbs sends with each file, and a waiting file came back every 10 minutes, before the last of about 300,000 had their turn.
   - **Faces on, but not able to start** (the bucket missing, say): commenters' pictures now wait. Before, they were acknowledged, and their collector then deletes them unchecked.
+- **25 Dec, 14:02 Iraq time: the master's seven questions on faces are answered.** What has never run together is the real server, the bucket and the matching on the server's PostgreSQL. **The master's answers (14:05):** one pin with faces on in the same change, before midnight, because with faces off this code acknowledges the waiting commenters' pictures, and their collector then deletes them; 400,000 commenters' pictures a day for the first three days, then 200,000 again; Facebook commenters' own pictures stay off `analysis.media_faces.v1` for now; the labelling page (about 100 decisions, on the staff console) goes to the portal session. `auto_link` and `actions.enabled` stay off.
+- **25 Dec, 14:07 Iraq time: the fixes for faces and erasures are merged** (#162, `1231366`) and sent to the master to pin.
+- **25 Dec, about 14:10 Iraq time: Facebook's picture and video results go to the portal's data** (the owner's yes, [decision 17](owner/analysis-decisions.md)). Posts, comments and followed pages, never commenters' own pictures; the faces found in the same files too. Two switches, both off here, for the master to turn on: `config.analysis.media.facebook_results.publish`, and `publish_stored` for what we already have (about 12,200 results, no new AI cost). Migration 00056.
