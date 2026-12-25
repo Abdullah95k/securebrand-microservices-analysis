@@ -521,3 +521,37 @@ func TestCommentReadAgainKeepsItsWriter(t *testing.T) {
 	read("fb:account:pfbidC", "نص التعليق بعد تعديل اخر", 3)
 	writer(rep)
 }
+
+// TestCommentTakesTheReplacement: a comment that the collector sends again
+// under an erased account's replacement takes it, also with the same text.
+func TestCommentTakesTheReplacement(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Add(-2 * time.Hour)
+	const rep = "fb:account:erased:r1"
+	for i, again := range []string{"نص التعليق", "نص التعليق بعد التعديل"} {
+		id := fmt.Sprintf("fb:comment:%d", i)
+		for version, author := range []string{"", "fb:account:pfbidA", rep} {
+			it := erItem(id, core.KindComment, "fb:account:7", author, at)
+			it.Platform, it.ThreadID, it.ParentID, it.Text, it.Version = "facebook", "fb:post:1", "fb:post:1", "نص التعليق", int64(version+1)
+			if author == "" {
+				it.AuthorKey = nil
+			}
+			if author == rep {
+				it.Text = again
+			}
+			if _, err := s.Ingest(ctx, []*core.Item{it}, plan); err != nil {
+				t.Fatal(err)
+			}
+			var got string
+			var key []byte
+			if err := s.DB.QueryRow(ctx, `SELECT coalesce(author_id, ''), author_key FROM analysis.content_items WHERE content_id = $1`, id).
+				Scan(&got, &key); err != nil {
+				t.Fatal(err)
+			}
+			if got != author || string(key) != author {
+				t.Fatalf("%s, version %d: writer %q, key %q; want %q in both", id, version+1, got, key, author)
+			}
+		}
+	}
+}

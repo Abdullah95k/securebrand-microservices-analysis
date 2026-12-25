@@ -100,6 +100,19 @@ type indexRow struct {
 	thread  string
 }
 
+// takeWriter sets the writer of an item read again, in author_id and
+// author_key alike, from the parameter $n: the item keeps its first one,
+// unless it had none or the collector has put an erased account's
+// replacement in its place. On Facebook the ID of most commenters is a code
+// that is another one a day later (the master, 25 Dec): taken again, it
+// would part the two, so that an erasure misses the comment, and put an
+// erased writer's new code over the replacement.
+func takeWriter(n int) string {
+	const q = `$%[1]d::text IS NOT NULL AND (author_id IS NULL OR position(':account:erased:' IN $%[1]d::text) > 0)`
+	return fmt.Sprintf(`author_id = CASE WHEN `+q+` THEN $%[1]d::text ELSE author_id END,
+						author_key = CASE WHEN `+q+` THEN convert_to($%[1]d::text, 'UTF8') ELSE author_key END`, n)
+}
+
 // Ingest stores a batch of items: new items are inserted and queued (or
 // marked skipped when they have no text), edits update the text and are
 // queued again, unchanged re-scrapes write nothing, deletions are marked
@@ -381,11 +394,6 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 				r := "no_text"
 				skip = &r
 			}
-			// An item keeps its first writer, in author_id and author_key
-			// alike. On Facebook the ID of most commenters is a code that is
-			// another one a day later (the master, 25 Dec): taken again, it
-			// would part the two, so that an erasure misses the comment, and
-			// put an erased writer's new code over the replacement.
 			switch {
 			case seen && it.FromContract() && ex.version == 0 && ex.state == "analyzed" && analyzable:
 				// The cut-over (decision 17): the first contract version of an
@@ -396,8 +404,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 				// analysis.result.v1 below. Later versions are edits as usual.
 				b.Queue(`UPDATE analysis.content_items SET text = $3, media_ids = $4, hashtags = $5, status = 'visible',
 					skip_reason = NULL, last_seen_at = $6, tag_spans = $7, content_version = GREATEST(content_version, $8), depth = $9,
-					author_id = coalesce(author_id, $10), author_key = CASE WHEN author_id IS NULL AND $10::text IS NOT NULL
-						THEN convert_to($10, 'UTF8') ELSE author_key END,
+					`+takeWriter(10)+`,
 					captions = coalesce($11, captions), captions_lang = coalesce($12, captions_lang),
 					captions_source = coalesce($13, captions_source)
 					WHERE created_at = $1 AND content_id = $2`,
@@ -417,17 +424,16 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 					// published on analysis.result.v1 when it is analysed
 					// (one analysed already is adopted above).
 					b.Queue(`UPDATE analysis.content_items SET content_version = GREATEST(content_version, $3), depth = $4,
-						author_id = coalesce(author_id, $5), author_key = CASE WHEN author_id IS NULL AND $5::text IS NOT NULL
-						THEN convert_to($5, 'UTF8') ELSE author_key END, last_seen_at = $6
+						`+takeWriter(5)+`, last_seen_at = $6
 						WHERE created_at = $1 AND content_id = $2`,
 						ex.createdAt, it.ContentID, it.Version, it.Depth, nilIfEmpty(it.AuthorID), now)
 				} else if it.FromContract() && it.Version > ex.version {
 					// A newer reading with the same text (only its captions,
 					// say, changed): nothing to analyse, but its version is
 					// kept, so an older reading arriving later is stale.
-					b.Queue(`UPDATE analysis.content_items SET content_version = $3, last_seen_at = $4
+					b.Queue(`UPDATE analysis.content_items SET content_version = $3, last_seen_at = $4, `+takeWriter(5)+`
 						WHERE created_at = $1 AND content_id = $2 AND content_version < $3`,
-						ex.createdAt, it.ContentID, it.Version, now)
+						ex.createdAt, it.ContentID, it.Version, now, nilIfEmpty(it.AuthorID))
 				}
 				if it.Captions != "" {
 					// Same text, captions added or changed: kept for the
@@ -454,8 +460,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 				b.Queue(`UPDATE analysis.content_items SET text = $3, media_ids = $4, hashtags = $5, status = 'visible',
 					skip_reason = $6, edit_count = edit_count + 1, last_seen_at = $7, tag_spans = $8,
 					content_version = GREATEST(content_version, $9), depth = $10,
-					author_id = coalesce(author_id, $11), author_key = CASE WHEN author_id IS NULL AND $11::text IS NOT NULL
-						THEN convert_to($11, 'UTF8') ELSE author_key END,
+					`+takeWriter(11)+`,
 					captions = coalesce($12, captions), captions_lang = coalesce($13, captions_lang),
 					captions_source = coalesce($14, captions_source)
 					WHERE created_at = $1 AND content_id = $2`,
