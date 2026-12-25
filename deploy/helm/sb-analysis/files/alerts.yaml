@@ -186,6 +186,32 @@ groups:
           summary: The portal sent organisation sets that fail the contract
           description: Each was passed over and the organisation's last good set kept; the acknowledgement names the record (rejected_event_id) unless it had no readable organisation or event ID (unanswered). Tell the client service.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#client-sources
+      # The brands the portal follows (portal.tracked_brands.v1): the
+      # consumer behind, records that fail the contract, and brands our team
+      # decides about.
+      - alert: AnalysisTrackedBrandsBehind
+        expr: max(sb_analysis_tracked_brands_behind) > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: A brand of the portal has waited more than 10 minutes for its entity ID
+          description: 'The consumer is stuck or failing (check its logs for "tracked brands: batch failed"). Until it catches up, new brands have no entity ID in the readings, and one that left keeps its spellings.'
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#tracked-brands
+      - alert: AnalysisTrackedBrandsInvalid
+        expr: sum(increase(sb_analysis_tracked_brands_records_total{outcome=~"invalid|unanswered"}[30m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: The portal sent a brand that fails the contract
+          description: Refused as invalid, or passed over where a good record of the brand is held. Tell the client service; the log has the brand's reference and the record's event ID (unanswered - only its offset).
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#tracked-brands
+      - alert: AnalysisTrackedBrandsReview
+        expr: max(sb_analysis_tracked_brands{state="under_review"}) > 0
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} brand(s) of the portal wait for our team"
+          description: 'Their names fit several entities, or something that is no brand, so the code links none. Until a person decides ("sb-analysis entities brands --show", then "entities brand"), they have no entity ID in the readings.'
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#tracked-brands
       # The names the portal's organisations follow (portal.tracked_names.v1,
       # D-112): the consumer behind, records passed over for failing the
       # contract, and a set that looks like a fault in the portal.

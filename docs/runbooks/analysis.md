@@ -851,7 +851,11 @@ Since 20 Dec 2026 (the owner's D-094; the master's answers the same day; design 
   - **On by default:** `analysis.keywords.discover.actions.enabled` (consumer group `analysis.keywords.discover.actions.consumer_group`, default `analysis-keyword-actions`). The platform made the topic and gave analysis read access on 20 Dec (#266). `false` stops reading; what was applied stays. The ingest role reads it from the start in its own group and commits only what it has applied. It works whether or not the daily discovery runs, with the discovery settings (`expire_after`, `ask_again_after`, the caps, `publish`).
   - **What each does:** add pins a new term in its group (created with source `pinned`, and the entity it names); pin keeps a found term (by its keyword ID) active; unpin lifts the pin; block blocks a term by its keyword ID (in its group) or by its words (in its group, or in every group), lifting a pin there; unblock lifts a block the same way (by keyword ID: in the term's group only); remove lifts the pin and records a person's reject (model `person`, the action's ID as `request_id`), so the term is withdrawn now (a last record, then a tombstone) and the model is not asked about it again before `ask_again_after`, unless its items triple. Each batch is settled and published at once (when another replica is settling, at the job's next pass).
   - **Kept:** every action, with who took it, what it named and its outcome, in `analysis.keyword_actions` (migration 00033). The same action again changes nothing (`replayed`). One older than an action already applied to its term is `stale` and changes nothing (actions are keyed by their ID, so two on one term may arrive out of order).
-  - **Refused, kept, and logged with the action ID only:** an organisation's user (`refused_organisation`, until keyword groups are linked to client entities); the owner's keyword or one of its current variants, in any group (`refused_listed`: the owner's list never changes here); a keyword ID no term has (`refused_unknown_keyword`); a group not in the list (`refused_unknown_group`); words that make no term (`refused_invalid_term`); add or pin of a blocked term (`refused_blocked`). Nothing goes back to the portal for a refusal.
+  - **Refused, kept, and logged with the action ID only:** an organisation's user (`refused_organisation`, until keyword groups are linked to client entities); the owner's keyword or one of its current variants, in any group (`refused_listed`: the owner's list never changes here); a keyword ID no term has (`refused_unknown_keyword`); a group not in the list (`refused_unknown_group`); words that make no term (`refused_invalid_term`); add or pin of a blocked term (`refused_blocked`).
+  - **The answer to the portal** (`analysis.keyword_action_outcomes.v1`, contracts v1.17.0; `analysis.keywords.discover.actions.outcomes`, **off** until the platform has the topic):
+    - Applied, unchanged, or refused with a class: `NOT_ALLOWED` (an organisation's user), `LISTED`, `NOT_FOUND`, `UNKNOWN_GROUP`, `BLOCKED`, `SUPERSEDED` (a newer action on the term was applied already) or `INVALID`. With it goes the term's keyword ID, unless the action is about more than one term.
+    - Each action has one answer, kept in `analysis.keyword_action_outcomes` (migration 00054) and sent again unchanged when the action is read again. Turned on, it answers the actions applied before, once.
+    - A record that fails the contract is answered `INVALID` when its action ID can be read. That ID is then used up: a corrected action needs a new one.
   - A record that fails the contract is counted (`invalid`) and passed over; its log line carries the action ID when well formed, never the record's keyword ID, group or words.
   - **Watch:** `sb_analysis_keyword_actions_total{action,outcome}`, and the log lines `portal keyword action` and `keyword actions settled`.
 - **To look:** `sb-analysis keywords discovered [--days 8]` shows the days counted and the discovered terms per group and state. It shows counts only: no term and no keyword of the owner's list. The log lines `keyword discovery counted a day` and `keyword discovery` give counts only too.
@@ -1026,6 +1030,54 @@ Each portal organisation's pages (`portal.client_sources.v1`, contracts v1.13.0,
   - The totals are also refreshed daily in the ingest role while `analysis.client_sources.enabled` is on, at start and then every 24 hours, with the same rule: `sb_analysis_client_sources_pages`, `sb_analysis_client_sources_comment_days` (the whole days covered), `sb_analysis_client_sources_comments_per_day` (NaN while no day is covered) and `sb_analysis_client_sources_est_usd_per_day` (posts only while no day is covered). Every ingest pod counts the same totals: use `max()`, not `sum()`.
   - **Reading the figures without cluster access:** the report Job and the daily refresh log one JSON line, counts only (`analysis: client sources report` and `analysis: the portal's organisation sets counted`), readable in Loki: `pages`, `no_collection_yet`, `ours`, `posts_per_day`, `comment_days`, then either `with_comments`, `comments_per_day` and `est_usd_per_day`, or `comments: not yet measured` and `est_usd_per_day_posts_only`; and each route's `usd_per_<route>` and `<route>_basis`.
 
+## Tracked brands
+
+The brands the portal follows, one record each with its names (`portal.tracked_brands.v1`, contracts v1.17.0). Each is tied to an entity of our registry and answered with the entity's ID on `analysis.tracked_brand_entities.v1`, so the portal finds the brand in the readings. It decides nothing about which comments are read (that is [Tracked names](#tracked-names)), and it costs nothing.
+
+- **Off by default:** `analysis.tracked_brands.enabled` (consumer group `analysis.tracked_brands.consumer_group`, default `analysis-tracked-brands`). Turn it on once the platform has both topics. The ingest role reads the first from its start; migration 00055.
+- **What the code decides:**
+
+| The brand's name or English name | Answer |
+|---|---|
+| is one entity's own name (a brand, product, organisation or media outlet; the four count as one) | linked to it |
+| is nobody's, and none of its other spellings is an entity's either | linked to a new entity, whose ID is made from its English name (`al-reef`; from an Arabic name alone, `brand-` and 8 characters) |
+| fits several entities, only a generic name ("زين"), a place or a person; or only another spelling fits | under review: our team decides |
+| (the record fails the contract, and no good one is held) | refused, `INVALID` |
+
+- **Our team decides about the rest** (alert `AnalysisTrackedBrandsReview`). Look, in a terminal: the names are printed nowhere else, because all brands together show who the clients are.
+
+```bash
+kubectl -n analysis exec -it deploy/<release>-analysis -- sb-analysis entities brands --state under_review --show
+```
+
+  Then one of these. `--new` makes an entity of its own; `--refuse` means a person or a place, no brand.
+
+```bash
+kubectl -n analysis exec -it deploy/<release>-analysis -- sb-analysis entities brand --ref <reference> --entity-id <id>
+```
+
+```bash
+kubectl -n analysis exec -it deploy/<release>-analysis -- sb-analysis entities brand --ref <reference> --new
+```
+
+```bash
+kubectl -n analysis exec -it deploy/<release>-analysis -- sb-analysis entities brand --ref <reference> --refuse
+```
+
+  - **Never put a reference and an entity ID together** in a log, a job's file or a chat: the ID is usually the name.
+  - A link our team made stays, whatever the portal sends later. A refusal stays while the brand's names do.
+- **Its other spellings** work from the next minute on: a reading that names one gets the entity's ID. They never take a name that is another entity's, make no comment urgent or tracked, and leave no tagged person's name unhidden.
+- **Merging two entities** (`entities merge`) answers every brand of either again, with the old ID as a former one, and looks again at those under review.
+- **When a brand leaves** (a tombstone): its row goes, the spellings known only from it, and its answer (a tombstone too). An entity made for it goes as well, unless a reading, a client or another brand has it; then it stays as a public brand like any other.
+- **An entity made from here** isn't shown to the model that reviews new names until a reading names it.
+- **No name in a log or a metric:** the log has the brand's random reference and the record's event ID.
+- **Without `--show`,** `sb-analysis entities brands` lists references, states and dates only.
+
+**Alerts**
+- `AnalysisTrackedBrandsReview`: brands wait for our team. Until then they have no entity ID.
+- `AnalysisTrackedBrandsBehind`: a record has waited 10 minutes. Check the logs for `tracked brands: batch failed`.
+- `AnalysisTrackedBrandsInvalid`: a record failed the contract. Tell the client service.
+
 ## Tracked names
 
 The names the portal's organisations follow, their brands and competitors, as one list (`portal.tracked_names.v1`, contracts v1.16.0, owner D-112). A comment that holds one is to be read, not only our sample. Two switches, both off by default:
@@ -1183,7 +1235,7 @@ Personal data is erased from **`lifecycle.erasure.v1`** requests (contracts v1.8
   - **merge into an existing entity:** `--action merge --entity-id asiacell`;
   - **reject:** `--action reject`.
   Earlier mentions are re-linked and rollups rebuilt.
-- **Merge duplicates:** `sb-analysis entities merge --from old-id --into kept-id`.
+- **Merge duplicates:** `sb-analysis entities merge --from old-id --into kept-id`. The portal's [brands](#tracked-brands) follow.
 - **Do names without an ID stand in their text?** The portal ties such an entry to a client's brand by its name (`contracts.NameIndex`), so a name the model wrote differently finds none. Counts only, never a name:
 
   ```bash
@@ -1340,6 +1392,7 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 | `sb_analysis_dialect_model_id`, `sb_analysis_dialect_model_bytes` | the dialect model the ingest role loaded (0: none) and its memory |
 | `sb_analysis_client_sources_records_total{outcome}`, `sb_analysis_client_sources_behind`, `sb_analysis_client_sources_syncs_total` | the portal's organisation sets ([Client sources](#client-sources)): records by outcome (stored, applied, closed, repeated, invalid, unanswered), records not yet stored, apply switch syncs at start |
 | `sb_analysis_client_sources_pages`, `sb_analysis_client_sources_comment_days`, `sb_analysis_client_sources_comments_per_day`, `sb_analysis_client_sources_est_usd_per_day` | the portal's organisation sets' totals, refreshed daily ([Client sources](#client-sources)): pages listed (each once), the whole days of the last 30 the comment network covers, comments a day over them (NaN while 0), the estimated AI cost a day at real-time prices (posts only while 0); the same in every ingest pod (`max()`) |
+| `sb_analysis_tracked_brands{state}`, `sb_analysis_tracked_brands_records_total{outcome}`, `sb_analysis_tracked_brands_behind` | the brands the portal follows by state ([Tracked brands](#tracked-brands)), their records by what became of them, and records not yet handled |
 | `sb_analysis_tracked_names_records_total{outcome}`, `sb_analysis_tracked_names_behind`, `sb_analysis_tracked_names`, `sb_analysis_tracked_names_warning{kind}` | the names the portal's organisations follow ([Tracked names](#tracked-names)): records by outcome (stored, repeated, older, invalid), records not yet stored, names held, and 1 for a set that is `empty` or `halved` |
 | `sb_analysis_tracked_names_comments_total{outcome}` | comments seen for the first time: `looked` through, `named` (hold a name), `extra` (nothing else has them read) |
 | `sb_analysis_tracked_names_state{state}`, `sb_analysis_tracked_names_loud` | names by state ([Tracked names](#tracked-names)), and those that passed and are in more than 1% of a day's comments |

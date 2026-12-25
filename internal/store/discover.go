@@ -44,7 +44,8 @@ func (s *Store) DiscoveryKeywords(ctx context.Context) ([]GroupKeyword, error) {
 }
 
 // RecentEntities returns the entities approved from the review queue
-// since a time (active, never a private person), with their aliases.
+// since a time (active, never a private person), with their aliases, those
+// known only from the portal's brands left out.
 func (s *Store) RecentEntities(ctx context.Context, since time.Time) ([]entities.Entity, []entities.Alias, error) {
 	rows, err := s.DB.Query(ctx, `SELECT DISTINCT e.entity_id, e.name, coalesce(e.name_ar, ''), e.type, e.public_figure
 		FROM analysis.entity_candidates c JOIN analysis.entities e ON e.entity_id = c.resolved_entity_id
@@ -65,7 +66,7 @@ func (s *Store) RecentEntities(ctx context.Context, since time.Time) ([]entities
 	for i, e := range ents {
 		ids[i] = e.ID
 	}
-	arows, err := s.DB.Query(ctx, `SELECT alias, entity_id, ambiguous FROM analysis.entity_aliases WHERE entity_id = ANY($1) ORDER BY 2, 1`, ids)
+	arows, err := s.DB.Query(ctx, `SELECT alias, entity_id, ambiguous FROM analysis.entity_aliases WHERE entity_id = ANY($1) AND source <> 'portal' ORDER BY 2, 1`, ids)
 	if err != nil {
 		return nil, nil, err
 	}

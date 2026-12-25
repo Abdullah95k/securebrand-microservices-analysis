@@ -305,6 +305,9 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 			if cfg.Clients.Enabled {
 				fns = append(fns, a.clientSources, a.clientSourcesTotals)
 			}
+			if cfg.Brands.Enabled {
+				fns = append(fns, a.trackedBrands, a.trackedBrandsTotals)
+			}
 			if cfg.Names.Enabled {
 				// Before the first comment is taken from Kafka.
 				names, err := a.Store.NameSetState(context.Background())

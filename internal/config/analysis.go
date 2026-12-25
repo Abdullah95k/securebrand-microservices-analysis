@@ -61,6 +61,7 @@ type Analysis struct {
 	Dialect      AnalysisDialect      `koanf:"dialect"`
 	Clients      AnalysisClients      `koanf:"client_sources"`
 	Names        AnalysisNames        `koanf:"tracked_names"`
+	Brands       AnalysisBrands       `koanf:"tracked_brands"`
 	Privacy      AnalysisPrivacy      `koanf:"privacy"`
 	Erasure      AnalysisErasure      `koanf:"erasure"`
 	Rollups      Rollups              `koanf:"rollups"`
@@ -435,6 +436,15 @@ type AnalysisNames struct {
 	// common it is; one held back isn't read (in both lists: held back).
 	Release  []string `koanf:"release"`
 	HoldBack []string `koanf:"hold_back"`
+}
+
+// AnalysisBrands configures the brands the portal follows
+// (portal.tracked_brands.v1, contracts v1.17.0), read by the ingest role in
+// its own consumer group: each is tied to an entity of the registry and
+// answered on analysis.tracked_brand_entities.v1.
+type AnalysisBrands struct {
+	Enabled       bool   `koanf:"enabled"`
+	ConsumerGroup string `koanf:"consumer_group"`
 }
 
 // NameChoice reads one entry of AnalysisNames.Release or HoldBack.
@@ -1211,6 +1221,9 @@ func (a *Analysis) Validate() error {
 	}
 	if n := a.Names; n.Enabled && n.ConsumerGroup == "" {
 		errs = append(errs, errors.New("analysis.tracked_names needs consumer_group when enabled"))
+	}
+	if b := a.Brands; b.Enabled && b.ConsumerGroup == "" {
+		errs = append(errs, errors.New("analysis.tracked_brands needs consumer_group when enabled"))
 	}
 	if n := a.Names; n.Apply && (!n.Enabled || n.DailyLimit < 1 || n.HeldDays < 1) {
 		errs = append(errs, errors.New("analysis.tracked_names.apply needs enabled, and daily_limit and held_days >= 1"))

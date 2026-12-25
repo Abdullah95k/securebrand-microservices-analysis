@@ -69,6 +69,14 @@ const (
 	// with a class; its first outcome, sent again unchanged. Published when
 	// analysis.keywords.discover.actions.outcomes.
 	AnalysisKeywordActionOutcomes = "analysis.keyword_action_outcomes.v1"
+	// The brands the portal follows and the entity each is (contracts
+	// v1.17.0), both compacted, one partition, keyed by the brand's random
+	// reference; a tombstone ends both. Read by its own consumer group
+	// (analysis.tracked_brands.consumer_group) and answered when
+	// analysis.tracked_brands.enabled; no name is ever logged, and no entity
+	// ID beside a reference.
+	PortalTrackedBrands          = "portal.tracked_brands.v1"
+	AnalysisTrackedBrandEntities = "analysis.tracked_brand_entities.v1"
 	// The names the portal's organisations follow, as one list over all of
 	// them (contracts v1.16.0, owner D-112), compacted, one partition, one
 	// key (TrackedNamesKey). Read by its own consumer group

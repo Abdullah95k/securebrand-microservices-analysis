@@ -39,7 +39,7 @@ func (s *Store) LoadRegistry(ctx context.Context) (*entities.Registry, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	arows, err := s.DB.Query(ctx, `SELECT a.alias, a.entity_id, a.ambiguous FROM analysis.entity_aliases a
+	arows, err := s.DB.Query(ctx, `SELECT a.alias, a.entity_id, a.ambiguous, a.source = 'portal' FROM analysis.entity_aliases a
 		JOIN analysis.entities e ON e.entity_id = a.entity_id AND e.status = 'active'`)
 	if err != nil {
 		return nil, err
@@ -48,7 +48,7 @@ func (s *Store) LoadRegistry(ctx context.Context) (*entities.Registry, error) {
 	var aliases []entities.Alias
 	for arows.Next() {
 		var a entities.Alias
-		if err := arows.Scan(&a.Alias, &a.EntityID, &a.Ambiguous); err != nil {
+		if err := arows.Scan(&a.Alias, &a.EntityID, &a.Ambiguous, &a.Portal); err != nil {
 			return nil, err
 		}
 		aliases = append(aliases, a)
@@ -64,11 +64,14 @@ func (s *Store) LoadRegistry(ctx context.Context) (*entities.Registry, error) {
 func (s *Store) ImportSeed(ctx context.Context, seed *entities.Seed, source string) (int, error) {
 	n := 0
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		if err := lockRegistry(ctx, tx); err != nil {
+			return err
+		}
 		for _, e := range seed.Entities {
 			if _, err := tx.Exec(ctx, `INSERT INTO analysis.entities (entity_id, name, name_ar, type, public_figure)
 				VALUES ($1, $2, NULLIF($3,''), $4, $5)
 				ON CONFLICT (entity_id) DO UPDATE SET name = EXCLUDED.name, name_ar = EXCLUDED.name_ar, type = EXCLUDED.type,
-					public_figure = EXCLUDED.public_figure, updated_at = now()`,
+					public_figure = EXCLUDED.public_figure, from_portal = false, updated_at = now()`,
 				e.ID, e.Name, e.NameAR, e.Type, e.PublicFigure); err != nil {
 				return fmt.Errorf("entity %s: %w", e.ID, err)
 			}
@@ -83,7 +86,8 @@ func (s *Store) ImportSeed(ctx context.Context, seed *entities.Seed, source stri
 					continue
 				}
 				if _, err := tx.Exec(ctx, `INSERT INTO analysis.entity_aliases (alias_norm, entity_id, alias, source, ambiguous)
-					VALUES ($1, $2, $3, $4, $5) ON CONFLICT (alias_norm, entity_id) DO UPDATE SET ambiguous = EXCLUDED.ambiguous`,
+					VALUES ($1, $2, $3, $4, $5) ON CONFLICT (alias_norm, entity_id) DO UPDATE SET ambiguous = EXCLUDED.ambiguous,
+						source = CASE WHEN entity_aliases.source = 'portal' THEN EXCLUDED.source ELSE entity_aliases.source END`,
 					norm, e.ID, a, source, generic[norm]); err != nil {
 					return err
 				}
@@ -190,6 +194,9 @@ type EntityDecision struct {
 // "@" topic), their rollup days rebuilt.
 func (s *Store) DecideCandidate(ctx context.Context, norm, typ string, d EntityDecision) error {
 	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		if err := lockRegistry(ctx, tx); err != nil {
+			return err
+		}
 		var surface, status string
 		if err := tx.QueryRow(ctx, `SELECT surface, status FROM analysis.entity_candidates WHERE norm = $1 AND type = $2 FOR UPDATE`,
 			norm, typ).Scan(&surface, &status); err != nil {
@@ -241,33 +248,43 @@ func (s *Store) DecideCandidate(ctx context.Context, norm, typ string, d EntityD
 			return fmt.Errorf("unknown action %q (accept/approve, merge, reject)", d.Action)
 		}
 		if entityID != "" {
+			// One known only from the portal is known from readings now.
 			if _, err := tx.Exec(ctx, `INSERT INTO analysis.entity_aliases (alias_norm, entity_id, alias, source)
-				VALUES ($1, $2, $3, 'discovered') ON CONFLICT DO NOTHING`, norm, entityID, surface); err != nil {
+				VALUES ($1, $2, $3, 'discovered') ON CONFLICT (alias_norm, entity_id) DO UPDATE SET source = EXCLUDED.source
+				WHERE entity_aliases.source = 'portal'`, norm, entityID, surface); err != nil {
 				return err
 			}
-			// Earlier unlinked mentions of the name now point at the entity,
-			// and their items are about it ("@<entity>" topic).
-			if _, err := tx.Exec(ctx, `UPDATE analysis.entity_mentions SET entity_id = $1 WHERE entity_id IS NULL
-				AND analysis.ar_normalize(lower(name)) = analysis.ar_normalize(lower($2))`, entityID, surface); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `UPDATE analysis.analyses a SET topics = analysis.topics_replace(coalesce(a.topics, '{}') || ('@' || $1), NULL, NULL)
-				FROM (SELECT DISTINCT created_at, content_id FROM analysis.entity_mentions WHERE entity_id = $1 AND content_id NOT LIKE 'media:%') m
-				WHERE a.created_at = m.created_at AND a.content_id = m.content_id AND a.is_current
-				  AND NOT coalesce(a.topics, '{}') @> ARRAY['@' || $1]`, entityID); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO analysis.rollup_dirty (day)
-				SELECT DISTINCT day FROM analysis.entity_mentions WHERE entity_id = $1 ON CONFLICT (day) DO UPDATE SET marked_at = now()`,
-				entityID); err != nil {
+			if err := linkCandidate(ctx, tx, surface, entityID); err != nil {
 				return err
 			}
 		}
 		st := map[string]string{"approve": "accepted", "merge": "merged", "reject": "rejected"}[d.Action]
-		_, err := tx.Exec(ctx, `UPDATE analysis.entity_candidates SET status = $3, resolved_entity_id = NULLIF($4,''),
-			resolved_by = NULLIF($5,''), resolved_at = now() WHERE norm = $1 AND type = $2`, norm, typ, st, entityID, d.By)
-		return err
+		return closeCandidate(ctx, tx, norm, typ, st, entityID, d.By)
 	})
+}
+
+// linkCandidate points earlier unlinked mentions of a name at its entity:
+// their items are about it ("@<entity>" topic), their rollup days rebuilt.
+func linkCandidate(ctx context.Context, tx pgx.Tx, surface, entityID string) error {
+	if _, err := tx.Exec(ctx, `UPDATE analysis.entity_mentions SET entity_id = $1 WHERE entity_id IS NULL
+		AND analysis.ar_normalize(lower(name)) = analysis.ar_normalize(lower($2))`, entityID, surface); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE analysis.analyses a SET topics = analysis.topics_replace(coalesce(a.topics, '{}') || ('@' || $1), NULL, NULL)
+		FROM (SELECT DISTINCT created_at, content_id FROM analysis.entity_mentions WHERE entity_id = $1 AND content_id NOT LIKE 'media:%') m
+		WHERE a.created_at = m.created_at AND a.content_id = m.content_id AND a.is_current
+		  AND NOT coalesce(a.topics, '{}') @> ARRAY['@' || $1]`, entityID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO analysis.rollup_dirty (day)
+		SELECT DISTINCT day FROM analysis.entity_mentions WHERE entity_id = $1 ON CONFLICT (day) DO UPDATE SET marked_at = now()`, entityID)
+	return err
+}
+
+func closeCandidate(ctx context.Context, tx pgx.Tx, norm, typ, status, entityID, by string) error {
+	_, err := tx.Exec(ctx, `UPDATE analysis.entity_candidates SET status = $3, resolved_entity_id = NULLIF($4,''),
+		resolved_by = NULLIF($5,''), resolved_at = now() WHERE norm = $1 AND type = $2`, norm, typ, status, entityID, by)
+	return err
 }
 
 // freeEntityID returns id, or id with a numeric suffix when taken.
@@ -289,10 +306,21 @@ func freeEntityID(ctx context.Context, tx pgx.Tx, id string) (string, error) {
 	return "", fmt.Errorf("no free entity id for %s", id)
 }
 
-// MergeEntity merges entity from into into: mentions re-pointed, aliases
-// moved, client tracking moved, affected rollup days marked dirty.
+// MergeEntity merges entity from into into: mentions re-pointed, aliases,
+// client tracking and the portal's brands moved, affected rollup days
+// marked dirty.
 func (s *Store) MergeEntity(ctx context.Context, from, into string) error {
 	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		if err := lockRegistry(ctx, tx); err != nil {
+			return err
+		}
+		var active int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM analysis.entities WHERE entity_id IN ($1, $2) AND status = 'active'`, from, into).Scan(&active); err != nil {
+			return err
+		}
+		if active != 2 {
+			return fmt.Errorf("merge %q into %q: want two active entities", from, into)
+		}
 		one, two := []any{from}, []any{from, into}
 		for _, q := range []struct {
 			sql  string
@@ -303,18 +331,22 @@ func (s *Store) MergeEntity(ctx context.Context, from, into string) error {
 			{`UPDATE analysis.entity_mentions SET entity_id = $2 WHERE entity_id = $1`, two},
 			{`UPDATE analysis.analyses SET topics = analysis.topics_replace(topics, '@' || $1, '@' || $2) WHERE topics @> ARRAY['@' || $1]`, two},
 			{`UPDATE analysis.entity_mentions SET topics = analysis.topics_replace(topics, '@' || $1, '@' || $2) WHERE topics @> ARRAY['@' || $1]`, two},
-			{`INSERT INTO analysis.entity_aliases (alias_norm, entity_id, alias, source)
-			  SELECT alias_norm, $2, alias, source FROM analysis.entity_aliases WHERE entity_id = $1 ON CONFLICT DO NOTHING`, two},
+			{`INSERT INTO analysis.entity_aliases (alias_norm, entity_id, alias, source, ambiguous)
+			  SELECT alias_norm, $2, alias, source, ambiguous FROM analysis.entity_aliases WHERE entity_id = $1
+			  ON CONFLICT (alias_norm, entity_id) DO UPDATE SET source = EXCLUDED.source, ambiguous = EXCLUDED.ambiguous
+			  WHERE entity_aliases.source = 'portal' AND EXCLUDED.source <> 'portal'`, two},
 			{`DELETE FROM analysis.entity_aliases WHERE entity_id = $1`, one},
 			{`INSERT INTO analysis.client_entities (client_id, entity_id, role)
 			  SELECT client_id, $2, role FROM analysis.client_entities WHERE entity_id = $1 ON CONFLICT DO NOTHING`, two},
 			{`DELETE FROM analysis.client_entities WHERE entity_id = $1`, one},
+			{`UPDATE analysis.entities SET from_portal = from_portal AND (SELECT from_portal FROM analysis.entities WHERE entity_id = $1),
+			  updated_at = now() WHERE entity_id = $2`, two},
 			{`UPDATE analysis.entities SET status = 'merged', merged_into = $2, updated_at = now() WHERE entity_id = $1`, two},
 		} {
 			if _, err := tx.Exec(ctx, q.sql, q.args...); err != nil {
 				return err
 			}
 		}
-		return nil
+		return moveBrands(ctx, tx, from, into)
 	})
 }

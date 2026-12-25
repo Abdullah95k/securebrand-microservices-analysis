@@ -60,6 +60,12 @@ func (c *EntityCurator) Run(ctx context.Context) (int, error) {
 	for _, r := range rows {
 		ids = append(ids, firstN(r.Examples, 2)...)
 	}
+	// Made from the portal's brands and named by no reading yet: the model
+	// isn't shown them.
+	unnamed, err := c.Store.UnnamedPortalEntities(ctx)
+	if err != nil {
+		return 0, err
+	}
 	texts, err := c.Store.ItemsByID(ctx, ids)
 	if err != nil {
 		return 0, err
@@ -69,7 +75,7 @@ func (c *EntityCurator) Run(ctx context.Context) (int, error) {
 	for i, r := range rows {
 		key := fmt.Sprintf("%d", i)
 		byKey[key] = r
-		cand := prompt.EntityCandidate{Key: key, Name: r.Surface, Type: r.Type, Seen: r.Seen, Similar: reg.Similar(r.Surface, 3)}
+		cand := prompt.EntityCandidate{Key: key, Name: r.Surface, Type: r.Type, Seen: r.Seen, Similar: reg.Similar(r.Surface, 3, unnamed)}
 		for _, id := range firstN(r.Examples, 2) {
 			if it, ok := texts[id]; ok && it.Text != "" {
 				t := it.Text

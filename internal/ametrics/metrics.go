@@ -117,6 +117,13 @@ var (
 	ClientSourcesDays     = metrics.AnalysisClientSourcesDays
 )
 
+// The brands the portal follows (portal.tracked_brands.v1).
+var (
+	BrandsRecords = metrics.AnalysisBrandsRecords
+	BrandsBehind  = metrics.AnalysisBrandsBehind
+	Brands        = metrics.AnalysisBrands
+)
+
 // The names the portal's organisations follow (portal.tracked_names.v1,
 // D-112): counts only, never a name.
 var (
