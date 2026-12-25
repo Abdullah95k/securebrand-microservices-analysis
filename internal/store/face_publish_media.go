@@ -164,7 +164,11 @@ func mediaRecords(ctx context.Context, tx pgx.Tx, ids []string, fbs bool) (map[s
 		return out, held, nil
 	}
 	rows, err = tx.Query(ctx, `SELECT f.sha256, f.face_id, f.frame, f.frame_ms, f.box, f.score, f.quality, f.group_id, f.person_id,
-			g.person_id, f.match, f.match_score, f.crop_key, f.link_entity, f.link_rejected
+			g.person_id, f.match, f.match_score, f.crop_key, f.link_entity, f.link_rejected,
+			-- How alike it is to the group's other faces on average, from
+			-- the group's sum less the face itself.
+			CASE WHEN g.faces > 1 AND g.vsum IS NOT NULL
+				THEN round(((-(g.vsum <#> f.vector::vector) - 1) / (g.faces - 1))::numeric, 3)::real ELSE 0 END
 		FROM analysis.faces f LEFT JOIN analysis.face_groups g ON g.group_id = f.group_id
 		WHERE f.sha256 = ANY($1) ORDER BY f.sha256, f.frame, f.idx`, shas)
 	if err != nil {
@@ -182,8 +186,9 @@ func mediaRecords(ctx context.Context, tx pgx.Tx, ids []string, fbs bool) (map[s
 		var matchScore *float32
 		var entity *string
 		var rejected bool
+		var groupScore float32
 		if err := rows.Scan(&sha, &faceID, &frame, &frameMS, &box, &score, &quality, &group, &person, &groupPerson,
-			&match, &matchScore, &crop, &entity, &rejected); err != nil {
+			&match, &matchScore, &crop, &entity, &rejected, &groupScore); err != nil {
 			return nil, nil, err
 		}
 		f := files[sha]
@@ -199,7 +204,7 @@ func mediaRecords(ctx context.Context, tx pgx.Tx, ids []string, fbs bool) (map[s
 			}
 			x := &analysisv1.Face{FaceId: idStr("face:", &faceID), Frame: uint32(max(frame, 0)), // #nosec G115 -- an index
 				DetectionScore: min(max(score, 0), 1), Quality: min(max(quality, 0), 1),
-				GroupId: idStr("fg:", group), Match: faceMatches[*match], CropKey: crop}
+				GroupId: idStr("fg:", group), GroupScore: min(max(groupScore, 0), 1), Match: faceMatches[*match], CropKey: crop}
 			if frameMS != nil {
 				x.FrameMs = uint32(max(*frameMS, 0)) // #nosec G115 -- a video's milliseconds
 			}

@@ -30,14 +30,15 @@ const (
 // faceOutcome keeps an action's outcome unless it has one already, then
 // queues its first outcome.
 func faceOutcome(ctx context.Context, tx pgx.Tx, actionID, result, reason string) error {
-	return faceOutcomeAt(ctx, tx, actionID, result, reason, time.Time{})
+	return faceOutcomeAt(ctx, tx, actionID, result, reason, 0, time.Time{})
 }
 
-// faceOutcomeAt is faceOutcome with the time it was decided (zero: now).
-func faceOutcomeAt(ctx context.Context, tx pgx.Tx, actionID, result, reason string, decided time.Time) error {
-	if _, err := tx.Exec(ctx, `INSERT INTO analysis.face_action_outcomes (action_id, event_id, result, reason, decided_at)
-		VALUES ($1, $1 || ':outcome', $2, $3, coalesce($4, now())) ON CONFLICT (action_id) DO NOTHING`,
-		actionID, result, reason, nilIfZero(decided)); err != nil {
+// faceOutcomeAt is faceOutcome with the group the action made (0: none) and
+// the time it was decided (zero: now).
+func faceOutcomeAt(ctx context.Context, tx pgx.Tx, actionID, result, reason string, made int64, decided time.Time) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO analysis.face_action_outcomes (action_id, event_id, result, reason, group_id, decided_at)
+		VALUES ($1, $1 || ':outcome', $2, $3, nullif($4::bigint, 0), coalesce($5, now())) ON CONFLICT (action_id) DO NOTHING`,
+		actionID, result, reason, made, nilIfZero(decided)); err != nil {
 		return fmt.Errorf("face action outcome: %w", err)
 	}
 	_, err := sendFaceOutcome(ctx, tx, actionID)
@@ -48,8 +49,9 @@ func faceOutcomeAt(ctx context.Context, tx pgx.Tx, actionID, result, reason stri
 func sendFaceOutcome(ctx context.Context, tx pgx.Tx, actionID string) (bool, error) {
 	var eventID, result, reason string
 	var decided time.Time
-	err := tx.QueryRow(ctx, `SELECT event_id, result, reason, decided_at FROM analysis.face_action_outcomes WHERE action_id = $1`,
-		actionID).Scan(&eventID, &result, &reason, &decided)
+	var made *int64
+	err := tx.QueryRow(ctx, `SELECT event_id, result, reason, group_id, decided_at FROM analysis.face_action_outcomes WHERE action_id = $1`,
+		actionID).Scan(&eventID, &result, &reason, &made, &decided)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -61,6 +63,7 @@ func sendFaceOutcome(ctx context.Context, tx pgx.Tx, actionID string) (bool, err
 		ActionId:  actionID,
 		Result:    analysisv1.FaceActionResult_FACE_ACTION_RESULT_APPLIED,
 		DecidedAt: timestamppb.New(decided),
+		GroupId:   idStr("fg:", made),
 		// The same every time it is sent: analyzed when decided.
 		Provenance: &analysisv1.Provenance{Producer: Producer, ProducerVersion: ProducerVersion, AnalyzedAt: timestamppb.New(decided),
 			Purpose: "current", AnalysisVersion: 1},
@@ -122,7 +125,7 @@ func (s *Store) ResendFaceOutcome(ctx context.Context, actionID string) (bool, e
 		switch {
 		case err == nil:
 			sent = true
-			return faceOutcomeAt(ctx, tx, actionID, FaceOutcomeRefused, legacyRefusalClass(reason, role), at)
+			return faceOutcomeAt(ctx, tx, actionID, FaceOutcomeRefused, legacyRefusalClass(reason, role), 0, at)
 		case !errors.Is(err, pgx.ErrNoRows):
 			return err
 		}
@@ -130,7 +133,7 @@ func (s *Store) ResendFaceOutcome(ctx context.Context, actionID string) (bool, e
 		switch {
 		case err == nil:
 			sent = true
-			return faceOutcomeAt(ctx, tx, actionID, FaceOutcomeApplied, "", at)
+			return faceOutcomeAt(ctx, tx, actionID, FaceOutcomeApplied, "", 0, at)
 		case errors.Is(err, pgx.ErrNoRows):
 			return nil
 		}

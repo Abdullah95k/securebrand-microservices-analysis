@@ -195,6 +195,7 @@ type FaceAction struct {
 type FaceActionResult struct {
 	Person   int64            // a person made or used
 	Group    int64            // a group made or kept
+	Made     int64            // the group a move or an unlinked face made
 	Changed  int              // decisions changed
 	Erased   map[string]int64 // erase_person: rows gone
 	Replayed bool             // the action was taken before: nothing changed
@@ -671,7 +672,7 @@ func (s *Store) faceAct(ctx context.Context, a *FaceAction) (FaceActionResult, e
 			}
 		}
 		if a.Answer {
-			return faceOutcome(ctx, tx, a.ID, FaceOutcomeApplied, "")
+			return faceOutcomeAt(ctx, tx, a.ID, FaceOutcomeApplied, "", res.Made, time.Time{})
 		}
 		return nil
 	})
@@ -1406,6 +1407,7 @@ func doFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope, 
 				return err
 			}
 			sc.group(into)
+			res.Made = into
 		}
 		res.Group = into
 		// They take the person of the group they join, if linked: a person
@@ -1620,7 +1622,7 @@ func unlinkFace(ctx context.Context, tx pgx.Tx, face, person int64, by string, s
 			return err
 		}
 		sc.group(into)
-		res.Group = into
+		res.Group, res.Made = into, into
 		if _, err := tx.Exec(ctx, `UPDATE analysis.faces SET group_id = $2, person_id = NULL, match = 'unknown', searchable = true,
 			link_entity = NULL, link_rejected = false WHERE face_id = $1`, face, into); err != nil {
 			return err
