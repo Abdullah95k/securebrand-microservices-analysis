@@ -61,6 +61,11 @@ func statsCmd(args []string) error {
 				return err
 			}
 		}
+		for _, route := range []string{core.RouteImage, core.RouteVideo} {
+			if r.Shares[route], err = a.Store.MediaSpendByPlatform(ctx, route, a.Store.DayStart(time.Now())); err != nil {
+				return err
+			}
+		}
 		if r.Measures, err = a.Store.RouteMeasures(ctx, time.Now().Add(-24*time.Hour)); err != nil {
 			return err
 		}
