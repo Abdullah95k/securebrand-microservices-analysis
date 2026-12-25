@@ -104,6 +104,9 @@ type PlatformReport struct {
 	DefaultOutPerItem float64
 	// The backfills and their progress (Backfills).
 	Backfills []Backfill
+	// MediaDue and MediaLost: the files due within 12 hours and those deleted
+	// before their analysis since, by platform and age (MediaDeadlines).
+	MediaDue, MediaLost map[string]MediaAges
 	// RecentWindow is batch.recent_first, which PlatformStats.Recent counts
 	// by (0: off, not counted).
 	RecentWindow time.Duration

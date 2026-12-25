@@ -222,6 +222,9 @@ type MediaJob struct {
 	// times it has been claimed, this time included (both set when claimed).
 	ReceivedAt time.Time
 	Tries      int
+	// History: marked as the file of an old post or comment (IsHistory),
+	// which goes after those of new ones (set when claimed).
+	History bool
 }
 
 // Media acknowledgement formats.

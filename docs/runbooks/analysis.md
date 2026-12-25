@@ -38,7 +38,7 @@ The Helm chart (`deploy/helm/sb-analysis`) runs `analysis` (all roles but media)
 Credentials come from the platform's secrets (`platform-credentials`, `ai-provider`); the chart creates no topics and registers no schemas. Scaling:
 - **Ingest:** scales on Kafka lag (KEDA).
 - **Pipeline:** I/O-bound; one replica handles ~10 items/s with batching. More replicas share the queue safely (`SKIP LOCKED`).
-- **Media:** scale on `sb_analysis_media_ttl_at_risk` and the pending `media_jobs`.
+- **Media:** scale on `sb_analysis_media_ttl_at_risk_new` and the pending `media_jobs`.
 
 ## Lanes: real time or batch
 
@@ -141,7 +141,7 @@ Credentials come from the platform's secrets (`platform-credentials`, `ai-provid
 - **What counts as history:** a post or comment published more than `analysis.history.after` (72h) before its collector saw it, whatever the mark, the account's tier or the names in it; anything marked `CRAWL_MODE_BACKFILL`; and the pictures and videos of such a post or comment (counted to when the file was announced). An unknown time isn't history. An account's own picture never is.
 - **The order:** history has the last priority (3), behind urgent (0), live (1) and the comment sample (2), always in the batch lane.
 - **The budget:** history is sent only while its route's spend today is under `analysis.history.budget_share` (0.5) of the route's `daily_usd`, or of the day's cap for a route without its own. It also waits whenever the comment sample does (`sample_budget_share`). The route's whole spend counts, live items too, so half of each cap is always left for live items.
-- **Nothing is dropped here:** posts and comments wait in the queue. **Pictures and videos can be lost:** they look again every hour, but their collector deletes them at their deadline (72 hours). Watch `sb_analysis_media_ttl_at_risk`; `sb_analysis_media_total{outcome="history_waits"}` counts each time one was put back.
+- **Nothing is dropped here:** posts and comments wait in the queue. **Pictures and videos can be lost:** they look again every hour, but their collector deletes them at their deadline (72 hours). Old files come after new ones (see [Media](#media)). Watch `sb_analysis_media_ttl_at_risk`; `sb_analysis_media_total{outcome="history_waits"}` counts each time one was put back.
 - **To see it:** `sb-analysis stats` gives each platform's history among the waiting. `sb_analysis_queue_oldest_seconds` leaves history out.
 - **To change it:** set either value and restart. `after: 0` leaves only the marked backfills; `budget_share: 1` removes the reserve but keeps the order. An item keeps the priority it got when it came in.
 - **Migration 00053** gave the priority to what was already waiting, with 3 days whatever the setting.
@@ -201,6 +201,8 @@ A comment stored before (or by an older version) keeps its stored reason, or non
 ## Media
 
 `sb_analysis_media_ttl_at_risk > 0` means files are within 6h of deletion (`delete_after`). Files deleted before analysis are lost for it: fbs logs `ttl_expired`.
+- **`sb_analysis_media_ttl_at_risk_new`** counts those of them that aren't an old post's or comment's (since 25 Dec). The alert looks at this one: old files are left on purpose when the money doesn't reach.
+- **Which they are:** `sb-analysis stats` prints, per platform, the files due within 12 hours and those deleted before they were analysed, by new or old posts, comments and accounts.
 - Scale `analysis-media`, or raise `analysis.media.workers`.
 - `failed_permanent` acks for videos with "ffmpeg not found" mean the media workers run the default image: use the media image `sb-analysis-media:dev` (`make docker-analysis-media`; Compose: `SB_ANALYSIS_IMAGE=sb-analysis-media:dev`).
 - **What is analysed:**
@@ -224,11 +226,16 @@ A comment stored before (or by an older version) keeps its stored reason, or non
   - An identical file analysed before is reused only once its own post is stored, so the copy is dated by its own post.
   - **A comment outside the comment sample** (`analysis.comments.sample_share`) is counted, never stored, so its files don't wait for it (since 13 Nov): they are analysed at once, without its text. At start the media process makes the comments' waiting files due again (`analysis: comments' media woken`).
 - **Which files first** (since 13 Nov, the owner's D-060): with `media.recent_first` (production 6h; off by default), files announced in that window are claimed first, newest first, and the rest after them, nearest deadline first. A quarter of the claims (`deadline_share` 0.25) go first to the files in their last 12 hours (`deadline_within`), so those aren't starved while new files arrive faster than the workers take them. With it off, every file goes nearest deadline first. Before, with more files than the budget allows, every file analysed was a day or more old. While the image cap is spent the order makes no difference: nothing is claimed.
+- **Old posts' files after new ones** (since 25 Dec; no setting, only with `media.recent_first`; migration 00065). Before, a new post's picture that had waited for the budget longer than `recent_first` stood in one line with all the old posts' pictures.
+  - **How:** at its first look, a file whose post or comment is history (`analysis.history.after`) is marked (`media_jobs.history`), its faces are looked for, and it goes back, due at once (`sb_analysis_media_total{outcome="history_marked"}`). Every claim above takes unmarked files only. A marked one is taken when no unmarked file is due, nearest deadline first.
+  - **So old files get what is left.** When new files use up each hour's money, old ones are deleted by their collector unread. Their faces were looked for.
+  - **A file whose post's date isn't known, and an account's own picture, count as new.**
+  - **A file past its deadline** is looked up in storage before it waits for the budget again. When its collector has deleted it, the job is closed (`gone`). Before, it came back every hour.
 - **The platforms take turns** (since 25 Dec; no setting, only with `media.recent_first`): a claim of new files takes the newest file of the platform whose turn it is. Before, it took the newest of all, so the platform announcing the most got nearly all the work and the money.
   - **Profile pictures and banners** (`role`) have one turn together, which goes round the platforms. With four platforms, a fifth of the claims: most are commenters' pictures, which cost nothing but time.
   - **A turn whose platform has nothing new** goes to the next, so no time and no money is lost.
   - **Equal turns, not exactly equal money:** a video costs more than a picture, and each route has its own cap. `sb-analysis stats` prints what the picture and video routes spent by platform today, under "spend today".
-  - The quarter of the claims for files near their deadline, and the old files after the new ones, go by deadline as before, whatever the platform.
+  - The quarter of the claims for files near their deadline, and the files announced before `recent_first`, go by deadline as before, whatever the platform.
 - **Videos and speech-to-text** (since 13 Nov): while every speech-to-text slot is busy (`stt_concurrency`, the number of whisper servers), the workers claim images only, and videos are claimed again once a slot is free. Before, with videos first by deadline, the other workers kept claiming videos, waiting 5 s for the slot and putting them back, and images barely got through (about 23,000 files a day analysed on 12–13 Nov).
 - **A video near its deadline** (`media.video.frames_only_within`, 6 h; since 13 Nov): while the slots are busy it is still claimed, and if no slot (or no whisper server) is free it is analysed from its frames alone, with `transcript_source` "none", rather than expire. `sb_analysis_transcriptions_total{outcome="frames_only"}` counts them; `sb-analysis stats` shows each platform's videos by captions, speech-to-text and frames only.
 - **Throughput:** about 5 s an image per worker; a video without captions takes about its own length on a whisper server, and holds its worker all that time. So while TikTok has videos without captions waiting (always, in November 2026), the whisper servers' slots keep that many workers busy, and only the rest take images: on 13 Nov, 2 of 4, about 1,400 images an hour. Production runs 8 workers since 13 Nov (2 for speech-to-text, 6 for images, in 3,584 MiB and a 5 GiB `/tmp`, requesting 500m CPU: 4 workers used 0.23 cores; `TestProductionMediaLimitFitsWorkers` checks they fit). For more, raise `workers` with the memory limit (384 MiB each after 256 MiB) rather than add a replica: a second replica gets as many speech-to-text slots again, so two videos would share each whisper server and each would take twice as long. All workers share the process's 4 database connections, which they hold only for short reads and writes.
@@ -1485,7 +1492,7 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 | `sb_analysis_tracked_names_common`, `sb_analysis_tracked_names_extra_per_day`, `sb_analysis_tracked_names_est_usd_per_day` | refreshed daily: names in more than 1% of all comments, extra comments a day and what reading them would cost (NaN: not measured yet); the same in every ingest pod (`max()`) |
 | `sb_analysis_queue_depth`, `sb_analysis_queue_oldest_seconds` | queue by lane and route |
 | `sb_analysis_spent_today_usd`, `sb_analysis_budget_paused` | budget |
-| `sb_analysis_media_total`, `sb_analysis_media_ttl_at_risk` | media outcomes and deadlines |
+| `sb_analysis_media_total`, `sb_analysis_media_ttl_at_risk`, `sb_analysis_media_ttl_at_risk_new` | media outcomes and deadlines (`_new`: without old posts' files) |
 | `sb_analysis_output_repairs_total` | values validation fixed (invalid topics, private persons dropped) |
 | `sb_analysis_fallback_total`, `sb_analysis_refusals_total` | fallback use and refusals |
 | `sb_analysis_outbox_backlog`, `sb_analysis_published_total` | outbox |

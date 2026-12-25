@@ -40,12 +40,12 @@ groups:
           description: "The collector is stuck or slow, or the provider hasn't ended any batch. Check `sb-analysis batches --since 4h` (ended at the provider, not collected here?) and the log's \"analysis: batch collecting\" lines."
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#lanes-real-time-or-batch
       - alert: AnalysisMediaTTLAtRisk
-        expr: max(sb_analysis_media_ttl_at_risk) > 0
+        expr: max(sb_analysis_media_ttl_at_risk_new) > 0
         for: 15m
         labels: {severity: warning}
         annotations:
-          summary: Media files are within 6 hours of deletion and not analysed yet
-          description: Scale analysis-media or check its provider; files deleted at their TTL are lost for analysis.
+          summary: Media files of new posts are within 6 hours of deletion and not analysed yet
+          description: Scale analysis-media, check its provider, or raise the image budget; files deleted at their TTL are lost for analysis. Old posts' files (sb_analysis_media_ttl_at_risk counts them too) are left when the money doesn't reach.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#media
       - alert: AnalysisVideoBacklogGrowing
         expr: max(sb_analysis_media_pending{type="video"}) > 0 and max(deriv(sb_analysis_media_pending{type="video"}[1h])) > 0

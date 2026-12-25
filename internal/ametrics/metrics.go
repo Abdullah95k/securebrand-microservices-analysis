@@ -39,6 +39,7 @@ var (
 	Screenshots       = metrics.AnalysisScreenshots
 	NewsCards         = metrics.AnalysisNewsCards
 	MediaAtRisk       = metrics.AnalysisMediaAtRisk
+	MediaAtRiskNew    = metrics.AnalysisMediaAtRiskNew
 	MediaPending      = metrics.AnalysisMediaPending
 	QRFiles           = metrics.AnalysisQRFiles
 	FBResults         = metrics.AnalysisFBResults

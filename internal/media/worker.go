@@ -154,15 +154,35 @@ const historyRetryAfter = time.Hour
 // used its share of the route's cap for today.
 var errHistory = errors.New("media: history waits, its share of the budget is used")
 
-// historyWaits reports whether a file waits as history: its post or comment
-// was published more than history.after before the file was announced, and
-// the route's spend has reached history's share. A file whose post's time
-// isn't known, and an account's own picture, go on as live.
+// errOld: the file belongs to an old post or comment, and wasn't marked yet:
+// it is marked, and goes after the files of new ones.
+var errOld = errors.New("media: an old post's file, behind the new ones")
+
+// isHistory reports whether a file is an old post's or comment's: published
+// more than history.after before the file was announced. A file whose post's
+// time isn't known, and an account's own picture, are not.
+func (w *Worker) isHistory(j core.MediaJob, owner store.Owner) bool {
+	return core.IsHistory(owner.Published(), j.ReceivedAt, w.P.Cfg.History.After)
+}
+
+// historyWaits reports whether a file waits as history: it is an old post's
+// or comment's, and the route's spend has reached history's share.
 func (w *Worker) historyWaits(ctx context.Context, route string, j core.MediaJob, owner store.Owner) (bool, error) {
-	if !core.IsHistory(owner.Published(), j.ReceivedAt, w.P.Cfg.History.After) {
+	if !w.isHistory(j, owner) {
 		return false, nil
 	}
 	return w.P.Budget.HistoryWaits(ctx, route)
+}
+
+// deleted reports whether a file past its deadline is gone from storage.
+// Without asking, one that waits for the budget would come back every hour
+// for good: its collector deletes it, and not every collector says so.
+func (w *Worker) deleted(ctx context.Context, j core.MediaJob) bool {
+	if j.DeleteAfter.IsZero() || time.Now().Before(j.DeleteAfter) {
+		return false
+	}
+	_, err := w.Objects.Fetch(ctx, j.Bucket, j.Key, 1, io.Discard)
+	return errors.Is(err, ErrGone)
 }
 
 // accountWait is how much longer a picture of an account with no stored item
@@ -411,7 +431,9 @@ func (w *Worker) Once(ctx context.Context) (int, error) {
 // all), and after them the rest by deadline; deadline_share of the claims go
 // first to the files due within deadline_within (the owner's D-060 with
 // the master's rule, 13 Nov: a file in its last hours isn't starved by new
-// ones while the budget has room).
+// ones while the budget has room). Files marked as history (an old post's or
+// comment's) come after all of these, nearest deadline first: a new post's
+// file that has waited for the budget goes before them.
 func (w *Worker) claim(ctx context.Context) ([]core.MediaJob, error) {
 	imagesOnly, framesDue := w.sttFull(), w.Cfg.Video.FramesOnlyWithin
 	get := func(o store.MediaOrder) ([]core.MediaJob, error) {
@@ -421,7 +443,7 @@ func (w *Worker) claim(ctx context.Context) ([]core.MediaJob, error) {
 		return get(store.MediaOrder{})
 	}
 	if w.deadlineTurn() {
-		if jobs, err := get(store.MediaOrder{DueWithin: w.Cfg.DeadlineWithin}); err != nil || len(jobs) > 0 {
+		if jobs, err := get(store.MediaOrder{DueWithin: w.Cfg.DeadlineWithin, Files: store.NewFiles}); err != nil || len(jobs) > 0 {
 			return jobs, err
 		}
 	}
@@ -430,10 +452,12 @@ func (w *Worker) claim(ctx context.Context) ([]core.MediaJob, error) {
 		return nil, err
 	}
 	turns := store.MediaTurns(platforms, w.turns.Add(1)-1)
-	if jobs, err := get(store.MediaOrder{Newest: w.Cfg.RecentFirst, Turns: turns}); err != nil || len(jobs) > 0 {
-		return jobs, err
+	for _, o := range []store.MediaOrder{{Newest: w.Cfg.RecentFirst, Turns: turns, Files: store.NewFiles}, {Files: store.NewFiles}} {
+		if jobs, err := get(o); err != nil || len(jobs) > 0 {
+			return jobs, err
+		}
 	}
-	return get(store.MediaOrder{})
+	return get(store.MediaOrder{Files: store.OldFiles})
 }
 
 // pendingPlatforms are the platforms with pending files, as of the last
@@ -559,6 +583,13 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 			// Not a failure: wait for budget (the TTL still applies).
 			if rerr := w.P.Store.ReleaseMedia(context.WithoutCancel(ctx), j.MediaID, w.budgetHold(j)); rerr != nil {
 				slog.Error("analysis: media job not released", "media", j.MediaID, "err", rerr)
+			}
+			return
+		}
+		if errors.Is(err, errOld) {
+			ametrics.Media.WithLabelValues(j.Kind, "history_marked").Inc()
+			if rerr := w.P.Store.MarkMediaHistory(context.WithoutCancel(ctx), j.MediaID); rerr != nil {
+				slog.Error("analysis: media job not marked as history", "media", j.MediaID, "err", rerr)
 			}
 			return
 		}
@@ -703,6 +734,18 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 	if !ok || !rc.On() {
 		return &store.MediaResult{Job: j, Consumer: w.Cfg.Consumer, SkipReason: "route_disabled:" + route}, provider.Request{}, nil
 	}
+	if w.deleted(ctx, j) {
+		return nil, provider.Request{}, ErrGone
+	}
+	owner, err := w.P.Store.OwnerContext(ctx, j.OwnerContentID)
+	if err != nil {
+		return nil, provider.Request{}, err
+	}
+	// The first look at an old post's file: marked, it goes after those of
+	// new posts, with or without money.
+	if w.Cfg.RecentFirst > 0 && !j.History && w.isHistory(j, owner) {
+		return nil, provider.Request{}, w.facesMeanwhile(ctx, j, errOld)
+	}
 	// The day's (or the route's) budget already spent: back to the queue
 	// before the file is fetched or decoded, so a paused budget costs no
 	// download and no CPU. The exact check, with the request's estimate,
@@ -713,10 +756,6 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 		return nil, provider.Request{}, err
 	} else if spent {
 		return nil, provider.Request{}, w.facesMeanwhile(ctx, j, errBudget)
-	}
-	owner, err := w.P.Store.OwnerContext(ctx, j.OwnerContentID)
-	if err != nil {
-		return nil, provider.Request{}, err
 	}
 	// Its post isn't stored yet: the file waits for it, so the post's text
 	// and captions go with it, before anything is fetched.

@@ -2,6 +2,7 @@ package media_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -130,5 +131,92 @@ func TestAccountPictureWaitsForItsFirstPost(t *testing.T) {
 		if state, _, _ := due(t, st, id); state != want {
 			t.Errorf("%s: %s, want %s", id, state, want)
 		}
+	}
+}
+
+// TestNewFilesBeforeOldOnes: with media.recent_first, an old post's picture
+// is marked at its first look and goes after the new posts' pictures, also
+// one that has waited longer than recent_first; and it is analysed, once
+// nothing new is due.
+func TestNewFilesBeforeOldOnes(t *testing.T) {
+	st, w, _, objs := setupWith(t, func(c *config.Analysis) {
+		c.Budget.DailyUSD = 10
+		c.Media.RecentFirst, c.Media.DeadlineShare, c.Media.DeadlineWithin = 6*time.Hour, 0.5, 12*time.Hour
+		c.History.After, c.History.BudgetShare = 72*time.Hour, 0.5
+	})
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	var items []*core.Item
+	for id, age := range map[string]time.Duration{"tt:post:old": 40 * 24 * time.Hour, "tt:post:new": 60 * time.Hour} {
+		items = append(items, &core.Item{ContentID: id, Platform: "tiktok", Kind: core.KindPost, SourceID: "tt:account:1", ThreadID: id,
+			CreatedAt: now.Add(-age), ObservedAt: now, Text: "نص", Status: core.StatusVisible, Version: 1})
+	}
+	if _, err := st.Ingest(ctx, items, w.P.Plan); err != nil {
+		t.Fatal(err)
+	}
+	// Two old posts' pictures: one just announced, one due in an hour. The
+	// new post's picture was announced 20 hours ago.
+	for i, f := range []struct {
+		id, owner string
+		ago, left time.Duration
+	}{{"old-now", "tt:post:old", 0, 72 * time.Hour}, {"old-due", "tt:post:old", 71 * time.Hour, time.Hour}, {"new", "tt:post:new", 20 * time.Hour, 52 * time.Hour}} {
+		j := contractJob(f.id, "content", "", f.left)
+		j.OwnerContentID = f.owner
+		objs["b/"+f.id] = pngBytes(t, 100+i, 100)
+		if _, err := st.InsertMediaJobs(ctx, []*core.MediaJob{j}, "analysis"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.DB.Exec(ctx, `UPDATE analysis.media_jobs SET received_at = now() - make_interval(secs => $2) WHERE media_id = $1`,
+			f.id, f.ago.Seconds()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var order []string
+	for range 5 { // two first looks, three analyses
+		if n, err := w.Once(ctx); err != nil || n != 1 {
+			t.Fatalf("%d jobs (%v) after %v", n, err, order)
+		}
+		for _, id := range []string{"old-now", "old-due", "new"} {
+			if state, _, _ := due(t, st, id); state == "done" && !slices.Contains(order, id) {
+				order = append(order, id)
+			}
+		}
+	}
+	if want := []string{"new", "old-due", "old-now"}; !slices.Equal(order, want) {
+		t.Fatalf("analysed in the order %v, want %v", order, want)
+	}
+	var marked int
+	if err := st.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.media_jobs WHERE history AND media_id LIKE 'old-%'`).Scan(&marked); err != nil || marked != 2 {
+		t.Fatalf("%d marked as history (%v), want the two old ones", marked, err)
+	}
+}
+
+// TestDeletedWhileWaiting: a file past its deadline whose collector deleted
+// it is closed as gone, although the budget is spent; one still there goes on
+// waiting, and nothing is bought.
+func TestDeletedWhileWaiting(t *testing.T) {
+	st, w, fp, objs := setupWith(t, func(c *config.Analysis) { c.Budget.DailyUSD = 1 })
+	ctx := context.Background()
+	objs["b/there"] = pngBytes(t, 100, 100)
+	past := func(id string) *core.MediaJob { return contractJob(id, "content", "", -time.Hour) }
+	if _, err := st.InsertMediaJobs(ctx, []*core.MediaJob{past("there"), past("deleted")}, "analysis"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.P.Budget.Exhausted(ctx, core.RouteImage); err != nil { // reads today's spend
+		t.Fatal(err)
+	}
+	w.P.Budget.Add(core.RouteImage, 1)
+	for range 2 {
+		if _, err := w.Once(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, want := range map[string]string{"there": "pending", "deleted": "failed"} {
+		if state, _, _ := due(t, st, id); state != want {
+			t.Errorf("%s: %s, want %s", id, state, want)
+		}
+	}
+	if fp.Calls() != 0 {
+		t.Errorf("%d calls bought with the budget spent", fp.Calls())
 	}
 }
