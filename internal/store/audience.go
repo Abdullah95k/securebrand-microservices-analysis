@@ -19,7 +19,8 @@ import (
 // comment read again counts once (its ID's hash is the key). Rows older
 // than AudienceKeepDays roll into monthly totals; a comment published
 // before that is not counted, so one read again after its row rolled up
-// isn't counted twice.
+// isn't counted twice. A Facebook commenter is the number, else the handle
+// (personOf); the audience mix leaves out the codes when it counts people.
 
 // AudienceStats counts an ingest batch's comment records for the network:
 // counted (a row added), repeated (counted before) and old (published
@@ -65,6 +66,9 @@ func (s *Store) audienceEdgeOf(it *core.Item, now time.Time) (e audienceEdge, ol
 		return e, true, true
 	}
 	e = audienceEdge{key: commentKey(it.ContentID), day: day, owner: it.SourceID, commenter: it.AuthorID, lang: -1}
+	if person := personOf(it); person != "" {
+		e.commenter = person // a code without a handle stays: a comment, not a person
+	}
 	if s.DialectLabel != nil {
 		e.lang = s.DialectLabel(it.Text)
 	}

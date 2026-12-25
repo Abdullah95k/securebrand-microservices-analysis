@@ -483,8 +483,11 @@ func RouteFor(it *Item, postShortChars int) string {
 // AuthorSignals is an author's behaviour over the bot-scoring window.
 // Shares are of the author's items in the window.
 type AuthorSignals struct {
-	Platform   string
-	AuthorKey  []byte
+	Platform  string
+	AuthorKey []byte
+	// Keys are the keys the author's items are stored under: AuthorKey
+	// alone, or the codes of a Facebook person counted by their handle.
+	Keys       [][]byte
 	Items      int
 	ActiveDays int
 	// MaxPerHour is the most items in one clock hour; ActiveHours the

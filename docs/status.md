@@ -1284,3 +1284,8 @@
   - **Erasure:** each service matches the handle itself (`Erasure.subject_handle`, Facebook only) and keeps its keyed hash for later content. fbs alone uses the picture's file name, and only for a deletion request; it hands the person's other codes over (`Erasure.subject_aliases`). Both fields come with contracts v1.18.0.
   - **Counting:** the number, else the handle. A writer with only a code counts as a comment, not as a person.
   - **Next here:** both, in two pull requests.
+- **25 Dec, 18:27 Iraq time: "a comment read again keeps its first writer" is merged** (#172, `55572ea`), with migration 00061.
+- **25 Dec, about 18:20 Iraq time: the bot score and the keyword discovery count people, not codes.** A bot on Facebook with a new code every day never reached the five comments that the score needs. Now all codes with one handle are one author. Writers with only a code are left out, and the flags such codes had are taken back at the next daily scoring. **Only 78 of 779,504 handles have both a number and a code** (the master, 18:14), so the two are not joined.
+- **25 Dec, about 18:25 Iraq time: the comment network, the audience mix and the places count people too.** A Facebook commenter is kept under the handle, whatever the code. A writer with only a code counts for the comment, not as a person.
+  - **For the portal:** `comments` in `analysis.audience_mix.v1` stays complete. `commenters` drops for Facebook pages at the change, and is a lower limit there. It is right once the rows stored under codes have left the 30 days.
+  - **Nothing is deleted or moved** (the master, 18:16: that needs the owner's yes). The rows and the places kept for codes stay, and so do the records sent. No new place goes out for a code.

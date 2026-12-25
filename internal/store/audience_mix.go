@@ -157,7 +157,7 @@ func audienceLanguages(ctx context.Context, tx pgx.Tx, from, to time.Time) error
 			ORDER BY c.commenter, c.n DESC, v.value IN ('ar', 'other'), v.value),
 		read AS (
 			SELECT DISTINCT ON (n.num) n.num AS commenter, v.value
-			FROM (SELECT c.author_id, CASE
+			FROM (SELECT `+personID+` AS person, CASE
 					WHEN a.lang = 'ar' AND a.dialect IN ('iraqi', 'gulf', 'levantine', 'egyptian', 'msa') THEN a.dialect
 					WHEN a.lang = 'ar' AND a.dialect = 'other' THEN 'other_arabic'
 					WHEN a.lang = 'other' THEN 'other'
@@ -165,9 +165,10 @@ func audienceLanguages(ctx context.Context, tx pgx.Tx, from, to time.Time) error
 				END AS value, count(*) AS n
 				FROM analysis.analyses a
 				JOIN analysis.content_items c ON c.created_at = a.created_at AND c.content_id = a.content_id
+				`+personJoin+`
 				WHERE a.is_current AND a.kind <> 'post' AND a.created_at >= $1 AND a.created_at < $2 AND c.author_id IS NOT NULL
 				GROUP BY 1, 2) v
-			JOIN analysis.account_numbers n ON n.account_id = v.author_id
+			JOIN analysis.account_numbers n ON n.account_id = v.person
 			WHERE v.value IS NOT NULL
 			ORDER BY n.num, v.n DESC, v.value IN ('ar', 'other'), v.value)
 		SELECT coalesce(d.commenter, r.commenter), CASE
@@ -220,18 +221,18 @@ func (s *Store) audienceMixes(ctx context.Context, tx pgx.Tx, owners []int32, en
 	}
 	// One row per page for its totals (both grouped out: 3), per country
 	// (1) and per language (2); a commenter without one is in the totals
-	// only.
+	// only. A Facebook code counts for its comments, not as a commenter.
 	rows, err = tx.Query(ctx, `WITH c AS (
 			SELECT owner, commenter, count(*) AS n FROM analysis.audience_comments
 			WHERE owner = ANY($1) AND day >= $2::date AND day < $3::date GROUP BY 1, 2),
 		x AS (
-			SELECT c.owner, c.n, l.country, g.value AS lang FROM c
+			SELECT c.owner, c.n, l.country, g.value AS lang, coalesce(an.account_id LIKE $5 || '%', false) AS code FROM c
 			LEFT JOIN analysis.account_numbers an ON an.num = c.commenter
 			LEFT JOIN analysis.account_locations l ON l.account_id = an.account_id AND l.basis = $4 AND l.country IS NOT NULL
 			LEFT JOIN analysis.audience_languages g ON g.commenter = c.commenter)
-		SELECT owner, coalesce(country, ''), coalesce(lang, ''), GROUPING(country, lang), count(*), sum(n)::bigint
+		SELECT owner, coalesce(country, ''), coalesce(lang, ''), GROUPING(country, lang), count(*) FILTER (WHERE NOT code), sum(n)::bigint
 		FROM x GROUP BY GROUPING SETS ((owner), (owner, country), (owner, lang))`,
-		owners, firstDay, endDay, int16(analysisv1.LocationBasis_LOCATION_BASIS_STATED))
+		owners, firstDay, endDay, int16(analysisv1.LocationBasis_LOCATION_BASIS_STATED), codePrefix)
 	if err != nil {
 		return err
 	}
@@ -251,6 +252,7 @@ func (s *Store) audienceMixes(ctx context.Context, tx pgx.Tx, owners []int32, en
 		switch {
 		case set == 3:
 			m.comments, m.commenters = comments, commenters
+		case commenters == 0:
 		case set == 1 && country != "":
 			m.located += commenters
 			m.countries = append(m.countries, audienceCount{country, commenters})

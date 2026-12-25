@@ -237,7 +237,9 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 			}
 			if it.AuthorNameRead && it.AuthorID != "" && !core.IsReplacementID(it.AuthorID) && !erased["source:"+it.AuthorID] &&
 				!erased["author:"+hex.EncodeToString([]byte(it.AuthorID))] {
-				names[it.AuthorID] = it.AuthorLocation
+				if person := personOf(it); person != "" {
+					names[person] = it.AuthorLocation
+				}
 			}
 			if s.AudienceEdges && !erased["source:"+it.AuthorID] && !erased["author:"+hex.EncodeToString([]byte(it.AuthorID))] {
 				if e, old, ok := s.audienceEdgeOf(it, now); old {

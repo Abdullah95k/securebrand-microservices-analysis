@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -31,9 +32,12 @@ type BotRun struct {
 // coordination (pages replying on their own page excluded).
 // Formulaic texts (contest entries, prayers, tags) never count as
 // repetition or coordination: thousands of people write the same "تم".
+// Authors are people (personKey): a Facebook writer known only by a code
+// is left out.
 const authorSignals = `
 WITH w AS MATERIALIZED (
-  SELECT c.platform, c.author_key, c.created_at, c.content_id, c.kind, c.source_id,
+  SELECT * FROM (
+    SELECT c.platform, ` + personKey + ` AS author_key, c.author_key AS item_key, c.created_at, c.content_id, c.kind, c.source_id,
          coalesce(c.thread_id, c.content_id) AS thread,
          md5(lower(regexp_replace(btrim(c.text), '\s+', ' ', 'g'))) AS th,
          (c.created_at AT TIME ZONE $3)::date AS day,
@@ -41,9 +45,10 @@ WITH w AS MATERIALIZED (
          coalesce(array_length(regexp_split_to_array(btrim(c.text), '\s+'), 1), 0) AS words,
          coalesce(a.intent IN ('giveaway_entry', 'greeting_religious', 'tagging'), false) AS formulaic,
          coalesce(a.spam OR a.intent = 'spam_ad' OR a.ad_type IS NOT NULL OR 'fraud_scam' = ANY(coalesce(a.legal, '{}')), false) AS spammy
-  FROM analysis.content_items c
-  LEFT JOIN analysis.analyses a ON a.created_at = c.created_at AND a.content_id = c.content_id AND a.is_current
-  WHERE c.created_at >= $1 AND c.author_key IS NOT NULL AND NOT c.author_is_source AND c.text IS NOT NULL AND c.status <> 'redacted'
+    FROM analysis.content_items c ` + personJoin + `
+    LEFT JOIN analysis.analyses a ON a.created_at = c.created_at AND a.content_id = c.content_id AND a.is_current
+    WHERE c.created_at >= $1 AND c.author_key IS NOT NULL AND NOT c.author_is_source AND c.text IS NOT NULL AND c.status <> 'redacted') x
+  WHERE author_key IS NOT NULL
 ),
 -- Coordination: the same substantial text from at least $4 authors on
 -- the same (Iraq) day. Long quotes repeated over weeks do not count.
@@ -69,7 +74,8 @@ base AS (
          count(*) FILTER (WHERE spammy) AS spammy,
          count(*) FILTER (WHERE coord) AS coordinated,
          count(DISTINCT th) FILTER (WHERE coord) AS coordinated_texts,
-         min(created_at) AS first_seen, max(created_at) AS last_seen
+         min(created_at) AS first_seen, max(created_at) AS last_seen,
+         array_agg(DISTINCT item_key) AS keys
   FROM aw GROUP BY 1, 2),
 hourly AS (
   SELECT platform, author_key, max(n) AS max_per_hour FROM (
@@ -87,7 +93,7 @@ fast AS (
   WHERE aw.kind <> 'post' AND aw.thread <> aw.content_id GROUP BY 1, 2)
 SELECT b.platform, b.author_key, b.items, b.active_days, coalesce(h.max_per_hour, 0), b.sources, b.active_hours,
        coalesce(r.repeated, 0), b.coordinated, coalesce(f.fast, 0), coalesce(f.base, 0), b.spammy,
-       b.first_seen, b.last_seen, b.coordinated_texts
+       b.first_seen, b.last_seen, b.coordinated_texts, b.keys
 FROM base b
 LEFT JOIN hourly h USING (platform, author_key)
 LEFT JOIN rep r USING (platform, author_key)
@@ -105,7 +111,7 @@ func (s *Store) AuthorSignals(ctx context.Context, since time.Time, minItems, co
 		var a core.AuthorSignals
 		var repeated, coordinated, fast, spammy int
 		if err := rows.Scan(&a.Platform, &a.AuthorKey, &a.Items, &a.ActiveDays, &a.MaxPerHour, &a.Sources, &a.ActiveHours,
-			&repeated, &coordinated, &fast, &a.FastBase, &spammy, &a.FirstSeen, &a.LastSeen, &a.CoordinatedTexts); err != nil {
+			&repeated, &coordinated, &fast, &a.FastBase, &spammy, &a.FirstSeen, &a.LastSeen, &a.CoordinatedTexts, &a.Keys); err != nil {
 			return nil, err
 		}
 		n := float64(max(a.Items, 1))
@@ -138,44 +144,133 @@ func (s *Store) ScoreAuthors(ctx context.Context, window time.Duration, minItems
 		if !locked {
 			return nil // another replica is scoring
 		}
+		decided, err := codeOverrides(ctx, tx)
+		if err != nil {
+			return err
+		}
 		for _, a := range sigs {
 			sc, level, reasons := score(a)
 			if reasons == nil {
 				reasons = []string{}
 			}
-			var before, after *string
-			err := tx.QueryRow(ctx, `SELECT bot FROM analysis.authors WHERE platform = $1 AND author_key = $2`, a.Platform, a.AuthorKey).Scan(&before)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-			if err := tx.QueryRow(ctx, `INSERT INTO analysis.authors (platform, author_key, items, active_days, per_day, max_per_hour, sources,
-				active_hours, repeated, coordinated, fast, spammy, score, level, reasons, first_seen, last_seen, scored_at)
-				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,now())
-				ON CONFLICT (platform, author_key) DO UPDATE SET items = EXCLUDED.items, active_days = EXCLUDED.active_days,
-					per_day = EXCLUDED.per_day, max_per_hour = EXCLUDED.max_per_hour, sources = EXCLUDED.sources,
-					active_hours = EXCLUDED.active_hours, repeated = EXCLUDED.repeated, coordinated = EXCLUDED.coordinated,
-					fast = EXCLUDED.fast, spammy = EXCLUDED.spammy, score = EXCLUDED.score, level = EXCLUDED.level,
-					reasons = EXCLUDED.reasons, first_seen = LEAST(analysis.authors.first_seen, EXCLUDED.first_seen),
-					last_seen = EXCLUDED.last_seen, scored_at = now()
-				RETURNING bot`,
-				a.Platform, a.AuthorKey, a.Items, a.ActiveDays, a.PerDay(), a.MaxPerHour, a.Sources, a.ActiveHours, a.Repeated,
-				a.Coordinated, a.Fast, a.Spammy, sc, level, reasons, a.FirstSeen, a.LastSeen).Scan(&after); err != nil {
+			changed, flagged, err := writeAuthor(ctx, tx, a, sc, level, reasons, decided)
+			if err != nil {
 				return err
 			}
 			run.Scored++
-			if after != nil {
+			if flagged {
 				run.Flagged++
 			}
-			if deref(before) != deref(after) {
+			if len(changed) > 0 {
 				run.Changed++
-				if err := s.authorChanged(ctx, tx, a.Platform, a.AuthorKey, deref(after), sc, reasons); err != nil {
+			}
+			for _, c := range changed {
+				if err := s.authorChanged(ctx, tx, a.Platform, c.key, c.bot, sc, reasons); err != nil {
 					return err
 				}
+			}
+		}
+		cleared, err := clearCodes(ctx, tx)
+		if err != nil {
+			return err
+		}
+		run.Changed += len(cleared)
+		for _, key := range cleared {
+			if err := s.authorChanged(ctx, tx, "facebook", key, "", 0, []string{}); err != nil {
+				return err
 			}
 		}
 		return nil
 	})
 	return run, err
+}
+
+// authorChange is a key whose bot level changed.
+type authorChange struct {
+	key []byte
+	bot string
+}
+
+// writeAuthor stores an author's score and gives the keys whose level
+// changed. A Facebook person counted by their handle has a row for each of
+// their codes, so that every item finds its level by its own key: only
+// when they are flagged or decided on, or where a row exists. A person's
+// decision on one code (decided) holds for the others too.
+func writeAuthor(ctx context.Context, tx pgx.Tx, a core.AuthorSignals, sc int, level string, reasons []string,
+	decided map[string]string) (changed []authorChange, flagged bool, err error) {
+	codes := len(a.Keys) != 1 || !bytes.Equal(a.Keys[0], a.AuthorKey)
+	override, isDecided := decided[string(a.AuthorKey)]
+	rows, err := tx.Query(ctx, `WITH old AS (SELECT author_key, bot FROM analysis.authors WHERE platform = $1 AND author_key = ANY($2::bytea[]))
+		INSERT INTO analysis.authors AS t (platform, author_key, items, active_days, per_day, max_per_hour, sources,
+			active_hours, repeated, coordinated, fast, spammy, score, level, reasons, first_seen, last_seen, scored_at, override)
+		SELECT $1,k,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,now(), NULLIF($20::text, '')
+		FROM unnest($2::bytea[]) k
+		WHERE NOT $18 OR $14 <> '' OR $20 <> '' OR EXISTS (SELECT 1 FROM old WHERE old.author_key = k)
+		ORDER BY k
+		ON CONFLICT (platform, author_key) DO UPDATE SET items = EXCLUDED.items, active_days = EXCLUDED.active_days,
+			per_day = EXCLUDED.per_day, max_per_hour = EXCLUDED.max_per_hour, sources = EXCLUDED.sources,
+			active_hours = EXCLUDED.active_hours, repeated = EXCLUDED.repeated, coordinated = EXCLUDED.coordinated,
+			fast = EXCLUDED.fast, spammy = EXCLUDED.spammy, score = EXCLUDED.score, level = EXCLUDED.level,
+			reasons = EXCLUDED.reasons, first_seen = LEAST(t.first_seen, EXCLUDED.first_seen),
+			last_seen = EXCLUDED.last_seen, scored_at = now(),
+			override = CASE WHEN $19 THEN EXCLUDED.override ELSE t.override END
+		RETURNING author_key, coalesce(bot, ''), coalesce((SELECT old.bot FROM old WHERE old.author_key = t.author_key), '')`,
+		a.Platform, a.Keys, a.Items, a.ActiveDays, a.PerDay(), a.MaxPerHour, a.Sources, a.ActiveHours, a.Repeated,
+		a.Coordinated, a.Fast, a.Spammy, sc, level, reasons, a.FirstSeen, a.LastSeen, codes, isDecided, override)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var c authorChange
+		var before string
+		if err := rows.Scan(&c.key, &c.bot, &before); err != nil {
+			return nil, false, err
+		}
+		flagged = flagged || c.bot != ""
+		if c.bot != before {
+			changed = append(changed, c)
+		}
+	}
+	return changed, flagged, rows.Err()
+}
+
+// codeOverrides gives the newest decision made on any code of each
+// Facebook person counted by their handle ("" is back to the score).
+func codeOverrides(ctx context.Context, tx pgx.Tx) (map[string]string, error) {
+	rows, err := tx.Query(ctx, `SELECT DISTINCT ON (1) $2 || lower(p.handle), coalesce(o.override, '')
+		FROM (SELECT id, override, decided_at, CASE WHEN position(convert_to($1, 'UTF8') IN author_key) = 1
+				THEN convert_from(author_key, 'UTF8') END AS account_id
+			FROM analysis.author_overrides WHERE platform = 'facebook') o
+		JOIN analysis.accounts p ON p.account_id = o.account_id AND p.handle <> ''
+		ORDER BY 1, o.decided_at DESC, o.id DESC`, codePrefix, handlePrefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var person, override string
+		if err := rows.Scan(&person, &override); err != nil {
+			return nil, err
+		}
+		out[person] = override
+	}
+	return out, rows.Err()
+}
+
+// clearCodes takes the level off the codes without a handle that were
+// scored as people before 25 Dec 2026, unless a person decided on them.
+func clearCodes(ctx context.Context, tx pgx.Tx) ([][]byte, error) {
+	rows, err := tx.Query(ctx, `UPDATE analysis.authors a SET score = 0, level = '', reasons = '{}', scored_at = now()
+		WHERE a.platform = 'facebook' AND a.bot IS NOT NULL AND a.override IS NULL AND position(convert_to($1, 'UTF8') IN a.author_key) = 1
+			AND NOT EXISTS (SELECT 1 FROM analysis.accounts p WHERE p.handle <> ''
+				AND p.account_id = CASE WHEN position(convert_to($1, 'UTF8') IN a.author_key) = 1 THEN convert_from(a.author_key, 'UTF8') END)
+		RETURNING a.author_key`, codePrefix)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[[]byte])
 }
 
 // OverrideAuthor records a person's decision on an author: "bot",

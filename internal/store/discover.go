@@ -104,7 +104,8 @@ func (s *Store) DayBounds(day time.Time) (time.Time, time.Time) {
 	return start, start.AddDate(0, 0, 1)
 }
 
-// DiscoveryItem is one stored item as the count reads it.
+// DiscoveryItem is one stored item as the count reads it; Author is the
+// person it counts for (personKey), nil when not known.
 type DiscoveryItem struct {
 	Text      string
 	Hashtags  []string
@@ -123,16 +124,16 @@ func (s *Store) ScanDiscoveryItems(ctx context.Context, from, to time.Time, grou
 }
 
 func (s *Store) scanDiscovery(ctx context.Context, from, to time.Time, groups []string, held bool, fn func(DiscoveryItem) error) error {
-	rows, err := s.DB.Query(ctx, `SELECT coalesce(c.text, ''), coalesce(c.hashtags, '{}'), coalesce(c.tag_spans, '{}'), c.author_key, c.source_id,
+	rows, err := s.DB.Query(ctx, `SELECT coalesce(c.text, ''), coalesce(c.hashtags, '{}'), coalesce(c.tag_spans, '{}'), `+personKey+`, c.source_id,
 			coalesce(CASE WHEN cardinality($3::text[]) > 0 THEN (SELECT array_agg(DISTINCT m.entity_id ORDER BY m.entity_id) FROM analysis.entity_mentions m
 				JOIN analysis.analyses a ON a.created_at = m.created_at AND a.content_id = m.content_id AND a.version = m.version AND a.is_current
 				WHERE m.created_at = c.created_at AND m.content_id = c.content_id AND m.entity_id = ANY($3)) END, '{}'), NULL::jsonb
-		FROM analysis.content_items c
+		FROM analysis.content_items c `+personJoin+`
 		WHERE c.created_at >= $1 AND c.created_at < $2 AND c.status = 'visible'
 		UNION ALL
 		SELECT coalesce(h.item->>'Text', ''),
 			CASE WHEN jsonb_typeof(h.item->'Hashtags') = 'array' THEN ARRAY(SELECT jsonb_array_elements_text(h.item->'Hashtags')) ELSE '{}' END,
-			'{}', h.author_key, h.source_id, '{}', h.item->'RemoveSpans'
+			'{}', `+heldPersonKey+`, h.source_id, '{}', h.item->'RemoveSpans'
 		FROM analysis.comment_holds h
 		WHERE $4 AND h.created_at >= $1 AND h.created_at < $2 AND h.status = 'visible' AND h.read_at IS NULL`, from, to, groups, held)
 	if err != nil {
