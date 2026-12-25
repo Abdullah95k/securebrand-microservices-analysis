@@ -774,7 +774,7 @@ The owner's D-095: every face is checked, linked to a known person or grouped as
       - LINK of one group or one face; UNLINK of one group (naming the group's person, or it is refused) or of one face (as the CLI's `unlink --face`).
       - DEFINE of one group or of faces as a new person, keeping the portal's `person_ref` with the person (`analysis.persons.person_ref`, migration 00034; a reference already used is refused), whose number comes from that reference (below). With `seed_account_id` (our team only), the person is seeded from that account in the same action, which one undo takes back.
       - MERGE_GROUPS, several groups into one, in one action that one undo takes back. MERGE_PERSONS (our team only), as the CLI's `merge-persons`; the withdrawn person goes out with `merged_into` (`analysis.persons.merged_into`, migration 00035).
-      - MOVE of one face from its group (`from_group_id`) or its person (`from_person_id`), both checked, to another group, a new one, or a person (`target_person_id`: linked, staying in its group).
+      - MOVE of one face, or of up to 200 at once (since 26 Dec; the contract allows it from v1.19.0), all or none, from its group (`from_group_id`) or its person (`from_person_id`), both checked, to another group, a new one, or a person (`target_person_id`: linked, staying in its group).
       - NOT_A_FACE of several faces in one action; ACCEPT and REJECT of a proposal (`prop:<n>`; the reason is kept as the note).
       - UNDO: our team undoes anything; an organisation's user undoes any action of its own organisation's users (the contract).
       - Faces are linked one by one: an organisation's user's link of a face becomes a `confirm_link` proposal for that face, as for a group.

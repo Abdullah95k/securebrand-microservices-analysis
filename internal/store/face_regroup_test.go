@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -297,4 +298,65 @@ func TestTakenOutStaysOut(t *testing.T) {
 	if possible(c) != 0 {
 		t.Fatal("a group unlinked from a person was suggested for them again")
 	}
+}
+
+// TestMoveSeveralFaces: one move takes several faces, all or none, into one
+// new group, another group or a person, and one undo takes all of it back.
+func TestMoveSeveralFaces(t *testing.T) {
+	s := facesStore(t)
+	ctx := context.Background()
+	apart := testMatch
+	apart.Join, apart.JoinOne = 0.999, 0.999
+	var shas []string
+	var faces []int64
+	for i := range 5 {
+		shas = append(shas, storeVectors(t, s, photo(1, 60+i)))
+		faces = append(faces, faceID(t, s, shas[i]))
+	}
+	if st, err := s.MatchFaces(ctx, apart, 100); err != nil || st.New != len(shas) {
+		t.Fatalf("%+v %v", st, err)
+	}
+	a, _, _ := groupOf(t, s, shas[0], 0)
+	other, _, _ := groupOf(t, s, shas[4], 0)
+	putInGroup(t, s, a, shas[:4]...)
+	in := func() (out []int64) {
+		for _, sha := range shas {
+			g, _, _ := groupOf(t, s, sha, 0)
+			out = append(out, g)
+		}
+		return out
+	}
+	want := func(what string, w ...int64) {
+		t.Helper()
+		if got := in(); !slices.Equal(got, w) {
+			t.Fatalf("%s: groups %v, want %v", what, got, w)
+		}
+	}
+
+	_, err := act(t, s, FaceAction{Kind: FaceActMove, Faces: []int64{faces[2], faces[4]}, FromGroup: a, NewGroup: true})
+	refused(t, err, "one of them isn't in that group")
+	want("refused", a, a, a, a, other)
+	out := mustAct(t, s, FaceAction{Kind: FaceActMove, Faces: []int64{faces[2], faces[3]}, FromGroup: a, NewGroup: true}).Group
+	want("moved", a, a, out, out, other)
+	if n, _ := groupCount(t, s, out); n != 2 {
+		t.Fatalf("the new group counts %d faces, want 2", n)
+	}
+	mustAct(t, s, FaceAction{Kind: FaceActUndo, Undo: lastActionID()})
+	want("undone", a, a, a, a, other)
+	mustAct(t, s, FaceAction{Kind: FaceActMove, Faces: []int64{faces[1], faces[2]}, FromGroup: a, Into: other})
+	want("into another group", a, other, other, a, other)
+	person := mustAct(t, s, FaceAction{Kind: FaceActPersonAdd, Name: "Test Person"}).Person
+	mustAct(t, s, FaceAction{Kind: FaceActMove, Faces: []int64{faces[1], faces[2]}, FromGroup: other, IntoPerson: person})
+	if n := count(t, s, `SELECT count(*) FROM analysis.faces WHERE person_id = $1 AND match = 'linked'`, person); n != 2 {
+		t.Fatalf("%d faces linked to the person, want 2", n)
+	}
+	_, err = act(t, s, FaceAction{Kind: FaceActMove, Faces: make201(), NewGroup: true})
+	refused(t, err, "more than one move takes")
+}
+
+func make201() (ids []int64) {
+	for i := range maxMovedFaces + 1 {
+		ids = append(ids, int64(i+1))
+	}
+	return ids
 }
