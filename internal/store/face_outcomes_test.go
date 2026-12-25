@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -265,5 +266,68 @@ func TestFaceOutcomes(t *testing.T) {
 	}
 	if n := count(t, s, `SELECT count(*) FROM analysis.face_action_outcomes`); n != 7 {
 		t.Fatalf("%d outcomes kept, want 7", n)
+	}
+}
+
+// TestFaceGroupScore (contracts v1.19.0): each face's record says how alike
+// it is to the group's other faces on average, 0 when it is alone; and the
+// answer to a move without a target names the group it made, that of a move
+// into a group none.
+func TestFaceGroupScore(t *testing.T) {
+	s := facesStore(t)
+	ctx := context.Background()
+	// Three photos of one person, 0.81 alike, and a stranger.
+	var shas []string
+	for i, v := range [][]float32{photo(1, 60), photo(1, 61), photo(1, 62), photo(2, 63)} {
+		shas = append(shas, contractFile(t, s, fmt.Sprintf("fb:media:%d", i), "image", FaceFile{Width: 100, Height: 100, Frames: 1, Found: 1},
+			StoredFace{Box: [4]float32{20, 10, 40, 50}, Vector: v}))
+	}
+	apart := testMatch
+	apart.Join, apart.JoinOne = 0.999, 0.999
+	if st, err := s.MatchFaces(ctx, apart, 100); err != nil || st.New != 4 {
+		t.Fatalf("%+v %v", st, err)
+	}
+	g, _, _ := groupOf(t, s, shas[0], 0)
+	putInGroup(t, s, g, shas...)
+	scores := func(ps []facePub) map[string]float32 {
+		out := map[string]float32{}
+		for _, p := range ps {
+			m := p.msg.(*analysisv1.MediaFaces)
+			out[m.GetMediaId()] = m.GetFaces()[0].GetGroupScore()
+		}
+		return out
+	}
+	got := scores(takeMediaPubs(t, s))
+	if len(got) != 4 || !near(got["fb:media:0"], 0.54) || !near(got["fb:media:1"], 0.54) || got["fb:media:3"] != 0 {
+		t.Fatalf("scores %v, want 0.54 for one person's three photos and 0 for the stranger", got)
+	}
+
+	// The stranger moved out: only its own record goes again.
+	act := FaceAction{ID: "5d2b0e3f-8c4a-4f6b-9d7e-000000000001", Kind: FaceActMove, Face: faceID(t, s, shas[3]), FromGroup: g, NewGroup: true, Answer: true}
+	made := mustAct(t, s, act).Group
+	if o := oneFaceOutcome(t, s); o.GetGroupId() != fmt.Sprintf("fg:%d", made) || made == g {
+		t.Fatalf("the answer names group %q, want fg:%d", o.GetGroupId(), made)
+	}
+	if got := scores(takeMediaPubs(t, s)); len(got) != 1 || got["fb:media:3"] != 0 {
+		t.Fatalf("after the move: %v, want the moved face's record only, alone in its group", got)
+	}
+	act.ID, act.FromGroup, act.NewGroup, act.Into = "5d2b0e3f-8c4a-4f6b-9d7e-000000000002", made, false, g
+	mustAct(t, s, act)
+	if o := oneFaceOutcome(t, s); o.GetGroupId() != "" {
+		t.Fatalf("a move into a group: the answer names %q", o.GetGroupId())
+	}
+	// One face said not to be the person its group is linked to makes one too.
+	person := mustAct(t, s, FaceAction{Kind: FaceActDefine, Group: g, Name: "Test Person"}).Person
+	const id = "5d2b0e3f-8c4a-4f6b-9d7e-000000000003"
+	r := mustAct(t, s, FaceAction{ID: id, Kind: FaceActUnlink, Face: faceID(t, s, shas[3]), Person: person, Answer: true})
+	if o := oneFaceOutcome(t, s); o.GetGroupId() != fmt.Sprintf("fg:%d", r.Group) {
+		t.Fatalf("an unlinked face: the answer names %q, want fg:%d", o.GetGroupId(), r.Group)
+	}
+	// Read again, the same answer.
+	if _, err := s.ResendFaceOutcome(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if o := oneFaceOutcome(t, s); o.GetGroupId() != fmt.Sprintf("fg:%d", r.Group) {
+		t.Fatalf("sent again: %q", o.GetGroupId())
 	}
 }
