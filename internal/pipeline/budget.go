@@ -3,10 +3,13 @@ package pipeline
 import (
 	"context"
 	"log/slog"
+	"math"
 	"sync"
 	"time"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ametrics"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
 
@@ -30,6 +33,10 @@ type Budget struct {
 	// route's cap up to which history is sent; the rest is kept for live
 	// items. 0 or 1 = no reserve.
 	HistoryShare float64
+	// Spread (analysis.budget.spread) opens the caps hour by hour.
+	Spread config.BudgetSpread
+	// urgent is KeepForUrgent's, by route.
+	urgent map[string]float64
 
 	mu        sync.Mutex
 	day       time.Time
@@ -109,10 +116,23 @@ func (b *Budget) limited() bool {
 
 // Allow reports whether a request estimated at est USD may run now.
 func (b *Budget) Allow(ctx context.Context, route string, est float64, urgent bool) (bool, error) {
+	pri := core.PriorityNormal
+	if urgent {
+		pri = core.PriorityUrgent
+	}
+	return b.AllowAt(ctx, route, est, pri)
+}
+
+// AllowAt is Allow for a request of items of priority pri. With the caps
+// opened hour by hour (Spread), a request may use what is open to its
+// priority: the comment sample and history less than live items, and live
+// items less than urgent ones. Without, the priority makes no difference
+// but UrgentExempt's (Reserved and HistoryWaits hold the others back).
+func (b *Budget) AllowAt(ctx context.Context, route string, est float64, pri int) (bool, error) {
 	if b == nil || !b.limited() {
 		return true, nil
 	}
-	if urgent && b.UrgentExempt {
+	if pri == core.PriorityUrgent && b.UrgentExempt {
 		return true, nil
 	}
 	if err := b.refresh(ctx); err != nil {
@@ -120,20 +140,135 @@ func (b *Budget) Allow(ctx context.Context, route string, est float64, urgent bo
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	ok := b.DailyUSD <= 0 || b.spent+est <= b.DailyUSD
-	if limit := b.RouteUSD[route]; limit > 0 && b.route[route]+est > limit {
-		ok = false
-	}
-	if ok {
+	ok := est <= b.left(route, pri)
+	switch {
+	case ok:
 		ametrics.BudgetPaused.Set(0)
-	} else {
+	case est > b.leftToday(route): // the day's end, not an hour's
 		ametrics.BudgetPaused.Set(1)
 	}
 	return ok, nil
 }
 
+// spreadRoutes are the routes whose caps open hour by hour: those that
+// follow what is published. The daily jobs (keywords, curation) run at their
+// own time, on their whole cap.
+var spreadRoutes = map[string]bool{core.RouteComment: true, core.RoutePost: true, core.RouteImage: true, core.RouteVideo: true, core.RouteEmbed: true}
+
+// spreads reports whether the route's cap opens hour by hour.
+func (b *Budget) spreads(route string) bool {
+	return b != nil && b.Spread.Enabled && spreadRoutes[route] && b.RouteUSD[route] > 0
+}
+
+// left is the money open now to the route's requests of priority pri
+// (+Inf without a cap; the caller holds mu). With Spread:
+//   - live items may use what the hours begun so far opened, but for the
+//     part kept for urgent ones and what the urgent ones waiting will cost;
+//   - the comment sample and history only their shares of it, so the rest
+//     waits for the live items still to come;
+//   - from late_from on, no share is held back any more, and new posts and
+//     comments go on past their own cap with what the other routes left of
+//     the day so far; an hour later so do images, videos, the sample and
+//     history. Embeddings don't: their queue is never empty.
+func (b *Budget) left(route string, pri int) float64 {
+	left := b.leftToday(route)
+	if !b.spreads(route) {
+		return left
+	}
+	limit, since := b.RouteUSD[route], b.clock().Sub(b.day)
+	open := limit * min(max(math.Floor(since.Hours())+1, 1), 24) / 24
+	text := route == core.RouteComment || route == core.RoutePost
+	kept, waiting := 0.0, 0.0
+	if text && pri != core.PriorityUrgent {
+		kept, waiting = b.Spread.UrgentShare, b.urgent[route]
+	}
+	if since < b.Spread.LateFrom {
+		share := 1 - kept
+		if pri >= core.PriorityBackground && b.SampleShare > 0 {
+			share = min(share, b.SampleShare)
+		}
+		if pri >= core.PriorityHistory && b.HistoryShare > 0 {
+			share = min(share, b.HistoryShare)
+		}
+		return min(left, open*share-waiting-b.route[route])
+	}
+	// Only the last hour's part of what is kept for urgent items still is.
+	// The sample and history have the running hour's part by the minute, so
+	// new items find the rest of it.
+	byNow := min(since.Hours(), 24) / 24
+	own := open - kept*limit/24 - b.route[route]
+	if pri >= core.PriorityBackground {
+		own = limit*byNow - b.route[route]
+	}
+	if b.DailyUSD > 0 && route != core.RouteEmbed && (text && pri < core.PriorityBackground || since >= b.Spread.LateFrom+time.Hour) {
+		// By the minute too, for the others' new items.
+		own = max(own, b.DailyUSD*byNow-b.spent)
+	}
+	return min(b.leftOfDay(), own-waiting)
+}
+
+// leftOfDay is what is left of the day's cap (+Inf without one).
+func (b *Budget) leftOfDay() float64 {
+	if b.DailyUSD <= 0 {
+		return math.Inf(1)
+	}
+	return b.DailyUSD - b.spent
+}
+
+// leftToday is what is left of the route's cap and the day's, however much
+// of it has opened.
+func (b *Budget) leftToday(route string) float64 {
+	left := b.leftOfDay()
+	if limit := b.RouteUSD[route]; limit > 0 {
+		left = min(left, limit-b.route[route])
+	}
+	return left
+}
+
+// KeepForUrgent holds usd of the route's open money back from everything
+// but urgent items: what those waiting now will cost, so they go first when
+// the next hour opens (with Spread only; until the next call).
+func (b *Budget) KeepForUrgent(route string, usd float64) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.urgent == nil {
+		b.urgent = map[string]float64{}
+	}
+	b.urgent[route] = usd
+}
+
+// Wait is how long work held by the budget waits before it is tried again:
+// at most d, and with the route's cap opening hour by hour no longer than
+// until the next hour opens.
+func (b *Budget) Wait(route string, d time.Duration) time.Duration {
+	if b == nil || !b.spreads(route) {
+		return d
+	}
+	now := b.clock()
+	since := now.Sub(b.Store.DayStart(now))
+	return min(d, since.Truncate(time.Hour)+time.Hour-since+time.Second)
+}
+
+// Left is the money open now to the route's live items, for the size of a
+// round (+Inf without a cap).
+func (b *Budget) Left(ctx context.Context, route string) (float64, error) {
+	if b == nil || !b.limited() {
+		return math.Inf(1), nil
+	}
+	if err := b.refresh(ctx); err != nil {
+		return 0, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.left(route, core.PriorityNormal), nil
+}
+
 // Exhausted reports whether the day's cap, or the route's, is already
-// reached: no request of that route can run until the next day. A caller
+// reached: no request of that route, urgent ones aside, can run until the
+// next day (with Spread: the next hour). A caller
 // with expensive preparation (the media worker fetching and decoding a
 // file) asks this first, so a paused budget costs no work.
 func (b *Budget) Exhausted(ctx context.Context, route string) (bool, error) {
@@ -145,11 +280,8 @@ func (b *Budget) Exhausted(ctx context.Context, route string) (bool, error) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	done := b.DailyUSD > 0 && b.spent >= b.DailyUSD
-	if limit := b.RouteUSD[route]; limit > 0 && b.route[route] >= limit {
-		done = true
-	}
-	if done {
+	done := b.left(route, core.PriorityNormal) <= 0
+	if done && b.leftToday(route) <= 0 { // the day's end, not an hour's
 		ametrics.BudgetPaused.Set(1)
 	}
 	return done, nil
@@ -173,6 +305,9 @@ func (b *Budget) Reserved(ctx context.Context, route string) (bool, error) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.spreads(route) {
+		return b.left(route, core.PriorityBackground) <= 0, nil
+	}
 	return (b.DailyUSD > 0 && b.spent >= b.SampleShare*b.DailyUSD) ||
 		(limit > 0 && b.route[route] >= b.SampleShare*limit), nil
 }
@@ -198,6 +333,9 @@ func (b *Budget) HistoryWaits(ctx context.Context, route string) (bool, error) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.spreads(route) {
+		return b.left(route, core.PriorityHistory) <= 0, nil
+	}
 	if limit > 0 {
 		return b.route[route] >= b.HistoryShare*limit, nil
 	}
