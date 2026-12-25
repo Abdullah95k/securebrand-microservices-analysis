@@ -234,6 +234,7 @@ The service has no profile data (author ids are pseudonymous HMACs, by design), 
 
 - **Levels:** score ≥ 45 `suspected`, ≥ 70 `likely` (`bots.suspected_score`, `likely_score`). The reasons are stored with the score.
 - **Formulaic texts never count** as repetition or coordination: contest entries, prayers and tags (intents `giveaway_entry`, `greeting_religious`, `tagging`). Thousands of real people write the same "تم".
+- **On Facebook, people are counted, not IDs** (the master, 25 Dec 2026). Most commenters have a code (`pfbid...`) as their ID, another one each day. The score takes the number, else the handle: all codes with one handle are one author, and each of them gets the level, so the items and `AuthorFlag` stay keyed by the account ID. A writer with only a code isn't scored and doesn't count towards coordination. A person's decision on one code holds for the others, and for later codes, from the next daily scoring.
 - **Flags are shown, and people correct them** (the owner's decision): `sb-analysis authors list | mark --key … --as bot|human|none --by <name> --note <why> | log | score`.
   - A `bot` override reads `confirmed`; `human` ("not a bot") clears the flag whatever the score.
   - Every decision is logged in `author_overrides`: who, when, why, the level before and after. `authors log` shows it.

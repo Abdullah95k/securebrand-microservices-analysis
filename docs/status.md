@@ -1284,3 +1284,4 @@
   - **Erasure:** each service matches the handle itself (`Erasure.subject_handle`, Facebook only) and keeps its keyed hash for later content. fbs alone uses the picture's file name, and only for a deletion request; it hands the person's other codes over (`Erasure.subject_aliases`). Both fields come with contracts v1.18.0.
   - **Counting:** the number, else the handle. A writer with only a code counts as a comment, not as a person.
   - **Next here:** both, in two pull requests.
+- **25 Dec, about 18:20 Iraq time: the bot score and the keyword discovery count people, not codes.** A bot on Facebook with a new code every day never reached the five comments that the score needs. Now all codes with one handle are one author. Writers with only a code are left out, and the flags such codes had are taken back at the next daily scoring. **Only 78 of 779,504 handles have both a number and a code** (the master, 18:14), so the two are not joined.

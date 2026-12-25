@@ -811,7 +811,7 @@ Since 20 Dec 2026 (the owner's D-094; the master's answers the same day; design 
 - **Kept per day** (counts and public terms, never item text):
   - `analysis.keyword_discovery_days`: items, matched items, groups, terms kept, seconds;
   - `analysis.keyword_group_daily`: matched items per group;
-  - `analysis.keyword_term_daily`: per group, the terms with at least `min_daily_items` (2) items, at most `max_daily_terms` (2000), the most items first. Authors and sources are distinct per day, capped at 8 and 4, so a sum over days can count one author twice.
+  - `analysis.keyword_term_daily`: per group, the terms with at least `min_daily_items` (2) items, at most `max_daily_terms` (2000), the most items first. Authors and sources are distinct per day, capped at 8 and 4, so a sum over days can count one author twice. A Facebook writer counts by the number, else by the handle, never by a code (`pfbid...`) alone.
   - `analysis.term_background_daily`: those terms' items among all the day's items.
   - `analysis.keyword_term_totals` (migration 00021, D-095): a running total per group and term over every day counted, with no window. Each counted day adds every term of the group's matched items with at least one item (at most `max_daily_totals`, 20,000, per group and day, the most items first), its items among all items, the group's matched items and all items (for the lift), and the items on its last day. Authors and sources are sums of the daily counts. The migration filled it from the days counted before it, whose terms seen once a day were not kept.
   - Memory is bounded by `max_terms_in_memory` (1,000,000): past it, terms seen once so far that day are dropped (`pruned` in the log line).
