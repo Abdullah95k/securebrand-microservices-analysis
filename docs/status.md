@@ -1212,9 +1212,9 @@
   - **Posts and comments only wait; pictures can be lost:** a collector deletes a file after 72 hours. `sb_analysis_media_ttl_at_risk` shows it coming.
   - **A followed account's own picture** that arrives before its first post now waits 2 hours instead of being skipped for good (`analysis.media.monitored_wait`). One skipped before this comes back when it changes or is announced again.
 - **23 Dec, 05:11 Iraq time: history behind live is merged** (#159, `0a71e0c`), sent to the master at 05:13. Its pin waits in the platform's own pull request, so the server still runs `e0a4e27`, without the rule.
-- **23 Dec, about 05:10 Iraq time: GitHub is locked** for this account because of a payment. No check starts, so nothing is merged. Commits are pushed as usual.
+- **23 Dec, about 05:10 Iraq time: GitHub is locked** for this account because of a payment, and nothing could be checked or merged. **Open again since 25 Dec, 12:52** (the master).
 - **25 Dec, about 12:48 Iraq time: contracts v1.17.0 and the November reports now** (the master, after the owner's "work that is needed regardless of the design should continue"). They come before the client's business release, since the portal's design is paused.
-- **25 Dec, 13:26 Iraq time: all three parts are built;** one pull request, not merged, because no check can run on GitHub. The tests ran here instead, with real Postgres, Valkey, Kafka and ClickHouse. Everything is off until it is switched on. No AI cost.
+- **25 Dec, 13:26 Iraq time: all three parts are built;** one pull request, checked here first with real Postgres, Valkey, Kafka and ClickHouse. Everything is off until it is switched on. No AI cost.
   - **Each keyword action gets an answer** on `analysis.keyword_action_outcomes.v1`: applied, unchanged, or refused with a reason. Migration 00054; switch `analysis.keywords.discover.actions.outcomes`.
   - **The portal's brands get our entity IDs:** `portal.tracked_brands.v1` in, `analysis.tracked_brand_entities.v1` out. Migration 00055; switch `analysis.tracked_brands.enabled`; its own consumer group `analysis-tracked-brands`.
     - A brand whose name is exactly one entity's is linked to it, and one that nothing fits gets a new entity. The rest waits for our team (`entities brands`, `entities brand`). No name is logged.
