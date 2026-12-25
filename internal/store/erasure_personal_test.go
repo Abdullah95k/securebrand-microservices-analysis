@@ -477,3 +477,47 @@ func TestErasePersonalWithoutKey(t *testing.T) {
 		t.Fatalf("%d still pending", n)
 	}
 }
+
+// TestCommentReadAgainKeepsItsWriter: the ID of most Facebook commenters is
+// a code that is another one a day later. A comment read again keeps its
+// first writer in both fields, so an erasure finds it, and a new code never
+// takes the place of the replacement.
+func TestCommentReadAgainKeepsItsWriter(t *testing.T) {
+	s := facesStore(t)
+	s.ErasureKey = []byte(strings.Repeat("k", 32))
+	ctx := context.Background()
+	at := time.Now().UTC().Add(-2 * time.Hour)
+	const page, first, rep = "fb:account:7", "fb:account:pfbidA", "fb:account:erased:r1"
+	read := func(author, text string, version int64) {
+		t.Helper()
+		it := erItem("fb:comment:1", core.KindComment, page, author, at)
+		it.Platform, it.ThreadID, it.ParentID, it.Text, it.Version = "facebook", "fb:post:1", "fb:post:1", text, version
+		if _, err := s.Ingest(ctx, []*core.Item{it}, plan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writer := func(want string) {
+		t.Helper()
+		var id string
+		var key []byte
+		if err := s.DB.QueryRow(ctx, `SELECT author_id, author_key FROM analysis.content_items WHERE content_id = 'fb:comment:1'`).Scan(&id, &key); err != nil {
+			t.Fatal(err)
+		}
+		if id != want || string(key) != want {
+			t.Fatalf("writer %q, key %q; want %q in both", id, key, want)
+		}
+	}
+	read(first, "نص التعليق الاول", 1)
+	read("fb:account:pfbidB", "نص التعليق بعد التعديل", 2)
+	writer(first)
+	if _, err := s.ErasePersonal(ctx, core.PersonalErasure{RequestID: "r1", Subject: "account", SubjectID: first, Platform: "facebook",
+		ReplacementID: rep, OrderRef: "D-098/r1", RequestedAt: at}, "analysis"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApplyErasureRequest(ctx, "r1", "analysis"); err != nil {
+		t.Fatal(err)
+	}
+	writer(rep)
+	read("fb:account:pfbidC", "نص التعليق بعد تعديل اخر", 3)
+	writer(rep)
+}
