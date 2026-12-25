@@ -147,6 +147,7 @@ func TestStatsRequestsAndUrgentSetup(t *testing.T) {
 	if r.Sample, err = s.CommentSampleCounts(ctx, since); err != nil {
 		t.Fatal(err)
 	}
+	r.LeftOut = map[string]int64{"tiktok": 12, "facebook": 340}
 	// The queue by tries: two fresh, one back after an error, one after an
 	// invalid answer, one on its third try.
 	for _, q := range []string{
@@ -196,6 +197,7 @@ func TestStatsRequestsAndUrgentSetup(t *testing.T) {
 		"  came back because: batch request errored: Overloaded (#) 1, invalid: not JSON 1, no result in batch 1",
 		"comments, tiktok (by Iraq day, since the window's first): 1000 received, 98 in the 10% sample (9.8%), 2 kept outside it for the real-time lane; the rest counted, not stored; scale the analysed comments by 10 for all",
 		"  new comments read (D-093): 3 naming a brand, 1 from a hot account, 7 among their post's top, 90 by the sample; 880 held outside the sample for the ranking (stored, not analysed). Only the sample scales: the others are chosen, not random",
+		"left out so far because the queue was full, by platform: facebook 340, tiktok 12 (comments of the sample, held unread; they can still be read)",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("output lacks %q:\n%s", want, text)

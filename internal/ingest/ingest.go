@@ -43,6 +43,9 @@ type Consumer struct {
 	postGate    *Gate
 	posts       []string
 	postsPaused bool
+	// hold: comments aren't paused; paused and postsPaused then say which
+	// ones of the sample are held unread (planned).
+	hold bool
 	// location, when set (analysis.location.enabled), reads every item's
 	// author's display name for where they are from (D-101).
 	location *location.Lists
@@ -64,6 +67,10 @@ type Config struct {
 	// set, pauses the post topics at its own, much higher cap.
 	Gate     *Gate
 	PostGate *Gate
+	// HoldComments: while Gate is full the comment topics go on, and old
+	// comments of the sample are held unread; while PostGate is, all of the
+	// sample (analysis.backpressure.hold_comments).
+	HoldComments bool
 	// Location, when set, reads every item's author's display name for
 	// where they are from (analysis.location, D-101), before the sample.
 	Location *location.Lists
@@ -118,7 +125,7 @@ func New(cfg Config) (*Consumer, error) {
 	}
 	return &Consumer{cl: cl, prefix: cfg.Kafka.TopicPrefix, dec: cfg.Decoder, store: cfg.Store, plan: cfg.Plan,
 		consumer: cfg.Consumer, media: cfg.Media, maxBatch: cfg.MaxBatch, linger: cfg.Linger,
-		gate: cfg.Gate, content: content, postGate: cfg.PostGate, posts: posts, location: cfg.Location}, nil
+		gate: cfg.Gate, content: content, postGate: cfg.PostGate, posts: posts, hold: cfg.HoldComments, location: cfg.Location}, nil
 }
 
 // Run consumes until ctx ends.
@@ -177,7 +184,8 @@ func (c *Consumer) Run(ctx context.Context) error {
 
 // backpressure pauses the comment topics while the gate says the queue is
 // full, and resumes them once it has room. Paused records stay in Kafka;
-// posts, media announcements and erasures keep flowing.
+// posts, media announcements and erasures keep flowing. With hold, comments
+// keep flowing too, and those with no room are held unread (planned).
 func (c *Consumer) backpressure(ctx context.Context) {
 	c.postBackpressure(ctx)
 	if c.gate == nil {
@@ -188,6 +196,16 @@ func (c *Consumer) backpressure(ctx context.Context) {
 		return
 	}
 	c.paused = full
+	if c.hold {
+		if full {
+			ametrics.CommentsHolding.Set(1)
+			slog.Warn("ingest: analysis queue full; old comments of the sample are held unread", "max", c.gate.Max, "resume_at", c.gate.Resume)
+		} else {
+			ametrics.CommentsHolding.Set(0)
+			slog.Info("ingest: analysis queue has room again; old comments of the sample are queued")
+		}
+		return
+	}
 	if full {
 		c.cl.PauseFetchTopics(c.content...)
 		ametrics.IngestPaused.Set(1)
@@ -197,6 +215,15 @@ func (c *Consumer) backpressure(ctx context.Context) {
 	c.cl.ResumeFetchTopics(c.content...)
 	ametrics.IngestPaused.Set(0)
 	slog.Info("ingest: analysis queue has room again; comments resume")
+}
+
+// planned is the pipeline's plan, and whether the queue has no room for the
+// comment should only the sample read it: at the comment cap the old ones
+// wait behind everything anyway, at the post cap nothing of the sample fits.
+func (c *Consumer) planned(it *core.Item) store.Plan {
+	pl := c.plan(it)
+	pl.NoRoom = c.hold && it.Kind != core.KindPost && (c.postsPaused || c.paused && pl.Priority == core.PriorityHistory)
+	return pl
 }
 
 // postBackpressure pauses the post topics at the post gate's much higher
@@ -278,7 +305,7 @@ func (c *Consumer) Flush(ctx context.Context, recs []*kgo.Record) error {
 	// One store call per platform, so items_ingested_total counts each
 	// item under its own platform (a batch can mix collectors).
 	for _, group := range byPlatform(items) {
-		st, err := c.store.Ingest(ctx, group, c.plan)
+		st, err := c.store.Ingest(ctx, group, c.planned)
 		if err != nil {
 			return fmt.Errorf("items: %w", err)
 		}
@@ -289,6 +316,9 @@ func (c *Consumer) Flush(ctx context.Context, recs []*kgo.Record) error {
 			if v > 0 {
 				ametrics.Ingested.WithLabelValues(platform, k).Add(float64(v))
 			}
+		}
+		if st.LeftOut > 0 {
+			ametrics.CommentsLeftOut.WithLabelValues(platform).Add(float64(st.LeftOut))
 		}
 		for outcome, v := range map[string]int64{"looked": st.Names.Comments, "named": st.Names.Named, "extra": st.Names.Extra} {
 			if v > 0 {

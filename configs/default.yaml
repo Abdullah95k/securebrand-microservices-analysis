@@ -242,6 +242,11 @@ analysis:
     resume_queue: 150000
     max_queue_posts: 1000000
     resume_queue_posts: 900000
+    # true: comments never wait in Kafka (it keeps 7 days). At max_queue the
+    # old comments (history) of the sample are held unread instead of queued,
+    # at max_queue_posts all of the sample; both are counted. Comments always
+    # read are queued as ever. Needs comments.always_top.
+    hold_comments: false
     check_every: 5s
   rate_limit:
     key_prefix: "sb-analysis:rl:"

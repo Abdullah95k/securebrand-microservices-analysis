@@ -164,6 +164,13 @@ Credentials come from the platform's secrets (`platform-credentials`, `ai-provid
 - Ingest of comments resumes once the queue is down to `resume_queue` (150,000). The queue can pass the cap by one ingest batch, plus the posts.
 - **Kafka keeps 7 days.** Comments paused longer than that are gone from Kafka, and comes back only through a backfill from the permanent store. `AnalysisIngestPaused` warns after an hour paused.
 - **To clear it,** fix the cause above. Raise `max_queue` only if Postgres has room: each queued item is a row.
+- **Never stopping the intake** (`analysis.backpressure.hold_comments`, off by default; since 25 Dec): no comment waits in Kafka, so none is lost after its 7 days. Needs `always_top` above 0.
+  - **At `max_queue`:** history of the 1-in-10 sample is held unread in `analysis.comment_holds` instead of queued. New comments of the sample still queue.
+  - **At `max_queue_posts`:** all of the sample is held, and the ranking job waits (its work list keeps every post). Posts wait in Kafka there, as before.
+  - **Always queued, whatever the depth:** comments naming a client's brand, from a hot account, or urgent. A held comment that reaches its post's top 50 is queued too (at the post cap: once there is room).
+  - **What was left out is counted:** `sb-analysis stats` prints it per platform (`left out so far because the queue was full`), each comment once. `sb_analysis_comments_left_out_total{platform}` counts one sent again twice. `sb_analysis_comments_holding` is 1 while it happens; `sb_analysis_ingest_paused` stays 0.
+  - **Nothing is deleted.** A comment left out is marked (`comment_holds.left_out`) and stops counting once it is read: by reaching the top, or when it is sent again with room in the queue. Nothing reads the others by itself yet.
+  - **The sample's scale:** while comments are left out, `read by the sample` is less than the share. Scale only days without any.
 
 ## Reading the loud comments
 
@@ -1443,6 +1450,7 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 |---|---|
 | `sb_analysis_items_ingested_total{outcome}` | new, edited, unchanged, skipped, deleted, redacted, suppressed; refiled (a post that took its real ID) and moved (a comment that changed post) |
 | `sb_analysis_comment_reads_total{platform,reason}` | new comments queued to be read, by reason: brand, hot, top, sample ([Reading the loud comments](#reading-the-loud-comments)) |
+| `sb_analysis_comments_left_out_total{platform}`, `sb_analysis_comments_holding` | comments of the sample held unread because the queue was full, and 1 while that happens ([Queue backlog](#queue-backlog)) |
 | `sb_analysis_comment_counts_total` | comment counts received without their text (partial comment records, `content.metrics.v1`) |
 | `sb_analysis_items_analyzed_total{route,model,outcome}` | written, stale (edited meanwhile), duplicate |
 | `sb_analysis_items_failed_total{route,reason}` | missing, invalid, truncated, refused, error |

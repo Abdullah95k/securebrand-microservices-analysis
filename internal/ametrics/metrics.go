@@ -9,6 +9,8 @@ var (
 	Undecodable       = metrics.AnalysisUndecodable
 	Tombstones        = metrics.AnalysisTombstones
 	IngestPaused      = metrics.AnalysisIngestPaused
+	CommentsHolding   = metrics.AnalysisCommentsHolding
+	CommentsLeftOut   = metrics.AnalysisCommentsLeftOut
 	IngestPostsPaused = metrics.AnalysisIngestPostsPaused
 	Analyzed          = metrics.AnalysisAnalyzed
 	ItemsFailed       = metrics.AnalysisItemsFailed

@@ -46,6 +46,9 @@ func statsCmd(args []string) error {
 		if r.Sample, err = a.Store.CommentSampleCounts(ctx, from); err != nil {
 			return err
 		}
+		if r.LeftOut, err = a.Store.CommentsLeftOut(ctx); err != nil {
+			return err
+		}
 		if r.Tries, err = a.Store.QueueTriesNow(ctx); err != nil {
 			return err
 		}
@@ -266,6 +269,9 @@ func printRequests(b *strings.Builder, r store.PlatformReport) {
 			fmt.Fprintf(b, "  new comments read (D-093): %d naming a brand, %d from a hot account, %d among their post's top, %d by the sample; %d held outside the sample for the ranking (stored, not analysed). Only the sample scales: the others are chosen, not random\n",
 				c.Brand, c.Hot, c.Top, c.Read, c.Held)
 		}
+	}
+	if len(r.LeftOut) > 0 {
+		fmt.Fprintf(b, "left out so far because the queue was full, by platform: %s (comments of the sample, held unread; they can still be read)\n", countsByCount(r.LeftOut))
 	}
 }
 
