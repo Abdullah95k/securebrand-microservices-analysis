@@ -1273,3 +1273,14 @@
 - **25 Dec, 17:55 Iraq time: two small repairs.**
   - **The calibration counts rejected groups too.** It measured a rejected match only when it was about one face. A naming brings whole groups, so nearly every "no" on the team's page (D-128) would have been left out of the measurement.
   - **A paid answer is kept when the media pod stops.** An answer that came in that moment was not stored (one ERROR line at 17:38), so the file was read again 45 minutes later and paid for twice. The answer and its cost are now stored before the pod stops.
+- **25 Dec, 17:57 Iraq time: on Facebook, most commenters get a new ID every day** (measured by the master): 71% of the comments have a writer with a code (`pfbid...`) instead of a number, and read again a day later the code is always another one. Checked here:
+  - **Pictures:** no harm. fbs sends a commenter's picture only for a number, and a picture keeps its ID while its file is the same. So the faces of people with a code are never looked for.
+  - **Erasure:** a request for a code finds only what was read under it. Proposed: the request also carries the person's handle, and covers every ID held with the same handle. It waits for the contract.
+  - **Counting:** such a person counts as several in the bot scores, the comment network, the audience mix and the places. Proposed: one key per person (the number, else the handle, else the code), or a steady key from fbs. The master decides.
+- **25 Dec, 18:03 Iraq time: the two repairs are merged** (#171, `fb86d16`).
+- **25 Dec, 18:05 Iraq time: a comment read again keeps its first writer.** An edited comment took the writer's newest code in one of its two fields, so an erasure missed it. After an erasure, the next edit would also have put the person's new code in place of the replacement. A comment that fbs sends again under a replacement takes it, also with the same text. Migration 00061 puts the stored rows right, and keeps what they held in `analysis.replaced_writers`, so it can be undone (nothing is deleted). No erasure has been applied in production yet, so nothing came back.
+- **25 Dec, 18:09 Iraq time: how a person with changing codes is found** (the master's decision, on its own measurement).
+  - **Measured:** of 1.21 million Facebook writers with a code, about 72% have a handle, about 17% to 20% more can be told by the file name of their profile picture, and about 10% have neither.
+  - **Erasure:** each service matches the handle itself (`Erasure.subject_handle`, Facebook only) and keeps its keyed hash for later content. fbs alone uses the picture's file name, and only for a deletion request; it hands the person's other codes over (`Erasure.subject_aliases`). Both fields come with contracts v1.18.0.
+  - **Counting:** the number, else the handle. A writer with only a code counts as a comment, not as a person.
+  - **Next here:** both, in two pull requests.

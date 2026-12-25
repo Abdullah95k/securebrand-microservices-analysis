@@ -477,6 +477,12 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 		return nil, err
 	}
 	stats["items"] = int64(len(keys))
+	// The IDs its items had before migration 00061 (the items hold rep now).
+	if err := exec("", `DELETE FROM analysis.replaced_writers r WHERE r.author_id = $1 OR r.author_key = $2
+		OR EXISTS (SELECT 1 FROM analysis.content_items c WHERE c.created_at = r.created_at AND c.content_id = r.content_id AND c.author_key = $3)`,
+		id, key, rkey); err != nil {
+		return nil, err
+	}
 	// The comments moved off its post are published again too, each once.
 	own := make(map[string]bool, len(keys))
 	for _, k := range keys {
