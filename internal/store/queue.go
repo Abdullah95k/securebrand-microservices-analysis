@@ -760,6 +760,24 @@ func (s *Store) SpendByPlatform(ctx context.Context, route string, t time.Time) 
 	return out, rows.Err()
 }
 
+// MediaSpendByPlatform is SpendByPlatform for the picture and video routes,
+// whose requests name a file each, by the platform the file came from (its
+// name, not its code).
+func (s *Store) MediaSpendByPlatform(ctx context.Context, route string, t time.Time) (map[string]float64, error) {
+	rows, err := s.DB.Query(ctx, `SELECT m.platform, coalesce(sum(coalesce(r.cost_usd, r.est_cost_usd)), 0)::float8
+		FROM analysis.provider_requests r JOIN analysis.media_jobs m ON m.media_id = substr(r.content_ids[1], length('media:') + 1)
+		WHERE r.created_at >= $1 AND r.route = $2 AND r.status <> 'failed'
+		GROUP BY 1`, t, route)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]float64{}
+	var platform string
+	var usd float64
+	_, err = pgx.ForEachRow(rows, []any{&platform, &usd}, func() error { out[platform] = usd; return nil })
+	return out, err
+}
+
 // MinMeasuredRequests is the least number of answered requests a route
 // needs since a time before RouteMeasures gives its measure.
 const MinMeasuredRequests = 100

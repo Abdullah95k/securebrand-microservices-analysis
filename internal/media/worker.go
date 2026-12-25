@@ -92,6 +92,12 @@ type Worker struct {
 	kurdishBy kurdishAccounts
 	// claims counts this process's claims, for deadline_share's turns.
 	claims atomic.Uint64
+	// turns counts its claims of new files, which the platforms take in
+	// turn; platforms are those with pending files, read every minute.
+	turns       atomic.Uint64
+	platforms   []string
+	platformsAt time.Time
+	platformsMu sync.Mutex
 	// comparing is held while a second model reads a picture,
 	// comparingSpeech while one hears a video; compares are both
 	// (compare.go, speechcompare.go).
@@ -400,8 +406,9 @@ func (w *Worker) Once(ctx context.Context) (int, error) {
 }
 
 // claim leases the next job. Nearest deadline first, unless
-// media.recent_first: then the newest of the files announced within it,
-// and after them the rest by deadline; deadline_share of the claims go
+// media.recent_first: then the newest of the files announced within it, the
+// platforms taking turns (store.MediaTurns; before 25 Dec 2026 the newest of
+// all), and after them the rest by deadline; deadline_share of the claims go
 // first to the files due within deadline_within (the owner's D-060 with
 // the master's rule, 13 Nov: a file in its last hours isn't starved by new
 // ones while the budget has room).
@@ -418,10 +425,31 @@ func (w *Worker) claim(ctx context.Context) ([]core.MediaJob, error) {
 			return jobs, err
 		}
 	}
-	if jobs, err := get(store.MediaOrder{Newest: w.Cfg.RecentFirst}); err != nil || len(jobs) > 0 {
+	platforms, err := w.pendingPlatforms(ctx)
+	if err != nil {
+		return nil, err
+	}
+	turns := store.MediaTurns(platforms, w.turns.Add(1)-1)
+	if jobs, err := get(store.MediaOrder{Newest: w.Cfg.RecentFirst, Turns: turns}); err != nil || len(jobs) > 0 {
 		return jobs, err
 	}
 	return get(store.MediaOrder{})
+}
+
+// pendingPlatforms are the platforms with pending files, as of the last
+// minute.
+func (w *Worker) pendingPlatforms(ctx context.Context) ([]string, error) {
+	w.platformsMu.Lock()
+	defer w.platformsMu.Unlock()
+	if len(w.platforms) > 0 && time.Since(w.platformsAt) < time.Minute {
+		return w.platforms, nil
+	}
+	p, err := w.P.Store.MediaPlatforms(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("platforms with files waiting: %w", err)
+	}
+	w.platforms, w.platformsAt = p, time.Now()
+	return p, nil
 }
 
 // deadlineTurn reports whether this claim is one of deadline_share's, as

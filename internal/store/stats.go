@@ -94,8 +94,9 @@ type PlatformReport struct {
 	// over the last day); elsewhere DefaultOutPerItem tokens an item and
 	// the prefix as a cache miss.
 	Spend []RouteSpend
-	// Shares is today's spend by platform code of the routes whose rounds
-	// share the money equally (SpendByPlatform).
+	// Shares is today's spend by platform of the routes whose rounds share
+	// the money equally (SpendByPlatform, by code) and of the picture and
+	// video routes, whose files take turns (MediaSpendByPlatform, by name).
 	Shares            map[string]map[string]float64
 	DailyCap          float64
 	RouteCaps         map[string]float64

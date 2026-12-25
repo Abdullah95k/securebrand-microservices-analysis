@@ -888,6 +888,54 @@ func TestNewestFilesFirst(t *testing.T) {
 	}
 }
 
+// TestNewFilesTakeTurns: with media.recent_first the platforms take turns for
+// new files, so one with many new files leaves the others theirs; and stats
+// can say what each platform's pictures cost.
+func TestNewFilesTakeTurns(t *testing.T) {
+	st, w, _, objs := setupWith(t, func(c *config.Analysis) {
+		c.Media.RecentFirst, c.Media.DeadlineShare = 6*time.Hour, 0
+	})
+	ctx := context.Background()
+	var jobs []*core.MediaJob
+	for i, f := range []struct{ id, platform string }{{"tt1", "tiktok"}, {"ig1", "instagram"}, {"fb1", "facebook"}, {"fb2", "facebook"}, {"fb3", "facebook"}} {
+		objs["b/"+f.id] = pngBytes(t, 100+i, 100)
+		j := job(f.id, "photo")
+		j.Platform = f.platform
+		jobs = append(jobs, j)
+	}
+	if _, err := st.InsertMediaJobs(ctx, jobs, "analysis"); err != nil {
+		t.Fatal(err)
+	}
+	// Announced in the order above: Facebook's are the newest.
+	for i, j := range jobs {
+		if _, err := st.DB.Exec(ctx, `UPDATE analysis.media_jobs SET received_at = now() - make_interval(mins => $2) WHERE media_id = $1`,
+			j.MediaID, 60-10*i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := []string{}
+	for range jobs {
+		if n, err := w.Once(ctx); err != nil || n != 1 {
+			t.Fatalf("claim %d: %d jobs (%v)", len(got)+1, n, err)
+		}
+		var id string
+		if err := st.DB.QueryRow(ctx, `SELECT media_id FROM analysis.media_jobs WHERE state = 'done'
+			AND NOT (media_id = ANY($1)) ORDER BY done_at DESC LIMIT 1`, got).Scan(&id); err != nil {
+			t.Fatalf("claim %d: %v", len(got)+1, err)
+		}
+		got = append(got, id)
+	}
+	// Facebook, Instagram, TikTok, then the accounts' pictures' turn (there
+	// are none: Facebook), and Facebook again.
+	if want := []string{"fb3", "ig1", "tt1", "fb2", "fb1"}; !slices.Equal(got, want) {
+		t.Fatalf("analysed in the order %v, want %v", got, want)
+	}
+	usd, err := st.MediaSpendByPlatform(ctx, core.RouteImage, time.Now().Add(-time.Hour))
+	if err != nil || len(usd) != 3 || usd["facebook"] <= usd["tiktok"] || usd["tiktok"] <= 0 {
+		t.Fatalf("spend by platform %v (%v): want all three, Facebook's three pictures above TikTok's one", usd, err)
+	}
+}
+
 // ftypHeader is the start of an ISO media file of this brand (HEIC, AVIF,
 // MP4): a 24-byte ftyp box and a little more.
 func ftypHeader(brand string) []byte {

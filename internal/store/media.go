@@ -141,11 +141,62 @@ func (s *Store) suppressClaimed(ctx context.Context, tx pgx.Tx, j *core.MediaJob
 // order. The zero value: all of them, nearest deadline first.
 type MediaOrder struct {
 	// Newest > 0: only the files announced within it, newest first
-	// (analysis.media.recent_first).
+	// (analysis.media.recent_first), of the first of Turns that has one.
 	Newest time.Duration
+	Turns  []MediaTurn
 	// DueWithin > 0 (and no Newest): only the files due within it, nearest
 	// deadline first (analysis.media.deadline_within).
 	DueWithin time.Duration
+}
+
+// MediaTurn is a group of files that new files take turns by: a platform's
+// files of posts and comments, or (Own) its accounts' own pictures.
+type MediaTurn struct {
+	Platform string
+	Own      bool
+}
+
+// mediaOwn is 1 for an account's own picture, as media_jobs_turns_idx has it.
+const mediaOwn = `(CASE WHEN role IN ('profile_picture', 'banner') THEN 1 ELSE 0 END)`
+
+// MediaTurns is the order in which turn n (0, 1, ...) asks the platforms for
+// their newest file. Each platform's files of posts and comments have a turn
+// each, one after another, and all the accounts' own pictures together have
+// one, which goes round the platforms. A turn whose files are all done goes to
+// the next.
+func MediaTurns(platforms []string, n uint64) []MediaTurn {
+	k := uint64(len(platforms))
+	if k == 0 {
+		return nil
+	}
+	turn, round := n%(k+1), n/(k+1)
+	list := func(from uint64, own bool) (out []MediaTurn) {
+		for i := range k {
+			out = append(out, MediaTurn{Platform: platforms[(from+i)%k], Own: own})
+		}
+		return out
+	}
+	if turn == k {
+		return append(list(round, true), list(round, false)...)
+	}
+	return append(list(turn, false), list(round, true)...)
+}
+
+// MediaPlatforms lists the platforms with pending files, skipping from one to
+// the next through media_jobs_turns_idx rather than reading every file.
+func (s *Store) MediaPlatforms(ctx context.Context) ([]string, error) {
+	rows, err := s.DB.Query(ctx, `
+		WITH RECURSIVE p AS (
+			(SELECT platform FROM analysis.media_jobs WHERE state = 'pending' ORDER BY platform LIMIT 1)
+			UNION ALL
+			SELECT (SELECT m.platform FROM analysis.media_jobs m WHERE m.state = 'pending' AND m.platform > p.platform
+			        ORDER BY m.platform LIMIT 1)
+			FROM p WHERE p.platform IS NOT NULL)
+		SELECT platform FROM p WHERE platform IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // ClaimMediaJobs leases pending jobs in order o (nearest deadline first,
@@ -165,22 +216,40 @@ func (s *Store) ClaimMediaJobs(ctx context.Context, limit int, lease time.Durati
 	// when none is in it.
 	args := []any{limit, lease.Seconds(), imagesOnly, framesDue.Seconds()}
 	order, window := "delete_after NULLS LAST, received_at", ""
+	const newest = "AND received_at >= now() - make_interval(secs => $5)"
+	turns := false
 	switch {
+	case o.Newest > 0 && len(o.Turns) > 0:
+		// The newest of each group in turn, the first group first.
+		turns = true
+		order, window = "received_at DESC", newest+" AND platform = g.platform AND "+mediaOwn+" = g.own"
+		var platforms []string
+		var own []int32
+		for _, t := range o.Turns {
+			platforms = append(platforms, t.Platform)
+			own = append(own, map[bool]int32{true: 1}[t.Own])
+		}
+		args = append(args, o.Newest.Seconds(), platforms, own)
 	case o.Newest > 0:
-		order, window = "received_at DESC", "AND received_at >= now() - make_interval(secs => $5)"
+		order, window = "received_at DESC", newest
 		args = append(args, o.Newest.Seconds())
 	case o.DueWithin > 0:
 		window = "AND delete_after < now() + make_interval(secs => $5)"
 		args = append(args, o.DueWithin.Seconds())
 	}
-	rows, err := s.DB.Query(ctx, `
-		WITH c AS (
-			SELECT media_id FROM analysis.media_jobs
+	claim := `SELECT media_id FROM analysis.media_jobs
 			WHERE state = 'pending' AND not_before <= now() AND (lease_until IS NULL OR lease_until < now())
 			  AND NOT ($3 AND kind IN ('video', 'reel', 'comment_video')
 			           AND (delete_after IS NULL OR delete_after >= now() + make_interval(secs => $4)))
-			  `+window+`
-			ORDER BY `+order+` LIMIT $1 FOR UPDATE SKIP LOCKED)
+			  ` + window + `
+			ORDER BY ` + order + ` LIMIT $1 FOR UPDATE SKIP LOCKED`
+	if turns {
+		claim = `SELECT x.media_id FROM unnest($6::text[], $7::int[]) WITH ORDINALITY AS g(platform, own, n)
+			CROSS JOIN LATERAL (` + claim + `) x ORDER BY g.n LIMIT $1`
+	}
+	rows, err := s.DB.Query(ctx, `
+		WITH c AS (
+			`+claim+`)
 		UPDATE analysis.media_jobs m SET lease_until = now() + make_interval(secs => $2), tries = m.tries + 1
 		FROM c WHERE m.media_id = c.media_id
 		RETURNING m.media_id, coalesce(m.owner_content_id, ''), m.platform, coalesce(m.source_id, ''), m.kind, m.bucket, m.key,
