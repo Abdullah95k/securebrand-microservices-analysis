@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 25 December 2026, 17:00 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 26 December 2026, 01:45 (Iraq time).*
 
 ## Where it stands
 
@@ -1324,3 +1324,11 @@
 - **25 Dec, 23:09 Iraq time: the master:** the hourly money (`97e2a7c`) went in at 23:07. The larger queue caps are live since 23:00: the intake of comments runs again, and its backlog fell from 953,726 to 407,383 in five minutes. **For the first time files are close to being deleted unread:** 2,745 within 6 hours.
 - **25 Dec, 23:11 Iraq time: answered** (from the code, not counted). They are pictures that wait for money, most likely of old posts. **A new post's picture can be among them:** one that has waited more than 6 hours stands in line with the old ones. Proposed for tonight: `analysis.media.recent_first` 24h. An old picture can be read later from the copy at Backblaze, with a small job that isn't built.
 - **25 Dec, about 23:25 Iraq time: old posts' pictures and videos go after all new ones**, however long those have waited (no setting; migration 00065; [runbook](runbooks/analysis.md#media)). `sb-analysis stats` prints which files are near their deadline and which were deleted first, by new or old posts, comments and accounts. The alert looks at the new ones only (`sb_analysis_media_ttl_at_risk_new`). A waiting file that its collector has deleted is closed now, instead of coming back every hour.
+- **25 Dec, 23:29 Iraq time: old after new for pictures and videos is merged** (#179, `7b3fa53`), with the master for the evening of 26 Dec. For tonight it set `analysis.media.recent_first` to 24 hours.
+- **26 Dec, 01:23 Iraq time: the owner has looked at the groups of faces: far too often wrong.** Several people in one group, or the right person with strangers among them. This is now the first job after what keeps the service running. `auto_link` stays off, and nobody is named before the groups are better.
+- **26 Dec, 01:29 Iraq time: the master counted** (133,538 faces, 38,758 groups, counts only). At today's line of 0.45 a face has about 70 strangers above it, and 126 groups hold 30% of all faces.
+- **26 Dec, about 01:45 Iraq time: stricter rules for the groups of faces** (settings under `analysis.faces.match`; [runbook](runbooks/analysis.md)).
+  - **Two faults:** the line was far too low for so many faces, and a group was compared by its centre, which is close to everybody once the group holds many people.
+  - **New:** `join` 0.62 (was 0.45), `join_one` 0.70 for a group of one face, `join_mean` 0.45 (alike to all the group's faces on average, in place of the centre), `join_rise` 0.05 (the lines rise as faces pile up), `merge` 0.65 (was 0.55). Two faces of one picture never share a group; how often that decides is counted (`sb_analysis_faces_same_picture_total`).
+  - **The price:** one person can have several groups. A merge is one click; a mixed group is much work.
+  - **Only faces matched from now on** follow the new rules. Grouping the stored ones again is the next change.

@@ -279,7 +279,7 @@ func calibrationReport(c store.FaceCalibration, f config.AnalysisFaces) string {
 	for _, n := range []struct {
 		name string
 		v    float64
-	}{{"possible", m.Possible}, {"link", m.Link}, {"join", m.Join}, {"merge", m.Merge}, {"video_same", f.VideoSame}} {
+	}{{"possible", m.Possible}, {"link", m.Link}, {"join", m.Join}, {"join_one", m.JoinOne}, {"merge", m.Merge}, {"video_same", f.VideoSame}} {
 		i := 0
 		for j, r := range c.Rates {
 			if float64(r.Threshold) <= n.v+1e-6 {

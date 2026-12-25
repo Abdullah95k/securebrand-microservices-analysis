@@ -13,27 +13,46 @@ import (
 	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
 )
 
-// TestChooseFaceGroup: two near faces in a group (one, for a one-face
-// group) and its centre at join; the closest centre wins, the others are
-// merge proposals.
+// TestChooseFaceGroup: two near faces in a group and its average at the
+// line; one near face, at its own line, for a group of one face or of
+// copies of one picture; never a group with another face of the same
+// picture. The highest average wins, the others are merge proposals.
 func TestChooseFaceGroup(t *testing.T) {
-	nb := []faceNeighbour{{1, 0.9}, {1, 0.8}, {2, 0.7}, {3, 0.6}, {3, 0.3}, {4, 0.95}, {4, 0.9}}
+	p := FaceMatchParams{Join: 0.6, JoinOne: 0.7, JoinMean: 0.45}
+	nb := []faceNeighbour{{1, 0.9}, {1, 0.8}, {2, 0.7}, {3, 0.6}, {3, 0.3}, {4, 0.95}, {4, 0.9}, {6, 0.65}, {7, 0.66}, {7, 0.65}, {8, 0.99}, {8, 0.98}}
 	groups := map[int64]faceGroupInfo{
-		1: {Faces: 5, Centre: 0.7},
-		2: {Faces: 1, Centre: 0.7},  // one face: one near face is enough
-		3: {Faces: 4, Centre: 0.8},  // only one near face at 0.45
-		4: {Faces: 9, Centre: 0.4},  // its centre too far: a chain of look-alikes
-		5: {Faces: 1, Centre: 0.99}, // no near face
+		1: {Faces: 5, Mean: 0.7},
+		2: {Faces: 1, Mean: 0.7},                     // one face: one near face is enough, at 0.7
+		3: {Faces: 4, Mean: 0.8},                     // only one near face at 0.6
+		4: {Faces: 9, Mean: 0.4},                     // unlike most of its faces: a mixed group, or a chain of look-alikes
+		5: {Faces: 1, Mean: 0.99},                    // no near face
+		6: {Faces: 1, Mean: 0.65},                    // one face, under its line
+		7: {Faces: 4, Mean: 0.65, Copies: true},      // one picture four times: under its line too
+		8: {Faces: 3, Mean: 0.98, SamePicture: true}, // holds another face of this picture
 	}
-	g, others := chooseFaceGroup(nb, groups, 0.45)
-	if g != 1 || len(others) != 1 || others[0] != 2 {
-		t.Fatalf("chose %d, others %v: want 1 (tie on centre, lower number first), others [2]", g, others)
+	g, others, same := chooseFaceGroup(nb, groups, p)
+	if g != 1 || len(others) != 1 || others[0] != 2 || !same {
+		t.Fatalf("chose %d, others %v, same picture %v: want 1 (tie on the average, lower number first), others [2], true", g, others, same)
 	}
-	if g, _ := chooseFaceGroup([]faceNeighbour{{7, 0.9}, {7, 0.9}}, map[int64]faceGroupInfo{}, 0.45); g != 0 {
+	if g, _, same := chooseFaceGroup([]faceNeighbour{{7, 0.9}, {7, 0.9}}, map[int64]faceGroupInfo{}, p); g != 0 || same {
 		t.Fatal("a group that isn't live (merged, empty) chosen")
 	}
-	if g, _ := chooseFaceGroup(nil, groups, 0.45); g != 0 {
+	if g, _, _ := chooseFaceGroup(nil, groups, p); g != 0 {
 		t.Fatal("no neighbours: want a new group")
+	}
+}
+
+// TestFaceLines: the join lines rise with the faces stored, above 100,000.
+func TestFaceLines(t *testing.T) {
+	p := FaceMatchParams{Join: 0.62, JoinOne: 0.7, JoinRise: 0.05, JoinMean: 0.45}
+	for _, c := range []struct {
+		faces     float64
+		join, one float32
+	}{{-1, 0.62, 0.7}, {5000, 0.62, 0.7}, {100_000, 0.62, 0.7}, {1_000_000, 0.67, 0.75}, {10_000_000, 0.72, 0.8}, {1e30, 1, 1}} {
+		got := p.at(c.faces)
+		if math.Abs(float64(got.Join-c.join)) > 1e-5 || math.Abs(float64(got.JoinOne-c.one)) > 1e-5 || got.JoinMean != p.JoinMean {
+			t.Errorf("%v faces: %+v, want join %v, join_one %v", c.faces, got, c.join, c.one)
+		}
 	}
 }
 
@@ -77,7 +96,8 @@ func storePeople(t *testing.T, s *Store, files ...[]int) []string {
 	return shas
 }
 
-var testMatch = FaceMatchParams{Link: 0.5, Possible: 0.4, Join: 0.45, Merge: 0.55, Neighbours: 10, SingleDays: 90}
+var testMatch = FaceMatchParams{Link: 0.5, Possible: 0.4, Join: 0.62, JoinOne: 0.7, JoinMean: 0.45, JoinRise: 0.05, Merge: 0.65,
+	Neighbours: 10, SingleDays: 90}
 
 // groupOf reads a face's group, match and person by its file and place.
 func groupOf(t *testing.T, s *Store, sha string, idx int) (group int64, match string, person *int64) {
@@ -159,6 +179,142 @@ func TestMatchFaces(t *testing.T) {
 	}
 }
 
+// faceLike is a face this alike to person p's own axis, and to nobody
+// else: k is an axis of its own.
+func faceLike(p, k int, alike float64) []float32 {
+	v := make([]float32, FaceDims)
+	v[p], v[k] = float32(alike), float32(math.Sqrt(1-alike*alike))
+	return v
+}
+
+// storeVectors stores one picture with these faces.
+func storeVectors(t *testing.T, s *Store, vs ...[]float32) string {
+	t.Helper()
+	testFileN++
+	sha := fmt.Sprintf("%064x", testFileN)
+	f := FaceFile{SHA256: sha, Status: FacesChecked, Detector: "yunet-2023mar", Embedder: "sface-2021dec", Width: 100, Height: 100,
+		Frames: 1, Found: len(vs), Kept: len(vs)}
+	var faces []StoredFace
+	for j, v := range vs {
+		faces = append(faces, StoredFace{Index: j, Box: [4]float32{1, 2, 3, 4}, Score: 0.9, Sharpness: 100, Quality: 0.5,
+			Embedder: "sface-2021dec", Vector: v, CropKey: fmt.Sprintf("%s/%d.jpg", sha, j)})
+	}
+	if _, err := s.StoreFaces(context.Background(), f, faces, faceJob(fmt.Sprintf("m%d", testFileN), "fb:post:1", "fb:page:1")); err != nil {
+		t.Fatal(err)
+	}
+	return sha
+}
+
+// TestMatchFacesOfOnePicture: two faces of one picture never share a
+// group, however alike, and their groups are never proposed for a merge.
+func TestMatchFacesOfOnePicture(t *testing.T) {
+	s := facesStore(t)
+	ctx := context.Background()
+	first := storePeople(t, s, []int{1}, []int{1}, []int{1})
+	if st, err := s.MatchFaces(ctx, testMatch, 100); err != nil || st.New != 1 || st.Joined != 2 {
+		t.Fatalf("%+v %v", st, err)
+	}
+	twice := storePeople(t, s, []int{1, 1}) // a collage, or a wrong likeness
+	st, err := s.MatchFaces(ctx, testMatch, 100)
+	if err != nil || st.Joined != 1 || st.New != 1 || st.SamePicture != 1 || st.MergeProposals != 0 {
+		t.Fatalf("two alike faces of one picture: %+v %v, want one joined, one apart", st, err)
+	}
+	g, _, _ := groupOf(t, s, first[0], 0)
+	a, _, _ := groupOf(t, s, twice[0], 0)
+	b, _, _ := groupOf(t, s, twice[0], 1)
+	if a != g || b == g {
+		t.Fatalf("groups %d and %d, want %d and another", a, b, g)
+	}
+	if st, err := s.ProposeFaces(ctx, testMatch); err != nil || st.Merge != 0 {
+		t.Fatalf("%+v %v: want no merge of two people of one picture", st, err)
+	}
+	// The other one's group may take the next picture's face as well.
+	if n := count(t, s, `SELECT count(*) FROM (SELECT 1 FROM analysis.faces GROUP BY sha256, frame_ms, group_id HAVING count(*) > 1) x`); n != 0 {
+		t.Fatalf("%d pictures with two faces in one group", n)
+	}
+}
+
+// TestMixedGroupTakesNobody: a face near two faces of a group of many
+// people, and as close to its centre as everybody is, starts its own
+// group: what counts is its average likeness to all of them.
+func TestMixedGroupTakesNobody(t *testing.T) {
+	s := facesStore(t)
+	ctx := context.Background()
+	// A group of 20 people, 0.3 alike, as the old rule made them: made by
+	// hand here, no rule would.
+	var ids []int64
+	for p := 1; p <= 20; p++ {
+		sha := storeVectors(t, s, faceLike(0, p, math.Sqrt(0.3)))
+		ids = append(ids, faceID(t, s, sha))
+	}
+	apart := testMatch
+	apart.Join, apart.JoinOne = 0.999, 0.999
+	if st, err := s.MatchFaces(ctx, apart, 100); err != nil || st.New != 20 {
+		t.Fatalf("%+v %v", st, err)
+	}
+	g := int64(count(t, s, `SELECT min(group_id) FROM analysis.face_groups`))
+	if err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE analysis.faces SET group_id = $2 WHERE face_id = ANY($1)`, ids, g); err != nil {
+			return err
+		}
+		return refreshFaceGroups(ctx, tx, []int64{g})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Two more photos of person 1 (0.8 alike to the first), which start
+	// their own group, and a third, which joins them.
+	one := faceLike(0, 1, math.Sqrt(0.3))
+	near := func(k int) []float32 {
+		v := make([]float32, FaceDims)
+		for i := range v {
+			v[i] = one[i] * 0.9
+		}
+		v[k] = float32(math.Sqrt(1 - 0.81))
+		return v
+	}
+	var centre float64
+	if err := s.DB.QueryRow(ctx, `SELECT 1 - (centre <=> $2::halfvec) FROM analysis.face_groups WHERE group_id = $1`, g, VectorLiteral(near(70))).
+		Scan(&centre); err != nil || centre < 0.45 {
+		t.Fatalf("%.2f alike to the centre (%v): the old rule would not take it", centre, err)
+	}
+	shas := []string{storeVectors(t, s, near(70)), storeVectors(t, s, near(71)), storeVectors(t, s, near(72))}
+	if st, err := s.MatchFaces(ctx, testMatch, 100); err != nil || st.New != 1 || st.Joined != 2 {
+		t.Fatalf("%+v %v, want one new group of three", st, err)
+	}
+	for _, sha := range shas {
+		if got, _, _ := groupOf(t, s, sha, 0); got == g {
+			t.Fatal("the mixed group took one more")
+		}
+	}
+}
+
+// TestCopiesCountOnce: a group of copies of one picture takes a face only
+// at the line of a one-face group, and is proposed for a merge with
+// another such group only there.
+func TestCopiesCountOnce(t *testing.T) {
+	s := facesStore(t)
+	ctx := context.Background()
+	for range 3 {
+		storeVectors(t, s, faceLike(0, 1, 1))
+	}
+	if st, err := s.MatchFaces(ctx, testMatch, 100); err != nil || st.New != 1 || st.Joined != 2 {
+		t.Fatalf("copies: %+v %v, want one group", st, err)
+	}
+	for range 2 {
+		storeVectors(t, s, faceLike(0, 2, 0.68)) // near all three, but they are one picture
+	}
+	if st, err := s.MatchFaces(ctx, testMatch, 100); err != nil || st.New != 1 || st.Joined != 1 {
+		t.Fatalf("under join_one: %+v %v, want a group of their own", st, err)
+	}
+	if st, err := s.ProposeFaces(ctx, testMatch); err != nil || st.Merge != 0 {
+		t.Fatalf("under join_one: %+v %v, want no merge proposed", st, err)
+	}
+	storeVectors(t, s, faceLike(0, 3, 0.75))
+	if st, err := s.MatchFaces(ctx, testMatch, 100); err != nil || st.New != 0 || st.Joined != 1 {
+		t.Fatalf("at join_one: %+v %v, want it to join", st, err)
+	}
+}
+
 // TestProposeFaces: groups whose centres are alike are proposed for a
 // merge (once), a group like a known person for a possible match, and old
 // one-face groups leave the search index, yet a new face still finds one
@@ -167,7 +323,7 @@ func TestProposeFaces(t *testing.T) {
 	s := facesStore(t)
 	ctx := context.Background()
 	strict := testMatch
-	strict.Join = 0.999 // every face starts its own group
+	strict.Join, strict.JoinOne = 0.999, 0.999 // every face starts its own group
 	shas := storePeople(t, s, []int{1}, []int{1}, []int{5})
 	if st, err := s.MatchFaces(ctx, strict, 100); err != nil || st.New != 3 {
 		t.Fatalf("%+v %v", st, err)
@@ -181,7 +337,7 @@ func TestProposeFaces(t *testing.T) {
 	if _, err := s.DB.Exec(ctx, `UPDATE analysis.faces SET reference = true, person_id = $1, match = 'linked' WHERE sha256 = $2`, pid, ref[0]); err != nil {
 		t.Fatal(err)
 	}
-	st, err := s.ProposeFaces(ctx, strict)
+	st, err := s.ProposeFaces(ctx, testMatch)
 	if err != nil || st.Groups != 3 || st.Merge != 1 || st.Possible != 1 {
 		t.Fatalf("proposals %+v %v: want 3 groups looked at, 1 merge, 1 possible match", st, err)
 	}
@@ -225,7 +381,7 @@ func TestUndoReopensSuggestions(t *testing.T) {
 	s := facesStore(t)
 	ctx := context.Background()
 	apart := testMatch
-	apart.Join, apart.Merge = 0.999, 1.1 // every face its own group, no merges
+	apart.Join, apart.JoinOne, apart.Merge = 0.999, 0.999, 1.1 // every face its own group, no merges
 	shas := storePeople(t, s, []int{1}, []int{1}, []int{5}, []int{5})
 	if st, err := s.MatchFaces(ctx, apart, 100); err != nil || st.New != 4 {
 		t.Fatalf("%+v %v", st, err)
@@ -308,8 +464,8 @@ func TestProposePersons(t *testing.T) {
 	s := facesStore(t)
 	ctx := context.Background()
 	strict := testMatch
-	strict.Join = 0.999 // every face starts its own group
-	strict.Merge = 1.1  // only possible matches here
+	strict.Join, strict.JoinOne = 0.999, 0.999 // every face starts its own group
+	strict.Merge = 1.1                         // only possible matches here
 	shas := storePeople(t, s, []int{1}, []int{1}, []int{1}, []int{5})
 	if st, err := s.MatchFaces(ctx, strict, 100); err != nil || st.New != 4 {
 		t.Fatalf("%+v %v", st, err)
@@ -393,7 +549,7 @@ func TestProposeFacesInSteps(t *testing.T) {
 	s := facesStore(t)
 	ctx := context.Background()
 	strict := testMatch
-	strict.Join = 0.999
+	strict.Join, strict.JoinOne = 0.999, 0.999
 	files := make([][]int, proposeBatch+20)
 	for i := range files {
 		files[i] = []int{i % 60}
@@ -412,13 +568,13 @@ func TestProposeFacesInSteps(t *testing.T) {
 	}
 	wait, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if st, err := s.ProposeFaces(wait, strict); err != nil || st.Groups != len(files) || st.Merge < 50 {
+	if st, err := s.ProposeFaces(wait, testMatch); err != nil || st.Groups != len(files) || st.Merge < 50 {
 		t.Fatalf("%+v %v: want %d groups and about 60 merges (the search index is approximate)", st, err, len(files))
 	}
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if st, err := s.ProposeFaces(ctx, strict); err != nil || st.Groups != 1 {
+	if st, err := s.ProposeFaces(ctx, testMatch); err != nil || st.Groups != 1 {
 		t.Fatalf("next time: %+v %v, want the one group being changed before", st, err)
 	}
 	var id, a int64
@@ -429,7 +585,7 @@ func TestProposeFacesInSteps(t *testing.T) {
 	if _, err := s.DB.Exec(ctx, `UPDATE analysis.face_groups SET changed_at = now() + interval '1 second' WHERE group_id = $1`, a); err != nil {
 		t.Fatal(err)
 	}
-	if st, err := s.ProposeFaces(ctx, strict); err != nil || st.Groups < 1 || st.Merge != 0 {
+	if st, err := s.ProposeFaces(ctx, testMatch); err != nil || st.Groups < 1 || st.Merge != 0 {
 		t.Fatalf("a rejected merge: %+v %v, want none again", st, err)
 	}
 }

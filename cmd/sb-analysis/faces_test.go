@@ -134,7 +134,7 @@ func TestFaceActionFlags(t *testing.T) {
 // TestCalibrationReport: the rates, each setting at its step, and a
 // recommendation only with enough pairs.
 func TestCalibrationReport(t *testing.T) {
-	m := config.AnalysisFaces{VideoSame: 0.6, Match: config.FaceMatch{Possible: 0.40, Link: 0.50, Join: 0.45, Merge: 0.55}}
+	m := config.AnalysisFaces{VideoSame: 0.6, Match: config.FaceMatch{Possible: 0.40, Link: 0.50, Join: 0.45, JoinOne: 0.70, Merge: 0.55}}
 	if out := calibrationReport(store.FaceCalibration{}, m); !strings.Contains(out, "No faces yet") {
 		t.Fatal(out)
 	}
@@ -144,7 +144,7 @@ func TestCalibrationReport(t *testing.T) {
 	}
 	out := calibrationReport(c, m)
 	for _, want := range []string{"Faces of embedder sface-2021dec: 2 known people", "4 of the same person; 7 of different people (1 of them",
-		"same person 0.990", "possible 0.400\n", "0.450  ", "join 0.450\n", "link 0.500\n", "merge 0.550\n", "video_same 0.600\n", "Not enough pairs"} {
+		"same person 0.990", "possible 0.400\n", "0.450  ", "join 0.450\n", "join_one 0.700\n", "link 0.500\n", "merge 0.550\n", "video_same 0.600\n", "Not enough pairs"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -26,16 +28,41 @@ const (
 
 // FaceMatchParams are analysis.faces.match's thresholds.
 type FaceMatchParams struct {
-	Link, Possible, Join, Merge float32
-	AutoLink                    bool
-	Neighbours, SingleDays      int
+	Link, Possible, Merge  float32
+	AutoLink               bool
+	Neighbours, SingleDays int
+	// Join: two near faces of a group this alike; JoinOne: the one face of
+	// a group of one, where nothing else speaks for the person; JoinMean:
+	// the face's average likeness to all the group's faces.
+	Join, JoinOne, JoinMean float32
+	// JoinRise: how much Join and JoinOne rise for each tenfold of stored
+	// faces above faceLineBase. The more faces there are, the more
+	// strangers are above any fixed line.
+	JoinRise float32
+}
+
+// faceLineBase is the number of stored faces Join and JoinOne are set for.
+const faceLineBase = 100_000
+
+// at is the parameters for this many stored faces: the join lines risen.
+func (p FaceMatchParams) at(faces float64) FaceMatchParams {
+	if faces > faceLineBase {
+		up := p.JoinRise * float32(math.Log10(faces/faceLineBase))
+		p.Join, p.JoinOne = min(p.Join+up, 1), min(p.JoinOne+up, 1)
+	}
+	return p
 }
 
 // FaceMatchStats counts one round. Outcomes counts faces by their group
 // (joined, new) and person (linked, possible, none).
 type FaceMatchStats struct {
 	Faces, Joined, New, Linked, Possible, MergeProposals int
-	Outcomes                                             map[[2]string]int
+	// SamePicture: faces kept out of a group they qualified for because it
+	// holds another face of their own picture. Two faces of one picture are
+	// almost always two people, so these are the wrong joins that show: the
+	// more there are, the more there are among the others too.
+	SamePicture int
+	Outcomes    map[[2]string]int
 }
 
 // faceNeighbour is one of a face's nearest faces in a group.
@@ -44,45 +71,84 @@ type faceNeighbour struct {
 	Sim   float32
 }
 
-// faceGroupInfo is a candidate group: its size, and the face's similarity
-// to its centre.
+// faceGroupInfo is a candidate group: its size, and the face's average
+// likeness to its faces.
 type faceGroupInfo struct {
-	Faces  int
-	Centre float32
+	Faces int
+	Mean  float32
+	// Copies: its faces are copies of one picture (faceCopies alike on
+	// average), so together they say no more than one.
+	Copies bool
+	// SamePicture: it holds another face of this face's own picture.
+	SamePicture bool
+}
+
+// faceCopies is the likeness from which two faces are the same photo again
+// (another size or compression; the face model gives 0.95 to 0.99), not two
+// photos of one person.
+const faceCopies = "0.9"
+
+// copiesOf says, in SQL, whether the faces of group g are copies of one
+// picture: how alike they are on average follows from the length of their
+// sum.
+func copiesOf(g string) string {
+	return "(" + g + ".faces > 1 AND coalesce((vector_norm(" + g + ".vsum) ^ 2 - " + g + ".faces) / nullif(" + g + ".faces * (" + g + ".faces - 1.0), 0) >= " + faceCopies + ", false))"
 }
 
 // chooseFaceGroup picks the unknown group a face joins, or 0 for a new
-// one: a group with at least two of the face's nearest faces at join or
-// above (one, for a group of one face), and its centre at join too, the
-// closest centre first. The other groups that qualify come back as well:
-// each is a merge proposal with the chosen one.
-func chooseFaceGroup(nb []faceNeighbour, groups map[int64]faceGroupInfo, join float32) (int64, []int64) {
-	near := map[int64]int{}
+// one. A group qualifies with at least two of the face's nearest faces at
+// the line (Join) and an average likeness to all its faces of JoinMean; a
+// group of one face, or of copies of one picture, with its face at JoinOne.
+// The highest average wins; the other groups that qualify come back as
+// well: each is a merge proposal with the chosen one.
+//
+// The average, not the group's centre: a centre is brought back to full
+// length, so the more people a group mixes, the closer everybody is to it
+// (strangers 0.2 alike are 0.45 alike to the centre of a large mixed
+// group), and it takes in more and more (the owner, 26 Dec: groups mixed
+// far too often).
+//
+// A group that holds another face of the same picture never qualifies;
+// samePicture says that one would have.
+func chooseFaceGroup(nb []faceNeighbour, groups map[int64]faceGroupInfo, p FaceMatchParams) (group int64, others []int64, samePicture bool) {
+	near, one := map[int64]int{}, map[int64]bool{}
 	for _, n := range nb {
-		if n.Sim >= join {
+		if n.Sim >= p.Join {
 			near[n.Group]++
+		}
+		if n.Sim >= p.JoinOne {
+			one[n.Group] = true
 		}
 	}
 	var ok []int64
 	for g, c := range near {
 		info, live := groups[g]
-		if !live || info.Centre < join {
+		switch {
+		case !live, info.Mean < p.JoinMean:
+			continue
+		case info.Faces == 1 || info.Copies:
+			if !one[g] {
+				continue
+			}
+		case c < 2:
 			continue
 		}
-		if c >= 2 || (c >= 1 && info.Faces == 1) {
-			ok = append(ok, g)
+		if info.SamePicture {
+			samePicture = true
+			continue
 		}
+		ok = append(ok, g)
 	}
 	if len(ok) == 0 {
-		return 0, nil
+		return 0, nil, samePicture
 	}
 	sort.Slice(ok, func(a, b int) bool {
-		if groups[ok[a]].Centre != groups[ok[b]].Centre {
-			return groups[ok[a]].Centre > groups[ok[b]].Centre
+		if groups[ok[a]].Mean != groups[ok[b]].Mean {
+			return groups[ok[a]].Mean > groups[ok[b]].Mean
 		}
 		return ok[a] < ok[b]
 	})
-	return ok[0], ok[1:]
+	return ok[0], ok[1:], samePicture
 }
 
 // UnmatchedFaces counts the stored faces still waiting for their group.
@@ -103,27 +169,25 @@ func (s *Store) MatchFaces(ctx context.Context, p FaceMatchParams, limit int) (F
 		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtext('analysis.face_match'))`).Scan(&got); err != nil || !got {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT face_id, embedder, vector::text, quality FROM analysis.faces
+		p, err := faceLines(ctx, tx, p)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT face_id, embedder, vector::text, quality, sha256, frame_ms FROM analysis.faces
 			WHERE match IS NULL ORDER BY face_id LIMIT $1`, limit)
 		if err != nil {
 			return err
 		}
-		type face struct {
-			id       int64
-			embedder string
-			vector   string
-			quality  float32
-		}
-		faces, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (face, error) {
-			var f face
-			err := r.Scan(&f.id, &f.embedder, &f.vector, &f.quality)
+		faces, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (waitingFace, error) {
+			var f waitingFace
+			err := r.Scan(&f.id, &f.embedder, &f.vector, &f.quality, &f.sha256, &f.frameMS)
 			return f, err
 		})
 		if err != nil {
 			return err
 		}
 		for _, f := range faces {
-			if err := matchFace(ctx, tx, p, f.id, f.embedder, f.vector, f.quality, &st); err != nil {
+			if err := matchFace(ctx, tx, p, f, &st); err != nil {
 				return fmt.Errorf("face %d: %w", f.id, err)
 			}
 			st.Faces++
@@ -133,8 +197,29 @@ func (s *Store) MatchFaces(ctx context.Context, p FaceMatchParams, limit int) (F
 	return st, err
 }
 
+// faceLines is the parameters for the faces stored now, as the database
+// estimates their number (counting them each round would read them all).
+func faceLines(ctx context.Context, q pgx.Tx, p FaceMatchParams) (FaceMatchParams, error) {
+	var n float64
+	if err := q.QueryRow(ctx, `SELECT reltuples FROM pg_class WHERE oid = 'analysis.faces'::regclass`).Scan(&n); err != nil {
+		return p, err
+	}
+	return p.at(n), nil
+}
+
+// waitingFace is a stored face the matcher looks at.
+type waitingFace struct {
+	id       int64
+	embedder string
+	vector   string
+	quality  float32
+	sha256   string
+	frameMS  *int64
+}
+
 // matchFace gives one face its person (or a possible match) and its group.
-func matchFace(ctx context.Context, tx pgx.Tx, p FaceMatchParams, id int64, embedder, vec string, quality float32, st *FaceMatchStats) error {
+func matchFace(ctx context.Context, tx pgx.Tx, p FaceMatchParams, f waitingFace, st *FaceMatchStats) error {
+	id, embedder, vec, quality := f.id, f.embedder, f.vector, f.quality
 	// A known person: the nearest reference face of any person.
 	match := FaceUnknown
 	var personID *int64
@@ -174,6 +259,16 @@ func matchFace(ctx context.Context, tx pgx.Tx, p FaceMatchParams, id int64, embe
 	if err != nil {
 		return err
 	}
+	// The groups of the other faces in its picture: never its own.
+	rows, err = tx.Query(ctx, `SELECT DISTINCT group_id FROM analysis.faces
+		WHERE sha256 = $1 AND frame_ms IS NOT DISTINCT FROM $2::bigint AND group_id IS NOT NULL AND face_id <> $3`, f.sha256, f.frameMS, id)
+	if err != nil {
+		return err
+	}
+	picture, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return err
+	}
 	var ids []int64
 	seen := map[int64]bool{}
 	for _, n := range nb {
@@ -184,18 +279,22 @@ func matchFace(ctx context.Context, tx pgx.Tx, p FaceMatchParams, id int64, embe
 	}
 	groups := map[int64]faceGroupInfo{}
 	if len(ids) > 0 {
-		rows, err := tx.Query(ctx, `SELECT group_id, faces, 1 - (centre <=> $1::halfvec) FROM analysis.face_groups
-			WHERE group_id = ANY($2) AND state IN ('open', 'linked') AND centre IS NOT NULL`, vec, ids)
+		// Its average likeness to the group's faces is its product with
+		// their sum, by their number.
+		rows, err := tx.Query(ctx, `SELECT g.group_id, g.faces, -(g.vsum <#> $1::vector) / g.faces, `+copiesOf("g")+`
+			FROM analysis.face_groups g
+			WHERE g.group_id = ANY($2) AND g.state IN ('open', 'linked') AND g.centre IS NOT NULL AND g.faces > 0`, vec, ids)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
 			var g int64
 			var info faceGroupInfo
-			if err := rows.Scan(&g, &info.Faces, &info.Centre); err != nil {
+			if err := rows.Scan(&g, &info.Faces, &info.Mean, &info.Copies); err != nil {
 				rows.Close()
 				return err
 			}
+			info.SamePicture = slices.Contains(picture, g)
 			groups[g] = info
 		}
 		rows.Close()
@@ -203,7 +302,7 @@ func matchFace(ctx context.Context, tx pgx.Tx, p FaceMatchParams, id int64, embe
 			return err
 		}
 	}
-	group, others := chooseFaceGroup(nb, groups, p.Join)
+	group, others, samePicture := chooseFaceGroup(nb, groups, p)
 	if group == 0 {
 		// A one-face group out of the search index (unseen for
 		// single_days) is still found by its centre, its one face.
@@ -216,9 +315,15 @@ func matchFace(ctx context.Context, tx pgx.Tx, p FaceMatchParams, id int64, embe
 		case errors.Is(err, pgx.ErrNoRows):
 		case err != nil:
 			return err
-		case sim >= p.Join:
-			group, groups[g] = g, faceGroupInfo{Faces: 1, Centre: sim}
+		case sim < max(p.JoinOne, p.JoinMean):
+		case slices.Contains(picture, g):
+			samePicture = true
+		default:
+			group, groups[g] = g, faceGroupInfo{Faces: 1, Mean: sim}
 		}
+	}
+	if samePicture {
+		st.SamePicture++
 	}
 	if group != 0 && match != FaceLinked {
 		// A group our team linked to someone (F3b): the face is that
@@ -232,7 +337,7 @@ func matchFace(ctx context.Context, tx pgx.Tx, p FaceMatchParams, id int64, embe
 			return err
 		}
 		if gp != nil {
-			score := groups[group].Centre
+			score := groups[group].Mean
 			switch {
 			case p.AutoLink:
 				match, personID, personScore = FaceLinked, gp, &score
@@ -262,7 +367,7 @@ func matchFace(ctx context.Context, tx pgx.Tx, p FaceMatchParams, id int64, embe
 		}
 		st.New++
 	} else {
-		groupScore = groups[group].Centre
+		groupScore = groups[group].Mean
 		st.Outcomes[[2]string{"joined", person}]++
 		var n int
 		if err := tx.QueryRow(ctx, `UPDATE analysis.face_groups SET faces = faces + 1, vsum = vsum + $2::vector,
@@ -284,7 +389,7 @@ func matchFace(ctx context.Context, tx pgx.Tx, p FaceMatchParams, id int64, embe
 			a, b := min(group, o), max(group, o)
 			n, err := proposeFace(ctx, tx, `INSERT INTO analysis.face_proposals (kind, group_id, other_group_id, score)
 				SELECT 'merge', x.a, x.b, $3 FROM (SELECT $1::bigint AS a, $2::bigint AS b) x
-				WHERE `+notRejectedMerge+` ON CONFLICT DO NOTHING`, a, b, groups[o].Centre)
+				WHERE `+notRejectedMerge+` AND `+notOnePicture+` ON CONFLICT DO NOTHING`, a, b, groups[o].Mean)
 			if err != nil {
 				return err
 			}
@@ -332,10 +437,16 @@ const (
 			OR d.person_id IN (SELECT m.person_id FROM analysis.persons m WHERE m.merged_into = x.person_id)))`
 	notRejectedMerge = `NOT EXISTS (SELECT 1 FROM analysis.face_proposals d WHERE d.state = 'rejected' AND d.kind = 'merge'
 		AND d.group_id = x.a AND d.other_group_id = x.b)`
+	// notOnePicture leaves out two groups with a face each in one picture:
+	// they are two people.
+	notOnePicture = `NOT EXISTS (SELECT 1 FROM analysis.faces p JOIN analysis.faces q ON q.sha256 = p.sha256
+		AND q.frame_ms IS NOT DISTINCT FROM p.frame_ms WHERE p.group_id = x.a AND q.group_id = x.b)`
 )
 
 // ProposeFaces looks at the unknown groups changed since its last look:
-// a merge proposal for two groups whose centres are p.Merge alike, and a
+// a merge proposal for two groups whose centres are p.Merge alike and whose
+// faces are p.JoinMean alike on average (two groups of one face, or of
+// copies of one picture: p.JoinOne), unless one picture shows both, and a
 // possible match for a group (not linked) like a known person. Then
 // one-face groups unseen for p.SingleDays leave the search index. It keeps
 // its work after every proposeBatch groups; two pods at it share the work.
@@ -381,6 +492,10 @@ func (s *Store) proposeGroups(ctx context.Context, p FaceMatchParams, ids []int6
 		if err := lockProposals(ctx, tx); err != nil {
 			return err
 		}
+		p, err := faceLines(ctx, tx, p)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT group_id, changed_at FROM analysis.face_groups
 			WHERE group_id = ANY($1) AND state IN ('open', 'linked') AND centre IS NOT NULL AND changed_at > coalesce(proposed_at, '-infinity')`, ids)
 		if err != nil {
@@ -400,11 +515,14 @@ func (s *Store) proposeGroups(ctx context.Context, p FaceMatchParams, ids []int6
 			SELECT 'merge', x.a, x.b, max(x.score) FROM (
 				SELECT least(g.group_id, n.group_id) AS a, greatest(g.group_id, n.group_id) AS b, n.score
 				FROM analysis.face_groups g CROSS JOIN LATERAL (
-					SELECT o.group_id, 1 - (o.centre <=> g.centre) AS score FROM analysis.face_groups o
+					SELECT o.group_id, o.faces, o.vsum, 1 - (o.centre <=> g.centre) AS score FROM analysis.face_groups o
 					WHERE o.state IN ('open', 'linked') AND o.centre IS NOT NULL AND o.embedder = g.embedder AND o.group_id <> g.group_id
 					ORDER BY o.centre <=> g.centre LIMIT 5) n
-				WHERE g.group_id = ANY($1) AND n.score >= $2) x
-			WHERE `+notRejectedMerge+` GROUP BY x.a, x.b ORDER BY x.a, x.b ON CONFLICT DO NOTHING`, groups, p.Merge)
+				WHERE g.group_id = ANY($1) AND g.faces > 0 AND n.faces > 0
+				  AND n.score >= CASE WHEN (g.faces = 1 OR `+copiesOf("g")+`) AND (n.faces = 1 OR `+copiesOf("n")+`) THEN greatest($2::real, $3::real) ELSE $2::real END
+				  AND -(n.vsum <#> g.vsum) / (g.faces::float8 * n.faces) >= $4::real) x
+			WHERE `+notRejectedMerge+` AND `+notOnePicture+` GROUP BY x.a, x.b ORDER BY x.a, x.b ON CONFLICT DO NOTHING`,
+			groups, p.Merge, p.JoinOne, p.JoinMean)
 		if err != nil {
 			return fmt.Errorf("merge proposals: %w", err)
 		}
