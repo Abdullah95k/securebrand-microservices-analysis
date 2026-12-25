@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 25 December 2026, 13:26 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 25 December 2026, 13:50 (Iraq time).*
 
 ## Where it stands
 
@@ -1221,3 +1221,7 @@
     - Found and fixed on the way: merging two entities made a generic name of the merged one ("زين") a sure name of the other.
   - **The two reports read November themselves:** `tracked-names report --archive` and `entities names --archive`, as a Job with the read-only login. That login may read 18 million rows an hour and November has 28 million comments, so they take an even sample. Tried on 7 million invented comments: half a second, and 0.52% against the true 0.49%.
   - **For the platform to make:** the three topics, with read rights on the first and write rights on the other two.
+- **25 Dec, 13:40 Iraq time: contracts v1.17.0 and the November reports are merged** (#160, `b6113f4`) and sent to the master to pin. Off until switched on.
+- **25 Dec, about 13:50 Iraq time: we paid to describe Facebook commenters' profile pictures.** The owner's D-097 gives them the face check only. Found while preparing Facebook's results for the portal.
+  - **Why:** the rule "profile pictures and banners only of followed accounts" (D-061) held for the contract's files only, and fbs announces commenters' pictures on its own topic since 20 Dec.
+  - **The fix:** the rule holds for both. Those already waiting are skipped before any AI call. Metric: `sb_analysis_media_total{kind="profile_pic"}`. How many were paid for is a figure of the server's; the master has the query.

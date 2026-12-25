@@ -224,12 +224,12 @@ func (w *Worker) nearDeadline(j core.MediaJob) bool {
 	return d > 0 && !j.DeleteAfter.IsZero() && time.Until(j.DeleteAfter) < d
 }
 
-// monitoredOnly reports whether a contract file's role is analysed only
-// for monitored accounts (media.monitored_roles).
+// monitoredOnly reports whether a file's role is analysed only for
+// monitored accounts (media.monitored_roles), whichever topic announced it:
+// since 20 December 2026 fbs announces commenters' profile pictures on
+// fb.media.ready.v1, next to its pages' own (the owner's D-097: they get no
+// paid description).
 func (w *Worker) monitoredOnly(j core.MediaJob) bool {
-	if j.AckFormat != core.AckContract {
-		return false
-	}
 	for _, r := range w.Cfg.MonitoredRoles {
 		if r == j.Role {
 			return true
