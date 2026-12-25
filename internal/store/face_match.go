@@ -39,6 +39,9 @@ type FaceMatchParams struct {
 	// faces above faceLineBase. The more faces there are, the more
 	// strangers are above any fixed line.
 	JoinRise float32
+	// Round is the regrouping asked for (RegroupFaces): a group made, or
+	// given its second face, under today's rules is not taken apart by it.
+	Round int
 }
 
 // faceLineBase is the number of stored faces Join and JoinOne are set for.
@@ -173,17 +176,23 @@ func (s *Store) MatchFaces(ctx context.Context, p FaceMatchParams, limit int) (F
 		if err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT face_id, embedder, vector::text, quality, sha256, frame_ms FROM analysis.faces
+		rows, err := tx.Query(ctx, `SELECT face_id, embedder, vector::text, quality, sha256, frame_ms, created_at FROM analysis.faces
 			WHERE match IS NULL ORDER BY face_id LIMIT $1`, limit)
 		if err != nil {
 			return err
 		}
 		faces, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (waitingFace, error) {
 			var f waitingFace
-			err := r.Scan(&f.id, &f.embedder, &f.vector, &f.quality, &f.sha256, &f.frameMS)
+			err := r.Scan(&f.id, &f.embedder, &f.vector, &f.quality, &f.sha256, &f.frameMS, &f.created)
 			return f, err
 		})
 		if err != nil {
+			return err
+		}
+		// Faces a regrouping just released leave dead entries around them
+		// in the search index: the search goes on past those.
+		if _, err := tx.Exec(ctx, `SELECT set_config(name, 'strict_order', true) FROM pg_settings
+			WHERE name = 'hnsw.iterative_scan' AND setting = 'off'`); err != nil {
 			return err
 		}
 		for _, f := range faces {
@@ -215,6 +224,7 @@ type waitingFace struct {
 	quality  float32
 	sha256   string
 	frameMS  *int64
+	created  time.Time
 }
 
 // matchFace gives one face its person (or a possible match) and its group.
@@ -239,8 +249,7 @@ func matchFace(ctx context.Context, tx pgx.Tx, p FaceMatchParams, f waitingFace,
 	case ps >= p.Possible:
 		match, personScore = FacePossible, &ps
 		st.Possible++
-		if _, err := proposeFace(ctx, tx, `INSERT INTO analysis.face_proposals (kind, face_id, person_id, score)
-			VALUES ('possible_match', $1, $2, $3) ON CONFLICT DO NOTHING`, id, pid, ps); err != nil {
+		if _, err := proposeFace(ctx, tx, possibleFace, id, pid, ps); err != nil {
 			return err
 		}
 	}
@@ -347,8 +356,7 @@ func matchFace(ctx context.Context, tx pgx.Tx, p FaceMatchParams, f waitingFace,
 					match, personScore = FacePossible, &score
 					st.Possible++
 				}
-				if _, err := proposeFace(ctx, tx, `INSERT INTO analysis.face_proposals (kind, face_id, person_id, score)
-					VALUES ('possible_match', $1, $2, $3) ON CONFLICT DO NOTHING`, id, *gp, score); err != nil {
+				if _, err := proposeFace(ctx, tx, possibleFace, id, *gp, score); err != nil {
 					return err
 				}
 			}
@@ -361,8 +369,9 @@ func matchFace(ctx context.Context, tx pgx.Tx, p FaceMatchParams, f waitingFace,
 	var groupScore float32 = 1
 	if group == 0 {
 		st.Outcomes[[2]string{"new", person}]++
-		if err := tx.QueryRow(ctx, `INSERT INTO analysis.face_groups (embedder, faces, vsum, centre, cover_face_id, cover_quality)
-			VALUES ($1, 1, $2::vector, $2::halfvec, $3, $4) RETURNING group_id`, embedder, vec, id, quality).Scan(&group); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO analysis.face_groups (embedder, faces, vsum, centre, cover_face_id, cover_quality,
+				first_seen_at, last_seen_at, regrouped)
+			VALUES ($1, 1, $2::vector, $2::halfvec, $3, $4, $5, $5, $6) RETURNING group_id`, embedder, vec, id, quality, f.created, p.Round).Scan(&group); err != nil {
 			return err
 		}
 		st.New++
@@ -371,10 +380,12 @@ func matchFace(ctx context.Context, tx pgx.Tx, p FaceMatchParams, f waitingFace,
 		st.Outcomes[[2]string{"joined", person}]++
 		var n int
 		if err := tx.QueryRow(ctx, `UPDATE analysis.face_groups SET faces = faces + 1, vsum = vsum + $2::vector,
-				centre = l2_normalize(vsum + $2::vector)::halfvec, last_seen_at = now(), changed_at = now(),
+				centre = l2_normalize(vsum + $2::vector)::halfvec, changed_at = now(),
+				first_seen_at = least(first_seen_at, $5), last_seen_at = greatest(last_seen_at, $5),
+				regrouped = CASE WHEN faces = 1 THEN greatest(regrouped, $6) ELSE regrouped END,
 				cover_face_id = CASE WHEN $4 > cover_quality THEN $3 ELSE cover_face_id END,
 				cover_quality = greatest(cover_quality, $4)
-			WHERE group_id = $1 RETURNING faces`, group, vec, id, quality).Scan(&n); err != nil {
+			WHERE group_id = $1 RETURNING faces`, group, vec, id, quality, f.created, p.Round).Scan(&n); err != nil {
 			return err
 		}
 		if n == 2 {
@@ -429,14 +440,43 @@ func lockProposals(ctx context.Context, tx pgx.Tx) error {
 	return err
 }
 
-// notRejectedMatch and notRejectedMerge leave out what our team rejected
-// before. A match with a person merged into this one counts as this one's.
+// keepTakenOut and takenOutRows keep what moving and unlinking actions took
+// out: each face with the group it left, and the person it is no longer
+// linked to. Where the face is now is read when it is asked for, so an
+// undone action counts for nothing.
 const (
+	keepTakenOut = `INSERT INTO analysis.face_taken_out (face_id, group_id, person_id)
+		SELECT x.face_id, x.g, x.p FROM (
+			SELECT e.key::bigint AS face_id,
+				CASE WHEN e.value->0->>'g' IS DISTINCT FROM e.value->1->>'g' THEN (e.value->0->>'g')::bigint END AS g,
+				CASE WHEN e.value->0->>'p' IS DISTINCT FROM e.value->1->>'p' THEN (e.value->0->>'p')::bigint END AS p
+			FROM analysis.face_actions a, jsonb_each(a.changes->'faces') e WHERE a.kind IN ('` + FaceActMove + `', '` + FaceActUnlink + `')`
+	takenOutRows = `WHERE (x.g IS NOT NULL OR x.p IS NOT NULL) AND EXISTS (SELECT 1 FROM analysis.faces f WHERE f.face_id = x.face_id)
+		ON CONFLICT DO NOTHING`
+)
+
+// notRejectedMatch and notRejectedMerge leave out what our team rejected
+// before, and what a person took apart: a group with a face moved out of the
+// other, or no longer linked to that person. A match with a person merged
+// into this one counts as this one's, and a group merged into another as
+// that one.
+const (
+	// possibleFace proposes a face ($1) as a person's ($2), alike $3.
+	possibleFace = `INSERT INTO analysis.face_proposals (kind, face_id, person_id, score)
+		SELECT 'possible_match', x.face_id, x.person_id, $3 FROM (SELECT $1::bigint AS face_id, $2::bigint AS person_id) x
+		WHERE NOT EXISTS (SELECT 1 FROM analysis.face_proposals d WHERE d.state = 'rejected' AND d.kind = 'possible_match'
+			AND d.face_id = x.face_id AND (d.person_id = x.person_id
+				OR d.person_id IN (SELECT m.person_id FROM analysis.persons m WHERE m.merged_into = x.person_id)))
+		ON CONFLICT DO NOTHING`
 	notRejectedMatch = `NOT EXISTS (SELECT 1 FROM analysis.face_proposals d WHERE d.state = 'rejected' AND d.kind = 'possible_match'
 		AND d.group_id = x.group_id AND (d.person_id = x.person_id
-			OR d.person_id IN (SELECT m.person_id FROM analysis.persons m WHERE m.merged_into = x.person_id)))`
+			OR d.person_id IN (SELECT m.person_id FROM analysis.persons m WHERE m.merged_into = x.person_id)))
+		AND NOT EXISTS (SELECT 1 FROM analysis.faces f JOIN analysis.face_taken_out t USING (face_id) LEFT JOIN analysis.persons m ON m.person_id = t.person_id
+			WHERE f.group_id = x.group_id AND f.person_id IS DISTINCT FROM x.person_id AND x.person_id IN (t.person_id, m.merged_into))`
 	notRejectedMerge = `NOT EXISTS (SELECT 1 FROM analysis.face_proposals d WHERE d.state = 'rejected' AND d.kind = 'merge'
-		AND d.group_id = x.a AND d.other_group_id = x.b)`
+		AND d.group_id = x.a AND d.other_group_id = x.b)
+		AND NOT EXISTS (SELECT 1 FROM analysis.faces f JOIN analysis.face_taken_out t USING (face_id) JOIN analysis.face_groups o ON o.group_id = t.group_id
+			WHERE f.group_id IN (x.a, x.b) AND coalesce(o.merged_into, o.group_id) IN (x.a, x.b) AND coalesce(o.merged_into, o.group_id) <> f.group_id)`
 	// notOnePicture leaves out two groups with a face each in one picture:
 	// they are two people.
 	notOnePicture = `NOT EXISTS (SELECT 1 FROM analysis.faces p JOIN analysis.faces q ON q.sha256 = p.sha256
@@ -446,8 +486,9 @@ const (
 // ProposeFaces looks at the unknown groups changed since its last look:
 // a merge proposal for two groups whose centres are p.Merge alike and whose
 // faces are p.JoinMean alike on average (two groups of one face, or of
-// copies of one picture: p.JoinOne), unless one picture shows both, and a
-// possible match for a group (not linked) like a known person. Then
+// copies of one picture: p.JoinOne), unless one picture shows both or a
+// person took them apart, and a possible match for a group (not linked) like
+// a known person; open ones that no longer hold go stale. Then
 // one-face groups unseen for p.SingleDays leave the search index. It keeps
 // its work after every proposeBatch groups; two pods at it share the work.
 func (s *Store) ProposeFaces(ctx context.Context, p FaceMatchParams) (FaceProposalStats, error) {
@@ -510,6 +551,18 @@ func (s *Store) proposeGroups(ctx context.Context, p FaceMatchParams, ids []int6
 			return nil
 		}); err != nil || len(groups) == 0 {
 			return err
+		}
+		// Open suggestions about them that a person's hand, or a picture
+		// showing both, has settled since.
+		for _, q := range []string{
+			`SELECT proposal_id, group_id AS a, other_group_id AS b FROM analysis.face_proposals WHERE state = 'open' AND kind = 'merge'
+				AND (group_id = ANY($1) OR other_group_id = ANY($1))) x WHERE NOT (` + notRejectedMerge + ` AND ` + notOnePicture + `)`,
+			`SELECT proposal_id, group_id, person_id FROM analysis.face_proposals WHERE state = 'open' AND kind = 'possible_match'
+				AND group_id = ANY($1)) x WHERE NOT (` + notRejectedMatch + `)`,
+		} {
+			if _, err := tx.Exec(ctx, `UPDATE analysis.face_proposals SET state = 'stale' WHERE proposal_id IN (SELECT x.proposal_id FROM (`+q+`)`, groups); err != nil {
+				return fmt.Errorf("suggestions settled: %w", err)
+			}
 		}
 		tag, err := tx.Exec(ctx, `INSERT INTO analysis.face_proposals (kind, group_id, other_group_id, score)
 			SELECT 'merge', x.a, x.b, max(x.score) FROM (

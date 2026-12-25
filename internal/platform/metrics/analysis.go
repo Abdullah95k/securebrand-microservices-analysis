@@ -86,6 +86,8 @@ var (
 	AnalysisFacesMatched     = analysisCounter("faces_matched_total", "Faces matched (F3), by their group (joined: an unknown group; new: a new one) and person (linked: to a known person, auto_link on; possible: a possible match proposed; none).", "group", "person")
 	AnalysisFaceProposals    = analysisCounter("face_proposals_total", "Proposals for a person to decide, by kind (merge: two unknown groups alike; possible_match: a face or group like a known person).", "kind")
 	AnalysisFacesUnmatched   = analysisGauge("faces_unmatched", "Stored faces waiting for their group and person.")
+	AnalysisFacesRegrouped   = analysisCounter("faces_regrouped_total", "Faces of a regrouping (analysis.faces.match.regroup): released (waiting for the matcher again), back (put back in the group they were in), kept (not put back: a person's hand was on them or their group since).", "outcome")
+	AnalysisFacesRegroupLeft = analysisGauge("faces_regroup_left", "Faces in the unknown groups a regrouping, or putting one back, has still to do.")
 	AnalysisFacesSamePicture = analysisCounter("faces_same_picture_total", "Faces kept out of an unknown group they qualified for because it holds another face of their own picture: almost always two people, so a measure of how often the other joins are wrong.")
 	AnalysisFacesPublished   = analysisCounter("faces_published_total", "Face records written to the outbox, by topic (person, group, proposal, media; tombstone: a record whose row is gone, such as an erased person; tombstone_again: the same one sent a second time).", "topic")
 	AnalysisFacePublishQueue = analysisGauge("face_publish_queue", "Changed persons, groups and proposals waiting for the publish job (counted once per change).")

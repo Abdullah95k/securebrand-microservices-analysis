@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -233,5 +234,14 @@ func TestApplyFaceActions(t *testing.T) {
 	if err := ap.RefuseRecord(context.Background(), "00000000-0000-4000-8000-000000000008"); err != nil ||
 		f.classes["00000000-0000-4000-8000-000000000008"] != store.RefusedInvalid {
 		t.Fatalf("a record failing the contract: %v", err)
+	}
+}
+
+// Several faces in one move (contracts v1.19.0; v1.18.0's own check still
+// wants one).
+func TestMapMoveSeveral(t *testing.T) {
+	got, reason := Map(&portalv1.FaceAction{Action: portalv1.FaceActionType_FACE_ACTION_TYPE_MOVE, FaceIds: []string{"face:8", "face:9"}, FromGroupId: "fg:3"})
+	if reason != "" || got.Face != 8 || !slices.Equal(got.Faces, []int64{8, 9}) || got.FromGroup != 3 || !got.NewGroup {
+		t.Fatalf("%+v %q", got, reason)
 	}
 }

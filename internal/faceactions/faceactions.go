@@ -208,6 +208,9 @@ func Map(m *portalv1.FaceAction) (store.FaceAction, string) {
 		a.Kind, a.Person, a.IntoPerson = store.FaceActMergePersons, person, one("person:", m.GetTargetPersonId())
 	case portalv1.FaceActionType_FACE_ACTION_TYPE_MOVE:
 		a.Kind, a.Face = store.FaceActMove, first(faces)
+		if len(faces) > 1 {
+			a.Faces = faces
+		}
 		a.FromGroup, a.FromPerson = one("fg:", m.GetFromGroupId()), one("person:", m.GetFromPersonId())
 		a.Into, a.IntoPerson = one("fg:", m.GetTargetGroupId()), one("person:", m.GetTargetPersonId())
 		a.NewGroup = a.Into == 0 && a.IntoPerson == 0

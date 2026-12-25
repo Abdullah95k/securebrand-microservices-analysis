@@ -94,6 +94,9 @@ func TestFacesEndToEnd(t *testing.T) {
 	defer srv.Close()
 	e.cfg.Analysis.Faces.Enabled, e.cfg.Analysis.Faces.URL = true, srv.URL
 	e.cfg.Analysis.Faces.Match.Every = 200 * time.Millisecond
+	// A round put back and the next one asked for: with nothing stored
+	// before, both end at once and the matcher goes on.
+	e.cfg.Analysis.Faces.Match.RegroupBack, e.cfg.Analysis.Faces.Match.Regroup = 1, 2
 	e.cfg.Analysis.Faces.Actions.Enabled = true
 	e.cfg.Analysis.Faces.Actions.ConsumerGroup = fmt.Sprintf("analysis-face-actions-%d", rand.Int64N(1<<30))
 	crops := &bucket{objs: map[string][]byte{}}
