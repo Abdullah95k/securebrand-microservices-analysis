@@ -745,6 +745,7 @@ func (a *App) faceMatching(m config.FaceMatch) []func(context.Context) error {
 					ametrics.FacesPublished.WithLabelValues(topic).Add(float64(n))
 				}
 				ametrics.FacesPublished.WithLabelValues("tombstone").Add(float64(st.Tombstones))
+				ametrics.FacesPublished.WithLabelValues("tombstone_again").Add(float64(st.Repeated))
 				if st.Read < facePublishBatch {
 					break
 				}

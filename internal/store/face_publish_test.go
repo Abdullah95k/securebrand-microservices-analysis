@@ -6,6 +6,7 @@ import (
 	"math"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
@@ -306,6 +307,63 @@ func TestPublishFaces(t *testing.T) {
 	}
 	if again := takeFacePubs(t, s); len(again) != 0 {
 		t.Fatalf("after the erasure, a second round sent %d records", len(again))
+	}
+}
+
+// TestFaceTombstonesTwice: a tombstone goes out again once
+// tombstoneAgain has passed, and only once more, so Kafka closes the file
+// that holds the record before it; not for a key that has a record again.
+func TestFaceTombstonesTwice(t *testing.T) {
+	s := facesStore(t)
+	ctx := context.Background()
+	later := func() { // tombstoneAgain passes
+		t.Helper()
+		if _, err := s.DB.Exec(ctx, `UPDATE analysis.face_published SET again_at = again_at - $1::interval`, tombstoneAgain+time.Second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := mustAct(t, s, FaceAction{Kind: FaceActPersonAdd, Name: "Person One"}).Person
+	key := fmt.Sprintf("person:%d", p)
+	if m := lastPub(takeFacePubs(t, s), topics.AnalysisPersons, key); m == nil || m.msg == nil {
+		t.Fatalf("a new person: %+v", m)
+	}
+	mustAct(t, s, FaceAction{Kind: FaceActErasePerson, Person: p})
+	if m := lastPub(takeFacePubs(t, s), topics.AnalysisPersons, key); m == nil || m.msg != nil {
+		t.Fatalf("erased: %+v, want a tombstone", m)
+	}
+	if ps := takeFacePubs(t, s); len(ps) != 0 {
+		t.Fatalf("sent again at once: %+v", ps)
+	}
+	later()
+	if ps := takeFacePubs(t, s); len(ps) != 1 || ps[0].key != key || ps[0].topic != topics.AnalysisPersons || ps[0].msg != nil {
+		t.Fatalf("the second time: %+v, want one tombstone", ps)
+	}
+	later()
+	if ps := takeFacePubs(t, s); len(ps) != 0 {
+		t.Fatalf("a third time: %+v", ps)
+	}
+
+	// A media item gone, then back before the second tombstone is due: its
+	// new record stays.
+	contractFile(t, s, "fb:media:1", "image", FaceFile{Width: 100, Height: 100, Frames: 1})
+	if m := lastPub(takeMediaPubs(t, s), topics.AnalysisMediaFaces, "fb:media:1"); m == nil || m.msg == nil {
+		t.Fatalf("a media item: %+v", m)
+	}
+	if _, err := s.DB.Exec(ctx, `UPDATE analysis.media_jobs SET ack_format = 'none' WHERE media_id = 'fb:media:1'`); err != nil {
+		t.Fatal(err)
+	}
+	if m := lastPub(takeMediaPubs(t, s), topics.AnalysisMediaFaces, "fb:media:1"); m == nil || m.msg != nil {
+		t.Fatalf("the media item gone: %+v, want a tombstone", m)
+	}
+	if _, err := s.DB.Exec(ctx, `UPDATE analysis.media_jobs SET ack_format = $1 WHERE media_id = 'fb:media:1'`, core.AckContract); err != nil {
+		t.Fatal(err)
+	}
+	if m := lastPub(takeMediaPubs(t, s), topics.AnalysisMediaFaces, "fb:media:1"); m == nil || m.msg == nil {
+		t.Fatalf("the media item back: %+v", m)
+	}
+	later()
+	if ps := takeMediaPubs(t, s); len(ps) != 0 {
+		t.Fatalf("a record is out there, and a tombstone followed: %+v", ps)
 	}
 }
 

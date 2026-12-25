@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 25 December 2026, 15:05 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 25 December 2026, 15:20 (Iraq time).*
 
 ## Where it stands
 
@@ -1239,3 +1239,5 @@
 - **25 Dec, about 14:45 Iraq time: a picture whose face check fails while the budget is spent** now comes back after 2 minutes. Since #162 it waited 2 hours, so in a longer outage of the face server one close to its deadline could have run out.
 - **25 Dec, 14:49 Iraq time: the fix for failed face checks is merged** (#164, `c011365`). The master takes it in with Facebook's results and the second face worker.
 - **25 Dec, about 15:05 Iraq time: erasing a person reaches everything we hold about them.** The master asked (14:57) whether it reaches our copy of the portal's face actions, before the first one is ever sent (`actions.enabled` is off). It did for the person's own actions. Fixed now: people merged into the erased person kept their record and name; the account a person was seeded from stayed in the kept actions, also after that account's own erasure; and a face that staff had moved to somebody else was deleted with the first person. No data was affected: production only records erasures today, it doesn't apply them, and the portal's face actions are off.
+- **25 Dec, 15:07 Iraq time: that is merged** (#165, `be50db4`); the master takes it in this evening.
+- **25 Dec, about 15:20 Iraq time: a tombstone on the four face topics goes out twice,** the second 90 minutes after the first (migration 00057, `analysis.face_published.again_at`). Measured on Kafka 4.4.0: compaction never touches the newest file of a partition, so after one tombstone on a quiet topic the record before it, with the name, stays readable until something else is written. The master agreed (15:11) and gives these topics and `portal.face_actions.v1` `segment.ms` of an hour and `max.compaction.lag.ms` of a day. Next, also agreed: a person's number worked out from the portal's `person_ref`, so that reading `portal.face_actions.v1` again after a restore can't reach the wrong person; to be in before `actions.enabled`.
