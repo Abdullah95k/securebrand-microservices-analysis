@@ -259,7 +259,7 @@ func sendFaceRecord(ctx context.Context, tx pgx.Tx, topic, key string, msg proto
 		st.Unchanged++
 		return nil
 	}
-	version++
+	version = nextFaceVersion(version, now)
 	stampFaceRecord(msg, t.prefix+key, version, now)
 	if err := outbox(ctx, tx, t.topic, t.prefix+key, msg); err != nil {
 		return err
@@ -270,6 +270,15 @@ func sendFaceRecord(ctx context.Context, tx pgx.Tx, topic, key string, msg proto
 			again_at = NULL`,
 		topic, key, version, sum[:], now)
 	return err
+}
+
+// nextFaceVersion is a record's version after version (0: its first): one
+// more, and at least the time in minutes since 1970. Readers keep the
+// highest version of a key; after a restore from a backup, counted from
+// what the backup had, a key's next record, or the first of a number given
+// again, would lose to one sent before the restore.
+func nextFaceVersion(version int, now time.Time) int {
+	return max(version+1, int(now.Unix()/60))
 }
 
 // stampFaceRecord sets what the hash leaves out: the event ID ("<key>:<

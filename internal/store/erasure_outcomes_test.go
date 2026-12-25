@@ -301,7 +301,7 @@ func TestAnswerErasureResults(t *testing.T) {
 	erase(accountErasure("r-none", "tt:account:999", "tt:account:erased:r9"))
 	erase(core.PersonalErasure{RequestID: "p-none", Subject: core.ErasurePerson, SubjectID: "person:77"})
 	var person int64
-	if err := s.DB.QueryRow(ctx, `INSERT INTO analysis.persons (name) VALUES ('P') RETURNING person_id`).Scan(&person); err != nil {
+	if err := s.DB.QueryRow(ctx, `INSERT INTO analysis.persons (person_id, name) VALUES (7, 'P') RETURNING person_id`).Scan(&person); err != nil {
 		t.Fatal(err)
 	}
 	erase(core.PersonalErasure{RequestID: "p-done", Subject: core.ErasurePerson, SubjectID: fmt.Sprintf("person:%d", person)})

@@ -116,7 +116,7 @@ func TestErasePersonalAccount(t *testing.T) {
 	if _, err := s.UpsertAccountProfiles(ctx, []core.AccountProfile{{Account: subj, Bio: "my phone 0770", Version: 2}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.persons (name, account_id) VALUES ('Seeded', $1)`, erSubject); err != nil {
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.persons (person_id, name, account_id) VALUES (7, 'Seeded', $1)`, erSubject); err != nil {
 		t.Fatal(err)
 	}
 	held := erItem("tt:comment:9", core.KindComment, erPage, erOther, at, core.Account{ID: erOther}, subj)
@@ -409,7 +409,7 @@ func TestErasePersonalPerson(t *testing.T) {
 		t.Fatal(err)
 	}
 	var person int64
-	if err := s.DB.QueryRow(ctx, `INSERT INTO analysis.persons (name) VALUES ('P') RETURNING person_id`).Scan(&person); err != nil {
+	if err := s.DB.QueryRow(ctx, `INSERT INTO analysis.persons (person_id, name) VALUES (7, 'P') RETURNING person_id`).Scan(&person); err != nil {
 		t.Fatal(err)
 	}
 	g1, _, _ := groupOf(t, s, shas[0], 0)

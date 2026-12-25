@@ -124,7 +124,7 @@ func TestMatchFaces(t *testing.T) {
 
 	// A known person, with person 2's face as a reference.
 	var pid int64
-	if err := s.DB.QueryRow(ctx, `INSERT INTO analysis.persons (name) VALUES ('Person Two') RETURNING person_id`).Scan(&pid); err != nil {
+	if err := s.DB.QueryRow(ctx, `INSERT INTO analysis.persons (person_id, name) VALUES (7, 'Person Two') RETURNING person_id`).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.DB.Exec(ctx, `UPDATE analysis.faces SET reference = true, person_id = $1 WHERE sha256 = $2 AND idx = 1`, pid, shas[0]); err != nil {
@@ -169,7 +169,7 @@ func TestProposeFaces(t *testing.T) {
 		t.Fatalf("%+v %v", st, err)
 	}
 	var pid int64
-	if err := s.DB.QueryRow(ctx, `INSERT INTO analysis.persons (name) VALUES ('Person Five') RETURNING person_id`).Scan(&pid); err != nil {
+	if err := s.DB.QueryRow(ctx, `INSERT INTO analysis.persons (person_id, name) VALUES (7, 'Person Five') RETURNING person_id`).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
 	// Person five's reference face, kept out of the groups' way.

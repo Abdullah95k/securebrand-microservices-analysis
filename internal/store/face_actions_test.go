@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
@@ -378,13 +379,14 @@ func TestFaceEraseMergedPeople(t *testing.T) {
 		t.Fatalf("erased %v %v, want 3 person records and the 2 faces left to them", stats, err)
 	}
 	for q, want := range map[string]int{
-		`SELECT count(*) FROM analysis.persons WHERE name LIKE $1`:                                                                         0,
-		`SELECT count(*) FROM analysis.face_actions a WHERE a.targets::text LIKE $1 OR a.changes::text LIKE $1 OR a.note LIKE $1`:          0,
-		`SELECT count(*) FROM analysis.face_actions a WHERE $1 <> '' AND (a.targets::text || a.changes::text) LIKE '%fb:page:7%'`:          0,
-		`SELECT count(*) FROM analysis.face_actions WHERE $1 <> ''`:                                                                        7,
-		`SELECT count(*) FROM analysis.persons WHERE $1 <> '' AND name = 'Stays'`:                                                          1,
-		`SELECT count(*) FROM analysis.face_actions WHERE $1 <> '' AND targets->>'name' = 'Stays' AND note = 'about Stays'`:                1,
-		`SELECT count(DISTINCT key) FROM analysis.face_publish_queue WHERE $1 <> '' AND topic = 'person' AND key = ANY('{1,2,3}'::text[])`: 3,
+		`SELECT count(*) FROM analysis.persons WHERE name LIKE $1`:                                                                0,
+		`SELECT count(*) FROM analysis.face_actions a WHERE a.targets::text LIKE $1 OR a.changes::text LIKE $1 OR a.note LIKE $1`: 0,
+		`SELECT count(*) FROM analysis.face_actions a WHERE $1 <> '' AND (a.targets::text || a.changes::text) LIKE '%fb:page:7%'`: 0,
+		`SELECT count(*) FROM analysis.face_actions WHERE $1 <> ''`:                                                               7,
+		`SELECT count(*) FROM analysis.persons WHERE $1 <> '' AND name = 'Stays'`:                                                 1,
+		`SELECT count(*) FROM analysis.face_actions WHERE $1 <> '' AND targets->>'name' = 'Stays' AND note = 'about Stays'`:       1,
+		`SELECT count(DISTINCT key) FROM analysis.face_publish_queue WHERE $1 <> '' AND topic = 'person' AND key = ANY('` +
+			fmt.Sprintf("{%d,%d,%d}", first, second, live) + `'::text[])`: 3,
 	} {
 		if n := count(t, s, q, "%Gone%"); n != want {
 			t.Fatalf("%s: %d, want %d", q, n, want)
@@ -393,6 +395,96 @@ func TestFaceEraseMergedPeople(t *testing.T) {
 	if _, m, p := groupOf(t, s, shas[1], 0); m != FaceLinked || p == nil || *p != other {
 		t.Fatalf("the face moved to the other person: %q %v", m, p)
 	}
+}
+
+// TestPersonNumbers: a person's number comes from the DEFINE's person_ref,
+// so it is the same on another database; a number is given once: not to
+// another person_ref, nor again after the person was erased, nor when an
+// erasure named it before the DEFINE was read (after a restore).
+func TestPersonNumbers(t *testing.T) {
+	const ref = "0d3c7a52-6f0e-4c1b-9a77-2f1f4be0c9d1"
+	ctx := context.Background()
+	for range 2 {
+		s := facesStore(t)
+		mustAct(t, s, FaceAction{Kind: FaceActPersonAdd, Name: "Somebody"})
+		if p := mustAct(t, s, FaceAction{Kind: FaceActPersonAdd, Name: "Person One", PersonRef: ref}).Person; p != 5734437062649366 {
+			t.Fatalf("person %d, want the number of the person_ref", p)
+		}
+	}
+	s := facesStore(t)
+	s.ErasureMode, s.ErasureKey = config.ErasureApply, []byte(strings.Repeat("k", 32))
+	erase := func(request string, person int64) {
+		t.Helper()
+		if _, err := s.ErasePersonal(ctx, core.PersonalErasure{RequestID: request, Subject: core.ErasurePerson,
+			SubjectID: fmt.Sprintf("person:%d", person)}, ContractConsumer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conflict := func(what, ref string) {
+		t.Helper()
+		_, err := act(t, s, FaceAction{Kind: FaceActPersonAdd, Name: "Again", PersonRef: ref})
+		if FaceRefusalClass(err) != RefusedConflict {
+			t.Fatalf("%s: %v, want a conflict", what, err)
+		}
+	}
+	erase("p1", mustAct(t, s, FaceAction{Kind: FaceActPersonAdd, Name: "Person One", PersonRef: ref}).Person)
+	conflict("an erased person defined again", ref)
+	const unread = "00000000-0000-4000-8000-000000000001"
+	erase("p2", core.PersonNumber(unread))
+	conflict("a person erased before the definition was read", unread)
+	const taken = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.person_numbers (person_id) VALUES ($1)`, core.PersonNumber(taken)); err != nil {
+		t.Fatal(err)
+	}
+	conflict("a number that is another person's", taken)
+	if n := count(t, s, `SELECT count(*) FROM analysis.persons`); n != 0 {
+		t.Fatalf("%d people, want none", n)
+	}
+}
+
+// TestFaceActionOnLaterThings: an action read again after a restore, when
+// the face, group or proposal it names was made since it was taken (the
+// same number, given again to something else), is refused as not found and
+// changes nothing. One taken after they were made applies, also when the
+// portal's clock is a little behind.
+func TestFaceActionOnLaterThings(t *testing.T) {
+	s := facesStore(t)
+	ctx := context.Background()
+	shas := storePeople(t, s, []int{1}, []int{2}, []int{3})
+	if _, err := s.MatchFaces(ctx, testMatch, 100); err != nil {
+		t.Fatal(err)
+	}
+	g0, _, _ := groupOf(t, s, shas[0], 0)
+	g1, _, _ := groupOf(t, s, shas[1], 0)
+	face := faceID(t, s, shas[0])
+	person := mustAct(t, s, FaceAction{Kind: FaceActPersonAdd, Name: "Person One"}).Person
+	var prop int64
+	if err := s.DB.QueryRow(ctx, `INSERT INTO analysis.face_proposals (kind, group_id, person_id, score) VALUES ('possible_match', $1, $2, 0.5)
+		RETURNING proposal_id`, g0, person).Scan(&prop); err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now().Add(-time.Hour)
+	for what, a := range map[string]FaceAction{
+		"define a group":     {Kind: FaceActDefine, Group: g0, Name: "Wrong"},
+		"define a face":      {Kind: FaceActDefine, Faces: []int64{face}, Name: "Wrong"},
+		"link a face":        {Kind: FaceActLink, Face: face, Person: person},
+		"merge groups":       {Kind: FaceActMerge, Groups: []int64{g0}, Into: g1},
+		"not a face":         {Kind: FaceActNotFace, Faces: []int64{face}},
+		"accept a proposal":  {Kind: FaceActAccept, Proposal: prop},
+		"reject a proposal":  {Kind: FaceActReject, Proposal: prop},
+		"move to a new one":  {Kind: FaceActMove, Face: face, FromGroup: g0, NewGroup: true},
+		"unlink a group":     {Kind: FaceActUnlink, Group: g0},
+		"move into a person": {Kind: FaceActMove, Face: face, IntoPerson: person},
+	} {
+		a.At = before
+		if _, err := act(t, s, a); FaceRefusalClass(err) != RefusedNotFound || !strings.Contains(err.Error(), "made after") {
+			t.Fatalf("%s: %v, want it refused as not found", what, err)
+		}
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.faces WHERE person_id IS NOT NULL OR match <> 'unknown'`); n != 0 {
+		t.Fatalf("%d faces changed", n)
+	}
+	mustAct(t, s, FaceAction{Kind: FaceActLink, Group: g0, Person: person, At: time.Now().Add(-madeBeforeSlack / 2)})
 }
 
 // TestFaceEraseSeedAccount: erasing the account a person was seeded from

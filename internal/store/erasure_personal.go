@@ -695,6 +695,12 @@ func erasePerson(ctx context.Context, tx pgx.Tx, person int64) (map[string]int64
 	if err != nil {
 		return nil, err
 	}
+	// Their numbers are never given again, even to a DEFINE of one of them
+	// read after this.
+	if _, err := tx.Exec(ctx, `INSERT INTO analysis.person_numbers (person_id, erased_at) SELECT unnest($1::bigint[]), now()
+		ON CONFLICT (person_id) DO UPDATE SET erased_at = coalesce(analysis.person_numbers.erased_at, EXCLUDED.erased_at)`, people); err != nil {
+		return nil, err
+	}
 	var hasGroups bool
 	if err := tx.QueryRow(ctx, `SELECT to_regclass('analysis.face_groups') IS NOT NULL`).Scan(&hasGroups); err != nil {
 		return nil, err

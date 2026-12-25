@@ -280,6 +280,7 @@ func TestFBFacesPublished(t *testing.T) {
 	if media(ps) != 3 || groups != 3 {
 		t.Fatalf("%d media records and %d groups again, want 3 and 3", media(ps), groups)
 	}
+	first := ps["fb:media:"+fbPhoto].msg.(*analysisv1.MediaFaces).GetVersion()
 	for id, owner := range map[string][2]string{fbPhoto: {"fb:post:3", "post"}, fbComment: {"fb:comment:4", "comment"}, fbOwnPic: {"fb:account:9", "account"}} {
 		p := ps["fb:media:"+id]
 		if p == nil {
@@ -287,7 +288,7 @@ func TestFBFacesPublished(t *testing.T) {
 		}
 		m := p.msg.(*analysisv1.MediaFaces)
 		if m.GetMediaId() != "fb:media:"+id || m.GetOwnerId() != owner[0] || m.GetOwnerKind() != owner[1] || m.GetAccountId() != "fb:account:9" ||
-			m.GetPlatform() != "fb" || len(m.GetFaces()) != 1 || m.GetVersion() != 1 {
+			m.GetPlatform() != "fb" || len(m.GetFaces()) != 1 {
 			t.Fatalf("%s: %v", id, m)
 		}
 	}
@@ -312,8 +313,8 @@ func TestFBFacesPublished(t *testing.T) {
 	}
 	add(fbNoPost, 40)
 	ps = round()
-	if p := ps["fb:media:"+fbPhoto]; p == nil || p.msg == nil || p.msg.(*analysisv1.MediaFaces).GetVersion() != 2 || media(ps) != 1 {
-		t.Fatalf("off again: %d media records, the photo's %+v: want it alone, version 2", media(ps), p)
+	if p := ps["fb:media:"+fbPhoto]; p == nil || p.msg == nil || p.msg.(*analysisv1.MediaFaces).GetVersion() <= first || media(ps) != 1 {
+		t.Fatalf("off again: %d media records, the photo's %+v: want it alone, at a later version", media(ps), p)
 	}
 
 	// The page's erasure: its own picture's record is taken back, its post's

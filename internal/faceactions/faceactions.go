@@ -168,7 +168,7 @@ func id(prefix, s string) int64 {
 // Map turns a record that passed the contract into the engine's action,
 // or gives why it can't be taken (InvalidID).
 func Map(m *portalv1.FaceAction) (store.FaceAction, string) {
-	a := store.FaceAction{ID: m.GetActionId(), Actor: Actor(m), Note: strings.TrimSpace(m.GetReason())}
+	a := store.FaceAction{ID: m.GetActionId(), At: m.GetOccurredAt().AsTime(), Actor: Actor(m), Note: strings.TrimSpace(m.GetReason())}
 	bad := false
 	ids := func(prefix string, ss []string) []int64 {
 		var out []int64
