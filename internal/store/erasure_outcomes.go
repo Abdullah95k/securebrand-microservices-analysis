@@ -67,8 +67,12 @@ func holdPublishers(ctx context.Context, tx pgx.Tx) error {
 
 // recordWaits keeps what other jobs still have to finish for the erasure tx
 // applies: the days it marked, the face records it queued that went out
-// before, and the account's location if one went out.
-func recordWaits(ctx context.Context, tx pgx.Tx, e core.PersonalErasure, hash []byte) error {
+// before, and the location of each account erased (ids) if one went out.
+func (s *Store) recordWaits(ctx context.Context, tx pgx.Tx, requestID string, ids []string) error {
+	hashes := make([]string, len(ids))
+	for i, id := range ids {
+		hashes[i] = hex.EncodeToString(s.SubjectHash(id))
+	}
 	for _, q := range []struct {
 		kind, sql string
 		args      []any
@@ -78,11 +82,11 @@ func recordWaits(ctx context.Context, tx pgx.Tx, e core.PersonalErasure, hash []
 			JOIN analysis.face_published p ON p.topic = q.topic
 				AND p.key = CASE WHEN q.topic = 'media' AND q.key NOT LIKE '%:%' THEN 'fb:media:' || q.key ELSE q.key END
 			WHERE q.queued_at = now() AND p.hash IS NOT NULL`, nil},
-		{waitLocation, `SELECT $3::text WHERE EXISTS (SELECT 1 FROM analysis.location_published WHERE account_id = $4 AND hash IS NOT NULL)`,
-			[]any{hex.EncodeToString(hash), e.SubjectID}},
+		{waitLocation, `SELECT k.hash FROM unnest($3::text[], $4::text[]) AS k(hash, id)
+			JOIN analysis.location_published l ON l.account_id = k.id AND l.hash IS NOT NULL`, []any{hashes, ids}},
 	} {
 		if _, err := tx.Exec(ctx, `INSERT INTO analysis.erasure_waits (request_id, kind, ref) SELECT $1, $2, x.ref FROM (`+q.sql+`) AS x(ref)`,
-			append([]any{e.RequestID, q.kind}, q.args...)...); err != nil {
+			append([]any{requestID, q.kind}, q.args...)...); err != nil {
 			return fmt.Errorf("erasure waits: %s: %w", q.kind, err)
 		}
 	}
@@ -138,15 +142,19 @@ func (s *Store) RefuseInvalidErasure(ctx context.Context, e core.PersonalErasure
 	})
 }
 
-// refuseErasure keeps a request as refused: it isn't tried again, and its
-// subject's ID isn't kept.
+// refuseErasure keeps a request as refused: it isn't tried again, and none
+// of its subject's IDs is kept.
 func refuseErasure(ctx context.Context, tx pgx.Tx, e core.PersonalErasure, reason string) error {
 	_, err := tx.Exec(ctx, `INSERT INTO analysis.erasures (request_id, subject, mode, stats, event_id, platform, order_ref, received_at, refusal)
 		VALUES ($1, $2, 'refused', '{}', $3, $4, $5, now(), $6)
 		ON CONFLICT (request_id) DO UPDATE SET subject = EXCLUDED.subject, subject_key = NULL, mode = 'refused', event_id = EXCLUDED.event_id,
-			platform = EXCLUDED.platform, replacement_id = NULL, done_at = NULL, refusal = EXCLUDED.refusal, outbox_mark = NULL, answered_at = NULL`,
+			platform = EXCLUDED.platform, replacement_id = NULL, done_at = NULL, refusal = EXCLUDED.refusal, outbox_mark = NULL, answered_at = NULL,
+			subject_handle_sha256 = NULL`,
 		e.RequestID, e.Subject, nilIfEmpty(e.EventID), nilIfEmpty(e.Platform), nilIfEmpty(e.OrderRef), reason)
 	if err != nil {
+		return fmt.Errorf("refuse erasure %s: %w", e.RequestID, err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM analysis.erasure_ids WHERE request_id = $1`, e.RequestID); err != nil {
 		return fmt.Errorf("refuse erasure %s: %w", e.RequestID, err)
 	}
 	return nil
@@ -184,6 +192,7 @@ func (s *Store) AnswerErasures(ctx context.Context, limit int) (map[string]int, 
 		if _, err := tx.Exec(ctx, `UPDATE analysis.erasures e SET outbox_mark = (SELECT coalesce(max(id), 0) FROM analysis.outbox)
 			WHERE e.request_id = ANY($1) AND e.refusal IS NULL AND e.outbox_mark IS NULL
 				AND NOT EXISTS (SELECT 1 FROM analysis.erasure_waits w WHERE w.request_id = e.request_id)
+				AND NOT EXISTS (SELECT 1 FROM analysis.erasure_ids i WHERE i.request_id = e.request_id)
 				AND NOT EXISTS (SELECT 1 FROM analysis.face_crop_deletes c WHERE c.queued_at <= e.applied_at)`, ids); err != nil {
 			return err
 		}

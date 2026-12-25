@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	contracts "github.com/abdullah95k/securebrand-contracts"
 	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
 	discoveryv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/discovery/v1"
 
@@ -123,10 +124,17 @@ func (s *Store) UpsertCandidates(ctx context.Context, cs []core.Candidate) (int,
 	sort.Strings(keys)
 	n := 0
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		// Nor is an erased account a candidate again (D-098).
-		ids := make([]string, 0, len(keys))
+		// Nor is an erased account a candidate again (D-098), found by its
+		// ID or, on Facebook, by its handle.
+		handle := func(c core.Candidate) string {
+			if c.TargetPlatform != "fb" {
+				return ""
+			}
+			return handleID(contracts.FacebookHandleSHA256(c.Handle))
+		}
+		ids := make([]string, 0, 2*len(keys))
 		for _, k := range keys {
-			ids = append(ids, latest[k].AccountID)
+			ids = append(ids, latest[k].AccountID, handle(latest[k]))
 		}
 		sup, err := s.suppressions(ctx, tx, ids)
 		if err != nil {
@@ -135,7 +143,15 @@ func (s *Store) UpsertCandidates(ctx context.Context, cs []core.Candidate) (int,
 		b := &pgx.Batch{}
 		for _, k := range keys {
 			c := latest[k]
-			if _, erased := sup[c.AccountID]; erased {
+			_, erased := sup[c.AccountID]
+			if _, named := sup[handle(c)]; named && !erased {
+				pages, err := pagesOf(ctx, tx, []string{c.AccountID})
+				if err != nil {
+					return err
+				}
+				erased = !pages[c.AccountID]
+			}
+			if erased {
 				s.countReplaced("candidates", 1)
 				continue
 			}
@@ -418,9 +434,10 @@ func topicMatchRows(ts []*analysisv1.TopicMatch) []topicMatchRow {
 // puts a tombstone on analysis.candidate_score.v1 for each published one,
 // so the compacted topic forgets it too. It returns how many candidates
 // went.
-func eraseCandidates(ctx context.Context, tx pgx.Tx, accountID string) (int64, error) {
-	rows, err := tx.Query(ctx, `DELETE FROM analysis.candidates WHERE account_id = $1 OR resolved_account_id = $1
-		RETURNING candidate_key, version > 0`, accountID)
+func eraseCandidates(ctx context.Context, tx pgx.Tx, accountID, handleSHA256 string) (int64, error) {
+	rows, err := tx.Query(ctx, `DELETE FROM analysis.candidates k WHERE k.account_id = $1 OR k.resolved_account_id = $1
+			OR $2 <> '' AND k.target_platform = 'fb' AND `+handleHash("k.handle")+` = $2 AND NOT `+asPage("coalesce(k.resolved_account_id, k.account_id)")+`
+		RETURNING k.candidate_key, k.version > 0`, accountID, handleSHA256)
 	if err != nil {
 		return 0, err
 	}

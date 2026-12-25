@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
 )
 
 // TestChooseFaceGroup: two near faces in a group (one, for a one-face
@@ -212,6 +214,90 @@ func TestProposeFaces(t *testing.T) {
 	}
 	if n := count(t, s, `SELECT count(*) FROM analysis.faces WHERE group_id = $1 AND searchable`, g); n != 2 {
 		t.Fatalf("%d searchable faces in group %d, want 2", n, g)
+	}
+}
+
+// TestUndoReopensSuggestions: once the acceptance or the rejection of a
+// suggestion is undone, the same suggestion is open again, here and in its
+// record, with no trace of the decision; the jobs make no second one, and it
+// can be decided again.
+func TestUndoReopensSuggestions(t *testing.T) {
+	s := facesStore(t)
+	ctx := context.Background()
+	apart := testMatch
+	apart.Join, apart.Merge = 0.999, 1.1 // every face its own group, no merges
+	shas := storePeople(t, s, []int{1}, []int{1}, []int{5}, []int{5})
+	if st, err := s.MatchFaces(ctx, apart, 100); err != nil || st.New != 4 {
+		t.Fatalf("%+v %v", st, err)
+	}
+	var g [4]int64
+	for i, sha := range shas {
+		g[i], _, _ = groupOf(t, s, sha, 0)
+	}
+	mustAct(t, s, FaceAction{Kind: FaceActDefine, Group: g[0], Name: "Person One"})
+	if n, err := s.ProposePersons(ctx, apart); err != nil || n != 1 {
+		t.Fatalf("%d matches proposed (%v), want 1", n, err)
+	}
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.face_proposals (kind, group_id, other_group_id, score) VALUES ('merge', $1, $2, 0.6)`,
+		min(g[2], g[3]), max(g[2], g[3])); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"possible_match", "merge"} {
+		id := int64(count(t, s, `SELECT coalesce(max(proposal_id), 0) FROM analysis.face_proposals WHERE kind = $1 AND state = 'open'`, kind))
+		record := func(want analysisv1.FaceProposalState, decided bool) {
+			t.Helper()
+			err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+				recs, _, err := proposalRecords(ctx, tx, []int64{id})
+				if err != nil {
+					return err
+				}
+				m, _ := recs[id].(*analysisv1.FaceProposal)
+				if m.GetState() != want || (m.GetDecidedAt() != nil) != decided || !decided && m.GetDecidedByActionId() != "" {
+					t.Fatalf("%s: record %v", kind, m)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, d := range []struct {
+			act   string
+			state analysisv1.FaceProposalState
+		}{
+			{FaceActAccept, analysisv1.FaceProposalState_FACE_PROPOSAL_STATE_ACCEPTED},
+			{FaceActReject, analysisv1.FaceProposalState_FACE_PROPOSAL_STATE_REJECTED},
+			{FaceActAccept, analysisv1.FaceProposalState_FACE_PROPOSAL_STATE_ACCEPTED},
+		} {
+			mustAct(t, s, FaceAction{Kind: d.act, Proposal: id})
+			record(d.state, true)
+			mustAct(t, s, FaceAction{Kind: FaceActUndo, Undo: lastActionID()})
+			record(analysisv1.FaceProposalState_FACE_PROPOSAL_STATE_OPEN, false)
+			if _, err := s.ProposeFaces(ctx, apart); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.ProposePersons(ctx, apart); err != nil {
+				t.Fatal(err)
+			}
+			if n := count(t, s, `SELECT count(*) FROM analysis.face_proposals WHERE kind = $1`, kind); n != 1 {
+				t.Fatalf("%s, %s undone: %d suggestions, want the one", kind, d.act, n)
+			}
+		}
+		// Settled another way since: the rejection can't be undone until
+		// that is.
+		mustAct(t, s, FaceAction{Kind: FaceActReject, Proposal: id})
+		reject := lastActionID()
+		settle := FaceAction{Kind: FaceActMerge, Group: g[2], Into: g[3]}
+		if kind == "possible_match" {
+			settle = FaceAction{Kind: FaceActDefine, Group: g[1], Name: "Person Two"}
+		}
+		mustAct(t, s, settle)
+		settled := lastActionID()
+		_, err := act(t, s, FaceAction{Kind: FaceActUndo, Undo: reject})
+		refused(t, err, kind+" settled another way")
+		mustAct(t, s, FaceAction{Kind: FaceActUndo, Undo: settled})
+		mustAct(t, s, FaceAction{Kind: FaceActUndo, Undo: reject})
+		record(analysisv1.FaceProposalState_FACE_PROPOSAL_STATE_OPEN, false)
 	}
 }
 

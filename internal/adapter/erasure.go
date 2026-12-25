@@ -1,6 +1,8 @@
 package adapter
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"regexp"
 	"strings"
@@ -40,7 +42,7 @@ func knownPlatform(code string) bool {
 }
 
 // DecodeLifecycleErasure decodes a lifecycle.erasure.v1 record (contracts
-// v1.8.0, the owner's D-098). A tombstone (no value) gives nil. A record
+// v1.8.0 and v1.18.0, the owner's D-098). A tombstone (no value) gives nil. A record
 // that fails the contract's checks (conformance.Erasure) is an error, an
 // *InvalidErasure when it could be read: it is never applied, since what an
 // erasure deletes doesn't come back. Errors never carry the subject's ID.
@@ -53,7 +55,8 @@ func DecodeLifecycleErasure(value []byte) (*core.PersonalErasure, error) {
 		return nil, fmt.Errorf("lifecycle erasure: %w", err)
 	}
 	e := &core.PersonalErasure{EventID: m.GetEventId(), RequestID: m.GetRequestId(), Platform: m.GetPlatform(),
-		SubjectID: m.GetSubjectId(), ReplacementID: m.GetReplacementId(), OrderRef: m.GetOwnerOrderRef()}
+		SubjectID: m.GetSubjectId(), ReplacementID: m.GetReplacementId(), OrderRef: m.GetOwnerOrderRef(),
+		SubjectHandleHash: m.GetSubjectHandleSha256(), SubjectAliases: m.GetSubjectAliases()}
 	if t := m.GetRequestedAt(); t != nil {
 		e.RequestedAt = t.AsTime()
 	}
@@ -90,6 +93,9 @@ func DecodeLifecycleErasure(value []byte) (*core.PersonalErasure, error) {
 		return refuse("no requested_at")
 	case e.Subject == core.ErasureAccount && !accountErasure(e):
 		return refuse("an account needs <platform>:account:<id>, its platform and its replacement")
+	case !otherIDs(e):
+		return refuse(fmt.Sprintf("the handle's hash and the other IDs are a Facebook account's: the hash of a handle, and at most %d other IDs of its form, each once",
+			core.MaxErasureIDs))
 	case e.Subject == core.ErasurePerson && !personID.MatchString(e.SubjectID):
 		return refuse("a person is person:<n>")
 	case e.Subject == core.ErasurePerson && (e.Platform != "" || e.ReplacementID != ""):
@@ -97,6 +103,38 @@ func DecodeLifecycleErasure(value []byte) (*core.PersonalErasure, error) {
 	}
 	return e, nil
 }
+
+// otherIDs reports whether the handle's hash and the other IDs of the
+// person, where a request brings them (contracts v1.18.0), can be erased with
+// its subject: only a Facebook account has them, each ID has the subject's
+// own form and is there once, and the hash isn't that of no handle, which
+// everybody without one would have.
+func otherIDs(e *core.PersonalErasure) bool {
+	if e.SubjectHandleHash == "" && len(e.SubjectAliases) == 0 {
+		return true
+	}
+	const prefix = "fb:account:"
+	if e.Subject != core.ErasureAccount || e.Platform != "fb" || len(e.SubjectAliases) > core.MaxErasureIDs ||
+		e.SubjectHandleHash != "" && !handleSHA256.MatchString(e.SubjectHandleHash) || e.SubjectHandleHash == noHandle {
+		return false
+	}
+	seen := map[string]bool{e.SubjectID: true}
+	for _, id := range e.SubjectAliases {
+		if !strings.HasPrefix(id, prefix) || len(id) == len(prefix) || core.IsReplacementID(id) || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}
+
+var handleSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// noHandle is the hash of an empty handle.
+var noHandle = func() string {
+	h := sha256.Sum256([]byte("fb|handle|"))
+	return hex.EncodeToString(h[:])
+}()
 
 // orderRef starts the owner's order on every erasure (D-098).
 const orderRef = "D-098/"

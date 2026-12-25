@@ -60,7 +60,7 @@ func erasuresCmd(args []string) error {
 				return err
 			}
 			if stats["refused"] > 0 {
-				return fmt.Errorf("erasure %s refused: its replacement ID already stands for another subject; it has to be sent again with a new one", *request)
+				return fmt.Errorf("erasure %s refused: its replacement ID already stands for another subject, or more accounts have its handle than one person can; it has to be sent again, corrected", *request)
 			}
 			fmt.Printf("erasure %s applied: %v\n", *request, stats)
 			return nil

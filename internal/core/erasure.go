@@ -42,7 +42,18 @@ type PersonalErasure struct {
 	ReplacementID      string
 	OrderRef           string // "D-098/<request reference>"
 	RequestedAt        time.Time
+
+	// On Facebook an account's ID can be a code that is another one a day
+	// later (contracts v1.18.0). SubjectHandleHash is the hash of the
+	// person's handle (contracts.FacebookHandleSHA256); SubjectAliases are
+	// their other IDs. Each is erased like SubjectID, under the same
+	// replacement.
+	SubjectHandleHash string
+	SubjectAliases    []string
 }
+
+// MaxErasureIDs is the most other IDs one request may bring.
+const MaxErasureIDs = 5000
 
 // IsReplacementID reports whether an account ID is an erased account's
 // replacement ("<platform>:account:erased:<random>"): content under it is
@@ -73,6 +84,18 @@ func (it *Item) ReplaceAccount(old, rep string) bool {
 	n := len(it.Accounts)
 	it.Accounts = slices.DeleteFunc(it.Accounts, func(a Account) bool { return a.ID == old })
 	return changed || len(it.Accounts) != n
+}
+
+// ReplaceAuthor puts rep in place of the item's author, whoever this reading
+// says it is, with what the reading says about them. The item's source stays
+// as it is.
+func (it *Item) ReplaceAuthor(rep string) {
+	old := it.AuthorID
+	it.AuthorID, it.AuthorKey, it.AuthorIsSource = rep, []byte(rep), rep == it.SourceID
+	it.AuthorNameRead, it.AuthorLocation = false, nil
+	if old != it.SourceID {
+		it.Accounts = slices.DeleteFunc(it.Accounts, func(a Account) bool { return a.ID == old })
+	}
 }
 
 // AccountIDs are the account IDs an item names: its source, its author

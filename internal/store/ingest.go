@@ -98,19 +98,19 @@ type indexRow struct {
 	// from fbs's own topics (fb.*), which carry none.
 	version int64
 	thread  string
+	author  string
 }
 
 // takeWriter sets the writer of an item read again, in author_id and
 // author_key alike, from the parameter $n: the item keeps its first one,
-// unless it had none or the collector has put an erased account's
-// replacement in its place. On Facebook the ID of most commenters is a code
-// that is another one a day later (the master, 25 Dec): taken again, it
-// would part the two, so that an erasure misses the comment, and put an
-// erased writer's new code over the replacement.
+// unless it had none. On Facebook the ID of most commenters is a code that
+// is another one a day later (the master, 25 Dec): taken again, it would
+// part the two, so that an erasure misses the comment, and put an erased
+// writer's new code over the replacement. An erased account's replacement
+// does take the first one's place (Ingest).
 func takeWriter(n int) string {
-	const q = `$%[1]d::text IS NOT NULL AND (author_id IS NULL OR position(':account:erased:' IN $%[1]d::text) > 0)`
-	return fmt.Sprintf(`author_id = CASE WHEN `+q+` THEN $%[1]d::text ELSE author_id END,
-						author_key = CASE WHEN `+q+` THEN convert_to($%[1]d::text, 'UTF8') ELSE author_key END`, n)
+	return fmt.Sprintf(`author_id = coalesce(author_id, $%[1]d::text),
+						author_key = CASE WHEN author_id IS NULL AND $%[1]d::text IS NOT NULL THEN convert_to($%[1]d::text, 'UTF8') ELSE author_key END`, n)
 }
 
 // Ingest stores a batch of items: new items are inserted and queued (or
@@ -154,7 +154,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 		}
 		existing := map[string]indexRow{}
 		rows, err := tx.Query(ctx, `SELECT i.content_id, i.created_at, i.text_hash, i.state, i.visible, coalesce(c.content_version, 0),
-				coalesce(c.thread_id, '')
+				coalesce(c.thread_id, ''), coalesce(c.author_id, '')
 			FROM analysis.content_index i
 			LEFT JOIN analysis.content_items c ON c.created_at = i.created_at AND c.content_id = i.content_id
 			WHERE i.content_id = ANY($1) FOR UPDATE OF i`, ids)
@@ -164,7 +164,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 		for rows.Next() {
 			var id string
 			var r indexRow
-			if err := rows.Scan(&id, &r.createdAt, &r.textHash, &r.state, &r.visible, &r.version, &r.thread); err != nil {
+			if err := rows.Scan(&id, &r.createdAt, &r.textHash, &r.state, &r.visible, &r.version, &r.thread, &r.author); err != nil {
 				rows.Close()
 				return err
 			}
@@ -174,6 +174,12 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 		if err := rows.Err(); err != nil {
 			return err
 		}
+		kept, err := sameWriters(ctx, tx, items, existing)
+		if err != nil {
+			return err
+		}
+		st.Replaced += kept
+		s.countReplaced("items", kept)
 		b := &pgx.Batch{}
 		var adopt []*core.Item
 		var moved []itemKey
@@ -248,6 +254,18 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 					edges = append(edges, e)
 				}
 			}
+			again := false // published again below
+			if seen && core.IsReplacementID(it.AuthorID) && it.AuthorID != ex.author {
+				// Its writer was erased since: the replacement takes their
+				// place, whichever reading this is.
+				b.Queue(`UPDATE analysis.content_items SET author_id = $3, author_key = convert_to($3, 'UTF8')
+					WHERE created_at = $1 AND content_id = $2`, ex.createdAt, it.ContentID, it.AuthorID)
+				for _, table := range []string{"analyses", "entity_mentions"} {
+					b.Queue(`UPDATE analysis.`+table+` SET author_key = convert_to($3, 'UTF8')
+						WHERE created_at = $1 AND content_id = $2 AND author_key IS NOT NULL`, ex.createdAt, it.ContentID, it.AuthorID)
+				}
+				again = true
+			}
 			if seen && it.Version >= ex.version && it.MovedPost(ex.thread) {
 				// Sent again under its post's real ID, often as the same
 				// reading: it moves there, and its result is published
@@ -255,8 +273,11 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 				b.Queue(`UPDATE analysis.content_items SET thread_id = $4, parent_id = CASE WHEN parent_id = $3 THEN $4 ELSE parent_id END
 					WHERE created_at = $1 AND content_id = $2`, ex.createdAt, it.ContentID, ex.thread, it.ThreadID)
 				b.Queue(`UPDATE analysis.analysis_queue SET thread_id = $2 WHERE content_id = $1`, it.ContentID, it.ThreadID)
-				moved = append(moved, itemKey{createdAt: ex.createdAt, contentID: it.ContentID})
+				again = true
 				st.Moved++
+			}
+			if again {
+				moved = append(moved, itemKey{createdAt: ex.createdAt, contentID: it.ContentID})
 			}
 			if seen && it.FromContract() && ex.version > 0 && it.Version <= ex.version {
 				// The same reading again, or an older one (a redelivery, or a

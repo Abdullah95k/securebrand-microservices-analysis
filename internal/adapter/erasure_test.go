@@ -2,10 +2,14 @@ package adapter
 
 import (
 	"errors"
+	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	contracts "github.com/abdullah95k/securebrand-contracts"
 	"github.com/abdullah95k/securebrand-contracts/conformance"
 	lifecyclev1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/lifecycle/v1"
 	"google.golang.org/protobuf/proto"
@@ -40,7 +44,7 @@ func TestDecodeLifecycleErasure(t *testing.T) {
 	}
 	want := core.PersonalErasure{EventID: "e1", RequestID: "r1", Subject: core.ErasureAccount, Platform: "tt", SubjectID: "tt:account:123",
 		ReplacementID: "tt:account:erased:abc", OrderRef: "D-098/1", RequestedAt: time.Unix(1700000000, 0).UTC()}
-	if *e != want {
+	if !reflect.DeepEqual(*e, want) {
 		t.Fatalf("got %+v\nwant %+v", *e, want)
 	}
 	e, err = DecodeLifecycleErasure(lifecycleRecord(t, func(m *lifecyclev1.Erasure) {
@@ -112,5 +116,61 @@ func TestDecodeLifecycleErasure(t *testing.T) {
 	}
 	if _, err := DecodeLifecycleErasure([]byte{0xff, 0xff}); err == nil {
 		t.Error("garbage accepted")
+	}
+}
+
+// TestErasureOtherIDs: a Facebook account's request may bring the hash of
+// the person's handle and other IDs of the same form (contracts v1.18.0);
+// anything else in their place, or on another subject, is refused, exactly
+// where the contract's own check refuses it.
+func TestErasureOtherIDs(t *testing.T) {
+	hash := contracts.FacebookHandleSHA256("Some.One")
+	fb := func(hash string, ids ...string) func(*lifecyclev1.Erasure) {
+		return func(m *lifecyclev1.Erasure) {
+			m.Platform, m.SubjectId, m.ReplacementId = "fb", "fb:account:pfbidA", "fb:account:erased:abc"
+			m.SubjectHandleSha256, m.SubjectAliases = hash, ids
+		}
+	}
+	many := make([]string, core.MaxErasureIDs+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("fb:account:%d", i+1)
+	}
+	for name, c := range map[string]struct {
+		edit func(*lifecyclev1.Erasure)
+		want bool
+	}{
+		"neither":               {fb(""), true},
+		"both":                  {fb(hash, "fb:account:pfbidB", "fb:account:12"), true},
+		"as many as can be":     {fb("", many[1:]...), true},
+		"too many":              {fb("", many...), false},
+		"a handle":              {fb("some.one"), false},
+		"capitals":              {fb(strings.ToUpper(hash)), false},
+		"the hash of no handle": {fb("524c81e76b873b24c7c253e55cd2e6316c7f54660bb5f15389c763b884888180"), false},
+		"another platform's ID": {fb("", "tt:account:1"), false},
+		"a post":                {fb("", "fb:post:1"), false},
+		"a replacement":         {fb("", "fb:account:erased:x"), false},
+		"an empty ID":           {fb("", "fb:account:"), false},
+		"the subject":           {fb("", "fb:account:pfbidA"), false},
+		"one twice":             {fb("", "fb:account:1", "fb:account:1"), false},
+		"on TikTok, a hash":     {func(m *lifecyclev1.Erasure) { m.SubjectHandleSha256 = hash }, false},
+		"on TikTok, an ID":      {func(m *lifecyclev1.Erasure) { m.SubjectAliases = []string{"tt:account:1"} }, false},
+		"a person": {func(m *lifecyclev1.Erasure) {
+			m.SubjectType, m.SubjectId, m.Platform, m.ReplacementId = lifecyclev1.SubjectType_SUBJECT_TYPE_PERSON, "person:42", "", ""
+			m.SubjectHandleSha256 = hash
+		}, false},
+	} {
+		value := lifecycleRecord(t, c.edit)
+		var m lifecyclev1.Erasure
+		if err := proto.Unmarshal(value, &m); err != nil {
+			t.Fatal(err)
+		}
+		e, err := DecodeLifecycleErasure(value)
+		if (err == nil) != c.want || (conformance.Erasure(&m, conformance.Options{}) == nil) != c.want {
+			t.Errorf("%s: %v (the contract: %v), want accepted %v", name, err, conformance.Erasure(&m, conformance.Options{}), c.want)
+			continue
+		}
+		if c.want && (e.SubjectHandleHash != m.GetSubjectHandleSha256() || !slices.Equal(e.SubjectAliases, m.GetSubjectAliases())) {
+			t.Errorf("%s: %+v", name, *e)
+		}
 	}
 }
