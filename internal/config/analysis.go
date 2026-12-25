@@ -784,7 +784,28 @@ type AnalysisBudget struct {
 	// no cap only by an explicit choice, never by a missing setting.
 	AllowUnlimited bool `koanf:"allow_unlimited"`
 	// UrgentExempt lets urgent real-time work continue over budget.
-	UrgentExempt bool `koanf:"urgent_exempt"`
+	UrgentExempt bool         `koanf:"urgent_exempt"`
+	Spread       BudgetSpread `koanf:"spread"`
+}
+
+// BudgetSpread opens the day's caps hour by hour (the master, 25 Dec 2026).
+// Without it the day's money was spent within half an hour after midnight,
+// on what waited then, and what was published during the day waited for the
+// next one, urgent items too.
+type BudgetSpread struct {
+	// Enabled: each hour of the budget day opens a 24th of the caps of the
+	// comment, post, image, video and embed routes; what an hour leaves is
+	// there for the next.
+	Enabled bool `koanf:"enabled"`
+	// LateFrom: from this long after the day's start, what live items left
+	// over goes to the comment sample and to history (their shares of the
+	// caps no longer hold them back), and a route may go on past its own cap
+	// with what the other routes haven't used, inside daily_usd.
+	LateFrom time.Duration `koanf:"late_from"`
+	// UrgentShare: the part of the comment and post routes' open money that
+	// only urgent items may use, in [0, 1), so one that comes in after the
+	// hour's round needn't wait for the next hour.
+	UrgentShare float64 `koanf:"urgent_share"`
 }
 
 // AnalysisMedia configures image and video analysis.
@@ -1161,6 +1182,9 @@ func (a *Analysis) Validate() error {
 	}
 	if a.Budget.DailyUSD < 0 {
 		errs = append(errs, errors.New("analysis.budget.daily_usd must be >= 0"))
+	}
+	if sp := a.Budget.Spread; sp.LateFrom < 0 || sp.LateFrom > 24*time.Hour || sp.UrgentShare < 0 || sp.UrgentShare >= 1 {
+		errs = append(errs, fmt.Errorf("analysis.budget.spread: late_from %v must be between 0 and 24h and urgent_share %v in [0, 1)", sp.LateFrom, sp.UrgentShare))
 	}
 	if a.Media.Enabled && a.Media.Consumer == "" {
 		errs = append(errs, errors.New("analysis.media.consumer is required when media is enabled"))

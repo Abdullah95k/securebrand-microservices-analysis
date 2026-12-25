@@ -253,6 +253,17 @@ analysis:
     daily_usd: 0
     allow_unlimited: false
     urgent_exempt: true
+    # The caps open hour by hour, a 24th each, for the comment, post, image,
+    # video and embed routes, so what is published during the day is read the
+    # same day; what an hour leaves is there for the next. From late_from
+    # after midnight, what live items left over goes to the comment sample
+    # and history, and to routes past their own cap, inside daily_usd.
+    # urgent_share of the comment and post routes' open money is for urgent
+    # items only.
+    spread:
+      enabled: false
+      late_from: 22h
+      urgent_share: 0.1
   # Embeddings (D-086): analysed posts and comments as vectors, made by a
   # local model on the cluster's CPUs (the chart's embed server:
   # text-embeddings-inference with BAAI/bge-m3), kept with pgvector in

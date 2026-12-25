@@ -83,7 +83,7 @@ func New(st *store.Store, providers *registry.Registry, tax *taxonomy.Taxonomy, 
 		routeCaps[core.RouteEmbed] = cfg.Embed.DailyUSD
 	}
 	p.Budget = &Budget{Store: st, DailyUSD: cfg.Budget.DailyUSD, RouteUSD: routeCaps, UrgentExempt: cfg.Budget.UrgentExempt,
-		HistoryShare: cfg.History.BudgetShare}
+		HistoryShare: cfg.History.BudgetShare, Spread: cfg.Budget.Spread}
 	if cfg.Comments.SampleShare < 1 {
 		// The sample waits behind the comments always read (owner D-093).
 		p.Budget.SampleShare = cfg.Comments.SampleBudgetShare
@@ -818,9 +818,9 @@ func (p *Pipeline) RunGroup(ctx context.Context, g group, lane string) error {
 	}
 	b.req.ID = s.id.String()
 	est, worst := p.estimate(ctx, g.route, b, false)
-	if ok, err := p.Budget.Allow(ctx, g.route, est, g.urgent); err != nil || !ok {
+	if ok, err := p.Budget.AllowAt(ctx, g.route, est, g.priority); err != nil || !ok {
 		if err == nil {
-			err = p.Store.ReleaseUnsent(ctx, ids(g.items), g.route, 10*time.Minute)
+			err = p.Store.ReleaseUnsent(ctx, ids(g.items), g.route, p.Budget.Wait(g.route, 10*time.Minute))
 		}
 		return err
 	}

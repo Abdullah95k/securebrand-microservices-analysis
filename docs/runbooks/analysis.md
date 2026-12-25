@@ -568,6 +568,16 @@ A 401 in the logs means the key is missing or revoked.
   - **To see it:** `sb-analysis stats` prints today's spend per route as the budget counts it, against the caps: answered, the requests in flight at their estimate and at their worst case, and the **worst case** of the route and the day (real cost plus every request in flight missing the cache: the most the day can come to with output as measured). It also prints what new requests are priced at: output per item and the share of the prompt read from the cache, or the defaults.
   - **Output above the measure isn't bounded:** an answer can run to `max_tokens` (16,000). The measure follows it within the day.
 - **At the cap:** paid work pauses (items wait); urgent real-time items continue only if `analysis.budget.urgent_exempt` (off in production). The topic and entity curation wait too.
+- **The money over the day** (the master, 25 Dec; `analysis.budget.spread`, off by default). Without it, a day's money was spent within about half an hour after midnight on what waited then. What was published during the day waited for the next day, urgent items too.
+  - **On** (`enabled: true`): each hour of the Iraq day opens a 24th of the caps of comments, posts, images, videos and embeddings. What an hour leaves is there for the next. The keyword and curation jobs keep their whole line, and the day's cap stays a hard stop.
+  - **Who goes first in an hour:** urgent items, then new ones, then the comment sample, then history.
+    - `urgent_share` (0.1) of the open comment and post money is for urgent items only, and a batch round leaves what the urgent items waiting will cost.
+    - The sample may use `comments.sample_budget_share` and history `history.budget_share` of what has opened so far, not of the whole day. The rest stays for new items later in the day.
+  - **Late in the day** (`late_from`, 22 h after midnight): nothing is held back for later any more, so history gets what new items left. New posts and comments may also go past their own cap, with what other routes haven't used of the day so far. An hour later images, videos, the sample and history may too. Embeddings never may: their queue doesn't get empty.
+  - **Pictures and videos** held by the budget come back when the next hour opens, those whose faces are already known too (without this setting: after 2 hours). So the hour's money goes to the newest files of all.
+  - **A round claims what the open money pays for** at the measured cost of an item, and a quarter more, instead of `batch.max_items`. Batch prices stay. Smaller batches could read less of the prompt from the cache: watch the cache share in `sb-analysis stats`.
+  - **Turn it on before midnight.** On a day whose caps are already spent, nothing more is sent until the hours opened have caught up with the spend.
+  - **To see it:** a route with this hour's part spent logs `analysis: batch round skipped: the budget is spent for today, or for this hour`. `sb_analysis_budget_paused` is 1 only when the day's money is spent, not an hour's.
 - **To look:** `sb_analysis_spent_today_usd`, `sb_analysis_cost_usd_total` by model and route, or `make analysis-status`.
 - **To change:** set the budget in the config and restart the analysis containers. A new day starts at 00:00 Iraq time.
 

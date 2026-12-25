@@ -1306,3 +1306,9 @@
   - **Changed: every platform gets the same money**, for comments and posts. Until now, when the money ended inside a round, it had all gone to the platform waiting longest ([runbook](runbooks/analysis.md), "A round shares its claim across platforms"). The caps stay as they are. No setting, no migration.
   - **Proposed to the master, not built:** spread the day's money over the hours; keep taking comments in when the queue is full, and hold the ordinary ones unread; share pictures and videos by platform too.
   - **To watch:** Kafka keeps comments for 7 days. What waits longer than that never reaches the analysis. It stays in ClickHouse.
+- **25 Dec, 22:24 Iraq time: the master agreed** to all of it: the same money for every platform, the money over the day, an intake that never stops, and then pictures and videos by platform. `urgent_exempt` stays off, and the amount stays $10.
+  - **Measured by the master:** 1.57 million items wait, about 95% of them history. About 18,600 were published in the last 48 hours. The intake of comments has been paused since about 13:50, so the earliest loss would be on 1 January at 13:50.
+- **25 Dec, 22:32 Iraq time: the same money for every platform is merged** (#175, `2a3eeca`).
+- **25 Dec, about 22:40 Iraq time: the day's money opens hour by hour** (`analysis.budget.spread`, off by default; [runbook](runbooks/analysis.md#budget)). Urgent items go first, then new ones; history gets what is left. Late in the day a route may use what the others left. The $10 stays a hard stop.
+  - **Played through in a test** (a model of a day, not production): with an evening peak and a history without end, new items waited at most 20 minutes, history got about $3, and the day ended at $9.96.
+  - **Next:** the intake that never stops.

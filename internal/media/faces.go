@@ -185,13 +185,19 @@ func (w *Worker) facesKnown(ctx context.Context, j core.MediaJob) (bool, error) 
 const facesHold = 2 * time.Hour
 
 // budgetHold is how long a file waits for the day's budget before it is
-// looked at again; never past midnight, when the budget starts again.
+// looked at again; never past midnight, when the budget starts again, nor
+// past the next hour when the budget opens by the hour (pipeline.Budget.Wait):
+// the hour's money then goes to the newest files of all.
 func (w *Worker) budgetHold(j core.MediaJob) time.Duration {
-	if !w.facesOn(j) {
-		return 10 * time.Minute
+	route, hold := core.RouteImage, 10*time.Minute
+	if j.IsVideo() {
+		route = core.RouteVideo
 	}
-	now := time.Now()
-	return min(facesHold, w.P.Store.DayStart(now).AddDate(0, 0, 1).Sub(now)+time.Second)
+	if w.facesOn(j) {
+		now := time.Now()
+		hold = min(facesHold, w.P.Store.DayStart(now).AddDate(0, 0, 1).Sub(now)+time.Second)
+	}
+	return w.P.Budget.Wait(route, hold)
 }
 
 // findFaces looks for the faces in an image the worker holds (img: the

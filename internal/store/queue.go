@@ -614,6 +614,16 @@ func (s *Store) ReleaseUnsent(ctx context.Context, ids []string, route string, d
 	return err
 }
 
+// UrgentWaiting counts the route's urgent entries no request carries yet, up
+// to limit.
+func (s *Store) UrgentWaiting(ctx context.Context, route string, limit int) (int, error) {
+	var n int
+	err := s.DB.QueryRow(ctx, `SELECT count(*) FROM (SELECT 1 FROM analysis.analysis_queue
+		WHERE lane = $1 AND route = $2 AND priority = $3 AND request_id IS NULL LIMIT $4) q`,
+		core.LaneRealtime, route, core.PriorityUrgent, limit).Scan(&n)
+	return n, err
+}
+
 // Enqueue adds queue entries (re-analysis, escalation, audit).
 func (s *Store) Enqueue(ctx context.Context, items []core.Item, route, lane string, priority int, reason string) (int64, error) {
 	if len(items) == 0 {
@@ -765,6 +775,9 @@ type RouteMeasure struct {
 	// (cache-read tokens over cache-read and cache-write tokens), 0 when
 	// none was recorded.
 	CacheHit float64
+	// BatchUSD and RealtimeUSD are what an item cost in each lane, 0 when
+	// the lane answered none.
+	BatchUSD, RealtimeUSD float64
 }
 
 // RouteMeasures is, by route, the measure of the requests answered since
@@ -773,7 +786,9 @@ type RouteMeasure struct {
 func (s *Store) RouteMeasures(ctx context.Context, t time.Time) (map[string]RouteMeasure, error) {
 	rows, err := s.DB.Query(ctx, `SELECT route, count(*), sum(output_tokens)::float8 / sum(items),
 			coalesce(sum(coalesce(cache_read_tokens, 0))::float8 /
-				nullif(sum(coalesce(cache_read_tokens, 0) + coalesce(cache_write_tokens, 0)), 0), 0)::float8
+				nullif(sum(coalesce(cache_read_tokens, 0) + coalesce(cache_write_tokens, 0)), 0), 0)::float8,
+			coalesce(sum(cost_usd) FILTER (WHERE lane = 'batch') / sum(items) FILTER (WHERE lane = 'batch' AND cost_usd IS NOT NULL), 0)::float8,
+			coalesce(sum(cost_usd) FILTER (WHERE lane = 'realtime') / sum(items) FILTER (WHERE lane = 'realtime' AND cost_usd IS NOT NULL), 0)::float8
 		FROM analysis.provider_requests
 		WHERE created_at >= $1 AND status = 'done' AND output_tokens IS NOT NULL AND items > 0
 		GROUP BY route HAVING count(*) >= $2`, t, MinMeasuredRequests)
@@ -785,7 +800,7 @@ func (s *Store) RouteMeasures(ctx context.Context, t time.Time) (map[string]Rout
 	for rows.Next() {
 		var route string
 		var m RouteMeasure
-		if err := rows.Scan(&route, &m.Requests, &m.OutPerItem, &m.CacheHit); err != nil {
+		if err := rows.Scan(&route, &m.Requests, &m.OutPerItem, &m.CacheHit, &m.BatchUSD, &m.RealtimeUSD); err != nil {
 			return nil, err
 		}
 		out[route] = m

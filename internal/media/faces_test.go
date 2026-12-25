@@ -410,6 +410,30 @@ func TestWorkerFacesOnceWithoutSHA(t *testing.T) {
 	}
 }
 
+// TestWorkerFacesHeldUntilTheHour: with the budget opening by the hour, a file
+// whose faces are known comes back when the next hour opens.
+func TestWorkerFacesHeldUntilTheHour(t *testing.T) {
+	st, f, _, _, calls, run, _ := fbFiles(t, func(c *config.Analysis) {
+		c.Budget.DailyUSD, c.Budget.Spread = 10, config.BudgetSpread{Enabled: true, LateFrom: 24 * time.Hour}
+		r := c.Routes[core.RouteImage]
+		r.DailyUSD = 1
+		c.Routes[core.RouteImage] = r
+	})
+	ctx := context.Background()
+	if _, err := st.DB.Exec(ctx, `INSERT INTO analysis.provider_requests (request_id, route, lane, provider, model, items, status, cost_usd)
+		VALUES (gen_random_uuid(), 'image', 'realtime', 'fake', 'm', 1, 'done', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	run("photo", "fb:post:1", "fb:page:9", "photo", "")
+	var at time.Time
+	if err := st.DB.QueryRow(ctx, `SELECT not_before FROM analysis.media_jobs WHERE media_id = 'photo'`).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	if h := time.Until(at); h > time.Hour+time.Second || at.Sub(st.DayStart(at))%time.Hour > 5*time.Second || f.count() != 1 || calls() != 0 {
+		t.Fatalf("back in %v at %v, %d face calls, %d vision calls: want the next full hour, 1, 0", h, at, f.count(), calls())
+	}
+}
+
 // TestWorkerFacesUnavailableBeforeBudget: the face server down while a file
 // waits for the budget: the file comes back for its faces in minutes, not
 // after the budget's wait, without losing a try.

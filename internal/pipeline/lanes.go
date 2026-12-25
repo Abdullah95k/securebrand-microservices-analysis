@@ -169,14 +169,14 @@ func (p *Pipeline) SubmitBatches(ctx context.Context) error {
 // topUp adds to a round's claim each claimed thread's other waiting
 // comments, and each claimed page's other waiting short posts (posts on
 // the comment route, grouped by page), up to grouping.max_items a thread
-// or page and batch.top_up_items in all, threads first: a claim of the
+// or page and limit in all, threads first: a claim of the
 // oldest items holds one or two items of most threads and pages, and
 // Groups packs only what was claimed. Items retried after a fault of their
 // own answer (sent alone) don't take part, nor does the post route (long
 // posts pack together whatever their page). The platforms' threads and pages
 // take turns (byTurns), so the limit doesn't go to one platform.
-func (p *Pipeline) topUp(ctx context.Context, route string, claimed []store.Claimed) ([]store.Claimed, error) {
-	limit, per := p.Cfg.Batch.TopUpItems, p.Cfg.Grouping.MaxItems
+func (p *Pipeline) topUp(ctx context.Context, route string, claimed []store.Claimed, limit int) ([]store.Claimed, error) {
+	per := p.Cfg.Grouping.MaxItems
 	if limit <= 0 || per <= 1 || route == core.RoutePost {
 		return claimed, nil
 	}
@@ -260,15 +260,59 @@ func (p *Pipeline) submitLease() time.Duration {
 	return 15 * time.Minute
 }
 
+// keepForUrgent keeps back what the route's waiting urgent items will cost,
+// so a batch round takes nothing from them when the next hour opens. They
+// are sent in real time, at twice a batch's price until it is measured.
+func (p *Pipeline) keepForUrgent(ctx context.Context, route string) error {
+	if !p.Budget.spreads(route) {
+		return nil
+	}
+	n, err := p.Store.UrgentWaiting(ctx, route, p.Cfg.Batch.MaxItems)
+	if err != nil {
+		return err
+	}
+	m := p.Budget.Measure(ctx, route)
+	per := m.RealtimeUSD
+	if per == 0 {
+		per = 2 * m.BatchUSD
+	}
+	p.Budget.KeepForUrgent(route, float64(n)*per)
+	return nil
+}
+
+// minRound is the fewest items a round claims, whatever money is open.
+const minRound = 200
+
+// roundSize is how many items a round of the route claims at most, and how
+// many more it tops them up with. With the caps opened hour by hour it is
+// what the open money pays for at the measured cost of an item, and a
+// quarter more: claiming 20,000 to send 1,500 and give the rest back, six
+// times an hour, would be work for nothing.
+func (p *Pipeline) roundSize(ctx context.Context, route string) (int, error) {
+	most := max(p.Cfg.Batch.MaxItems, p.Cfg.Batch.TopUpItems)
+	per := p.Budget.Measure(ctx, route).BatchUSD
+	if !p.Budget.spreads(route) || per <= 0 {
+		return most, nil
+	}
+	left, err := p.Budget.Left(ctx, route)
+	if err != nil {
+		return 0, err
+	}
+	return int(min(max(1.25*left/per, minRound), float64(most))), nil
+}
+
 func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) error {
 	batcher, hasBatch := p.Providers.Batcher(prov)
+	if err := p.keepForUrgent(ctx, route); err != nil {
+		return err
+	}
 	// A route whose day (or the day's total) is already spent claims
 	// nothing: building and releasing a round's requests would cost the
 	// database for no request.
 	if spent, err := p.Budget.Exhausted(ctx, route); err != nil {
 		return err
 	} else if spent {
-		slog.Info("analysis: batch round skipped: the budget is spent for today", "route", route)
+		slog.Info("analysis: batch round skipped: the budget is spent for today, or for this hour", "route", route)
 		return nil
 	}
 	ctx, err := p.withinShares(ctx, route)
@@ -278,7 +322,11 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 	// Shared across the platforms waiting, so a new collector's items
 	// aren't held behind an older backlog, and the recently published first
 	// (store.ClaimShared).
-	claimed, err := p.Store.ClaimShared(ctx, core.LaneBatch, route, p.Cfg.Batch.MaxItems, p.submitLease(), p.Cfg.Batch.RecentFirst)
+	size, err := p.roundSize(ctx, route)
+	if err != nil {
+		return err
+	}
+	claimed, err := p.Store.ClaimShared(ctx, core.LaneBatch, route, min(size, p.Cfg.Batch.MaxItems), p.submitLease(), p.Cfg.Batch.RecentFirst)
 	if err != nil {
 		return err
 	}
@@ -294,7 +342,7 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 		slog.Info("analysis: batch round", "route", route, "claimed", first, "items", len(claimed),
 			"requests_sent", sentRequests, "batches", batches, "seconds", int(p.now().Sub(start).Seconds()))
 	}()
-	if claimed, err = p.topUp(ctx, route, claimed); err != nil {
+	if claimed, err = p.topUp(ctx, route, claimed, min(size, p.Cfg.Batch.TopUpItems)); err != nil {
 		// What was claimed goes back now rather than waiting for its lease.
 		return errors.Join(err, p.Store.ReleaseUnsent(context.WithoutCancel(ctx), ids(claimedItems(claimed)), route, 0))
 	}
@@ -340,7 +388,7 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 	// whole round is built, and a stopped round loses at most one batch's
 	// work.
 	var reqs []pending
-	size := max(p.Cfg.Batch.MaxRequests, 1)
+	perBatch := max(p.Cfg.Batch.MaxRequests, 1)
 	// handled are the claimed items already started as a request (sent or
 	// not) or released (over budget).
 	handled := map[string]bool{}
@@ -449,7 +497,7 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 		id := uuid.New()
 		b.req.ID = id.String()
 		est, worst := p.estimate(ctx, route, b, true)
-		allowed, err := p.Budget.Allow(ctx, route, est, false)
+		allowed, err := p.Budget.AllowAt(ctx, route, est, g.priority)
 		if err != nil {
 			return giveBack(err)
 		}
@@ -461,7 +509,7 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 			for _, r := range queue.rest() {
 				rest = append(rest, ids(r.items)...)
 			}
-			if err := p.Store.ReleaseUnsent(ctx, rest, route, 10*time.Minute); err != nil {
+			if err := p.Store.ReleaseUnsent(ctx, rest, route, p.Budget.Wait(route, 10*time.Minute)); err != nil {
 				return giveBack(err)
 			}
 			for _, cid := range rest {
@@ -482,7 +530,7 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 			handled[cid] = true
 		}
 		reqs = append(reqs, pending{row: row, req: b.req, g: g})
-		if len(reqs) >= size {
+		if len(reqs) >= perBatch {
 			if done, err := send(queue.rest()); done || err != nil {
 				return err
 			}
