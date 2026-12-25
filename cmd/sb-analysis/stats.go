@@ -5,13 +5,16 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/adapter"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/app"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
@@ -48,6 +51,12 @@ func statsCmd(args []string) error {
 		}
 		if r.Spend, err = a.Store.SpendByRoute(ctx, a.Store.DayStart(time.Now())); err != nil {
 			return err
+		}
+		r.Shares = map[string]map[string]float64{}
+		for _, route := range []string{core.RouteComment, core.RoutePost} {
+			if r.Shares[route], err = a.Store.SpendByPlatform(ctx, route, a.Store.DayStart(time.Now())); err != nil {
+				return err
+			}
 		}
 		if r.Measures, err = a.Store.RouteMeasures(ctx, time.Now().Add(-24*time.Hour)); err != nil {
 			return err
@@ -211,6 +220,13 @@ func printRequests(b *strings.Builder, r store.PlatformReport) {
 			}
 			fmt.Fprintf(b, "  %s: $%.2f%s (answered $%.2f; %d requests in flight expected at $%.2f, $%.2f at worst); worst case $%.2f; new requests priced with %s\n",
 				s.Route, s.Counted, routeCap, s.Done, s.Requests, s.InFlight, s.InFlightMax, s.Worst, priced)
+			if by := r.Shares[s.Route]; len(by) > 0 {
+				var parts []string
+				for _, code := range slices.Sorted(maps.Keys(by)) {
+					parts = append(parts, fmt.Sprintf("%s $%.2f", adapter.PlatformName(code), by[code]))
+				}
+				fmt.Fprintf(b, "    by platform: %s\n", strings.Join(parts, ", "))
+			}
 		}
 	}
 	pages := "not started yet"

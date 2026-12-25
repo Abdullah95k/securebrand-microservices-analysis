@@ -1298,3 +1298,11 @@
   - **The counting (#173) keeps the handle's hash now, not the name.** **`bd1f920` must not go live alone:** its rows would have to be converted. The commit after it is the one to take.
   - Erasures are still only recorded in production. Nothing is deleted by this change.
 - **25 Dec, about 18:50 Iraq time: undoing a rejected suggestion didn't open it again** (found by the client session's question). The undo said it was done, but the suggestion stayed rejected, unless a face had changed with it. Now it is open again, for matches and merges, and the undo is refused if the question was settled another way since. Face actions are off in production, so nobody met this.
+- **25 Dec, 19:03 Iraq time: the erasure under all IDs is merged** (#174, `92b7777`). The master pinned it at 19:50 together with the portal's face actions. Erasures are still only recorded.
+- **25 Dec, about 22:10 Iraq time: women and men (the owner's D-131, point 1): counted, nothing built.** By their own words or by first names, the share of women can't be told: the two ways disagree by far, so no share is shown.
+  - **What could work** is comparing the mood of writers with a woman's name and with a man's name, for topics with at least 200 of each. In November that was 41 topics on TikTok and 4 on Facebook. YouTube and Instagram give no names.
+  - **Next:** first a normal month of TikTok, then a reader checks 500 names. No work until then.
+- **25 Dec, about 22:20 Iraq time: the AI has read no TikTok comment on the new server** (found by the master). Two reasons: the day's comment money is spent within about half an hour after midnight, and the intake of comments is paused because 1.5 million items wait.
+  - **Changed: every platform gets the same money**, for comments and posts. Until now, when the money ended inside a round, it had all gone to the platform waiting longest ([runbook](runbooks/analysis.md), "A round shares its claim across platforms"). The caps stay as they are. No setting, no migration.
+  - **Proposed to the master, not built:** spread the day's money over the hours; keep taking comments in when the queue is full, and hold the ordinary ones unread; share pictures and videos by platform too.
+  - **To watch:** Kafka keeps comments for 7 days. What waits longer than that never reaches the analysis. It stays in ClickHouse.

@@ -726,6 +726,30 @@ func (s *Store) SpendByRoute(ctx context.Context, t time.Time) ([]RouteSpend, er
 	return out, rows.Err()
 }
 
+// SpendByPlatform is a route's spend since t by platform code, counted as
+// SpendByRoute counts it, for the routes whose requests carry items of one
+// platform each (comments and posts).
+func (s *Store) SpendByPlatform(ctx context.Context, route string, t time.Time) (map[string]float64, error) {
+	rows, err := s.DB.Query(ctx, `SELECT split_part(content_ids[1], ':', 1), coalesce(sum(coalesce(cost_usd, est_cost_usd)), 0)::float8
+		FROM analysis.provider_requests
+		WHERE created_at >= $1 AND route = $2 AND status <> 'failed' AND cardinality(content_ids) > 0
+		GROUP BY 1`, t, route)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]float64{}
+	for rows.Next() {
+		var code string
+		var usd float64
+		if err := rows.Scan(&code, &usd); err != nil {
+			return nil, err
+		}
+		out[code] = usd
+	}
+	return out, rows.Err()
+}
+
 // MinMeasuredRequests is the least number of answered requests a route
 // needs since a time before RouteMeasures gives its measure.
 const MinMeasuredRequests = 100
