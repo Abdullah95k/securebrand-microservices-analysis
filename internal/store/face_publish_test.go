@@ -654,7 +654,7 @@ func TestWithdrawnPersonHasNoName(t *testing.T) {
 	s := facesStore(t)
 	ctx := context.Background()
 	strict := testMatch
-	strict.Join = 0.999
+	strict.Join, strict.JoinOne = 0.999, 0.999
 	shas := storePeople(t, s, []int{1}, []int{5})
 	if _, err := s.MatchFaces(ctx, strict, 100); err != nil {
 		t.Fatal(err)

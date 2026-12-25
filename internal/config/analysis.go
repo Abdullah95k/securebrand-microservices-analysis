@@ -198,11 +198,20 @@ type FaceMatch struct {
 	Possible float64 `koanf:"possible"`
 	AutoLink bool    `koanf:"auto_link"`
 	// Join: a face joins the unknown group of its nearest faces when at
-	// least two of its Neighbours nearest in that group (one, for a group
-	// of one face) and the group's centre are this alike; else it starts
-	// a new group. Two groups whose centres are Merge alike are proposed
-	// for a merge, never merged by themselves.
-	Join       float64 `koanf:"join"`
+	// least two of its Neighbours nearest in that group are this alike to
+	// it, and all the group's faces JoinMean on average; else it starts a
+	// new group. JoinOne: for a group of one face (or of copies of one
+	// picture), where a single likeness decides. It never joins a group
+	// holding another face of its own picture. Join and JoinOne are set for
+	// 100,000 stored faces and rise by JoinRise for each tenfold above that:
+	// strangers above a fixed line grow with the faces.
+	Join     float64 `koanf:"join"`
+	JoinOne  float64 `koanf:"join_one"`
+	JoinMean float64 `koanf:"join_mean"`
+	JoinRise float64 `koanf:"join_rise"`
+	// Merge: two groups whose centres are this alike, and their faces
+	// JoinMean on average, are proposed for a merge (two groups of one face
+	// from JoinOne), never merged by themselves.
 	Merge      float64 `koanf:"merge"`
 	Neighbours int     `koanf:"neighbours"`
 	// SingleDays: a group of one face not seen for this long leaves the
@@ -1221,9 +1230,9 @@ func (a *Analysis) Validate() error {
 		errs = append(errs, errors.New("analysis.faces.actions needs consumer_group when enabled"))
 	}
 	if m := a.Faces.Match; a.Faces.Enabled && (m.Possible <= 0 || m.Possible > m.Link || m.Link > 1 || m.Join <= 0 || m.Join > 1 ||
-		m.Merge <= 0 || m.Merge > 1 || m.Neighbours < 1 || m.Neighbours > 100 || m.SingleDays < 1 || m.Batch < 1 || m.Batch > 10000 ||
-		m.Every <= 0 || m.ProposeEvery <= 0) {
-		errs = append(errs, errors.New("analysis.faces.match needs 0 < possible <= link <= 1, join and merge above 0 up to 1, neighbours 1 to 100, single_days >= 1, batch 1 to 10000, every > 0 and propose_every > 0 when faces are enabled"))
+		m.JoinOne < m.Join || m.JoinOne > 1 || m.JoinMean < 0 || m.JoinMean > 1 || m.JoinRise < 0 || m.JoinRise > 0.5 || m.Merge <= 0 || m.Merge > 1 ||
+		m.Neighbours < 1 || m.Neighbours > 100 || m.SingleDays < 1 || m.Batch < 1 || m.Batch > 10000 || m.Every <= 0 || m.ProposeEvery <= 0) {
+		errs = append(errs, errors.New("analysis.faces.match needs 0 < possible <= link <= 1, join and merge above 0 up to 1, join_one from join up to 1, join_mean 0 to 1, join_rise 0 to 0.5, neighbours 1 to 100, single_days >= 1, batch 1 to 10000, every > 0 and propose_every > 0 when faces are enabled"))
 	}
 	if k := a.Keywords; k.File != "" {
 		if _, ok := a.Providers[k.Route.Provider]; !ok {

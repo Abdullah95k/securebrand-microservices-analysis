@@ -332,15 +332,22 @@ analysis:
     # tens of thousands a day). 0: commenters' pictures aren't checked.
     avatar_daily_cap: 200000
     # Known people and unknown groups (F3, design note section 4).
-    # Cosine similarities between faces of one embedder; SFace's own
-    # "same person" line is 0.363, these start cautious until the
-    # calibration (about 500 labelled pairs) sets them.
+    # Cosine similarities between faces of one embedder. The join lines
+    # were measured on 26 Dec on the 133,538 faces then stored (15 million
+    # random pairs): at 0.45, the first guess, a face had about 70
+    # strangers above the line; at 0.62 about one face in 9 has one, at
+    # 0.70 about one in 300. The price: about half of a person's pairs of
+    # photos are below 0.62, so one person can have several groups. The
+    # owner: rather that than two people in one group.
     match:
       link: 0.50          # to a known person's reference face: linked (with auto_link)
       possible: 0.40      # from here: a possible match for a person to confirm
       auto_link: false    # the master: possible matches only until the calibration
-      join: 0.45          # an unknown group: 2 of its 10 nearest in it, and its centre
-      merge: 0.55         # two groups' centres: a merge proposed, never done alone
+      join: 0.62          # an unknown group: 2 of the face's 10 nearest are in it...
+      join_mean: 0.45     # ...and the face is this alike to all its faces on average
+      join_one: 0.70      # a group of one face (or of copies of one picture)
+      join_rise: 0.05     # join and join_one rise this much per tenfold of faces above 100,000
+      merge: 0.65         # two groups' centres (and join_mean between their faces): a merge proposed, never done alone
       neighbours: 10
       single_days: 90     # a one-face group unseen this long leaves the search index
       batch: 200          # faces matched per round, a round every `every`

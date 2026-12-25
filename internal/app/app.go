@@ -708,8 +708,9 @@ func (a *App) faceCrops(fc config.AnalysisFaces) media.Crops {
 // group, REQ-028 F3) and the proposals job, in the media role with faces
 // on. Each runs on one pod at a time (advisory locks).
 func (a *App) faceMatching(m config.FaceMatch) []func(context.Context) error {
-	p := store.FaceMatchParams{Link: float32(m.Link), Possible: float32(m.Possible), Join: float32(m.Join), Merge: float32(m.Merge),
-		AutoLink: m.AutoLink, Neighbours: m.Neighbours, SingleDays: m.SingleDays}
+	p := store.FaceMatchParams{Link: float32(m.Link), Possible: float32(m.Possible), Join: float32(m.Join), JoinOne: float32(m.JoinOne),
+		JoinMean: float32(m.JoinMean), JoinRise: float32(m.JoinRise),
+		Merge: float32(m.Merge), AutoLink: m.AutoLink, Neighbours: m.Neighbours, SingleDays: m.SingleDays}
 	match := func(ctx context.Context) error {
 		return Every(ctx, "face-match", m.Every, func(ctx context.Context) error {
 			// Round after round while a whole batch was waiting.
@@ -792,6 +793,7 @@ func countFaceMatches(st store.FaceMatchStats) {
 	for k, n := range st.Outcomes {
 		ametrics.FacesMatched.WithLabelValues(k[0], k[1]).Add(float64(n))
 	}
+	ametrics.FacesSamePicture.WithLabelValues().Add(float64(st.SamePicture))
 	ametrics.FaceProposals.WithLabelValues("merge").Add(float64(st.MergeProposals))
 	ametrics.FaceProposals.WithLabelValues("possible_match").Add(float64(st.Possible))
 }
