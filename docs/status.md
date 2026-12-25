@@ -1230,3 +1230,4 @@
 - **25 Dec, about 14:05 Iraq time: two faults found while checking for that, fixed before faces go on and before erasures are applied:**
   - **Erasures missed the files fbs announces itself.** They are stored under another form of the account's ID. Nothing was lost or leaked: production only records requests.
   - **Files waiting for the budget would have been downloaded again and again with faces on.** We dropped the fingerprint fbs sends with each file, and a waiting file came back every 10 minutes, before the last of about 300,000 had their turn.
+  - **Faces on, but not able to start** (the bucket missing, say): commenters' pictures now wait. Before, they were acknowledged, and their collector then deletes them unchecked.

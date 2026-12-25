@@ -347,6 +347,36 @@ func TestWorkerFacesOfFacebookPictures(t *testing.T) {
 	}
 }
 
+// TestWorkerAvatarHeldWithoutFaces: faces on in the settings but not set up
+// (no bucket, say): a commenter's picture waits rather than being
+// acknowledged, which would delete it unchecked. Near its deadline, or with
+// faces off, it is acknowledged.
+func TestWorkerAvatarHeldWithoutFaces(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		on    bool
+		left  time.Duration
+		state string
+	}{{"on", true, 72 * time.Hour, "pending"}, {"on, near its deadline", true, 30 * time.Minute, "skipped"}, {"off", false, 72 * time.Hour, "skipped"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, w, f, _, _, calls := facesSetup(t, 1, func(c *config.Analysis) { c.Faces.Enabled, c.Faces.AvatarDailyCap = tc.on, 5 })
+			w.Faces, w.Crops = nil, nil
+			ctx := context.Background()
+			j := &core.MediaJob{MediaID: "person", OwnerContentID: "fb:page:77", Platform: "facebook", SourceID: "fb:page:77", Kind: "profile_pic",
+				Role: "profile_picture", Bucket: "b", Key: "person", AckFormat: core.AckFB, DeleteAfter: time.Now().Add(tc.left)}
+			if _, err := st.InsertMediaJobs(ctx, []*core.MediaJob{j}, "analysis"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Once(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if s, tries, later := jobState(t, st, "person"); s != tc.state || (s == "pending" && (tries != 0 || !later)) || f.count() != 0 || calls() != 0 {
+				t.Fatalf("%s, %d tries, later %v, %d face calls, %d vision calls: want %s, 0 calls", s, tries, later, f.count(), calls(), tc.state)
+			}
+		})
+	}
+}
+
 // TestWorkerFacesOnceWithoutSHA: a file queued without its SHA-256, with
 // the budget spent, is fetched once for its faces. It then stays away longer
 // than the usual ten minutes, so the others get their turn, but not past

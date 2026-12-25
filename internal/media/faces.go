@@ -71,6 +71,18 @@ func (w *Worker) facesOn(core.MediaJob) bool {
 	return w.Faces != nil && w.Crops != nil
 }
 
+// facesMissing reports whether faces are on in the settings but couldn't be
+// set up at start (no bucket, or no analysis.faces). A commenter's picture
+// then waits: acknowledged, its collector deletes it, and its faces are the
+// only thing it is kept for.
+func (w *Worker) facesMissing(j core.MediaJob) bool {
+	return w.P.Cfg.Faces.Enabled && w.P.Cfg.Faces.AvatarDailyCap > 0 && !w.facesOn(j)
+}
+
+// facesMissingRetry is how long such a picture waits before it is looked at
+// again.
+const facesMissingRetry = 10 * time.Minute
+
 // frameSide is the size a video's frames are taken at: analysis.faces.
 // frame_side with faces on (the vision call gets them shrunk to media.
 // video.frame_side), else media.video.frame_side.
