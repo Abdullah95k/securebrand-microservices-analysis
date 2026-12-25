@@ -83,6 +83,9 @@ type PlatformReport struct {
 	// Comments received and in the analysed share, by platform
 	// (CommentSampleCounts).
 	Sample []CommentSample
+	// LeftOut are the comments of the sample held unread now because the
+	// queue was full, by platform (CommentsLeftOut).
+	LeftOut map[string]int64
 	// The queue now by route and tries (QueueTriesNow).
 	Tries []QueueTries
 	// Today's spend by route as the budget counts it (SpendByRoute from

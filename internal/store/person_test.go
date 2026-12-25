@@ -158,7 +158,7 @@ func TestDiscoveryCountsPeopleNotCodes(t *testing.T) {
 	for _, it := range []*core.Item{held, heldNone} {
 		it.ThreadID, it.ParentID, it.ObservedAt = "fb:post:1", "fb:post:1", at
 		b := &pgx.Batch{}
-		if err := queueHold(b, it); err != nil {
+		if err := queueHold(b, it, false); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.DB.SendBatch(ctx, b).Close(); err != nil {

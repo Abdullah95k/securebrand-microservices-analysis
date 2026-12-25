@@ -25,6 +25,8 @@ var (
 	AnalysisUndecodable       = analysisCounter("records_undecodable_total", "Input records that could not be decoded.", "topic")
 	AnalysisTombstones        = analysisCounter("tombstones_skipped_total", "Input records with no value (a tombstone: the collector withdrew the record's key), skipped.", "topic")
 	AnalysisIngestPaused      = analysisGauge("ingest_paused", "1 while new comments wait in Kafka because the analysis queue is full (analysis.backpressure); posts keep flowing.")
+	AnalysisCommentsHolding   = analysisGauge("comments_holding", "1 while the analysis queue is full and old comments of the sample are held unread instead of queued (analysis.backpressure.hold_comments).")
+	AnalysisCommentsLeftOut   = analysisCounter("comments_left_out_total", "Comments of the sample held unread because the queue was full, by platform; one sent again counts again (sb-analysis stats counts each once).", "platform")
 	AnalysisIngestPostsPaused = analysisGauge("ingest_posts_paused", "1 while new posts wait in Kafka too, the queue being at its much higher post cap (analysis.backpressure.max_queue_posts).")
 
 	// Analysis.

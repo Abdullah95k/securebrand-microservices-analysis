@@ -30,6 +30,9 @@ type Plan struct {
 	Looked    bool
 	Names     []int64
 	ReadNames []int64
+	// NoRoom: the queue is full, so a comment that only the sample would
+	// read is held unread instead (analysis.backpressure.hold_comments).
+	NoRoom bool
 }
 
 // Planner decides an item's route, lane and priority.
@@ -58,6 +61,9 @@ type IngestStats struct {
 	// and held unread (analysis.comment_holds) while always_top is set,
 	// else not stored.
 	NotSampled int
+	// LeftOut counts those of them that are in the sample and were held for
+	// want of room in the queue (Plan.NoRoom).
+	LeftOut int
 	// Reads counts the comments stored to be read, by reason (core.ReadBrand,
 	// ReadHot, ReadTop, ReadSample).
 	Reads map[string]int
@@ -324,6 +330,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 					first = !held
 				}
 				byName := s.NamesLimit > 0 && len(pl.ReadNames) > 0
+				leftOut := pl.NoRoom && inSample && s.CommentTop > 0 && it.ThreadID != ""
 				extra := false
 				switch {
 				case seen:
@@ -343,7 +350,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 					continue // no longer to be read
 				case inSample && byName:
 					read = core.ReadBrand // read either way: no part of the day's limit
-				case inSample:
+				case inSample && !leftOut:
 					read = core.ReadSample
 					if share < 1 && pl.Priority == core.PriorityNormal {
 						// The sample waits behind the comments always read.
@@ -363,11 +370,14 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 						}
 					}
 					st.NotSampled++
+					if leftOut {
+						st.LeftOut++
+					}
 					if first {
 						byNames.counts.add(pl.Names, true)
 					}
 					if s.CommentTop > 0 && it.ThreadID != "" {
-						if err := queueHold(b, it); err != nil {
+						if err := queueHold(b, it, leftOut); err != nil {
 							return err
 						}
 						if byName && now.Sub(it.CreatedAt) < time.Duration(s.NamesHeldDays)*24*time.Hour {
@@ -506,7 +516,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 					nilIfEmpty(it.Text), nilIfEmpty(it.LangHint), it.Hashtags, it.MediaIDs, skip, now, textnorm.SpansToInts(it.RemoveSpans),
 					it.Version, it.Depth, nilIfEmpty(it.AuthorID), nilIfEmpty(it.Captions), nilIfEmpty(it.CaptionsLang),
 					nilIfEmpty(it.CaptionsSource), nilIfEmpty(read))
-				if it.ReadAs != "" {
+				if it.ReadAs != "" || read != "" && it.Kind != core.KindPost { // it may have been held before
 					b.Queue(`UPDATE analysis.comment_holds SET read_at = now() WHERE content_id = $1 AND read_at IS NULL`, it.ContentID)
 				}
 				b.Queue(`INSERT INTO analysis.content_index (content_id, created_at, text_hash, state) VALUES ($1,$2,$3,$4)

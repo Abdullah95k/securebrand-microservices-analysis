@@ -226,3 +226,71 @@ func TestClaimLiveOnly(t *testing.T) {
 		t.Fatalf("plain claim: %d %v", len(cs), err)
 	}
 }
+
+// TestCommentsLeftOut: with no room in the queue (Plan.NoRoom) a comment of
+// the sample is held unread and counted once; a brand comment is queued as
+// ever. Left out, it is read when it reaches its post's top, or when it
+// comes again with room, and then no longer counts.
+func TestCommentsLeftOut(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	s.CommentShare, s.CommentTop = 0.10, 1
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	room := false
+	noRoom := func(it *core.Item) Plan {
+		p := plan(it)
+		p.NoRoom = !room
+		if it.Text == "زين العراق" {
+			p.Read = core.ReadBrand
+		}
+		return p
+	}
+	out, first := outOfSample("fb:comment:l", 0.10, 1)
+	_, second := outOfSample("fb:comment:m", 0.10, 0)
+	_, brand := outOfSample("fb:comment:n", 0.10, 0)
+	send := func(id, text string, score int64) IngestStats {
+		t.Helper()
+		st, err := s.Ingest(ctx, []*core.Item{counted(comment(id, text, at, "u"+id), score)}, noRoom)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	leftOut := func(want int64) {
+		t.Helper()
+		n, err := s.CommentsLeftOut(ctx)
+		if err != nil || n["facebook"] != want {
+			t.Fatalf("left out %v (%v), want %d", n, err, want)
+		}
+	}
+	for _, id := range []string{first, second, second} { // the second sent twice
+		if st := send(id, "تعليق عادي", 0); st.New != 0 || st.NotSampled != 1 || st.LeftOut != 1 {
+			t.Fatalf("no room: %+v, want it held and left out", st)
+		}
+	}
+	if st := send(out[0], "تعليق اخر", 0); st.NotSampled != 1 || st.LeftOut != 0 {
+		t.Fatalf("outside the sample: %+v, want it held, not left out", st)
+	}
+	if st := send(brand, "زين العراق", 0); st.New != 1 || st.Reads[core.ReadBrand] != 1 {
+		t.Fatalf("brand comment with no room: %+v, want it read", st)
+	}
+	leftOut(2)
+
+	// The first climbs to its post's top: read.
+	if _, err := s.UpsertCommentCounts(ctx, []core.CommentCounts{{ContentID: first, PostID: "fb:post:1", Platform: "facebook",
+		Score: 9, ObservedAt: at.Add(time.Minute)}}); err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.RankComments(ctx, 1, 1, 10, noRoom)
+	if err != nil || run.Read["facebook"][core.ReadTop] != 1 {
+		t.Fatalf("rank %+v (%v), want the first read as top", run, err)
+	}
+	leftOut(1)
+
+	// The second comes again with room: read by the sample.
+	room = true
+	if st := send(second, "تعليق عادي", 0); st.New != 1 || st.Reads[core.ReadSample] != 1 {
+		t.Fatalf("with room: %+v, want it read by the sample", st)
+	}
+	leftOut(0)
+}

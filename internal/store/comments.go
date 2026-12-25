@@ -43,24 +43,41 @@ func queueRank(b *pgx.Batch, c core.CommentCounts) {
 // queueHold queues a held comment: the latest observation (version, then
 // observed time) wins, and its post goes on the work list, in case its
 // counts already place it among the top. The same one sent again under
-// another post moves it (refilePosts).
-func queueHold(b *pgx.Batch, it *core.Item) error {
+// another post moves it (refilePosts). leftOut: it is in the sample, and
+// held for want of room in the queue.
+func queueHold(b *pgx.Batch, it *core.Item, leftOut bool) error {
 	rec, err := json.Marshal(it)
 	if err != nil {
 		return fmt.Errorf("hold %s: %w", it.ContentID, err)
 	}
 	b.Queue(`WITH h AS (
-			INSERT INTO analysis.comment_holds (content_id, created_at, platform, post_id, source_id, author_key, version, observed_at, item)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			INSERT INTO analysis.comment_holds (content_id, created_at, platform, post_id, source_id, author_key, version, observed_at, item, left_out)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $11)
 			ON CONFLICT (content_id) DO UPDATE SET created_at = EXCLUDED.created_at, post_id = EXCLUDED.post_id,
 				source_id = EXCLUDED.source_id, author_key = EXCLUDED.author_key, version = EXCLUDED.version,
-				observed_at = EXCLUDED.observed_at, item = EXCLUDED.item, status = 'visible', updated_at = now()
+				observed_at = EXCLUDED.observed_at, item = EXCLUDED.item, status = 'visible', updated_at = now(),
+				left_out = analysis.comment_holds.left_out OR EXCLUDED.left_out
 			WHERE (EXCLUDED.version, EXCLUDED.observed_at) > (analysis.comment_holds.version, analysis.comment_holds.observed_at)
 				OR $10 AND EXCLUDED.version = analysis.comment_holds.version AND EXCLUDED.post_id <> analysis.comment_holds.post_id
 			RETURNING post_id)
 		INSERT INTO analysis.comment_rank_todo (post_id) SELECT post_id FROM h ON CONFLICT (post_id) DO NOTHING`,
-		it.ContentID, it.CreatedAt, it.Platform, it.ThreadID, it.SourceID, nilIfEmptyBytes(it.AuthorKey), it.Version, it.ObservedAt, rec, !it.Misfiled())
+		it.ContentID, it.CreatedAt, it.Platform, it.ThreadID, it.SourceID, nilIfEmptyBytes(it.AuthorKey), it.Version, it.ObservedAt, rec, !it.Misfiled(), leftOut)
 	return nil
+}
+
+// CommentsLeftOut counts, by platform, the comments of the sample held
+// unread for want of room in the queue and not read since. Read-only.
+func (s *Store) CommentsLeftOut(ctx context.Context) (map[string]int64, error) {
+	rows, err := s.DB.Query(ctx, `SELECT platform, count(*) FROM analysis.comment_holds
+		WHERE left_out AND read_at IS NULL AND status = 'visible' GROUP BY 1`)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]int64{}
+	var platform string
+	var n int64
+	_, err = pgx.ForEachRow(rows, []any{&platform, &n}, func() error { out[platform] = n; return nil })
+	return out, err
 }
 
 // UpsertCommentCounts keeps comments' counts that came without their text

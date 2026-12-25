@@ -766,6 +766,11 @@ type AnalysisBackpressure struct {
 	MaxQueuePosts    int64         `koanf:"max_queue_posts"`
 	ResumeQueuePosts int64         `koanf:"resume_queue_posts"`
 	CheckEvery       time.Duration `koanf:"check_every"`
+	// HoldComments: comments never wait in Kafka. At MaxQueue those of the
+	// sample that are history are held unread instead of queued, at
+	// MaxQueuePosts all of the sample; comments always read (brand, hot,
+	// urgent) are queued as ever (the master, 25 Dec 2026).
+	HoldComments bool `koanf:"hold_comments"`
 }
 
 // AnalysisRateLimit shares the providers' rps limits through valkey.
@@ -1179,6 +1184,9 @@ func (a *Analysis) Validate() error {
 	if b := a.Backpressure; b.MaxQueuePosts < 0 || b.MaxQueuePosts > 0 && (b.MaxQueuePosts <= b.MaxQueue || b.ResumeQueuePosts < 0 ||
 		b.ResumeQueuePosts >= b.MaxQueuePosts) {
 		errs = append(errs, errors.New("analysis.backpressure: max_queue_posts must be 0 (off) or above max_queue, resume_queue_posts between 0 and below it"))
+	}
+	if a.Backpressure.HoldComments && a.Comments.AlwaysTop <= 0 {
+		errs = append(errs, errors.New("analysis.backpressure.hold_comments needs analysis.comments.always_top above 0 (without it no comment is held)"))
 	}
 	if a.Budget.DailyUSD < 0 {
 		errs = append(errs, errors.New("analysis.budget.daily_usd must be >= 0"))

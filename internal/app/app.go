@@ -212,6 +212,16 @@ const (
 // (owner D-093).
 func (a *App) RankComments(ctx context.Context) error {
 	c := a.Cfg.Analysis.Comments
+	// At the post cap nothing more is queued that can wait: the work list
+	// keeps the posts (analysis.backpressure.hold_comments).
+	if bp := a.Cfg.Analysis.Backpressure; bp.HoldComments && bp.MaxQueuePosts > 0 {
+		if n, err := a.Store.QueueDepth(ctx); err != nil {
+			return err
+		} else if n >= bp.MaxQueuePosts {
+			slog.Info("analysis: comments not ranked while the queue is at the post cap", "waiting", n)
+			return nil
+		}
+	}
 	var posts, read, raised int
 	for range rankPasses {
 		run, err := a.Store.RankComments(ctx, c.AlwaysTop, c.TopMinScore, rankPosts, a.Pipeline.Plan)
@@ -283,7 +293,7 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 				lists = l
 			}
 			c, err := ingest.New(ingest.Config{Kafka: a.Kafka, Group: cfg.ConsumerGroup, Decoder: dec,
-				Store: a.Store, Plan: a.Pipeline.Plan, Media: cfg.Media.Enabled, Consumer: cfg.Media.Consumer, Gate: gate, PostGate: postGate,
+				Store: a.Store, Plan: a.Pipeline.Plan, Media: cfg.Media.Enabled, Consumer: cfg.Media.Consumer, Gate: gate, PostGate: postGate, HoldComments: bp.HoldComments,
 				Location: lists})
 			if err != nil {
 				return nil, err

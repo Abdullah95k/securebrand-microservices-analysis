@@ -209,11 +209,15 @@ jobs:
       - name: Helm chart (lint, render, Kubernetes schemas)
         run: |
           go install github.com/yannh/kubeconform/cmd/kubeconform@v0.6.7
+          # Each Kubernetes schema is downloaded once a job, not once a
+          # check: a dozen checks asked GitHub for the same files, and one
+          # download that failed three times failed the job (25 Dec 2026).
+          mkdir -p /tmp/schemas
           c=deploy/helm/sb-analysis
           helm lint $c
           helm lint $c -f $c/values-production.yaml
-          helm template sba $c | ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas
-          helm template sba $c -f $c/values-production.yaml | ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas
+          helm template sba $c | ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas
+          helm template sba $c -f $c/values-production.yaml | ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas
           helm template sba $c --set alerts.enabled=true,serviceMonitor.enabled=true > /tmp/monitoring.yaml
           # "bash -e" goes on after a failed "! ..." and after the first half
           # of "a && b": such checks end in "|| exit 1".
@@ -227,14 +231,14 @@ jobs:
           # volume and Service, and the analysis sends each one video at a
           # time (base_urls, stt_concurrency).
           helm template sba $c -f $c/values-production.yaml --set whisper.replicas=2 > /tmp/whisper2.yaml
-          ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/whisper2.yaml
+          ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/whisper2.yaml
           test "$(grep -cE '^  replicas: [1-9]' /tmp/whisper2.yaml)" = 4
           grep -q "claimName: sba-whisper-1" /tmp/whisper2.yaml
           # The embedding server (embed.enabled, D-086): its Deployment,
           # volume and Service; analysis.embed pointed at it; the embed role
           # on the component that runs the pipeline only.
           helm template sba $c -f $c/values-production.yaml --set embed.enabled=true > /tmp/embed.yaml
-          ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/embed.yaml
+          ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/embed.yaml
           grep -q "claimName: sba-embed" /tmp/embed.yaml
           grep -q "url: http://sba-embed:80" /tmp/embed.yaml
           test "$(grep -c 'pipeline,relay,rollup,embed' /tmp/embed.yaml)" = 1
@@ -244,7 +248,7 @@ jobs:
           # secret (optional), and both at once refused.
           helm template sba $c -f $c/values-production.yaml --set config.analysis.embed.enabled=true,config.analysis.embed.provider=openai \
             --set 'providerSecrets[0].provider=openai,providerSecrets[0].secret=openai-provider' > /tmp/embed-openai.yaml
-          ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/embed-openai.yaml
+          ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/embed-openai.yaml
           ! grep -q "claimName: sba-embed" /tmp/embed-openai.yaml || exit 1
           test "$(grep -c 'pipeline,relay,rollup,embed' /tmp/embed-openai.yaml)" = 1
           ! grep -q '"media,embed"' /tmp/embed-openai.yaml || exit 1
@@ -254,7 +258,7 @@ jobs:
           # on the scheduled jobs' component only, and analysis.keywords.file
           # pointed at it.
           helm template sba $c -f $c/values-production.yaml --set keywords.enabled=true > /tmp/keywords.yaml
-          ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/keywords.yaml
+          ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/keywords.yaml
           test "$(grep -c 'secretName: keyword-list' /tmp/keywords.yaml)" = 1
           grep -q "file: /etc/sb-analysis-keywords/keywords.tsv" /tmp/keywords.yaml
           grep -A1 'secretName: keyword-list' /tmp/keywords.yaml | grep -q 'optional: true'
@@ -263,7 +267,7 @@ jobs:
           # the ClickHouse login's Secret and the command's flags.
           ! grep -q "dialect-train" /tmp/production.yaml || exit 1
           helm template sba $c -f $c/values-production.yaml --set dialectTrain.enabled=true,dialectTrain.run=7 > /tmp/dialect.yaml
-          ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/dialect.yaml
+          ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/dialect.yaml
           grep -q "name: sba-dialect-train-7" /tmp/dialect.yaml
           grep -q 'helm.sh/resource-policy: keep' /tmp/dialect.yaml
           grep -q 'argocd.argoproj.io/compare-options: IgnoreExtraneous' /tmp/dialect.yaml
@@ -274,7 +278,7 @@ jobs:
           # named by the run, kept, never retried, only these two commands.
           ! grep -q "archive-report" /tmp/production.yaml || exit 1
           helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.run=2 > /tmp/archive.yaml
-          ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/archive.yaml
+          ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/archive.yaml
           grep -q "name: sba-archive-report-2" /tmp/archive.yaml
           grep -q 'helm.sh/resource-policy: keep' /tmp/archive.yaml
           grep -A1 -- '- secretRef:' /tmp/archive.yaml | grep -q 'name: clickhouse-ro'
@@ -285,7 +289,7 @@ jobs:
           # by its run, kept, never retried, analysis's own Postgres alone.
           ! grep -q "client-sources-report" /tmp/production.yaml || exit 1
           helm template sba $c -f $c/values-production.yaml --set clientSourcesReport.enabled=true,clientSourcesReport.run=3 > /tmp/csreport.yaml
-          ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/csreport.yaml
+          ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/csreport.yaml
           grep -q "name: sba-client-sources-report-3" /tmp/csreport.yaml
           grep -q '\["client-sources","report","--days","30","--cost-days","7"\]' /tmp/csreport.yaml
           ! grep -A20 "name: sba-client-sources-report-3" /tmp/csreport.yaml | grep -q 'clickhouse-ro' || exit 1
@@ -304,7 +308,7 @@ jobs:
           # Service, and analysis.faces turned on and pointed at it; off by
           # default.
           helm template sba $c -f $c/values-production.yaml --set faces.enabled=true > /tmp/faces.yaml
-          ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/faces.yaml
+          ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/faces.yaml
           grep -q 'image: "ghcr.io/abdullah95k/sb-analysis-faces:' /tmp/faces.yaml
           grep -q "url: http://sba-faces:80" /tmp/faces.yaml
           # The crops' bucket from platform-credentials, optional (F2).
@@ -318,7 +322,7 @@ jobs:
           ! grep -qE 'sba-model-|nvidia|runtimeClassName|nodeSelector|tolerations' /tmp/production.yaml || exit 1
           m="$c -f $c/values-production.yaml -f $c/ci/model-servers-values.yaml"
           helm template sba $m > /tmp/models.yaml
-          ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/models.yaml
+          ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/models.yaml
           test "$(grep -c 'name: model-server$' /tmp/models.yaml)" = 3
           test "$(grep -c 'nvidia.com/gpu: 1' /tmp/models.yaml)" = 2
           test "$(grep -c 'runtimeClassName: nvidia' /tmp/models.yaml)" = 2
@@ -346,7 +350,7 @@ jobs:
             grep -q "name: sba-model-$name\$" /tmp/speech-ready.yaml
             grep -q 'stt_provider: whisper' /tmp/speech-ready.yaml
             helm template sba $c -f $c/values-production.yaml --set "modelServers.$name.enabled=true,speechServer=$name,whisper.replicas=2" > /tmp/speech.yaml
-            ~/go/bin/kubeconform -strict -summary -ignore-missing-schemas /tmp/speech.yaml
+            ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/speech.yaml
             grep -q "stt_provider: $name\$" /tmp/speech.yaml
             grep -q 'stt_concurrency: 1$' /tmp/speech.yaml
             grep -q 'stt_split_seconds: 34$' /tmp/speech.yaml
