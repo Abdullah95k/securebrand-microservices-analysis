@@ -420,11 +420,12 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 			}
 			fns = append(fns, w.Run, func(ctx context.Context) error {
 				return Every(ctx, "media-ttl", time.Minute, func(ctx context.Context) error {
-					n, err := a.Store.TTLAtRisk(ctx, 6*time.Hour)
+					n, newer, err := a.Store.TTLAtRisk(ctx, 6*time.Hour)
 					if err != nil {
 						return err
 					}
 					ametrics.MediaAtRisk.Set(float64(n))
+					ametrics.MediaAtRiskNew.Set(float64(newer))
 					// The backlog by type: a growing video backlog means
 					// speech-to-text (or ffmpeg) can't keep up.
 					pending, err := a.Store.PendingMedia(ctx)

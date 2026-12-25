@@ -147,7 +147,21 @@ type MediaOrder struct {
 	// DueWithin > 0 (and no Newest): only the files due within it, nearest
 	// deadline first (analysis.media.deadline_within).
 	DueWithin time.Duration
+	// Files leaves out the files marked as history (NewFiles), or all
+	// others (OldFiles).
+	Files MediaFiles
 }
+
+// MediaFiles says which files a claim takes by the age of their post or
+// comment (MarkMediaHistory).
+type MediaFiles int
+
+// All files, those not marked as history, or only the marked ones.
+const (
+	AllFiles MediaFiles = iota
+	NewFiles
+	OldFiles
+)
 
 // MediaTurn is a group of files that new files take turns by: a platform's
 // files of posts and comments, or (Own) its accounts' own pictures.
@@ -156,7 +170,8 @@ type MediaTurn struct {
 	Own      bool
 }
 
-// mediaOwn is 1 for an account's own picture, as media_jobs_turns_idx has it.
+// mediaOwn is 1 for an account's own picture, as media_jobs_new_turns_idx
+// has it.
 const mediaOwn = `(CASE WHEN role IN ('profile_picture', 'banner') THEN 1 ELSE 0 END)`
 
 // MediaTurns is the order in which turn n (0, 1, ...) asks the platforms for
@@ -210,7 +225,10 @@ func (s *Store) MediaPlatforms(ctx context.Context) ([]string, error) {
 func (s *Store) ClaimMediaJobs(ctx context.Context, limit int, lease time.Duration, imagesOnly bool, framesDue time.Duration, o MediaOrder) ([]core.MediaJob, error) {
 	// Each order has its own partial index on the pending files:
 	// media_jobs_recent_idx (received_at) and media_jobs_due_idx
-	// (delete_after). A window is in the statement only when set, as a
+	// (delete_after), and with o.Files media_jobs_new_turns_idx,
+	// media_jobs_new_due_idx and media_jobs_old_due_idx, so that a claim of
+	// new files doesn't read past the many old ones held for the budget. A
+	// window is in the statement only when set, as a
 	// plain range on the indexed column, so even a reused (generic) plan
 	// stops at the window's end rather than reading every pending file
 	// when none is in it.
@@ -237,6 +255,12 @@ func (s *Store) ClaimMediaJobs(ctx context.Context, limit int, lease time.Durati
 		window = "AND delete_after < now() + make_interval(secs => $5)"
 		args = append(args, o.DueWithin.Seconds())
 	}
+	switch o.Files {
+	case NewFiles:
+		window += " AND NOT history"
+	case OldFiles:
+		window += " AND history"
+	}
 	claim := `SELECT media_id FROM analysis.media_jobs
 			WHERE state = 'pending' AND not_before <= now() AND (lease_until IS NULL OR lease_until < now())
 			  AND NOT ($3 AND kind IN ('video', 'reel', 'comment_video')
@@ -255,7 +279,7 @@ func (s *Store) ClaimMediaJobs(ctx context.Context, limit int, lease time.Durati
 		RETURNING m.media_id, coalesce(m.owner_content_id, ''), m.platform, coalesce(m.source_id, ''), m.kind, m.bucket, m.key,
 		          coalesce(m.size_bytes, 0), coalesce(m.content_type, ''), coalesce(m.duration_ms, 0), coalesce(m.alt_text, ''),
 		          m.delete_after, m.ack_format, m.tries, coalesce(m.role, ''), coalesce(m.sha256, ''),
-		          m.attempt, m.received_at, coalesce(m.owner_kind, '')`, args...)
+		          m.attempt, m.received_at, coalesce(m.owner_kind, ''), m.history`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +291,7 @@ func (s *Store) ClaimMediaJobs(ctx context.Context, limit int, lease time.Durati
 		var del *time.Time
 		if err := rows.Scan(&j.MediaID, &j.OwnerContentID, &j.Platform, &j.SourceID, &j.Kind, &j.Bucket, &j.Key, &j.Size,
 			&j.ContentType, &j.DurationMS, &j.AltText, &del, &j.AckFormat, &j.Tries, &j.Role, &j.Sha256, &j.Attempt, &j.ReceivedAt,
-			&j.OwnerKind); err != nil {
+			&j.OwnerKind, &j.History); err != nil {
 			return nil, err
 		}
 		if del != nil {
@@ -747,12 +771,72 @@ func (s *Store) PendingMedia(ctx context.Context) (map[string]int64, error) {
 	return out, rows.Err()
 }
 
-// TTLAtRisk counts pending media jobs within margin of their deletion.
-func (s *Store) TTLAtRisk(ctx context.Context, margin time.Duration) (int64, error) {
-	var n int64
-	err := s.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.media_jobs WHERE state = 'pending'
-		AND delete_after < now() + make_interval(secs => $1)`, margin.Seconds()).Scan(&n)
-	return n, err
+// TTLAtRisk counts pending media jobs within margin of their deletion, and
+// of them those not marked as history.
+func (s *Store) TTLAtRisk(ctx context.Context, margin time.Duration) (all, newer int64, err error) {
+	err = s.DB.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE NOT history) FROM analysis.media_jobs WHERE state = 'pending'
+		AND delete_after < now() + make_interval(secs => $1)`, margin.Seconds()).Scan(&all, &newer)
+	return all, newer, err
+}
+
+// MarkMediaHistory marks a claimed job as an old post's or comment's file
+// and puts it back, due at once and without counting a try: the claims take
+// it once no unmarked file is due.
+func (s *Store) MarkMediaHistory(ctx context.Context, mediaID string) error {
+	_, err := s.DB.Exec(ctx, `UPDATE analysis.media_jobs SET history = true, lease_until = NULL, tries = greatest(tries - 1, 0),
+		not_before = now() WHERE media_id = $1`, mediaID)
+	return err
+}
+
+// MediaAges counts files by whose they are and how old it was: "new posts",
+// "old posts", "new comments", "old comments", "posts, date not known",
+// "comments, date not known", "accounts and others".
+type MediaAges map[string]int64
+
+// MediaDeadlines counts, per platform, the files that are due within
+// 12 hours (or past it), and those deleted before their analysis since
+// t. Old is what the worker takes for history: published more than after
+// before the file was announced (0: nothing is). Read-only.
+func (s *Store) MediaDeadlines(ctx context.Context, since time.Time, after time.Duration) (due, lost map[string]MediaAges, err error) {
+	rows, err := s.DB.Query(ctx, `WITH f AS (
+			SELECT m.platform, m.state = 'pending' AS due, split_part(m.owner_content_id, ':', 2) AS kind,
+			       CASE WHEN m.history THEN true
+			            WHEN coalesce(i.created_at, h.created_at) IS NULL THEN NULL
+			            ELSE $2::float8 > 0 AND coalesce(i.created_at, h.created_at) < m.received_at - make_interval(secs => $2::float8)
+			       END AS old
+			FROM analysis.media_jobs m
+			LEFT JOIN analysis.content_index i ON i.content_id = m.owner_content_id
+			LEFT JOIN analysis.comment_holds h ON h.content_id = m.owner_content_id
+			WHERE (m.state = 'pending' AND m.delete_after < now() + interval '12 hours')
+			   OR (m.done_at >= $1 AND (m.state = 'gone' OR (m.state = 'failed' AND m.last_error LIKE '%object not found%'))))
+		SELECT platform, due,
+		       CASE WHEN kind IS NULL OR kind NOT IN ('post', 'comment') THEN 'accounts and others'
+		            WHEN old IS NULL THEN kind || 's, date not known'
+		            WHEN old THEN 'old ' || kind || 's' ELSE 'new ' || kind || 's' END,
+		       count(*)
+		FROM f GROUP BY 1, 2, 3`, since, after.Seconds())
+	if err != nil {
+		return nil, nil, fmt.Errorf("files near their deadline: %w", err)
+	}
+	defer rows.Close()
+	due, lost = map[string]MediaAges{}, map[string]MediaAges{}
+	for rows.Next() {
+		var platform, group string
+		var isDue bool
+		var n int64
+		if err := rows.Scan(&platform, &isDue, &group, &n); err != nil {
+			return nil, nil, err
+		}
+		m := lost
+		if isDue {
+			m = due
+		}
+		if m[platform] == nil {
+			m[platform] = MediaAges{}
+		}
+		m[platform][group] = n
+	}
+	return due, lost, rows.Err()
 }
 
 // ReleaseMedia returns a claimed job to the queue without counting a try.

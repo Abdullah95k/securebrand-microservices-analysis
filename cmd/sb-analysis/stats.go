@@ -49,6 +49,9 @@ func statsCmd(args []string) error {
 		if r.LeftOut, err = a.Store.CommentsLeftOut(ctx); err != nil {
 			return err
 		}
+		if r.MediaDue, r.MediaLost, err = a.Store.MediaDeadlines(ctx, from, a.Cfg.Analysis.History.After); err != nil {
+			return err
+		}
 		if r.Tries, err = a.Store.QueueTriesNow(ctx); err != nil {
 			return err
 		}
@@ -131,6 +134,12 @@ func printStats(w io.Writer, r store.PlatformReport, since time.Duration) error 
 			fmt.Fprintf(&b, "  pending now by deadline: %d past it, %d within 12 h, %d in 12-24 h, %d in 24-48 h, %d later or none; "+
 				"%d waiting for their post or comment, %d going ahead without it (comments outside the sample, pages' and accounts' files, waits ended)\n",
 				p.PendingPast, p.Pending12h, p.Pending24h, p.Pending48h, p.PendingLater, p.PendingForPost, p.PendingWithoutPost)
+		}
+		if m := r.MediaDue[p.Platform]; len(m) > 0 {
+			fmt.Fprintf(&b, "  due within 12 h or past it, files of: %s\n", countsByCount(m))
+		}
+		if m := r.MediaLost[p.Platform]; len(m) > 0 {
+			fmt.Fprintf(&b, "  deleted before they were analysed, files of: %s\n", countsByCount(m))
 		}
 		if len(p.MediaFailReasons) > 0 {
 			fmt.Fprintf(&b, "  %d waiting to be tried again after a failure; failed or retrying because: %s\n",
