@@ -410,6 +410,35 @@ func TestWorkerFacesOnceWithoutSHA(t *testing.T) {
 	}
 }
 
+// TestWorkerFacesUnavailableBeforeBudget: the face server down while a file
+// waits for the budget: the file comes back for its faces in minutes, not
+// after the budget's wait, without losing a try.
+func TestWorkerFacesUnavailableBeforeBudget(t *testing.T) {
+	st, f, _, _, calls, run, once := fbFiles(t, func(c *config.Analysis) { c.Budget.DailyUSD, c.Faces.RetryAfter = 1, 2*time.Minute })
+	ctx := context.Background()
+	if _, err := st.DB.Exec(ctx, `INSERT INTO analysis.provider_requests (request_id, route, lane, provider, model, items, status, cost_usd)
+		VALUES (gen_random_uuid(), 'comment', 'batch', 'fake', 'm', 1, 'done', 2)`); err != nil {
+		t.Fatal(err)
+	}
+	f.err = errors.New("connection refused")
+	run("photo", "fb:post:1", "fb:page:9", "photo", "")
+	var at time.Time
+	if err := st.DB.QueryRow(ctx, `SELECT not_before FROM analysis.media_jobs WHERE media_id = 'photo'`).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	if s, tries, later := jobState(t, st, "photo"); s != "pending" || tries != 0 || !later || time.Until(at) > 3*time.Minute {
+		t.Fatalf("the face server down: %s, %d tries, back in %v: want pending, 0, about 2 minutes", s, tries, time.Until(at))
+	}
+	f.err = nil
+	if _, err := st.DB.Exec(ctx, `UPDATE analysis.media_jobs SET not_before = now() WHERE media_id = 'photo'`); err != nil {
+		t.Fatal(err)
+	}
+	once()
+	if n, err := st.FacesLinked(ctx, "photo"); err != nil || !n || calls() != 0 {
+		t.Fatalf("the face server back: linked %v %v, %d vision calls: want its faces looked for, 0", n, err, calls())
+	}
+}
+
 // TestDeleteCrops: crops an erasure queued are deleted from the bucket; a
 // failure stays queued for later.
 func TestDeleteCrops(t *testing.T) {

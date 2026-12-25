@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 25 December 2026, 14:10 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 25 December 2026, 14:45 (Iraq time).*
 
 ## Where it stands
 
@@ -1234,3 +1234,6 @@
 - **25 Dec, 14:02 Iraq time: the master's seven questions on faces are answered.** What has never run together is the real server, the bucket and the matching on the server's PostgreSQL. **The master's answers (14:05):** one pin with faces on in the same change, before midnight, because with faces off this code acknowledges the waiting commenters' pictures, and their collector then deletes them; 400,000 commenters' pictures a day for the first three days, then 200,000 again; Facebook commenters' own pictures stay off `analysis.media_faces.v1` for now; the labelling page (about 100 decisions, on the staff console) goes to the portal session. `auto_link` and `actions.enabled` stay off.
 - **25 Dec, 14:07 Iraq time: the fixes for faces and erasures are merged** (#162, `1231366`) and sent to the master to pin.
 - **25 Dec, about 14:10 Iraq time: Facebook's picture and video results go to the portal's data** (the owner's yes, [decision 17](owner/analysis-decisions.md)). Posts, comments and followed pages, never commenters' own pictures; the faces found in the same files too. Two switches, both off here, for the master to turn on: `config.analysis.media.facebook_results.publish`, and `publish_stored` for what we already have (about 12,200 results, no new AI cost). Migration 00056.
+- **25 Dec, 14:14 Iraq time: Facebook's results are merged** (#163, `ec5ff4c`), both switches off. The master takes it in this evening, `publish` first and `publish_stored` in a later change.
+- **25 Dec, 14:31 Iraq time: faces are live** at `1231366`, one server with one worker, 400,000 commenters' pictures a day (the master, 14:42). In the first 9 minutes 3,516 pictures were read and 8 timed out, all in the rush at the start. It reads about 7 pictures a second and is at its limit, so a second worker is suggested: about 300,000 pictures wait, and the first run out from about 04:15 on 26 Dec.
+- **25 Dec, about 14:45 Iraq time: a picture whose face check fails while the budget is spent** now comes back after 2 minutes. Since #162 it waited 2 hours, so in a longer outage of the face server one close to its deadline could have run out.
