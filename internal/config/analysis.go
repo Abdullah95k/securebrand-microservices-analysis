@@ -801,8 +801,8 @@ type AnalysisMedia struct {
 	// thumbnail"); other pairs are acknowledged as SKIPPED with reason
 	// "policy:type/role".
 	ContractKinds []string `koanf:"contract_kinds"`
-	// MonitoredRoles: contract roles analysed only when the file's account
-	// is monitored, known here as the source of stored items (its posts are
+	// MonitoredRoles: roles analysed only when the file's account (fbs's
+	// own media included) is monitored, known here as the source of stored items (its posts are
 	// collected; a commenter never is): the owner's D-061, profile pictures
 	// and banners of monitored pages, accounts and channels only. Others
 	// are acknowledged SKIPPED with reason "policy:not_monitored".

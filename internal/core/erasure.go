@@ -126,6 +126,22 @@ const (
 	fbPostPrefix    = "fb:post:"
 )
 
+// fbPagePrefix is how fbs's own topics (fb.*) name an account.
+const fbPagePrefix = "fb:page:"
+
+// AccountForms are the IDs an account is filed under here: a Facebook
+// account's in the contract ("fb:account:<n>") and in fbs's own topics
+// ("fb:page:<n>"), the contract's first; any other ID as it is.
+func AccountForms(id string) []string {
+	if n, ok := strings.CutPrefix(id, fbPagePrefix); ok {
+		return []string{fbAccountPrefix + n, id}
+	}
+	if n, ok := strings.CutPrefix(id, fbAccountPrefix); ok && !IsReplacementID(id) {
+		return []string{id, fbPagePrefix + n}
+	}
+	return []string{id}
+}
+
 // AccountPost is the ID a post filed under the account's own number has;
 // "" for an account of another platform, or an erased one.
 func AccountPost(account string) string { return swapPrefix(account, fbAccountPrefix, fbPostPrefix) }

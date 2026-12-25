@@ -516,7 +516,8 @@ analysis:
     # Others (stickers, GIFs, other platforms' video thumbnails, audio,
     # documents) are acknowledged as SKIPPED.
     # Profile pictures and banners (the owner's D-061, 13 Nov) only of
-    # monitored pages, accounts and channels (monitored_roles); video
+    # monitored pages, accounts and channels (monitored_roles, which holds
+    # for fbs's media too: its commenters' pictures, D-097); video
     # thumbnails only for YouTube, whose videos aren't handed over (the
     # thumbnail is their only picture), at thumbnail_max_side.
     contract_kinds: [image/content, image/attachment, image/cover, video/content, video/attachment,

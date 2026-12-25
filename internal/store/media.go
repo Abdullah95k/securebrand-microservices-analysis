@@ -694,13 +694,15 @@ func (s *Store) HoldMediaForOwner(ctx context.Context, mediaID, ownerID string, 
 
 // IsSource reports whether an account (page, channel) is the source of any
 // stored item: its posts are collected, so it is monitored. A commenter's
-// account never is (a comment's source is the post's account).
+// account never is (a comment's source is the post's account). A Facebook
+// account is looked up under both forms of its ID (core.AccountForms): its
+// posts come through the contract, its pictures through fbs's own topic.
 func (s *Store) IsSource(ctx context.Context, sourceID string) (bool, error) {
 	if sourceID == "" {
 		return false, nil
 	}
 	var ok bool
-	err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.content_items WHERE source_id = $1)`, sourceID).Scan(&ok)
+	err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.content_items WHERE source_id = ANY($1))`, core.AccountForms(sourceID)).Scan(&ok)
 	return ok, err
 }
 

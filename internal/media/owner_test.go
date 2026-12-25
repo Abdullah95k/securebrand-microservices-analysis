@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -385,9 +386,10 @@ func TestThumbnailsOnlyForYouTube(t *testing.T) {
 	}
 }
 
-// TestFacebookPagePictureDoesNotWait (D-061): fbs's page profile picture
-// (owned by the page, no post) is analysed at once, with the profile
-// picture's note; it doesn't wait for a post that doesn't exist.
+// TestFacebookPagePictureDoesNotWait (D-061): the profile picture of a page
+// whose posts are collected (through the contract, so under the contract's
+// form of its ID), owned by the page, with no post, is analysed at once, with
+// the profile picture's note; it doesn't wait for a post that doesn't exist.
 func TestFacebookPagePictureDoesNotWait(t *testing.T) {
 	st, w, fp, objs := setupWith(t, waitForPosts)
 	ctx := context.Background()
@@ -402,6 +404,11 @@ func TestFacebookPagePictureDoesNotWait(t *testing.T) {
 	j := adapter.FromFBMediaReady(&fbv1.MediaReady{MediaId: "pagepic", Kind: fbv1.MediaKind_MEDIA_KIND_PROFILE_PIC, PageId: 9,
 		Object: &fbv1.S3Object{Bucket: "b", Key: "pagepic"}, DeleteAfter: timestamppb.New(time.Now().Add(72 * time.Hour))})
 	objs["b/pagepic"] = pngBytes(t, 200, 200)
+	now := time.Now()
+	if _, err := st.Ingest(ctx, []*core.Item{{ContentID: "fb:post:1", Kind: "post", Platform: "facebook", SourceID: "fb:account:9",
+		CreatedAt: now, ObservedAt: now, Text: "عرض", Version: 1, Status: "visible"}}, w.P.Plan); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.InsertMediaJobs(ctx, []*core.MediaJob{j}, "analysis"); err != nil {
 		t.Fatal(err)
 	}
@@ -415,5 +422,50 @@ func TestFacebookPagePictureDoesNotWait(t *testing.T) {
 	defer mu.Unlock()
 	if !strings.Contains(user, "profile picture of a monitored") {
 		t.Fatalf("its request lacks the note: %q", user)
+	}
+}
+
+// TestFacebookCommenterPictureNotDescribed (the owner's D-097): a
+// commenter's profile picture comes on fb.media.ready.v1 like a page's own,
+// with the commenter's number as its page. No AI call is made for it, however
+// long its account stays without a post, and fbs is told it is done with.
+func TestFacebookCommenterPictureNotDescribed(t *testing.T) {
+	st, w, fp, objs := setupWith(t, waitForPosts)
+	ctx := context.Background()
+	var calls atomic.Int32
+	fp.Fail = func(provider.Request) error { calls.Add(1); return nil }
+	var jobs []*core.MediaJob
+	for id, kind := range map[string]fbv1.MediaKind{"avatar": fbv1.MediaKind_MEDIA_KIND_PROFILE_PIC, "cover": fbv1.MediaKind_MEDIA_KIND_COVER} {
+		jobs = append(jobs, adapter.FromFBMediaReady(&fbv1.MediaReady{MediaId: id, Kind: kind, PageId: 77,
+			Object: &fbv1.S3Object{Bucket: "b", Key: id}, DeleteAfter: timestamppb.New(time.Now().Add(72 * time.Hour))}))
+		objs["b/"+id] = pngBytes(t, 200, 200)
+	}
+	if _, err := st.InsertMediaJobs(ctx, jobs, "analysis"); err != nil {
+		t.Fatal(err)
+	}
+	// Until monitored_wait has passed it could be a followed page's own.
+	if _, err := st.DB.Exec(ctx, `UPDATE analysis.media_jobs SET received_at = now() - interval '1 day'`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := w.Once(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"avatar", "cover"} {
+		var state, reason string
+		if err := st.DB.QueryRow(ctx, `SELECT state, coalesce(last_error, '') FROM analysis.media_jobs WHERE media_id = $1`, id).Scan(&state, &reason); err != nil {
+			t.Fatal(err)
+		}
+		if state != "skipped" || reason != "policy:not_monitored" {
+			t.Errorf("%s: %s (%q), want skipped, policy:not_monitored", id, state, reason)
+		}
+	}
+	if n := calls.Load(); n != 0 {
+		t.Errorf("%d AI calls for pictures of an account nobody follows", n)
+	}
+	var acks int
+	if err := st.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.outbox WHERE topic = $1`, topics.MediaProcessd).Scan(&acks); err != nil || acks != 2 {
+		t.Errorf("%d acknowledgements to fbs (%v), want 2", acks, err)
 	}
 }

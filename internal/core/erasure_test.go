@@ -1,6 +1,7 @@
 package core
 
 import (
+	"slices"
 	"testing"
 
 	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
@@ -54,5 +55,21 @@ func TestAccountPost(t *testing.T) {
 	}
 	if got := ErasedPost("fb:account:erased:ab12"); got != "fb:post:erased:ab12" {
 		t.Errorf("ErasedPost = %q", got)
+	}
+}
+
+// TestAccountForms: a Facebook account is filed under the contract's form of
+// its ID and under fbs's own; both name the same account.
+func TestAccountForms(t *testing.T) {
+	for id, want := range map[string][]string{
+		"fb:page:9":                {"fb:account:9", "fb:page:9"},
+		"fb:account:9":             {"fb:account:9", "fb:page:9"},
+		"fb:account:erased:0a1b2c": {"fb:account:erased:0a1b2c"},
+		"tt:account:9":             {"tt:account:9"},
+		"":                         {""},
+	} {
+		if got := AccountForms(id); !slices.Equal(got, want) {
+			t.Errorf("AccountForms(%q) = %q, want %q", id, got, want)
+		}
 	}
 }
