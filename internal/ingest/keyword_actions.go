@@ -20,6 +20,9 @@ import (
 // order (discover.Actions); an error has the batch tried again.
 type KeywordActionApplier interface {
 	ApplyKeywordActions(ctx context.Context, actions []*portalv1.KeywordAction) error
+	// RefuseRecord answers a record that fails the contract but names a
+	// well-formed action ID: refused as invalid (contracts v1.17.0).
+	RefuseRecord(ctx context.Context, actionID string) error
 }
 
 // KeywordActions reads portal.keyword_actions.v1 (contracts v1.10.0), what
@@ -71,6 +74,11 @@ func (c *KeywordActions) Handle(ctx context.Context, recs []*kgo.Record) error {
 	for _, r := range recs {
 		m, id, err := adapter.DecodeKeywordAction(r.Value)
 		if err != nil {
+			if id != "" {
+				if err := c.apply.RefuseRecord(ctx, id); err != nil {
+					return err
+				}
+			}
 			ametrics.KeywordActions.WithLabelValues("invalid", "invalid").Inc()
 			slog.Warn("keyword actions: record passed over", "action_id", id, "offset", r.Offset, "partition", r.Partition, "err", err)
 			continue

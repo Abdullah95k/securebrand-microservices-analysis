@@ -52,6 +52,10 @@ type Store struct {
 	// EmbedEnabled is analysis.embed.enabled: analysed posts and comments
 	// are queued in analysis.embed_queue for the embed role.
 	EmbedEnabled bool
+	// KeywordOutcomes is analysis.keywords.discover.actions.outcomes: the
+	// portal's keyword actions are answered on
+	// analysis.keyword_action_outcomes.v1.
+	KeywordOutcomes bool
 	// AudienceEdges is analysis.audience.enabled: every comment record
 	// adds its row to the comment network (D-101 L5a), kept as rows
 	// AudienceKeepDays (analysis.audience.keep_days).

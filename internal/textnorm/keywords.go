@@ -36,6 +36,17 @@ func Script(text string) string {
 	return "latin"
 }
 
+// SpellingScript is "arabic" when a spelling has a letter in Arabic script,
+// "latin" otherwise.
+func SpellingScript(s string) string {
+	for _, r := range s {
+		if unicode.Is(unicode.Arabic, r) && unicode.IsLetter(r) {
+			return "arabic"
+		}
+	}
+	return "latin"
+}
+
 // stopwords are function words of Modern Standard Arabic, Iraqi dialect
 // and English, in normalised form; they are never keywords. Religious and
 // courtesy formulas are included because they repeat in most threads and

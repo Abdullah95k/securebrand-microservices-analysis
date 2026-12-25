@@ -37,6 +37,7 @@ func TestKeywordActionsEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.cfg.Analysis.Keywords.Discover.Actions.Enabled = true
+	a.Store.KeywordOutcomes = true // analysis.keywords.discover.actions.outcomes
 	e.cfg.Analysis.Keywords.Discover.Actions.ConsumerGroup = fmt.Sprintf("analysis-keyword-actions-%d", rand.Int64N(1<<30))
 	pf := fakePlatform{t: t, prod: e.prod}
 	at := timestamppb.New(time.Now().Add(-time.Minute))
@@ -57,6 +58,21 @@ func TestKeywordActionsEndToEnd(t *testing.T) {
 	if n := count(t, a, fmt.Sprintf(`SELECT count(*) FROM analysis.keyword_actions WHERE (action_id = '%s' AND outcome = 'applied')
 		OR (action_id = '%s' AND outcome = 'refused_organisation')`, add.GetActionId(), org.GetActionId())); n != 2 {
 		t.Fatal("the add is not applied, or the organisation's pin not refused")
+	}
+
+	// Each is answered (the record without a well-formed ID can't be).
+	want := map[string]analysisv1.KeywordActionResult{add.GetActionId(): analysisv1.KeywordActionResult_KEYWORD_ACTION_RESULT_APPLIED,
+		org.GetActionId(): analysisv1.KeywordActionResult_KEYWORD_ACTION_RESULT_REFUSED}
+	for _, r := range consume(t, ctx, e.brokers, e.cfg.Kafka.TopicPrefix+topics.AnalysisKeywordActionOutcomes, 2) {
+		var m analysisv1.KeywordActionOutcome
+		decode(t, r, &m)
+		if err := conformance.KeywordActionOutcome(&m, conformance.Options{Production: true}); err != nil {
+			t.Fatalf("outcome: %v", err)
+		}
+		if res, ok := want[string(r.Key)]; !ok || m.GetResult() != res {
+			t.Errorf("outcome of %s: %s", r.Key, m.GetResult())
+		}
+		delete(want, string(r.Key))
 	}
 
 	key := contracts.KeywordID("zain-iraq", "ar", "#زين_الجديد")

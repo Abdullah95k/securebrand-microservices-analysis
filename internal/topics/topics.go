@@ -64,6 +64,11 @@ const (
 	// compacted, keyed by the action's ID: applied, or refused with a
 	// class; its first outcome, sent again unchanged. No names, no text.
 	AnalysisFaceActionOutcomes = "analysis.face_action_outcomes.v1"
+	// What became of each portal keyword action (contracts v1.17.0),
+	// compacted, keyed by the action's ID: applied, unchanged or refused
+	// with a class; its first outcome, sent again unchanged. Published when
+	// analysis.keywords.discover.actions.outcomes.
+	AnalysisKeywordActionOutcomes = "analysis.keyword_action_outcomes.v1"
 	// The names the portal's organisations follow, as one list over all of
 	// them (contracts v1.16.0, owner D-112), compacted, one partition, one
 	// key (TrackedNamesKey). Read by its own consumer group

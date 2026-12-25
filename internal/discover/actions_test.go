@@ -6,10 +6,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	contracts "github.com/abdullah95k/securebrand-contracts"
 	"github.com/abdullah95k/securebrand-contracts/conformance"
+	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
 	portalv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/portal/v1"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
@@ -32,7 +34,10 @@ import (
 //   - the same action again changes nothing; an action older than one
 //     already applied to its term is stale;
 //   - the changes go out on analysis.keyword_overrides.v1 and
-//     analysis.discovered_keywords.v1 at once.
+//     analysis.discovered_keywords.v1 at once;
+//   - with outcomes on (contracts v1.17.0), every action is answered on
+//     analysis.keyword_action_outcomes.v1, those applied before too, and one
+//     read again gets its first answer.
 func TestKeywordActions(t *testing.T) {
 	db := testenv.Postgres(t)
 	ctx := context.Background()
@@ -223,5 +228,121 @@ func TestKeywordActions(t *testing.T) {
 	}
 	if count(`SELECT count(*) FROM analysis.keyword_overrides WHERE term = '#زين_الجديد' AND lifted_at IS NULL`) != 0 {
 		t.Error("the stale pin was applied")
+	}
+
+	// Off, nothing is answered. Turned on, every action applied before gets
+	// its answer, once.
+	answers := func() map[string]*analysisv1.KeywordActionOutcome {
+		t.Helper()
+		rows, err := db.Query(ctx, `DELETE FROM analysis.outbox WHERE topic = $1 RETURNING key, payload`, topics.AnalysisKeywordActionOutcomes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		out := map[string]*analysisv1.KeywordActionOutcome{}
+		for rows.Next() {
+			var key string
+			var b []byte
+			if err := rows.Scan(&key, &b); err != nil {
+				t.Fatal(err)
+			}
+			var m analysisv1.KeywordActionOutcome
+			if err := proto.Unmarshal(b, &m); err != nil {
+				t.Fatal(err)
+			}
+			if err := conformance.KeywordActionOutcome(&m, conformance.Options{Production: true}); err != nil {
+				t.Errorf("answer: %v", err)
+			}
+			if key != m.GetActionId() || out[key] != nil {
+				t.Errorf("answer to %s keyed %s, or answered twice", m.GetActionId(), key)
+			}
+			out[key] = &m
+		}
+		return out
+	}
+	if got := answers(); len(got) != 0 {
+		t.Errorf("%d answers while outcomes are off", len(got))
+	}
+	malformed := act(portalv1.KeywordActionType_KEYWORD_ACTION_TYPE_BLOCK)
+	malformed.Spelling, malformed.Language, malformed.Group = "#زين_كاش", "ar", "zain-iraq"
+	if err := acts.RefuseRecord(ctx, malformed.GetActionId()); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.AnswerKeptKeywordActions(ctx); err != nil || n != 0 || count(`SELECT count(*) FROM analysis.keyword_action_outcomes`) != 0 {
+		t.Errorf("%d actions answered while outcomes are off (%v)", n, err)
+	}
+	s.KeywordOutcomes = true
+	kept := count(`SELECT count(*) FROM analysis.keyword_actions`)
+	if n, err := s.AnswerKeptKeywordActions(ctx); err != nil || n != kept {
+		t.Fatalf("%d of %d kept actions answered: %v", n, kept, err)
+	}
+	const (
+		applied   = analysisv1.KeywordActionResult_KEYWORD_ACTION_RESULT_APPLIED
+		unchanged = analysisv1.KeywordActionResult_KEYWORD_ACTION_RESULT_UNCHANGED
+		refusedR  = analysisv1.KeywordActionResult_KEYWORD_ACTION_RESULT_REFUSED
+	)
+	first := answers()
+	if len(first) != kept {
+		t.Errorf("%d answers for %d kept actions", len(first), kept)
+	}
+	for _, c := range []struct {
+		m      *portalv1.KeywordAction
+		result analysisv1.KeywordActionResult
+		reason string
+		id     string
+	}{
+		{add, applied, "UNSPECIFIED", added},
+		{org, refusedR, "NOT_ALLOWED", found},
+		{own, refusedR, "LISTED", ownID},
+		{variant, refusedR, "LISTED", contracts.KeywordID("zain-iraq", "ar-Latn", "zain")},
+		{unknown, refusedR, "NOT_FOUND", unknown.GetKeywordId()},
+		{group, refusedR, "UNKNOWN_GROUP", contracts.KeywordID("korek", "ar", "#كورك")},
+		{again, unchanged, "UNSPECIFIED", found},
+		{block, applied, "UNSPECIFIED", ""}, // over every group: no single term
+		{refused, refusedR, "BLOCKED", found},
+		{early, refusedR, "SUPERSEDED", added},
+	} {
+		got := first[c.m.GetActionId()]
+		if got.GetResult() != c.result || got.GetReason().String() != "KEYWORD_ACTION_REFUSAL_"+c.reason || got.GetKeywordId() != c.id {
+			t.Errorf("%s: %s %s for the term expected: %v", c.m.GetAction(), got.GetResult(), got.GetReason(), got.GetKeywordId() == c.id)
+		}
+	}
+	if got := first[empty.GetActionId()]; got.GetReason() != analysisv1.KeywordActionRefusal_KEYWORD_ACTION_REFUSAL_INVALID {
+		t.Errorf("an unusable term: %s", got.GetReason())
+	}
+	if n, err := s.AnswerKeptKeywordActions(ctx); err != nil || n != 0 || len(answers()) != 0 {
+		t.Errorf("%d answered a second time (%v)", n, err)
+	}
+
+	// Read again, an action gets its first answer again.
+	apply(add)
+	if got := answers()[add.GetActionId()]; !proto.Equal(got, first[add.GetActionId()]) {
+		t.Errorf("the answer to a replay changed: %v", got.GetResult())
+	}
+	// A new one is answered as it is applied. A malformed record is refused
+	// for good: a corrected one with the same ID changes nothing.
+	block2 := act(portalv1.KeywordActionType_KEYWORD_ACTION_TYPE_BLOCK)
+	block2.Spelling, block2.Language, block2.Group = "#زين_كاش", "ar", "zain-iraq"
+	apply(block2)
+	if got := answers()[block2.GetActionId()]; got.GetResult() != applied || got.GetKeywordId() != found {
+		t.Errorf("a new action: %s", got.GetResult())
+	}
+	if err := acts.RefuseRecord(ctx, malformed.GetActionId()); err != nil {
+		t.Fatal(err)
+	}
+	if err := acts.RefuseRecord(ctx, add.GetActionId()); err != nil {
+		t.Fatal(err)
+	}
+	got := answers()
+	if m := got[malformed.GetActionId()]; m.GetReason() != analysisv1.KeywordActionRefusal_KEYWORD_ACTION_REFUSAL_INVALID {
+		t.Errorf("a malformed record: %s", m.GetReason())
+	}
+	if !proto.Equal(got[add.GetActionId()], first[add.GetActionId()]) {
+		t.Error("a malformed record changed the answer of an action applied before")
+	}
+	apply(malformed)
+	if m := answers()[malformed.GetActionId()]; m.GetReason() != analysisv1.KeywordActionRefusal_KEYWORD_ACTION_REFUSAL_INVALID ||
+		count(`SELECT count(*) FROM analysis.keyword_actions WHERE action_id = $1`, malformed.GetActionId()) != 0 {
+		t.Error("an action refused as malformed was applied later")
 	}
 }

@@ -85,6 +85,7 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 		st.NamesLimit, st.NamesHeldDays = n.DailyLimit, n.HeldDays
 	}
 	st.EmbedEnabled = cfg.Analysis.Embed.Enabled
+	st.KeywordOutcomes = cfg.Analysis.Keywords.Discover.Actions.Outcomes
 	st.AudienceEdges = cfg.Analysis.Audience.Enabled
 	st.AudienceKeepDays = cfg.Analysis.Audience.KeepDays
 	tax, err := taxonomy.Load(a.TaxonomyFile)
@@ -888,6 +889,14 @@ func (a *App) keywordActions(ctx context.Context) error {
 		Apply: &discover.Actions{Store: a.Store, Cfg: d}})
 	if err != nil {
 		return err
+	}
+	// Those applied before outcomes were published.
+	n, err := a.Store.AnswerKeptKeywordActions(ctx)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		slog.Info("analysis: keyword actions applied before are answered", "actions", n)
 	}
 	return c.Run(ctx)
 }

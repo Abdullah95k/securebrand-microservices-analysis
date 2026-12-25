@@ -338,6 +338,10 @@ type AnalysisDiscover struct {
 type AnalysisKeywordActions struct {
 	Enabled       bool   `koanf:"enabled"`
 	ConsumerGroup string `koanf:"consumer_group"`
+	// Outcomes: every action is answered on
+	// analysis.keyword_action_outcomes.v1 (contracts v1.17.0), those applied
+	// before it was on too, once. Off until the platform has the topic.
+	Outcomes bool `koanf:"outcomes"`
 }
 
 // AnalysisCandidates configures the candidate scores (the owner, 20 Dec

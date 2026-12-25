@@ -395,6 +395,11 @@ analysis:
       actions:
         enabled: true
         consumer_group: analysis-keyword-actions
+        # Every action is answered on analysis.keyword_action_outcomes.v1
+        # (contracts v1.17.0): applied, unchanged, or refused with a class;
+        # those applied before this was on too, once. Off until the platform
+        # has the topic.
+        outcomes: false
   # Candidate scores (the owner, 20 Dec 2026): a relevance score for every
   # account discovery finds (discovery.candidate.v1), on
   # analysis.candidate_score.v1; no model, no cost. Bands: high from 0.7,
