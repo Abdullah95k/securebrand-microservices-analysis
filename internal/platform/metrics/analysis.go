@@ -83,7 +83,7 @@ var (
 	AnalysisFacesUnmatched   = analysisGauge("faces_unmatched", "Stored faces waiting for their group and person.")
 	AnalysisFacesPublished   = analysisCounter("faces_published_total", "Face records written to the outbox, by topic (person, group, proposal; tombstone: an erased person or its proposals).", "topic")
 	AnalysisFacePublishQueue = analysisGauge("face_publish_queue", "Changed persons, groups and proposals waiting for the publish job (counted once per change).")
-	AnalysisFaceAvatars      = analysisCounter("face_avatars_total", "Commenters' profile pictures (D-097) by outcome (checked: sent for faces within the day's cap; reused: the same picture looked at before, no cap used; capped: over analysis.faces.avatar_daily_cap, waits for the next day; dropped: over the cap near its deadline, acknowledged without its faces).", "outcome")
+	AnalysisFaceAvatars      = analysisCounter("face_avatars_total", "Commenters' profile pictures (D-097) by outcome (checked: sent for faces within the day's cap; reused: the same picture looked at before, no cap used; capped: over analysis.faces.avatar_daily_cap, waits for the next day; dropped: over the cap near its deadline, acknowledged without its faces; held: faces are on in the settings but could not be set up at start, waits).", "outcome")
 	AnalysisFaceCropDeletes  = analysisCounter("face_crop_deletes_total", "Face crops deleted from the bucket after an erasure, by outcome (deleted; failed: tried again later).", "outcome")
 	// Keyword variants (the owner, 20 Dec 2026).
 	AnalysisKeywordRuns = analysisCounter("keyword_runs_total", "Keywords run through the variants model, by outcome (expanded; failed: request failed or keyword missing from the answer, tried again later).", "outcome")

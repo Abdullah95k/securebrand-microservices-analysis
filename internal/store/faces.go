@@ -274,6 +274,14 @@ func (s *Store) FacesChecked(ctx context.Context, sha256 string) (bool, error) {
 	return ok, err
 }
 
+// FacesLinked reports whether a media item is linked to a file whose faces
+// were looked for.
+func (s *Store) FacesLinked(ctx context.Context, mediaID string) (bool, error) {
+	var ok bool
+	err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.face_media WHERE media_id = $1)`, mediaID).Scan(&ok)
+	return ok, err
+}
+
 // LinkFaceMedia links a media item to a file whose faces were looked for,
 // unless it is the picture of an account erased meanwhile.
 func (s *Store) LinkFaceMedia(ctx context.Context, sha256 string, j core.MediaJob) error {

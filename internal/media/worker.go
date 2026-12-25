@@ -463,6 +463,13 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 			// A commenter's profile picture (the owner's D-097): its faces
 			// are looked for, but it gets no vision description (D-061
 			// stands for that), and it is acknowledged as before.
+			if j.Role == "profile_picture" && w.facesMissing(j) && w.facesCanWait(j) {
+				ametrics.FaceAvatars.WithLabelValues("held").Inc()
+				if rerr := w.P.Store.ReleaseMedia(context.WithoutCancel(ctx), j.MediaID, facesMissingRetry); rerr != nil {
+					slog.Error("analysis: media job not released", "media", j.MediaID, "err", rerr)
+				}
+				return
+			}
 			if j.Role == "profile_picture" && w.facesOn(j) {
 				var wait *avatarWait
 				switch err := w.avatarFaces(ctx, j); {
@@ -522,7 +529,7 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 		}
 		if errors.Is(err, errBudget) {
 			// Not a failure: wait for budget (the TTL still applies).
-			if rerr := w.P.Store.ReleaseMedia(context.WithoutCancel(ctx), j.MediaID, 10*time.Minute); rerr != nil {
+			if rerr := w.P.Store.ReleaseMedia(context.WithoutCancel(ctx), j.MediaID, w.budgetHold(j)); rerr != nil {
 				slog.Error("analysis: media job not released", "media", j.MediaID, "err", rerr)
 			}
 			return

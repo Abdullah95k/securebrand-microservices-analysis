@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -340,14 +341,21 @@ func FBTagSpans(text string, ranges []*fbv1.TextRange) []textnorm.Span {
 // for a post, and it takes the role of a profile picture or banner, so its
 // request says what it is and that no one in it is to be identified
 // (D-061). fbs sends monitored pages' pictures only.
+//
+// Of an erased account fbs sends no number (page_id 0), only its replacement
+// (D-098): the file is then filed under that.
 func FromFBMediaReady(m *fbv1.MediaReady) *core.MediaJob {
+	source := FBPageID(m.PageId)
+	if m.PageId == 0 {
+		source = fbAccountID(m)
+	}
 	owner := FBPostID(m.PostId)
 	role := ""
 	switch {
 	case m.CommentId != nil:
 		owner = FBCommentID(*m.CommentId)
 	case m.PostId == 0:
-		owner = FBPageID(m.PageId)
+		owner = source
 		if m.Kind == fbv1.MediaKind_MEDIA_KIND_COVER {
 			role = "banner"
 		}
@@ -359,7 +367,7 @@ func FromFBMediaReady(m *fbv1.MediaReady) *core.MediaJob {
 		MediaID:        m.MediaId,
 		OwnerContentID: owner,
 		Platform:       "facebook",
-		SourceID:       FBPageID(m.PageId),
+		SourceID:       source,
 		Kind:           strings.ToLower(strings.TrimPrefix(m.Kind.String(), "MEDIA_KIND_")),
 		Role:           role,
 		DurationMS:     m.DurationMs,
@@ -369,8 +377,38 @@ func FromFBMediaReady(m *fbv1.MediaReady) *core.MediaJob {
 	}
 	if o := m.Object; o != nil {
 		j.Bucket, j.Key, j.Size, j.ContentType = o.Bucket, o.Key, o.Size, o.ContentType
+		// An identical file's analysis and faces are then found without
+		// fetching this one.
+		j.Sha256 = hex.EncodeToString(o.Sha256)
 	}
 	return j
+}
+
+// fbAccountID reads MediaReady.account_id (field 22, "fb:account:<id>" or an
+// erased account's "fb:account:erased:<random>"), which fbs sends since 21
+// December 2026. The fbs module this service builds with is older, so the
+// field is among those it doesn't know. "" when it isn't there.
+func fbAccountID(m *fbv1.MediaReady) string {
+	const accountID = 22
+	for b := m.ProtoReflect().GetUnknown(); len(b) > 0; {
+		num, typ, n := protowire.ConsumeTag(b)
+		if n < 0 {
+			return ""
+		}
+		b = b[n:]
+		if num == accountID && typ == protowire.BytesType {
+			v, n := protowire.ConsumeBytes(b)
+			if n < 0 {
+				return ""
+			}
+			return string(v)
+		}
+		if n = protowire.ConsumeFieldValue(num, typ, b); n < 0 {
+			return ""
+		}
+		b = b[n:]
+	}
+	return ""
 }
 
 // FromFBErasure maps an erasure of an author (by key) or a page.

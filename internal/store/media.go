@@ -88,17 +88,23 @@ func (s *Store) InsertMediaJobs(ctx context.Context, jobs []*core.MediaJob, cons
 	return n, err
 }
 
-// mediaAccounts are the account IDs a file names: its source's, its
-// owner's, and its post's, when that is filed under its account's number.
+// mediaAccounts are the account IDs a file names, as an erasure names them
+// (accountID): its source's, its owner's, and its post's, when that is filed
+// under its account's number.
 func mediaAccounts(j *core.MediaJob) []string {
-	return []string{j.SourceID, j.OwnerContentID, core.PostAccount(j.OwnerContentID)}
+	return []string{accountID(j.SourceID), accountID(j.OwnerContentID), core.PostAccount(j.OwnerContentID)}
 }
+
+// accountID is an account's ID in the contract's form: what fbs announces
+// itself is filed under "fb:page:<n>", the contract's "fb:account:<n>". Any
+// other ID is as it is.
+func accountID(id string) string { return core.AccountForms(id)[0] }
 
 // suppressMedia puts the replacement of each erased account the file names
 // in its place. own reports a picture that describes the account (its profile
 // picture or banner, the cover of a sound it made): nothing of it is kept.
 func suppressMedia(sup map[string]string, j *core.MediaJob) (own bool) {
-	if rep, ok := sup[j.OwnerContentID]; ok {
+	if rep, ok := sup[accountID(j.OwnerContentID)]; ok {
 		if j.Describes(j.OwnerContentID) {
 			return true
 		}
@@ -106,7 +112,7 @@ func suppressMedia(sup map[string]string, j *core.MediaJob) (own bool) {
 	} else if rep, ok := sup[core.PostAccount(j.OwnerContentID)]; ok {
 		j.OwnerContentID = core.ErasedPost(rep)
 	}
-	if rep, ok := sup[j.SourceID]; ok {
+	if rep, ok := sup[accountID(j.SourceID)]; ok {
 		if j.Describes(j.SourceID) {
 			return true
 		}
