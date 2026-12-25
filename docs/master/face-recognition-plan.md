@@ -355,7 +355,8 @@ F3 is in two parts. **F3a** (this one) gives every stored face its unknown group
   - a merge proposal for the groups whose centres are `merge` (0.55) or more alike (the 5 nearest);
   - for a group not linked, a possible match with the nearest known person's reference face at `possible` or more.
   - Then one-face groups unseen for `single_days` (90) leave the search index. A second face brings the first back.
-  - **Nothing is merged or linked by a proposal alone.** One open proposal per pair: a proposal is never made twice.
+  - **Nothing is merged or linked by a proposal alone.** One open proposal per pair, and since 25 Dec none again for a pair our team rejected.
+  - **Since 25 Dec,** it works in steps of 100 groups, and somebody just named or confirmed is compared with the groups held already within about 10 seconds (the runbook has the details).
 - **Erasure:** an erased file's faces leave their groups: each group's count, centre and cover are worked out again from the faces left, and proposals about a group left empty go `stale`. Its number stays.
 - **Counts:** `sb_analysis_faces_matched_total{group, person}`, `sb_analysis_face_proposals_total{kind}` and the gauge `sb_analysis_faces_unmatched`.
 - **Not yet (F3b):** the actions (link, confirm or reject, merge, move out, not a face, create, seed from an account, erase a person), `face_actions` with who did what, undo, the entity check, the CLI, the reference faces (a confirmed person's best 50), and `faces calibrate`. A face joining a linked group isn't linked to its person until F3b decides how.

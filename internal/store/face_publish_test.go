@@ -646,3 +646,41 @@ func TestPublishFacesAsksOnce(t *testing.T) {
 		t.Errorf("one file on both topics: %+v, want two records of one key, the second at a later version", ps)
 	}
 }
+
+// TestWithdrawnPersonHasNoName: a person whose naming was undone goes out
+// without the name, and with it again once the undo is undone; one merged
+// into another keeps it, as the merge may be undone.
+func TestWithdrawnPersonHasNoName(t *testing.T) {
+	s := facesStore(t)
+	ctx := context.Background()
+	strict := testMatch
+	strict.Join = 0.999
+	shas := storePeople(t, s, []int{1}, []int{5})
+	if _, err := s.MatchFaces(ctx, strict, 100); err != nil {
+		t.Fatal(err)
+	}
+	record := func(person int64) *analysisv1.Person {
+		t.Helper()
+		p := lastPub(takeFacePubs(t, s), topics.AnalysisPersons, fmt.Sprintf("person:%d", person))
+		if p == nil || p.msg == nil {
+			t.Fatalf("no record of person %d", person)
+		}
+		return p.msg.(*analysisv1.Person)
+	}
+	g1, _, _ := groupOf(t, s, shas[0], 0)
+	g2, _, _ := groupOf(t, s, shas[1], 0)
+	one := mustAct(t, s, FaceAction{ID: "name", Kind: FaceActDefine, Group: g1, Name: "Person One"}).Person
+	mustAct(t, s, FaceAction{ID: "undo", Kind: FaceActUndo, Undo: "name"})
+	if p := record(one); p.GetName() != withdrawnName || p.GetWithdrawnAt() == nil {
+		t.Fatalf("naming undone: name %q, withdrawn %v; want the name gone, withdrawn", p.GetName(), p.GetWithdrawnAt())
+	}
+	mustAct(t, s, FaceAction{Kind: FaceActUndo, Undo: "undo"})
+	if p := record(one); p.GetName() != "Person One" || p.GetWithdrawnAt() != nil {
+		t.Fatalf("naming restored: name %q, withdrawn %v", p.GetName(), p.GetWithdrawnAt())
+	}
+	two := mustAct(t, s, FaceAction{Kind: FaceActDefine, Group: g2, Name: "Person Two"}).Person
+	mustAct(t, s, FaceAction{Kind: FaceActMergePersons, Person: one, IntoPerson: two})
+	if p := record(one); p.GetName() != "Person One" || p.GetMergedInto() == "" {
+		t.Fatalf("merged: name %q, into %q; want both", p.GetName(), p.GetMergedInto())
+	}
+}

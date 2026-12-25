@@ -731,6 +731,18 @@ func (a *App) faceMatching(m config.FaceMatch) []func(context.Context) error {
 			return err
 		})
 	}
+	// Somebody just named or confirmed is looked for among the groups held
+	// already, within seconds.
+	persons := func(ctx context.Context) error {
+		return Every(ctx, "face-persons", m.Every, func(ctx context.Context) error {
+			n, err := a.Store.ProposePersons(ctx, p)
+			if n > 0 {
+				ametrics.FaceProposals.WithLabelValues("possible_match").Add(float64(n))
+				slog.Info("analysis: known people looked for among the groups held", "possible", n)
+			}
+			return err
+		})
+	}
 	// The persons, groups and proposals changed meanwhile go out
 	// (analysis.persons.v1, analysis.face_groups.v1,
 	// analysis.face_proposals.v1; F4), at the matcher's pace.
@@ -757,7 +769,7 @@ func (a *App) faceMatching(m config.FaceMatch) []func(context.Context) error {
 			return err
 		})
 	}
-	return []func(context.Context) error{match, propose, publish}
+	return []func(context.Context) error{match, propose, persons, publish}
 }
 
 // facePublishBatch is how many queued changes one round of the face

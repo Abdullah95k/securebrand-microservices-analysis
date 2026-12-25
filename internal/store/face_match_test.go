@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -210,6 +212,139 @@ func TestProposeFaces(t *testing.T) {
 	}
 	if n := count(t, s, `SELECT count(*) FROM analysis.faces WHERE group_id = $1 AND searchable`, g); n != 2 {
 		t.Fatalf("%d searchable faces in group %d, want 2", n, g)
+	}
+}
+
+// TestProposePersons: naming somebody brings the groups like them that were
+// held, and looked at, before; each once. What our team rejected stays
+// away, and undoing the naming takes the open matches with it.
+func TestProposePersons(t *testing.T) {
+	s := facesStore(t)
+	ctx := context.Background()
+	strict := testMatch
+	strict.Join = 0.999 // every face starts its own group
+	strict.Merge = 1.1  // only possible matches here
+	shas := storePeople(t, s, []int{1}, []int{1}, []int{1}, []int{5})
+	if st, err := s.MatchFaces(ctx, strict, 100); err != nil || st.New != 4 {
+		t.Fatalf("%+v %v", st, err)
+	}
+	if st, err := s.ProposeFaces(ctx, strict); err != nil || st.Groups != 4 || st.Possible != 0 {
+		t.Fatalf("nobody known yet: %+v %v", st, err)
+	}
+	var g [4]int64
+	for i, sha := range shas {
+		g[i], _, _ = groupOf(t, s, sha, 0)
+	}
+	propose := func(want int, when string) {
+		t.Helper()
+		if n, err := s.ProposePersons(ctx, strict); err != nil || n != want {
+			t.Fatalf("%s: %d proposals %v, want %d", when, n, err, want)
+		}
+	}
+	open := func(person int64) []int64 {
+		t.Helper()
+		rows, err := s.DB.Query(ctx, `SELECT group_id FROM analysis.face_proposals
+			WHERE state = 'open' AND kind = 'possible_match' AND person_id = $1 ORDER BY group_id`, person)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ids
+	}
+	propose(0, "nobody known")
+
+	def := mustAct(t, s, FaceAction{ID: "name", Kind: FaceActDefine, Group: g[0], Name: "Person One"})
+	propose(2, "just named")
+	if got := open(def.Person); !slices.Equal(got, []int64{g[1], g[2]}) {
+		t.Fatalf("proposed groups %v, want %v: the two like them, not the other", got, g[1:3])
+	}
+	propose(0, "again")
+
+	// Undone, their open matches go; with the naming restored, the same
+	// ones are open again.
+	mustAct(t, s, FaceAction{ID: "undo", Kind: FaceActUndo, Undo: "name"})
+	if got := open(def.Person); len(got) != 0 {
+		t.Fatalf("naming undone: %v still open", got)
+	}
+	propose(0, "naming undone")
+	mustAct(t, s, FaceAction{Kind: FaceActUndo, Undo: "undo"})
+	if got := open(def.Person); !slices.Equal(got, []int64{g[1], g[2]}) {
+		t.Fatalf("naming restored: %v open, want %v", got, g[1:3])
+	}
+	propose(0, "naming restored")
+
+	// One rejected, one confirmed: the confirmed group's face is compared
+	// too, and doesn't bring the rejected group back. Nor does the
+	// proposals job when that group changes.
+	proposal := func(group int64) (id int64) {
+		t.Helper()
+		if err := s.DB.QueryRow(ctx, `SELECT proposal_id FROM analysis.face_proposals WHERE state = 'open' AND group_id = $1`, group).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	mustAct(t, s, FaceAction{Kind: FaceActReject, Proposal: proposal(g[1])})
+	mustAct(t, s, FaceAction{Kind: FaceActAccept, Proposal: proposal(g[2])})
+	propose(0, "one rejected, one confirmed")
+	if n := count(t, s, `SELECT count(*) FROM analysis.face_compared`); n != 2 {
+		t.Fatalf("%d faces compared, want 2: both of the person's", n)
+	}
+	if _, err := s.DB.Exec(ctx, `UPDATE analysis.face_groups SET changed_at = now() + interval '1 second' WHERE group_id = $1`, g[1]); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := s.ProposeFaces(ctx, strict); err != nil || st.Groups < 1 || st.Possible != 0 {
+		t.Fatalf("the rejected group changed: %+v %v, want no new match", st, err)
+	}
+}
+
+// TestProposeFacesInSteps: the job looks at more groups than one step
+// takes, doesn't wait for one the matcher is changing (it is looked at
+// next time), and doesn't propose a merge our team rejected again.
+func TestProposeFacesInSteps(t *testing.T) {
+	s := facesStore(t)
+	ctx := context.Background()
+	strict := testMatch
+	strict.Join = 0.999
+	files := make([][]int, proposeBatch+20)
+	for i := range files {
+		files[i] = []int{i % 60}
+	}
+	storePeople(t, s, files...)
+	if st, err := s.MatchFaces(ctx, strict, 1000); err != nil || st.New != len(files) {
+		t.Fatalf("%+v %v", st, err)
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `UPDATE analysis.face_groups SET faces = faces WHERE group_id = (SELECT min(group_id) FROM analysis.face_groups)`); err != nil {
+		t.Fatal(err)
+	}
+	wait, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if st, err := s.ProposeFaces(wait, strict); err != nil || st.Groups != len(files) || st.Merge < 50 {
+		t.Fatalf("%+v %v: want %d groups and about 60 merges (the search index is approximate)", st, err, len(files))
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := s.ProposeFaces(ctx, strict); err != nil || st.Groups != 1 {
+		t.Fatalf("next time: %+v %v, want the one group being changed before", st, err)
+	}
+	var id, a int64
+	if err := s.DB.QueryRow(ctx, `SELECT proposal_id, group_id FROM analysis.face_proposals WHERE state = 'open' ORDER BY 1 LIMIT 1`).Scan(&id, &a); err != nil {
+		t.Fatal(err)
+	}
+	mustAct(t, s, FaceAction{Kind: FaceActReject, Proposal: id})
+	if _, err := s.DB.Exec(ctx, `UPDATE analysis.face_groups SET changed_at = now() + interval '1 second' WHERE group_id = $1`, a); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := s.ProposeFaces(ctx, strict); err != nil || st.Groups < 1 || st.Merge != 0 {
+		t.Fatalf("a rejected merge: %+v %v, want none again", st, err)
 	}
 }
 
