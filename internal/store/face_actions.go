@@ -251,9 +251,11 @@ func (c *faceChanges) count() int {
 }
 
 // faceScope is the rows an action may change: these faces, every face of
-// these groups, these persons, and the proposals about any of them.
+// these groups, these persons, and the proposals about any of them; and
+// these proposals, which an action can decide without changing anything else
+// (a rejection).
 type faceScope struct {
-	faces, groups, persons []int64
+	faces, groups, persons, proposals []int64
 }
 
 func addIDs(to []int64, ids ...int64) []int64 {
@@ -329,7 +331,8 @@ func snapshotFaces(ctx context.Context, tx pgx.Tx, sc *faceScope) (faceSnap, err
 		return snap, err
 	}
 	rows, err = tx.Query(ctx, `SELECT proposal_id, state, decided_by FROM analysis.face_proposals
-		WHERE group_id = ANY($1) OR other_group_id = ANY($1) OR face_id = ANY($2) OR person_id = ANY($3)`, sc.groups, faceIDs, sc.persons)
+		WHERE group_id = ANY($1) OR other_group_id = ANY($1) OR face_id = ANY($2) OR person_id = ANY($3) OR proposal_id = ANY($4)`,
+		sc.groups, faceIDs, sc.persons, sc.proposals)
 	if err != nil {
 		return snap, err
 	}
@@ -431,6 +434,9 @@ func (c *faceChanges) scope() *faceScope {
 	}
 	for id := range c.Persons {
 		sc.person(id)
+	}
+	for id := range c.Proposals {
+		sc.proposals = append(sc.proposals, id)
 	}
 	return sc
 }
@@ -574,6 +580,9 @@ func (s *Store) faceAct(ctx context.Context, a *FaceAction) (FaceActionResult, e
 				}
 				changes, err = s.finishFaceAction(ctx, tx, sc, before)
 				if err != nil {
+					return err
+				}
+				if err := checkReopened(ctx, tx, changes); err != nil {
 					return err
 				}
 				targets["undo"] = a.Undo
@@ -1806,6 +1815,34 @@ func restoreFaces(ctx context.Context, tx pgx.Tx, ch *faceChanges, now faceSnap,
 			updated_at = now() WHERE person_id = $1`, id, p.Withdrawn, p.Account, p.MergedInto); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// checkReopened refuses an undo that opens a suggestion again whose question
+// was settled another way since: its group was merged away or emptied, its
+// group or face is linked to somebody, or its person was withdrawn.
+func checkReopened(ctx context.Context, tx pgx.Tx, ch *faceChanges) error {
+	var open []int64
+	for id, ba := range ch.Proposals {
+		if ba[1] != nil && ba[1].State == "open" {
+			open = append(open, id)
+		}
+	}
+	if len(open) == 0 {
+		return nil
+	}
+	var settled *int64
+	if err := tx.QueryRow(ctx, `SELECT min(p.proposal_id) FROM analysis.face_proposals p WHERE p.proposal_id = ANY($1) AND p.kind <> $2 AND (
+			EXISTS (SELECT 1 FROM analysis.face_groups g WHERE g.group_id IN (p.group_id, p.other_group_id) AND (g.state = 'merged' OR g.faces = 0))
+			OR p.person_id IS NOT NULL AND (
+				EXISTS (SELECT 1 FROM analysis.persons o WHERE o.person_id = p.person_id AND o.withdrawn_at IS NOT NULL)
+				OR EXISTS (SELECT 1 FROM analysis.face_groups g WHERE g.group_id = p.group_id AND g.person_id IS NOT NULL)
+				OR EXISTS (SELECT 1 FROM analysis.faces f WHERE f.face_id = p.face_id AND f.match = 'linked')))`, open, faceConfirmLink).Scan(&settled); err != nil {
+		return err
+	}
+	if settled != nil {
+		return refuse(RefusedConflict, "what proposal %d is about changed since: undo the later action first", *settled)
 	}
 	return nil
 }
