@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -119,12 +118,12 @@ func (s *Store) PublishFaces(ctx context.Context, limit int) (FacePublishStats, 
 			if err != nil {
 				return fmt.Errorf("%s records: %w", topic, err)
 			}
+			back, err := sendFaceRecords(ctx, tx, topic, ks, recs, held, now, &st)
+			if err != nil {
+				return err
+			}
 			for _, k := range ks {
-				waiting := st.Waiting
-				if err := sendFaceRecord(ctx, tx, topic, facePubKey(topic, k), recs[k], held[k], now, &st); err != nil {
-					return err
-				}
-				if st.Waiting == waiting { // not held back: what is out there is up to date
+				if !back[k] { // what is out there is up to date
 					settled = append(settled, waits[topic+":"+k]...)
 				}
 			}
@@ -150,20 +149,17 @@ func repeatTombstones(ctx context.Context, tx pgx.Tx, now time.Time, limit int) 
 	if err != nil {
 		return 0, err
 	}
-	for _, d := range due {
-		if err := faceTombstone(ctx, tx, d.Topic, d.Key); err != nil {
-			return 0, err
-		}
+	out := make([]outboxRow, len(due))
+	for i, d := range due {
+		out[i] = faceTombstone(d.Topic, d.Key)
 	}
-	return len(due), nil
+	return len(due), outboxRows(ctx, tx, out)
 }
 
-// faceTombstone writes a key's tombstone to the outbox.
-func faceTombstone(ctx context.Context, tx pgx.Tx, topic, key string) error {
+// faceTombstone is a key's tombstone.
+func faceTombstone(topic, key string) outboxRow {
 	t := facePubTopics[topic]
-	_, err := tx.Exec(ctx, `INSERT INTO analysis.outbox (topic, key, type, payload) VALUES ($1, $2, $3, NULL)`,
-		t.topic, t.prefix+key, string(proto.MessageName(t.msg)))
-	return err
+	return outboxRow{topic: t.topic, key: t.prefix + key, typ: string(proto.MessageName(t.msg))}
 }
 
 // facePubKey is the key a queued key's record goes out under: a file of
@@ -215,60 +211,119 @@ func (s *Store) FacePublishBacklog(ctx context.Context) (int64, error) {
 	return n, err
 }
 
-// sendFaceRecord writes one key's record (nil: its row is gone) to the
-// outbox if it changed since it was last sent. A held record (a proposal
-// readers can't judge yet) that was never sent stays back: a new media
-// item of its faces' files queues it again. A media item with a face not
-// yet matched stays as last sent (if at all): the matcher's update queues
-// it again.
-func sendFaceRecord(ctx context.Context, tx pgx.Tx, topic, key string, msg proto.Message, hold bool, now time.Time,
-	st *FacePublishStats) error {
+// facePublishedRow is what a key last went out as (analysis.face_published).
+type facePublishedRow struct {
+	version int
+	hash    []byte     // nil: a tombstone, or never sent
+	again   *time.Time // when its tombstone goes a second time
+	sent    bool
+	changed bool // in this round
+}
+
+// sendFaceRecords writes one topic's records (nil: the key's row is gone)
+// to the outbox, in the order of ids, each if it changed since it was last
+// sent, and says which it held back. A held record (a proposal readers can't
+// judge yet) that was never sent stays back: a new media item of its faces'
+// files queues it again. A media item with a face not yet matched stays as
+// last sent (if at all): the matcher's update queues it again.
+//
+// The database is asked once for all the keys, not for each: a round has up
+// to a thousand, and asking for each took a busy server longer than new
+// pictures take to come (25 Dec).
+func sendFaceRecords(ctx context.Context, tx pgx.Tx, topic string, ids []string, recs map[string]proto.Message, held map[string]bool,
+	now time.Time, st *FacePublishStats) (map[string]bool, error) {
 	t := facePubTopics[topic]
-	var version int
-	var last []byte
-	sent := true
-	err := tx.QueryRow(ctx, `SELECT version, hash FROM analysis.face_published WHERE topic = $1 AND key = $2 FOR UPDATE`, topic, key).
-		Scan(&version, &last)
-	if errors.Is(err, pgx.ErrNoRows) {
-		sent = false
-	} else if err != nil {
-		return err
-	}
-	if hold && (!sent || topic == facePubMedia) {
-		st.Waiting++
-		return nil
-	}
-	if msg == nil {
-		if !sent || last == nil {
-			return nil
-		}
-		if err := faceTombstone(ctx, tx, topic, key); err != nil {
-			return err
-		}
-		st.Tombstones++
-		_, err := tx.Exec(ctx, `UPDATE analysis.face_published SET version = version + 1, hash = NULL, published_at = $3, again_at = $4
-			WHERE topic = $1 AND key = $2`, topic, key, now, now.Add(tombstoneAgain))
-		return err
-	}
-	b, err := proto.MarshalOptions{Deterministic: true}.Marshal(msg)
+	last, err := facePublishedRows(ctx, tx, topic, ids)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	sum := sha256.Sum256(b)
-	if sent && bytes.Equal(last, sum[:]) {
-		st.Unchanged++
+	var out []outboxRow
+	back := map[string]bool{}
+	for _, id := range ids {
+		key, msg := facePubKey(topic, id), recs[id]
+		l := last[key]
+		if l == nil {
+			l = &facePublishedRow{}
+			last[key] = l
+		}
+		if held[id] && (!l.sent || topic == facePubMedia) {
+			st.Waiting++
+			back[id] = true
+			continue
+		}
+		if msg == nil {
+			if l.hash == nil {
+				continue
+			}
+			again := now.Add(tombstoneAgain)
+			out = append(out, faceTombstone(topic, key))
+			l.version, l.hash, l.again, l.changed = l.version+1, nil, &again, true
+			st.Tombstones++
+			continue
+		}
+		b, err := proto.MarshalOptions{Deterministic: true}.Marshal(msg)
+		if err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256(b)
+		if bytes.Equal(l.hash, sum[:]) {
+			st.Unchanged++
+			continue
+		}
+		l.version, l.hash, l.again, l.sent, l.changed = nextVersion(l.version, now), sum[:], nil, true, true
+		stampFaceRecord(msg, t.prefix+key, l.version, now)
+		if b, err = proto.Marshal(msg); err != nil {
+			return nil, err
+		}
+		out = append(out, outboxRow{topic: t.topic, key: t.prefix + key, typ: string(proto.MessageName(msg)), payload: b})
+		st.Records[topic]++
+	}
+	if err := outboxRows(ctx, tx, out); err != nil {
+		return nil, err
+	}
+	return back, keepFacePublished(ctx, tx, topic, last, now)
+}
+
+// facePublishedRows reads what the keys of ids last went out as, by key.
+func facePublishedRows(ctx context.Context, tx pgx.Tx, topic string, ids []string) (map[string]*facePublishedRow, error) {
+	keys := make([]string, len(ids))
+	for i, id := range ids {
+		keys[i] = facePubKey(topic, id)
+	}
+	rows, err := tx.Query(ctx, `SELECT key, version, hash FROM analysis.face_published WHERE topic = $1 AND key = ANY($2)
+		ORDER BY key FOR UPDATE`, topic, keys)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]*facePublishedRow{}
+	var key string
+	var version int
+	var hash []byte
+	_, err = pgx.ForEachRow(rows, []any{&key, &version, &hash}, func() error {
+		out[key] = &facePublishedRow{version: version, hash: bytes.Clone(hash), sent: true}
+		return nil
+	})
+	return out, err
+}
+
+// keepFacePublished keeps what the keys changed in this round went out as.
+func keepFacePublished(ctx context.Context, tx pgx.Tx, topic string, rows map[string]*facePublishedRow, now time.Time) error {
+	var keys []string
+	var versions []int
+	var hashes [][]byte
+	var again []*time.Time
+	for key, r := range rows {
+		if r.changed {
+			keys, versions, hashes, again = append(keys, key), append(versions, r.version), append(hashes, r.hash), append(again, r.again)
+		}
+	}
+	if len(keys) == 0 {
 		return nil
 	}
-	version = nextVersion(version, now)
-	stampFaceRecord(msg, t.prefix+key, version, now)
-	if err := outbox(ctx, tx, t.topic, t.prefix+key, msg); err != nil {
-		return err
-	}
-	st.Records[topic]++
-	_, err = tx.Exec(ctx, `INSERT INTO analysis.face_published (topic, key, version, hash, published_at) VALUES ($1, $2, $3, $4, $5)
+	_, err := tx.Exec(ctx, `INSERT INTO analysis.face_published (topic, key, version, hash, published_at, again_at)
+		SELECT $1, x.key, x.version, x.hash, $5, x.again FROM unnest($2::text[], $3::int[], $4::bytea[], $6::timestamptz[]) x(key, version, hash, again)
 		ON CONFLICT (topic, key) DO UPDATE SET version = EXCLUDED.version, hash = EXCLUDED.hash, published_at = EXCLUDED.published_at,
-			again_at = NULL`,
-		topic, key, version, sum[:], now)
+			again_at = EXCLUDED.again_at`, topic, keys, versions, hashes, now, again)
 	return err
 }
 

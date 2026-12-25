@@ -45,9 +45,11 @@ type mediaFaces struct {
 	job           core.MediaJob // its IDs as stored
 	sha           string
 	width, height int
-	contract      bool   // announced through the contract
-	checked       bool   // its file was read
-	was           string // face_media.fb_result before
+	contract      bool          // announced through the contract
+	checked       bool          // its file was read
+	was           string        // face_media.fb_result before
+	pub           core.MediaJob // its IDs as published
+	outcome       string        // FBSent, or why it isn't published
 	msg           *analysisv1.MediaFaces
 }
 
@@ -110,20 +112,32 @@ func mediaRecords(ctx context.Context, tx pgx.Tx, ids []string, fbs bool) (map[s
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
 	}
+	// fbs's own files under the contract's IDs, and which don't go out.
+	var owners []string
 	for _, x := range all {
-		id, j := x.job.MediaID, x.job
+		if x.pub, x.outcome = x.job, FBSent; x.contract {
+			continue
+		}
+		if x.pub, x.outcome = fbIDs(x.job); x.outcome == FBSent && ownerKind(x.pub.OwnerContentID) == "account" {
+			owners = append(owners, x.pub.OwnerContentID)
+		}
+	}
+	followed, err := followedAccounts(ctx, tx, owners)
+	if err != nil {
+		return nil, nil, err
+	}
+	left := map[string][]string{} // the files left out, by why
+	for _, x := range all {
+		id, j := x.job.MediaID, x.pub
 		if !x.contract {
-			var outcome string
-			if j, outcome, err = fbPublished(ctx, tx, x.job); err != nil {
-				return nil, nil, err
+			if x.outcome == FBSent && ownerKind(j.OwnerContentID) == "account" && !followed[j.OwnerContentID] {
+				x.outcome = FBNotFollowed
 			}
-			if outcome == FBSent && !x.checked {
-				outcome = fbUnreadable
+			if x.outcome == FBSent && !x.checked {
+				x.outcome = fbUnreadable
 			}
-			if outcome != FBSent && x.was != FBSent {
-				if err := markFBFaces(ctx, tx, id, outcome); err != nil {
-					return nil, nil, err
-				}
+			if x.outcome != FBSent && x.was != FBSent {
+				left[x.outcome] = append(left[x.outcome], id)
 				continue
 			}
 		}
@@ -140,6 +154,11 @@ func mediaRecords(ctx context.Context, tx pgx.Tx, ids []string, fbs bool) (map[s
 			shas = append(shas, x.sha)
 		}
 		f.msgs = append(f.msgs, x)
+	}
+	for outcome, ids := range left {
+		if err := markFBFaces(ctx, tx, ids, outcome); err != nil {
+			return nil, nil, err
+		}
 	}
 	if len(shas) == 0 {
 		return out, held, nil
@@ -203,18 +222,20 @@ func mediaRecords(ctx context.Context, tx pgx.Tx, ids []string, fbs bool) (map[s
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
 	}
-	for _, f := range files {
+	var sent, visible []string // fbs's own going out for the first time, and their files
+	for sha, f := range files {
 		for _, x := range f.msgs {
 			if x.contract || x.was == FBSent || held[x.job.MediaID] {
 				continue
 			}
-			if err := markFBFaces(ctx, tx, x.job.MediaID, FBSent); err != nil {
-				return nil, nil, err
-			}
-			if err := queueVisibleFaces(ctx, tx, x.sha); err != nil {
-				return nil, nil, err
-			}
+			sent, visible = append(sent, x.job.MediaID), append(visible, sha)
 		}
+	}
+	if err := markFBFaces(ctx, tx, sent, FBSent); err != nil {
+		return nil, nil, err
+	}
+	if err := queueVisibleFaces(ctx, tx, visible); err != nil {
+		return nil, nil, err
 	}
 	return out, held, nil
 }

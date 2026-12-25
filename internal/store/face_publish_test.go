@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/abdullah95k/securebrand-contracts/conformance"
@@ -558,5 +561,88 @@ func TestPublishMediaFaces(t *testing.T) {
 	}
 	if again := takeMediaPubs(t, s); len(again) != 0 {
 		t.Fatalf("after the tombstone, a second round sent %d records", len(again))
+	}
+}
+
+// statements counts what is sent to the database.
+type statements struct{ n atomic.Int64 }
+
+func (c *statements) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	c.n.Add(1)
+	return ctx
+}
+
+func (*statements) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// TestPublishFacesAsksOnce: a round asks the database as often for sixty
+// media items as for three, the contract's, fbs's posts' and commenters' own
+// pictures alike: asked for each, a busy server answers more slowly than
+// pictures come (25 Dec, 48 a second). A file announced on both topics has
+// one key: its records go out one after the other, each at a later version.
+func TestPublishFacesAsksOnce(t *testing.T) {
+	s := facesStore(t)
+	s.FBResults = true
+	ctx := context.Background()
+	counter := &statements{}
+	pc := s.DB.Config()
+	pc.ConnConfig.Tracer = counter
+	counted, err := pgxpool.NewWithConfig(ctx, pc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer counted.Close()
+	n := 0
+	add := func(media, owner, ack string) {
+		t.Helper()
+		n++
+		source := fmt.Sprintf("fb:account:%d", n)
+		if ack == core.AckFB {
+			source = fmt.Sprintf("fb:page:%d", n)
+		}
+		if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.media_jobs (media_id, owner_content_id, platform, source_id, kind, role, bucket, key, ack_format, state)
+			VALUES ($1, $2, 'facebook', $3, 'image', 'content', 'media', $1, $4, 'done')`, media, owner, source, ack); err != nil {
+			t.Fatal(err)
+		}
+		testFileN++
+		if _, err := s.StoreFaces(ctx, FaceFile{SHA256: fmt.Sprintf("%064x", testFileN), Status: FacesChecked, Detector: "d", Embedder: "sface-2021dec",
+			Width: 100 + n, Height: 100, Frames: 1}, nil, core.MediaJob{MediaID: media, OwnerContentID: owner, Platform: "facebook", Kind: "image"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	round := func(each int) int64 {
+		t.Helper()
+		for range each {
+			add("fb:media:"+uuid.NewString(), "fb:post:1", core.AckContract)
+			add(uuid.NewString(), "fb:post:2", core.AckFB)
+			add(uuid.NewString(), fmt.Sprintf("fb:page:%d", n+1), core.AckFB) // a commenter's own picture
+		}
+		db := s.DB
+		s.DB = counted
+		defer func() { s.DB = db }()
+		before := counter.n.Load()
+		st, err := s.PublishFaces(ctx, 1000)
+		if err != nil || st.Records[facePubMedia] != 2*each {
+			t.Fatalf("%d records %v, want %d", st.Records[facePubMedia], err, 2*each)
+		}
+		return counter.n.Load() - before
+	}
+	few, many := round(1), round(20)
+	if few != many {
+		t.Errorf("%d statements for 3 media items, %d for 60: want the same", few, many)
+	}
+	if left := count(t, s, `SELECT count(*) FROM analysis.face_media WHERE fb_result = $1`, FBNotFollowed); left != 21 {
+		t.Errorf("%d commenters' pictures left out, want 21", left)
+	}
+
+	if _, err := s.DB.Exec(ctx, `DELETE FROM analysis.outbox`); err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.NewString()
+	add("fb:media:"+id, "fb:post:1", core.AckContract)
+	add(id, "fb:post:1", core.AckFB)
+	ps := takeMediaPubs(t, s)
+	if len(ps) != 2 || ps[0].key != ps[1].key ||
+		ps[1].msg.(*analysisv1.MediaFaces).GetVersion() <= ps[0].msg.(*analysisv1.MediaFaces).GetVersion() {
+		t.Errorf("one file on both topics: %+v, want two records of one key, the second at a later version", ps)
 	}
 }
