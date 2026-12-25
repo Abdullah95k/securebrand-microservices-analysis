@@ -370,7 +370,9 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 		return nil
 	}
 	// What describes the account: its names and profile, its author flags
-	// and the team's overrides of them, a person's link to it.
+	// and the team's overrides of them, a person's link to it and the
+	// suggestions seeded from it.
+	forms := core.AccountForms(id)
 	for _, q := range []struct {
 		name, sql string
 		arg       any
@@ -378,10 +380,16 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 		{"accounts", `DELETE FROM analysis.accounts WHERE account_id = $1`, id},
 		{"author_flags", `DELETE FROM analysis.authors WHERE author_key = $1`, key},
 		{"author_overrides", `DELETE FROM analysis.author_overrides WHERE author_key = $1`, key},
-		{"person_links", `UPDATE analysis.persons SET account_id = NULL, updated_at = now() WHERE account_id = $1`, id},
+		{"person_links", `UPDATE analysis.persons SET account_id = NULL, updated_at = now() WHERE account_id = ANY($1)`, forms},
+		{"", `DELETE FROM analysis.face_proposals WHERE account_id = ANY($1)`, forms},
 	} {
 		if err := exec(q.name, q.sql, q.arg); err != nil {
 			return nil, err
+		}
+	}
+	for _, form := range forms {
+		if err := scrubFaceActionAccount(ctx, tx, form); err != nil {
+			return nil, fmt.Errorf("erase face actions: %w", err)
 		}
 	}
 	n, err := eraseCandidates(ctx, tx, id)
@@ -662,19 +670,39 @@ func replaceHolds(ctx context.Context, tx pgx.Tx, id, rep string) (int64, error)
 	return int64(len(holds)), nil
 }
 
-// erasePerson deletes a person (person:<n>) known by their face: their
-// faces, wherever they were seen (linked to them, or in a group linked to
-// them), with the crops; the groups' links to them; their proposals; and
-// the person record. The media files stay.
+// samePerson is a person and everyone merged into them, directly or through
+// another (merge_persons): our team decided that they are one, and each
+// merged record still holds a name.
+func samePerson(ctx context.Context, tx pgx.Tx, person int64) ([]int64, error) {
+	rows, err := tx.Query(ctx, `WITH RECURSIVE same AS (
+			SELECT $1::bigint AS person_id
+			UNION SELECT p.person_id FROM analysis.persons p JOIN same s ON p.merged_into = s.person_id)
+		SELECT person_id FROM same ORDER BY person_id`, person)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}
+
+// erasePerson deletes a person (person:<n>) known by their face, with
+// everyone merged into them (samePerson): their faces, wherever they were
+// seen (linked to them, or in a group linked to them and not to somebody
+// else), with the crops; the groups' links to them; their proposals; and
+// the person records. The media files stay.
 func erasePerson(ctx context.Context, tx pgx.Tx, person int64) (map[string]int64, error) {
 	stats := map[string]int64{}
+	people, err := samePerson(ctx, tx, person)
+	if err != nil {
+		return nil, err
+	}
 	var hasGroups bool
 	if err := tx.QueryRow(ctx, `SELECT to_regclass('analysis.face_groups') IS NOT NULL`).Scan(&hasGroups); err != nil {
 		return nil, err
 	}
 	if hasGroups {
 		rows, err := tx.Query(ctx, `SELECT face_id, group_id FROM analysis.faces
-			WHERE person_id = $1 OR group_id IN (SELECT group_id FROM analysis.face_groups WHERE person_id = $1)`, person)
+			WHERE person_id = ANY($1) OR person_id IS NULL
+				AND group_id IN (SELECT group_id FROM analysis.face_groups WHERE person_id = ANY($1))`, people)
 		if err != nil {
 			return nil, err
 		}
@@ -708,7 +736,7 @@ func erasePerson(ctx context.Context, tx pgx.Tx, person int64) (map[string]int64
 			return nil, err
 		}
 		stats["faces"] = tag.RowsAffected()
-		tag, err = tx.Exec(ctx, `UPDATE analysis.face_groups SET person_id = NULL, state = 'open', changed_at = now() WHERE person_id = $1`, person)
+		tag, err = tx.Exec(ctx, `UPDATE analysis.face_groups SET person_id = NULL, state = 'open', changed_at = now() WHERE person_id = ANY($1)`, people)
 		if err != nil {
 			return nil, err
 		}
@@ -721,12 +749,15 @@ func erasePerson(ctx context.Context, tx pgx.Tx, person int64) (map[string]int64
 			return nil, err
 		}
 	}
-	// The kept face actions about them lose the name and notes (F3b).
-	if err := scrubFaceActions(ctx, tx, person); err != nil {
-		return nil, err
+	// The kept face actions about them lose the name, the account and the
+	// notes (F3b).
+	for _, id := range people {
+		if err := scrubFaceActions(ctx, tx, id); err != nil {
+			return nil, err
+		}
 	}
 	// Its proposals go with it (ON DELETE CASCADE).
-	tag, err := tx.Exec(ctx, `DELETE FROM analysis.persons WHERE person_id = $1`, person)
+	tag, err := tx.Exec(ctx, `DELETE FROM analysis.persons WHERE person_id = ANY($1)`, people)
 	if err != nil {
 		return nil, err
 	}

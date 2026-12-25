@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 )
 
 var testActN int
@@ -338,6 +341,98 @@ func TestFaceErasePersonAction(t *testing.T) {
 	refused(t, err, "undo a definition whose faces are erased")
 	_, err = act(t, s, FaceAction{Kind: FaceActUndo, Undo: "erase"})
 	refused(t, err, "undo an erasure")
+}
+
+// TestFaceEraseMergedPeople: erasing a person takes everyone merged into
+// them too, directly or through another, and what the kept actions say
+// about all of them: names, the account one was seeded from, notes. Another
+// person's name stays, also in an action that moved an erased person's face.
+func TestFaceEraseMergedPeople(t *testing.T) {
+	s := facesStore(t)
+	s.ErasureMode, s.ErasureKey = config.ErasureApply, []byte(strings.Repeat("k", 32))
+	ctx := context.Background()
+	shas := storePeople(t, s, []int{1}, []int{2}, []int{3}, []int{4}, []int{4})
+	if _, err := s.MatchFaces(ctx, testMatch, 100); err != nil {
+		t.Fatal(err)
+	}
+	define := func(i int, name string) int64 {
+		g, _, _ := groupOf(t, s, shas[i], 0)
+		return mustAct(t, s, FaceAction{ID: "def-" + name, Kind: FaceActDefine, Group: g, Name: name, Note: "about " + name}).Person
+	}
+	first, second, live := define(0, "Gone One"), define(1, "Gone Two"), define(2, "Gone Three")
+	other := define(3, "Stays")
+	mustAct(t, s, FaceAction{Kind: FaceActMergePersons, Person: first, IntoPerson: second, Note: "Gone One is Gone Two"})
+	mustAct(t, s, FaceAction{Kind: FaceActMergePersons, Person: second, IntoPerson: live, Note: "Gone Two is Gone Three"})
+	moved := faceID(t, s, shas[1])
+	mustAct(t, s, FaceAction{ID: "moved", Kind: FaceActMove, Face: moved, FromPerson: live, IntoPerson: other, Note: "not Gone Three"})
+	if _, err := s.DB.Exec(ctx, `UPDATE analysis.face_actions SET targets = targets || '{"account": "fb:page:7"}',
+		changes = jsonb_set(changes, ARRAY['persons', $1, '1', 'a'], '"fb:page:7"') WHERE action_id = 'def-Gone Two'`, fmt.Sprint(second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(ctx, `DELETE FROM analysis.face_publish_queue`); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := s.ErasePersonal(ctx, core.PersonalErasure{RequestID: "p1", Subject: core.ErasurePerson,
+		SubjectID: fmt.Sprintf("person:%d", live)}, ContractConsumer)
+	if err != nil || stats["persons"] != 3 || stats["faces"] != 2 {
+		t.Fatalf("erased %v %v, want 3 person records and the 2 faces left to them", stats, err)
+	}
+	for q, want := range map[string]int{
+		`SELECT count(*) FROM analysis.persons WHERE name LIKE $1`:                                                                         0,
+		`SELECT count(*) FROM analysis.face_actions a WHERE a.targets::text LIKE $1 OR a.changes::text LIKE $1 OR a.note LIKE $1`:          0,
+		`SELECT count(*) FROM analysis.face_actions a WHERE $1 <> '' AND (a.targets::text || a.changes::text) LIKE '%fb:page:7%'`:          0,
+		`SELECT count(*) FROM analysis.face_actions WHERE $1 <> ''`:                                                                        7,
+		`SELECT count(*) FROM analysis.persons WHERE $1 <> '' AND name = 'Stays'`:                                                          1,
+		`SELECT count(*) FROM analysis.face_actions WHERE $1 <> '' AND targets->>'name' = 'Stays' AND note = 'about Stays'`:                1,
+		`SELECT count(DISTINCT key) FROM analysis.face_publish_queue WHERE $1 <> '' AND topic = 'person' AND key = ANY('{1,2,3}'::text[])`: 3,
+	} {
+		if n := count(t, s, q, "%Gone%"); n != want {
+			t.Fatalf("%s: %d, want %d", q, n, want)
+		}
+	}
+	if _, m, p := groupOf(t, s, shas[1], 0); m != FaceLinked || p == nil || *p != other {
+		t.Fatalf("the face moved to the other person: %q %v", m, p)
+	}
+}
+
+// TestFaceEraseSeedAccount: erasing the account a person was seeded from
+// (filed as fbs names it) keeps the person, and takes the account's ID from
+// their record, the suggestions and the kept action.
+func TestFaceEraseSeedAccount(t *testing.T) {
+	s := facesStore(t)
+	s.ErasureMode, s.ErasureKey = config.ErasureApply, []byte(strings.Repeat("k", 32))
+	ctx := context.Background()
+	sha := storeAt(t, s, "fb:page:7", 7)
+	if _, err := s.MatchFaces(ctx, testMatch, 100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(ctx, `UPDATE analysis.face_media SET owner_content_id = source_id WHERE sha256 = $1`, sha); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.clients (client_id, name) VALUES ('acme', 'Acme')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.client_sources (client_id, source_id) VALUES ('acme', 'fb:page:7')`); err != nil {
+		t.Fatal(err)
+	}
+	res := mustAct(t, s, FaceAction{ID: "seed", Kind: FaceActSeed, Account: "fb:page:7", Name: "Page Owner"})
+	const traces = `SELECT (SELECT count(*) FROM analysis.persons WHERE account_id = $1)
+		+ (SELECT count(*) FROM analysis.face_proposals WHERE account_id = $1)
+		+ (SELECT count(*) FROM analysis.face_actions a WHERE a.targets::text LIKE '%' || $1 || '%')
+		+ (SELECT count(*) FROM analysis.face_actions a WHERE a.changes::text LIKE '%' || $1 || '%')`
+	if n := count(t, s, traces, "fb:page:7"); n != 4 {
+		t.Fatalf("the account is in %d places before, want 4", n)
+	}
+	if _, err := s.ErasePersonal(ctx, core.PersonalErasure{RequestID: "a1", Subject: core.ErasureAccount, Platform: "fb",
+		SubjectID: "fb:account:7", ReplacementID: "fb:account:erased:abcdefgh12345678"}, ContractConsumer); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, traces, "fb:page:7"); n != 0 {
+		t.Fatalf("the account is still in %d places", n)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.persons WHERE person_id = $1 AND name = 'Page Owner'`, res.Person); n != 1 {
+		t.Fatal("the person went: only their link to the account should")
+	}
 }
 
 func containsName(s string) bool {

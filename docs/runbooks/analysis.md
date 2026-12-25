@@ -690,7 +690,7 @@ The owner's D-095: every face is checked, linked to a known person or grouped as
     - `move --face F [--from-group G | --from-person P] (--into H | --new | --into-person Q)` (a face put in a linked group takes its person; elsewhere it is no one's; to a person, it is linked to them and stays in its group; `--from-...` is checked); `not-a-face --face F` (out of its group and the search, never matched again);
     - `proposals [--kind merge|possible_match|seed]`, then `accept|reject --proposal X`. Accepting a merge puts the smaller group into the larger; a possible match of a face links that face, of a group links the group;
     - `seed --account A (--person P | --name N)`: a person from a monitored account; the account's profile-picture faces become `seed` proposals to confirm (score 0: from the account, not a likeness);
-    - `erase-person --person P --yes-delete`: their faces, crops, links, proposals and record, as a lifecycle `person:<n>` erasure; it can't be undone, and the kept actions about them lose the name and notes;
+    - `erase-person --person P --yes-delete`: their faces, crops, links, proposals and record, as a lifecycle `person:<n>` erasure; it can't be undone, and the kept actions about them lose the name, the account they were seeded from and the notes. Everyone merged into them goes too;
     - `show (--group G | --person P)`: counts and crop keys, never a vector; `log`: the actions, newest first, with who and whether each can still be undone;
     - **undo:** `undo --action ID` puts back what the action decided, if nothing has changed those faces, groups, proposals or people since (otherwise it says which, so the later action is undone first). Undoing an undo does the action again. A person created by mistake is withdrawn, kept, not deleted.
     - **Reference faces:** a known person's best 50 linked faces by quality (per model), worked out again after every action; the matcher compares new faces with them.
@@ -1175,6 +1175,11 @@ Personal data is erased from **`lifecycle.erasure.v1`** requests (contracts v1.8
 - Once applied, the request keeps the hash, not the ID (`subject_key` is cleared). Subject IDs are never logged, only request IDs and counts.
 
 **A person's erasure** (`person:<n>`, the "erase a person" action): the faces linked to them, their person record and their possible matches are deleted, and their crops are deleted from the bucket. Their groups lose the link and open again. The media stay.
+
+- **Everyone merged into them** (directly, or through another) goes the same way: our team decided that they are one person, and each merged record still holds a name. Each gets its own tombstone on `analysis.persons.v1`. The other way round is not followed: an erasure of a person who was merged into another takes that record only, so the portal sends the erasure for the person who is still in use (`merged_into` points there).
+- **A face that staff moved to somebody else** stays, also while it is still in a group of the erased person.
+- **The kept actions** (`analysis.face_actions`) stay, with what was done, when and by whom. They lose the person's name, entity and seed account, and the note of every action that concerned them (free text). An erased account's ID is taken out of them too.
+- **The portal's own copy** (`portal.face_actions.v1`) is the portal's to clear: our reader passes over a record without a value.
 
 **Applying again** changes nothing new, and finds rows a restore brought back. Requests replayed from the topic are applied again the same way.
 

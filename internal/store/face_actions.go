@@ -1767,10 +1767,30 @@ func (s *Store) faceErasePerson(ctx context.Context, tx pgx.Tx, a *FaceAction, r
 }
 
 // scrubFaceActions clears what the kept actions say about an erased
-// person: a name, and the notes of actions naming them.
+// person: in the actions on them, the name, the entity and the account they
+// were seeded from (also in the state kept for undo); and the note of every
+// action that concerned them, whichever person it was on, since a note is
+// free text. What was done, when and by whom stays.
 func scrubFaceActions(ctx context.Context, tx pgx.Tx, person int64) error {
-	_, err := tx.Exec(ctx, `UPDATE analysis.face_actions SET targets = targets - 'name' - 'entity', note = ''
-		WHERE targets->>'person' = $1`, strconv.FormatInt(person, 10))
+	_, err := tx.Exec(ctx, `UPDATE analysis.face_actions SET note = '',
+			targets = CASE WHEN targets->>'person' = $1 THEN targets - 'name' - 'entity' - 'account' ELSE targets END,
+			changes = changes #- ARRAY['persons', $1, '0', 'a'] #- ARRAY['persons', $1, '1', 'a']
+		WHERE $1 IN (targets->>'person', targets->>'into_person', targets->>'from_person')
+			OR changes->'persons' ? $1
+			OR EXISTS (SELECT 1 FROM jsonb_path_query(changes, '$.*.*[*].p') AS x(p) WHERE x.p #>> '{}' = $1)`,
+		strconv.FormatInt(person, 10))
+	return err
+}
+
+// scrubFaceActionAccount clears an erased account's ID from the kept
+// actions that seeded a person from it, and from the state they keep for
+// undo, as the person's own link to it is cleared.
+func scrubFaceActionAccount(ctx context.Context, tx pgx.Tx, account string) error {
+	_, err := tx.Exec(ctx, `UPDATE analysis.face_actions SET
+			targets = CASE WHEN targets->>'account' = $1 THEN targets - 'account' ELSE targets END,
+			changes = replace(changes::text, to_jsonb($1::text)::text, 'null')::jsonb
+		WHERE targets->>'account' = $1
+			OR EXISTS (SELECT 1 FROM jsonb_path_query(changes, '$.persons.*[*].a') AS x(a) WHERE x.a #>> '{}' = $1)`, account)
 	return err
 }
 
