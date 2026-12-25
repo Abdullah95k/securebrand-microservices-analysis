@@ -634,15 +634,18 @@ func (w *Worker) finish(ctx context.Context, r store.MediaResult, outcome string
 }
 
 // facesMeanwhile looks for the faces of a file that waits for the budget:
-// they cost nothing, and the file may be deleted before its turn.
-func (w *Worker) facesMeanwhile(ctx context.Context, j core.MediaJob) {
+// they cost nothing, and the file may be deleted before its turn. It returns
+// waits, why the file waits; or errFacesUnavailable, so that the file comes
+// back for its faces after analysis.faces.retry_after rather than after the
+// budget's much longer wait.
+func (w *Worker) facesMeanwhile(ctx context.Context, j core.MediaJob, waits error) error {
 	if !w.facesOn(j) {
-		return
+		return waits
 	}
 	if err := w.facesAlone(ctx, j); err != nil {
-		ametrics.FaceFiles.WithLabelValues("unavailable").Inc()
-		slog.Warn("analysis: faces not looked for while the file waits for the budget", "media", j.MediaID, "err", err)
+		return err
 	}
+	return waits
 }
 
 // analyse fetches the file and runs the vision model (with frames and a
@@ -666,8 +669,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 	if spent, err := w.P.Budget.Exhausted(ctx, route); err != nil {
 		return nil, provider.Request{}, err
 	} else if spent {
-		w.facesMeanwhile(ctx, j)
-		return nil, provider.Request{}, errBudget
+		return nil, provider.Request{}, w.facesMeanwhile(ctx, j, errBudget)
 	}
 	owner, err := w.P.Store.OwnerContext(ctx, j.OwnerContentID)
 	if err != nil {
@@ -683,8 +685,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 	if waits, err := w.historyWaits(ctx, route, j, owner); err != nil {
 		return nil, provider.Request{}, err
 	} else if waits {
-		w.facesMeanwhile(ctx, j)
-		return nil, provider.Request{}, errHistory
+		return nil, provider.Request{}, w.facesMeanwhile(ctx, j, errHistory)
 	}
 	// A video without the platform's captions needs speech-to-text: it
 	// takes a slot before the file is fetched, so a busy server sends it
