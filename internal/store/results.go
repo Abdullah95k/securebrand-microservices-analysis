@@ -150,7 +150,7 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 		analyzedRoute          *string
 		version                int
 	)
-	err = tx.QueryRow(ctx, `SELECT text_hash, analyzed_hash, analyzed_route, analysis_version FROM analysis.content_index
+	err = tx.QueryRow(ctx, `SELECT text_hash, analyzed_hash, analyzed_route, analysis.next_version(analysis_version) FROM analysis.content_index
 		WHERE content_id = $1 FOR UPDATE`, it.ContentID).Scan(&textHash, &analyzedHash, &analyzedRoute, &version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, false, dequeue(w, it.ContentID, r.Route, req)
@@ -180,7 +180,6 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 			return false, true, dequeue(w, it.ContentID, r.Route, req)
 		}
 	}
-	version++
 	res, err := json.Marshal(r.Result)
 	if err != nil {
 		return false, false, err

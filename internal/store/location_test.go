@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -202,6 +203,7 @@ func TestLocationRecords(t *testing.T) {
 // known one did; an ID that isn't an account never goes out.
 func TestLocationPublish(t *testing.T) {
 	s := testStore(t)
+	started := int(time.Now().Unix() / 60)
 	ctx := context.Background()
 	const a, n, g = "tt:account:1", "tt:account:2", "fb:group:9"
 	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.accounts (account_id, platform, handle, display_name) VALUES ($1, 'tiktok', 'page.one', 'Page One')`, a); err != nil {
@@ -260,7 +262,7 @@ func TestLocationPublish(t *testing.T) {
 		t.Errorf("lost: %+v %v", st, pubs)
 	}
 	var version int
-	if err := s.DB.QueryRow(ctx, `SELECT version FROM analysis.location_published WHERE account_id = $1`, n).Scan(&version); err != nil || version != 3 {
+	if err := s.DB.QueryRow(ctx, `SELECT version FROM analysis.location_published WHERE account_id = $1`, n).Scan(&version); err != nil || version < started+2 {
 		t.Errorf("version %d %v", version, err)
 	}
 }
@@ -279,6 +281,10 @@ func TestLocationPublishPublic(t *testing.T) {
 	if st, _ := takeLocations(t, s, false); st.Records != 2 {
 		t.Fatalf("all: %+v", st)
 	}
+	var sent int
+	if err := s.DB.QueryRow(ctx, `SELECT version FROM analysis.location_published WHERE account_id = $1`, n).Scan(&sent); err != nil {
+		t.Fatal(err)
+	}
 	// Changed under "public": the name-only account is withdrawn.
 	writeNames(t, s, map[string][]location.Observation{n: egyName})
 	decide(t, s)
@@ -289,13 +295,14 @@ func TestLocationPublishPublic(t *testing.T) {
 	// Its version stays, so no event ID is used twice.
 	var version int
 	if err := s.DB.QueryRow(ctx, `SELECT version FROM analysis.location_published WHERE account_id = $1 AND hash IS NULL`, n).
-		Scan(&version); err != nil || version != 1 {
+		Scan(&version); err != nil || version != sent {
 		t.Errorf("withdrawn: version %d %v", version, err)
 	}
 	// Its own record arrives, stating nothing: it goes out now.
 	upsertRecords(t, s, core.LocationRecord{AccountID: n, Version: 1})
 	if st, pubs := takeLocations(t, s, true); st.Records != 1 || len(pubs) != 1 || pubs[0].msg.GetCountryCode() != "EG" ||
-		pubs[0].msg.GetEventId() != n+":2" || pubs[0].msg.GetProvenance().GetAnalysisVersion() != 2 {
+		int(pubs[0].msg.GetProvenance().GetAnalysisVersion()) <= sent ||
+		pubs[0].msg.GetEventId() != fmt.Sprintf("%s:%d", n, pubs[0].msg.GetProvenance().GetAnalysisVersion()) {
 		t.Errorf("own record: %+v %v", st, pubs)
 	}
 }

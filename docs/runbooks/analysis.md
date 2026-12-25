@@ -579,6 +579,7 @@ Results (`analysis.result.v1`, `analysis.media.v1`) and media acks (`fb.media.pr
   - sb-analysis writes `analysis.*` and `content.media.processed.v1` (the media acks, as consumer `sb-analysis`): its Kafka user needs write on both.
 - Acks wait in the outbox too, so a long outage can push media past its TTL.
 - Records are delivered at least once: consumers deduplicate on `event_id`.
+- **Versions and a restore of our database:** consumers keep a key's highest version. Every version we publish is one more than the key's last, and at least the time in minutes since 1970 (`analysis.next_version`, migration 00059; `nextVersion` in Go), so what goes out after a restore from a backup beats what was sent before it. A new topic with a version uses the same rule. A key that hasn't changed since the backup isn't sent again.
 
 ## Embeddings
 
@@ -1231,7 +1232,7 @@ Personal data is erased from **`lifecycle.erasure.v1`** requests (contracts v1.8
 
 **Published again (D-098 E2), in the same transaction as the erasure:**
 - **`analysis.result.v1`:** each contract item the erasure rewrote is published again under the replacement, without the account's names, with the next `analysis_version` (consumers keep the highest). Its current analysis is kept as a new stored version, a copy, so the stored and published numbers stay the same; the earlier one stays, no longer current, and the entity mentions move to the new one. fbs's own items aren't published, as before.
-- **`analysis.media.v1`:** the analyses of the account's files, and of files in the items it rewrote, are published again with their version + 1. (Since E2 a file analysed again also gets the next version; it was always 1.)
+- **`analysis.media.v1`:** the analyses of the account's files, and of files in the items it rewrote, are published again with their next version. (Since E2 a file analysed again also gets the next version; it was always 1.)
 - **Dropped from the outbox:** records still waiting for those items and files, for its pictures and banners, its author flags and its candidate scores (a published score gets a tombstone, above).
 - **`analysis.author.v1`:** nothing more is sent for the account (not compacted, so no tombstone; a record already published leaves with the topic's retention). Flags of a replacement ID are never sent.
 - A replay changes no row, so publishes nothing again. Counts are in the apply log: `republished_results`, `republished_media`.

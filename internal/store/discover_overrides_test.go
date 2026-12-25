@@ -11,6 +11,7 @@ import (
 	"github.com/abdullah95k/securebrand-contracts/conformance"
 	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
 
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/testenv"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/topics"
 )
 
@@ -56,6 +57,7 @@ func takeOverrides(t *testing.T, s *Store) (map[string]*analysisv1.KeywordOverri
 // when it has no term.
 func TestPublishKeywordOverrides(t *testing.T) {
 	s := testStore(t)
+	testenv.VersionsFromOne(t, s.DB)
 	ctx := context.Background()
 	exec := func(q string, args ...any) {
 		t.Helper()

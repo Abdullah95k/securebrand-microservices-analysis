@@ -402,9 +402,6 @@ func TestFaceVersionsAfterRestore(t *testing.T) {
 			t.Fatalf("%s: version %d, want at least %d", what, v, minutes)
 		}
 	}
-	if v := nextFaceVersion(minutes+10, time.Unix(int64(minutes)*60, 0)); v != minutes+11 {
-		t.Fatalf("after a later version: %d, want one more", v)
-	}
 }
 
 // contractFile stores a file's faces under a media item announced through

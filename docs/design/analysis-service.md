@@ -356,7 +356,7 @@ The batch lane submits every `batch.submit_every` (10 min), with at most `batch.
 ### 8.3 Results and outbox
 
 One transaction per request group:
-- insert `analyses` (version + 1) and set the previous row `is_current=false`;
+- insert `analyses` (the next version: `analysis.next_version`, one more and at least the time in minutes) and set the previous row `is_current=false`;
 - replace the item's current `entity_mentions`;
 - update `content_index` state;
 - delete queue rows;

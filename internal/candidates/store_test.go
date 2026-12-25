@@ -74,6 +74,7 @@ func decodeScore(t *testing.T, b []byte) *analysisv1.CandidateScore {
 
 func TestCandidateScoresPublished(t *testing.T) {
 	s := testStore(t)
+	started := int(time.Now().Unix() / 60)
 	ctx := context.Background()
 	if err := s.EnsureWindow(ctx, time.Now(), 1, 1); err != nil {
 		t.Fatal(err)
@@ -112,7 +113,8 @@ func TestCandidateScoresPublished(t *testing.T) {
 		t.Fatalf("outbox %v: one score keyed as the candidate record", recs)
 	}
 	sc := decodeScore(t, recs[0].payload)
-	if sc.GetCandidateEventId() != "evt-cand-1" || sc.GetProvenance().GetAnalysisVersion() != 1 || sc.GetProvenance().GetRoute() != store.RouteCandidates {
+	v1 := int(sc.GetProvenance().GetAnalysisVersion())
+	if sc.GetCandidateEventId() != "evt-cand-1" || v1 < started || sc.GetProvenance().GetRoute() != store.RouteCandidates {
 		t.Errorf("candidate event %q, provenance %v", sc.GetCandidateEventId(), sc.GetProvenance())
 	}
 	if a := sc.GetAccount(); a.GetId() != "fb:account:9001" || a.GetDisplayName() != "Fake Shop" || a.GetHandle() != "Fake.Shop" {
@@ -126,8 +128,8 @@ func TestCandidateScoresPublished(t *testing.T) {
 	}
 	first := sc.GetRelevance().GetScore()
 	var stored int
-	if err := s.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.candidate_scores WHERE candidate_key = $1 AND version = 1
-		AND account_id = 'fb:account:9001' AND band = $2`, "fb|fake.shop-key", sc.GetBand()).Scan(&stored); err != nil || stored != 1 {
+	if err := s.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.candidate_scores WHERE candidate_key = $1 AND version = $3
+		AND account_id = 'fb:account:9001' AND band = $2`, "fb|fake.shop-key", sc.GetBand(), v1).Scan(&stored); err != nil || stored != 1 {
 		t.Fatalf("stored scores %d, %v", stored, err)
 	}
 
@@ -144,7 +146,14 @@ func TestCandidateScoresPublished(t *testing.T) {
 		t.Fatalf("older profile written: %d, %v", n, err)
 	}
 
-	// A new bio scores it again: version 2, a lower score.
+	// A new bio scores it again: the next version, a lower score. Here
+	// after a restore from a backup, whose counter was behind.
+	if _, err := s.DB.Exec(ctx, `UPDATE analysis.candidates SET version = 3`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(ctx, `DELETE FROM analysis.candidate_scores`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.UpsertAccountProfiles(ctx, []core.AccountProfile{{Account: core.Account{ID: "fb:account:9001", Platform: "facebook",
 		Handle: "fake.shop"}, Bio: "متجر", Version: 11}}); err != nil {
 		t.Fatal(err)
@@ -154,7 +163,7 @@ func TestCandidateScoresPublished(t *testing.T) {
 	}
 	recs = outboxRecs(t, s)
 	sc2 := decodeScore(t, recs[len(recs)-1].payload)
-	if sc2.GetProvenance().GetAnalysisVersion() != 2 || sc2.GetRelevance().GetScore() >= first {
+	if int(sc2.GetProvenance().GetAnalysisVersion()) < v1 || sc2.GetRelevance().GetScore() >= first {
 		t.Errorf("version %d, score %v after %v", sc2.GetProvenance().GetAnalysisVersion(), sc2.GetRelevance().GetScore(), first)
 	}
 	// A partial profile never blanks the bio.

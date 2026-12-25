@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"testing"
 	"time"
@@ -163,7 +164,7 @@ func TestAudienceMix(t *testing.T) {
 	if m == nil {
 		t.Fatalf("no record for the page: %v", got)
 	}
-	if m.GetEventId() != page+":1" || m.GetPlatform() != "tt" || m.GetWindowDays() != 30 || m.GetComments() != 11 || m.GetCommenters() != 10 ||
+	if m.GetEventId() != fmt.Sprintf("%s:%d", page, now.Unix()/60) || m.GetPlatform() != "tt" || m.GetWindowDays() != 30 || m.GetComments() != 11 || m.GetCommenters() != 10 ||
 		m.GetCommentersLocated() != 9 || m.GetCommentersWithLanguage() != 6 || m.GetAccountHandle() != "page9" || m.GetAccountName() != "Page Nine" {
 		t.Fatalf("page's record %v", m)
 	}
@@ -199,7 +200,7 @@ func TestAudienceMix(t *testing.T) {
 	if st.Accounts != 3 || st.Records != 1 || st.Unchanged != 1 || st.Tombstones != 1 || st.Skipped != 1 {
 		t.Fatalf("next day %+v %v", st, got)
 	}
-	if m := got[page].msg; m == nil || m.GetEventId() != page+":2" || m.GetComments() != 12 || m.GetCommenters() != 10 {
+	if m := got[page].msg; m == nil || m.GetEventId() != fmt.Sprintf("%s:%d", page, now.Add(24*time.Hour).Unix()/60) || m.GetComments() != 12 || m.GetCommenters() != 10 {
 		t.Fatalf("page's next record %v", got[page])
 	}
 	if p, ok := got[gone]; !ok || p.msg != nil {

@@ -25,6 +25,7 @@ import (
 func TestDiscoveredKeywordEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	started := time.Now().Unix() / 60
 	e := newE2E(t, ctx, []string{"content"})
 	a := e.app
 	if _, err := a.Store.SyncKeywords(ctx, []store.Keyword{{ID: "zain-iraq:ar:زين", Keyword: "زين", Group: "zain-iraq", Language: "ar"}}); err != nil {
@@ -74,7 +75,7 @@ func TestDiscoveredKeywordEndToEnd(t *testing.T) {
 	if err := conformance.DiscoveredKeyword(&m, conformance.Options{Production: true}); err != nil {
 		t.Fatalf("conformance: %v", err)
 	}
-	if !m.GetPinned() || m.GetSource() != analysisv1.DiscoverySource_DISCOVERY_SOURCE_PINNED || m.GetVersion() != 1 ||
+	if !m.GetPinned() || m.GetSource() != analysisv1.DiscoverySource_DISCOVERY_SOURCE_PINNED || int64(m.GetVersion()) < started ||
 		m.GetSpelling() != "#زين_الجديد" || m.GetGroup() != "zain-iraq" {
 		t.Errorf("record: %v", &m)
 	}
@@ -128,7 +129,7 @@ func TestDiscoveredKeywordEndToEnd(t *testing.T) {
 		}
 		kinds[o.GetKind()] = &o
 	}
-	if p := kinds[analysisv1.KeywordOverrideKind_KEYWORD_OVERRIDE_KIND_PIN]; p == nil || p.GetKeywordId() != key || p.GetVersion() != 1 {
+	if p := kinds[analysisv1.KeywordOverrideKind_KEYWORD_OVERRIDE_KIND_PIN]; p == nil || p.GetKeywordId() != key || int64(p.GetVersion()) < started {
 		t.Errorf("pin override: %v", p)
 	}
 	if b := kinds[analysisv1.KeywordOverrideKind_KEYWORD_OVERRIDE_KIND_BLOCK]; b == nil || b.GetGroup() != "" || b.GetLanguage() != "ar" {

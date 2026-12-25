@@ -233,7 +233,7 @@ func (s *Store) WriteKeywordVariants(ctx context.Context, pv, provider, model st
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		for id, vs := range variants {
 			var v int
-			if err := tx.QueryRow(ctx, `UPDATE analysis.keywords k SET version = k.version + 1, input_hash = `+keywordInputHash+`,
+			if err := tx.QueryRow(ctx, `UPDATE analysis.keywords k SET version = analysis.next_version(k.version), input_hash = `+keywordInputHash+`,
 					provider = $4, model = $3, prompt_version = $1, expanded_at = now(), lease_until = NULL, tries = 0, next_try_at = NULL
 				WHERE k.keyword_id = $2 RETURNING k.version`, pv, id, model, provider).Scan(&v); err != nil {
 				return err

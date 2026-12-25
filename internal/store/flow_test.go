@@ -392,7 +392,8 @@ func TestReanalysisAndEscalationVersions(t *testing.T) {
 
 // TestVersionsStartFromTheTime: the first version of an item or a file is
 // the time in minutes, so it is above any version an earlier database gave
-// it, and each further analysis adds one.
+// it, and each further analysis adds one. After a restore from a backup
+// the next one starts from the time again.
 func TestVersionsStartFromTheTime(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
@@ -408,7 +409,8 @@ func TestVersionsStartFromTheTime(t *testing.T) {
 	if _, err := s.InsertMediaJobs(ctx, []*core.MediaJob{job}, ContractConsumer); err != nil {
 		t.Fatal(err)
 	}
-	for _, model := range []string{"m1", "m2"} {
+	analyse := func(model string) {
+		t.Helper()
 		p := core.Provenance{Provider: "p", Model: model, PromptVersion: "p1", TaxonomyVersion: "t1", AnalyzedAt: time.Now()}
 		if ws, err := s.WriteResults(ctx, []ItemResult{{Item: *it, Route: core.RouteComment, InputHash: it.InputHash(),
 			Result: core.Result{Sentiment: "neutral"}, Prov: p}}, RequestOutcome{}); err != nil || ws.Written != 1 {
@@ -418,6 +420,8 @@ func TestVersionsStartFromTheTime(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	analyse("m1")
+	analyse("m2")
 	ended := int(time.Now().Unix() / 60)
 	items := outboxOf(t, s, topics.AnalysisResult, func() *analysisv1.ItemAnalysis { return &analysisv1.ItemAnalysis{} })
 	media := outboxOf(t, s, topics.AnalysisMedia, func() *analysisv1.MediaAnalysis { return &analysisv1.MediaAnalysis{} })
@@ -436,6 +440,21 @@ func TestVersionsStartFromTheTime(t *testing.T) {
 		if v, id := media[i].GetProvenance().GetAnalysisVersion(), media[i].GetEventId(); int(v) != file+i || id != fmt.Sprintf("fb:media:6:%d", v) {
 			t.Errorf("analysis %d of the photo: version %d, event %s, after a first version %d", i+1, v, id, file)
 		}
+	}
+
+	// After a restore from a backup the counters are behind what was sent.
+	for _, q := range []string{`UPDATE analysis.content_index SET analysis_version = 3`, `UPDATE analysis.media_analyses SET version = 3`,
+		`DELETE FROM analysis.analyses`, `DELETE FROM analysis.outbox`} {
+		if _, err := s.DB.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	analyse("m3")
+	items = outboxOf(t, s, topics.AnalysisResult, func() *analysisv1.ItemAnalysis { return &analysisv1.ItemAnalysis{} })
+	media = outboxOf(t, s, topics.AnalysisMedia, func() *analysisv1.MediaAnalysis { return &analysisv1.MediaAnalysis{} })
+	if len(items) != 1 || len(media) != 1 || int(items[0].GetProvenance().GetAnalysisVersion()) < started ||
+		int(media[0].GetProvenance().GetAnalysisVersion()) < started {
+		t.Errorf("after a restore: %v %v, want versions from the time (%d)", items, media, started)
 	}
 }
 

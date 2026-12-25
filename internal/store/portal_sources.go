@@ -314,7 +314,7 @@ func (s *Store) ackPortalClient(ctx context.Context, tx pgx.Tx, clientID string,
 	var held, rejected string
 	var closed bool
 	var leftOut, version int
-	if err := tx.QueryRow(ctx, `UPDATE analysis.portal_clients SET ack_version = ack_version + 1 WHERE client_id = $1
+	if err := tx.QueryRow(ctx, `UPDATE analysis.portal_clients SET ack_version = analysis.next_version(ack_version) WHERE client_id = $1
 		RETURNING event_id, rejected_event_id, closed, left_out, ack_version`, clientID).Scan(&held, &rejected, &closed, &leftOut, &version); err != nil {
 		return fmt.Errorf("portal clients: %w", err)
 	}
