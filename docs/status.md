@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 26 December 2026, 11:05 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 26 December 2026, 13:20 (Iraq time).*
 
 ## Where it stands
 
@@ -1372,3 +1372,7 @@
 - **26 Dec, 10:46 Iraq time: naming people can start** (the master's count of 10:43). In 14 of the 15 largest groups hardly any two faces are unlike each other. The largest, of 2,147 faces, is the one person named so far, with some 50 to 100 wrong pictures (an estimate) to take out by hand. For possible matches I advised the line `faces.match.possible: 0.50` (0.40 before): with one person named, 13,411 of 14,032 were under it. Nothing already stored is closed or deleted.
 - **26 Dec, 10:50 Iraq time: #190 is merged** (`878e799`): AuraFace and HyperFace in the comparison.
 - **26 Dec, about 10:55 Iraq time: the comparison can say which model finds more without a list by hand.** It measures pages' own pictures of different days and the people our team named, each apart. A public figure shown by many accounts no longer counts as a mistake. This is the version to pin for the run of 27 or 28 December. The same PR corrects a test of the picture batches that failed once in CI: it did not allow for a stop between storing the last answer and closing the batch. The live service handles that (the batch is closed 10 minutes later, each answer paid for once), and a new test holds it to that.
+- **26 Dec, 11:11 Iraq time: #191 is merged** (`eaa415e`), the version for the comparison of face models. The master puts it in on 27 December at about 23:45, together with the change of the AI limit, and the comparison runs that night on 1 CPU and 4 GiB. Its counts come on 28 December at about 08:00; the owner sees them before any live model changes.
+- **26 Dec, 11:14 Iraq time: old posts' pictures cost half** (the master's figures): $0.19 per 1,000 in batches, $0.39 in real time, none failed. They stay on.
+- **26 Dec, about 11:35 Iraq time: fewer weak suggestions about faces.** The master set `faces.match.possible` to 0.50. Suggestions stored before stay.
+- **26 Dec, 13:15 Iraq time: Facebook's old pictures are read before they are deleted** (the master's figures, 11:09 and 12:59). Past their deadline: 2,389, then 4. Due within 12 hours: 8,400, then 5,083. Gone before they were read in the last hour: 1,875, from the pile that was overdue. At this pace all 74,802 waiting are read before their deadline (an estimate). Of the last 30 days' posts and comments 182,328 wait, 220,317 at 11:09: about 9 hours more. A sample comment's result went out again as `top` for about 1 in 1,000 read.
