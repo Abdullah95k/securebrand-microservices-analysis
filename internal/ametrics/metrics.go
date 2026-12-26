@@ -61,6 +61,8 @@ var (
 	FaceFiles         = metrics.AnalysisFaceFiles
 	FaceCropDeletes   = metrics.AnalysisFaceCropDeletes
 	FaceAvatars       = metrics.AnalysisFaceAvatars
+	FaceAvatarFaces   = metrics.AnalysisFaceAvatarFaces
+	FaceAvatarPeople  = metrics.AnalysisFaceAvatarPeople
 	FacesMatched      = metrics.AnalysisFacesMatched
 	FaceProposals     = metrics.AnalysisFaceProposals
 	FacesUnmatched    = metrics.AnalysisFacesUnmatched

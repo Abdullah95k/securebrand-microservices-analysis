@@ -171,10 +171,29 @@ type AnalysisFaces struct {
 	// safety valve for the first backlog. Over it, a picture waits for the
 	// next day. 0: commenters' pictures aren't checked.
 	AvatarDailyCap int `koanf:"avatar_daily_cap"`
+	// AvatarFirst: whose pictures use AvatarDailyCap first.
+	AvatarFirst AvatarFirst `koanf:"avatar_first"`
 	// Match: known people and unknown groups (F3).
 	Match FaceMatch `koanf:"match"`
 	// Actions: the portal's face actions (portal.face_actions.v1, F5).
 	Actions AnalysisFaceActions `koanf:"actions"`
+}
+
+// AvatarFirst chooses whose profile pictures use the day's
+// avatar_daily_cap first, for when more commenters' pictures come than it
+// lets through before their files are deleted (the master, 26 Dec 2026).
+// First: a person our team named, an account a client follows, an account
+// with no comment here (it may be a new page), and a commenter with at
+// least Comments comments or on at least Pages pages. The others get what
+// the first leave.
+type AvatarFirst struct {
+	// Enabled looks each commenter up and counts them; it changes nothing.
+	Enabled bool `koanf:"enabled"`
+	// Apply makes the others wait, and leaves out those there is no room
+	// for before their file's deadline.
+	Apply    bool `koanf:"apply"`
+	Comments int  `koanf:"comments"`
+	Pages    int  `koanf:"pages"`
 }
 
 // AnalysisFaceActions configures the portal's face actions (REQ-028 F5;
@@ -1299,6 +1318,9 @@ func (a *Analysis) Validate() error {
 		f.MaxFaces > 1000 || f.DetectMaxSide < 160 || f.DetectMaxSide > 4096 || f.CropQuality < 10 || f.CropQuality > 100 ||
 		f.RetryAfter <= 0 || f.FrameSide < 160 || f.FrameSide > 4096 || f.VideoSame <= 0 || f.VideoSame > 1 || f.AvatarDailyCap < 0) {
 		errs = append(errs, errors.New("analysis.faces needs url, timeout > 0, min_face_px 1 to 10000, min_score 0 to 1, max_yaw 0 to 10, min_sharpness >= 0, max_faces 1 to 1000, detect_max_side 160 to 4096, crop_quality 10 to 100, retry_after > 0, frame_side 160 to 4096, video_same above 0 up to 1 and avatar_daily_cap >= 0 when enabled"))
+	}
+	if af := a.Faces.AvatarFirst; a.Faces.Enabled && (af.Enabled && (af.Comments < 1 || af.Pages < 1) || af.Apply && !af.Enabled) {
+		errs = append(errs, errors.New("analysis.faces.avatar_first needs comments and pages of at least 1 when enabled, and enabled for apply"))
 	}
 	if fa := a.Faces.Actions; a.Faces.Enabled && fa.Enabled && fa.ConsumerGroup == "" {
 		errs = append(errs, errors.New("analysis.faces.actions needs consumer_group when enabled"))
