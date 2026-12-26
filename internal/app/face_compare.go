@@ -21,6 +21,8 @@ type FaceCompare struct {
 	// Sample names the sample: the same name goes on where it stopped.
 	Sample string
 	Faces  int
+	// Pages: so many pages' own pictures on top.
+	Pages int
 	// People are face numbers by person, picked by eye.
 	People [][]int64
 	Server *faces.Compare
@@ -64,12 +66,13 @@ func (a *App) CompareFaces(ctx context.Context, c FaceCompare) (store.FaceSample
 	}); err != nil {
 		return store.FaceSample{}, out, err
 	}
-	sample, err := a.Store.SampleFaces(ctx, c.Sample, faces.Embedder, c.Faces, c.People)
+	sample, err := a.Store.SampleFaces(ctx, c.Sample, faces.Embedder, c.Faces, c.Pages, c.People)
 	if err != nil {
 		return sample, out, err
 	}
 	slog.Info("faces compare: sample", "new", sample.New, "faces", sample.Faces, "accounts", sample.Accounts,
-		"people", sample.People, "of_people", sample.OfPeople, "not_found", sample.NotFound, "models", models)
+		"people", sample.People, "of_people", sample.OfPeople, "pages", sample.Pages, "of_pages", sample.OfPages,
+		"named", sample.Named, "of_named", sample.OfNamed, "not_found", sample.NotFound, "models", models)
 	var after int64
 	done, said := 0, time.Now()
 	for {

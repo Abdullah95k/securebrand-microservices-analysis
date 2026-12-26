@@ -390,14 +390,15 @@ faceCompare:
     pullPolicy: IfNotPresent
   args: ["--sample", "1", "--faces", "20000"]
   # A Secret whose key people.txt lists people picked by eye: a line each,
-  # their face numbers, no name. Empty: none, and then no model can be said
-  # to find more. It can come later, with the same sample.
+  # their face numbers, no name. Empty: none; pages' own pictures and the
+  # people our team named are measured anyway. It can come later, with the
+  # same sample.
   peopleSecret: ""
   # Faces at the same time, each on a core of its own. With 2, give it 2
   # CPUs and 6Gi (2.5Gi a worker): it takes half as long, and the models'
   # times a face stay those of one core.
   atOnce: 1
-  # A stopped pod is started again and goes on. 20,000 faces take about 6
+  # A stopped pod is started again and goes on. 20,000 faces take about 7
   # hours on one core (the largest model 0.3 seconds, twice a face).
   backoffLimit: 3
   activeDeadlineSeconds: 36000
