@@ -77,7 +77,7 @@ func TestPastTopics(t *testing.T) {
 	}
 	n := tax.Len()
 	check(run(false), fmt.Sprintf("today: %d on the list, 0 only proposed", n), "approved: 2, carried 30 times", "2 topics, 30 times: comes back",
-		"merged into another: 1, carried 0 times", "rejected: 1, carried 0 times", fmt.Sprintf("1 2 0 %d", n+2), fmt.Sprintf("20 1 1 %d", n+1), "? ? <- --min-readings", "nothing changed")
+		"merged into another: 1, carried 0 times", "rejected: 1, carried 0 times", fmt.Sprintf("1 2 100.0%% 0 %d", n+2), fmt.Sprintf("20 1 90.0%% 1 %d", n+1), "approve_min_items is 5", "? ? <- --min-readings", "nothing changed")
 
 	// A day's requests: 10 in batches that read the prompt from the cache.
 	for range 10 {
@@ -103,7 +103,7 @@ func TestPastTopics(t *testing.T) {
 	ratio := float64(longer[core.RouteComment]-old[core.RouteComment]) / float64(old[core.RouteComment])
 	extra := ratio * 15000 * 0.1 / 1e6 * 0.5
 	out := run(false)
-	check(out, fmt.Sprintf("20 1 1 %d %.0f %.1f%% $%.2f <- --min-readings", n+1, ratio*15000, 100*extra/0.00375, 18*extra/(0.00375+extra)))
+	check(out, fmt.Sprintf("20 1 90.0%% 1 %d %.0f %.1f%% $%.2f <- --min-readings", n+1, ratio*15000, 100*extra/0.00375, 18*extra/(0.00375+extra)))
 
 	check(run(true), fmt.Sprintf("done: the list is version %s.1, with %d topics", tax.Version, n+1))
 	check(run(true), "1 topics, 27 times: the same today: nothing to do", "nothing to bring back")

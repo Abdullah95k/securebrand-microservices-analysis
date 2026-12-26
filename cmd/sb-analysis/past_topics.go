@@ -82,6 +82,7 @@ func (c *pastTopics) run(ctx context.Context, w io.Writer) error {
 	o := &ew{w: w}
 	c.printPlan(o, plan)
 	c.printTexts(o, plan, texts)
+	c.printGrowth(o, plan, uses)
 	if err := c.printCost(ctx, o, plan); err != nil {
 		return err
 	}
@@ -172,10 +173,38 @@ func (c *pastTopics) printTexts(o *ew, p *taxonomy.PastPlan, texts []taxonomy.Tw
 		o.printf("%s read twice: %d, of them with an approved topic then: %d. Today there:\n", k.says, k.n.Texts, k.n.Approved)
 		o.printf("  %6d the same topic, %d another one approved since, %d one only proposed\n", k.n.Same, k.n.Listed, k.n.Proposed)
 		o.printf("  %6d only a broad one of the same area, %d a broad one of another area, %d none\n", k.n.Area, k.n.Other, k.n.None)
+		o.printf("  of the %d of another area: %d a topic that stood there then too, %d only its area did, %d neither\n", k.n.Other, k.n.OtherStood, k.n.OtherArea, k.n.OtherNew)
+		o.printf("  to compare, %d with topics then but no approved one. Today there: %d one of the same, %d only the same area, %d another area, %d none\n",
+			k.n.Plain, k.n.PlainSame, k.n.PlainArea, k.n.PlainNew, k.n.PlainNone)
 	}
 	o.printf("the %d approved since: %d have an ID approved then, %d a name\n", words.All, words.SameID, words.SameName)
 	o.printf("  %6d stand mostly where one topic of then stood: perhaps the same in other words, or a part of it\n", words.SameTexts)
 	o.printf("  %6d don't: new; %d in fewer than 3 texts read twice: can't be said\n", words.New, words.Few)
+}
+
+// printGrowth prints how many of today's proposals, and of the topics
+// approved since, reach some limits: how analysis.topics.approve_min_items
+// lets the list grow.
+func (c *pastTopics) printGrowth(o *ew, p *taxonomy.PastPlan, uses map[string]int) {
+	o.printf("new topics of this database, by the texts that carry them (approve_min_items is %d)\n", c.cfg.Topics.ApproveMinItems)
+	tw := tabwriter.NewWriter(o.w, 0, 4, 2, ' ', tabwriter.AlignRight)
+	t := &ew{w: tw, err: o.err}
+	t.printf("texts at least\tonly proposed\tapproved since\t\n")
+	for _, least := range []int{1, 5, 10, 25, 50, 100, 200} {
+		proposed, approved := 0, 0
+		for _, d := range p.Now {
+			switch {
+			case d.Status == taxonomy.Candidate && d.Seen >= least:
+				proposed++
+			case d.Status == taxonomy.Active && !d.File && uses[d.ID] >= least:
+				approved++
+			}
+		}
+		t.printf("%d\t%d\t%d\t\n", least, proposed, approved)
+	}
+	if o.err = t.err; o.err == nil {
+		o.err = tw.Flush()
+	}
 }
 
 // printCost prints what a longer list adds to every request that carries it,
@@ -195,14 +224,20 @@ func (c *pastTopics) printCost(ctx context.Context, o *ew, p *taxonomy.PastPlan)
 	if err != nil {
 		return err
 	}
-	levels := []int{1, 5, 10, 20, 50, 100, 200}
+	levels := []int{1, 5, 10, 20, 50, 100, 200, 500, 1000, 2000}
 	if !slices.Contains(levels, c.least) {
 		levels = append(levels, c.least)
 		slices.Sort(levels)
 	}
 	tw := tabwriter.NewWriter(o.w, 0, 4, 2, ' ', tabwriter.AlignRight)
 	t := &ew{w: tw, err: o.err}
-	t.printf("readings at least\tcome back on the list\twait off it\tthe list has\ttokens more a request\tcosts more\tof $%.2f a day\t\n", c.daily)
+	all := 0
+	for _, x := range p.Past {
+		if x.To == taxonomy.Active {
+			all += x.Uses
+		}
+	}
+	t.printf("readings at least\tcome back on the list\twith of their readings\twait off it\tthe list has\ttokens more a request\tcosts more\tof $%.2f a day\t\n", c.daily)
 	for _, least := range levels {
 		held := c.held(p, least)
 		list := p.After(held)
@@ -210,12 +245,13 @@ func (c *pastTopics) printCost(ctx context.Context, o *ew, p *taxonomy.PastPlan)
 		if err != nil {
 			return err
 		}
-		back := 0
+		back, carried := 0, 0
 		for _, x := range p.Past {
 			if x.To == taxonomy.Active && !held[x.ID] {
-				back++
+				back, carried = back+1, carried+x.Uses
 			}
 		}
+		share := 100 * float64(carried) / float64(max(all, 1))
 		cost, more, tokens, requests := 0.0, 0.0, 0.0, 0.0
 		for _, r := range stats {
 			a, b := now[r.Route], then[r.Route]
@@ -238,10 +274,10 @@ func (c *pastTopics) printCost(ctx context.Context, o *ew, p *taxonomy.PastPlan)
 		}
 		if cost == 0 {
 			a, b := now[core.RouteComment], then[core.RouteComment]
-			t.printf("%d\t%d\t%d\t%d\t%.0f\t?\t?\t%s\n", least, back, len(held), len(list), float64(b-a)/provider.PrefixBytesPerToken, mark)
+			t.printf("%d\t%d\t%.1f%%\t%d\t%d\t%.0f\t?\t?\t%s\n", least, back, share, len(held), len(list), float64(b-a)/provider.PrefixBytesPerToken, mark)
 			continue
 		}
-		t.printf("%d\t%d\t%d\t%d\t%.0f\t%.1f%%\t$%.2f\t%s\n", least, back, len(held), len(list), tokens/requests, 100*more/cost, c.daily*more/(cost+more), mark)
+		t.printf("%d\t%d\t%.1f%%\t%d\t%d\t%.0f\t%.1f%%\t$%.2f\t%s\n", least, back, share, len(held), len(list), tokens/requests, 100*more/cost, c.daily*more/(cost+more), mark)
 	}
 	if t.err != nil {
 		return t.err
