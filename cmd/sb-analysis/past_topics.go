@@ -184,12 +184,13 @@ func (c *pastTopics) printTexts(o *ew, p *taxonomy.PastPlan, texts []taxonomy.Tw
 
 // printGrowth prints how many of today's proposals, and of the topics
 // approved since, reach some limits: how analysis.topics.approve_min_items
-// lets the list grow.
+// lets the list grow. One approved since is on the list, so most of its texts
+// came after that: how often it was proposed before isn't in it.
 func (c *pastTopics) printGrowth(o *ew, p *taxonomy.PastPlan, uses map[string]int) {
-	o.printf("new topics of this database, by the texts that carry them (approve_min_items is %d)\n", c.cfg.Topics.ApproveMinItems)
+	o.printf("new topics of this database, by the texts that proposed them or carry them now (approve_min_items is %d)\n", c.cfg.Topics.ApproveMinItems)
 	tw := tabwriter.NewWriter(o.w, 0, 4, 2, ' ', tabwriter.AlignRight)
 	t := &ew{w: tw, err: o.err}
-	t.printf("texts at least\tonly proposed\tapproved since\t\n")
+	t.printf("texts at least\tonly proposed\tapproved since, with the texts after it joined\t\n")
 	for _, least := range []int{1, 5, 10, 25, 50, 100, 200} {
 		proposed, approved := 0, 0
 		for _, d := range p.Now {

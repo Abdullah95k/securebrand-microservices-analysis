@@ -352,13 +352,15 @@ type TopicRow struct {
 // candidates first.
 func (s *Store) Topics(ctx context.Context, status string, minSeen int) ([]TopicRow, error) {
 	// A candidate's use is counted from the current analyses that carry it
-	// (the seen counter can over-count when a write is retried). One that was
+	// (the seen counter can over-count when a write is retried), and only from
+	// this database's own: a reading taken over is no new use. One that was
 	// approved before this database began has the readings of then: only the
 	// proposals since say whether it is needed again.
 	rows, err := s.DB.Query(ctx, `SELECT topic_id, parent_id, name_en, name_ar, status, merged_into, source, used, first_seen, last_seen FROM (
 		SELECT t.topic_id, coalesce(t.parent_id, '') AS parent_id, t.name_en, coalesce(t.name_ar, '') AS name_ar, t.status,
 			coalesce(t.merged_into, '') AS merged_into, t.source, t.ord, t.first_seen, t.last_seen,
-			CASE WHEN t.status = 'candidate' AND t.source <> $3 THEN (SELECT count(*) FROM analysis.analyses a WHERE a.is_current AND a.topics @> ARRAY[t.topic_id])
+			CASE WHEN t.status = 'candidate' AND t.source <> $3 THEN (SELECT count(*) FROM analysis.analyses a
+					WHERE a.is_current AND a.taken_from IS NULL AND a.topics @> ARRAY[t.topic_id])
 			     ELSE t.seen END AS used
 		FROM analysis.topics t WHERE ($1 = '' OR t.status = $1)) x
 		WHERE used >= $2 ORDER BY (status = 'candidate') DESC, used DESC, ord`, status, minSeen, PastArchive)
