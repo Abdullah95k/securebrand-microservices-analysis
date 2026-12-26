@@ -320,6 +320,14 @@ type PastStands struct {
 	// since, one only proposed since, only a topic of the file in the same
 	// area, one in another area, or none.
 	Texts, Approved, Same, Listed, Proposed, Area, Other, None int
+	// OtherStood, OtherArea and OtherNew split Other by all that stood then,
+	// not only what was approved: today's topic did too, only its area did,
+	// or neither.
+	OtherStood, OtherArea, OtherNew int
+	// Plain are the texts with topics then, none of them approved; of those,
+	// today: one of the same, only one in the same area, only ones in other
+	// areas, or none. That is what two readings of a text differ by anyway.
+	Plain, PlainSame, PlainArea, PlainNew, PlainNone int
 }
 
 // PastWords says how the topics approved since relate to the earlier list's.
@@ -376,14 +384,20 @@ func (p *PastPlan) Compare(texts []TwiceRead) (posts, comments PastStands, words
 		}
 		c.Texts++
 		then, areas := map[string]bool{}, map[string]bool{}
+		stood, stoodAreas := map[string]bool{}, map[string]bool{} // approved or not
 		for _, id := range t.Past {
+			if strings.HasPrefix(id, "@") {
+				continue
+			}
+			top, _, _ := strings.Cut(id, ".")
+			stood[id], stoodAreas[top] = true, true
 			if a := approved(id); a != "" {
 				then[a] = true
-				area, _, _ := strings.Cut(a, ".")
-				areas[area] = true
+				top, _, _ = strings.Cut(a, ".")
+				areas[top] = true
 			}
 		}
-		var same, listed, proposed, area, other bool
+		var same, listed, proposed, area, other, again, near, any bool
 		for _, id := range t.Now {
 			if strings.HasPrefix(id, "@") {
 				continue
@@ -400,6 +414,7 @@ func (p *PastPlan) Compare(texts []TwiceRead) (posts, comments PastStands, words
 			end, _ := p.end(id)
 			n := p.now[id]
 			top, _, _ := strings.Cut(id, ".")
+			any, again, near = true, again || stood[id], near || stoodAreas[top]
 			switch {
 			case then[id] || then[end] || p.standsFor(then, end):
 				same = true
@@ -414,6 +429,20 @@ func (p *PastPlan) Compare(texts []TwiceRead) (posts, comments PastStands, words
 			}
 		}
 		if len(then) == 0 {
+			if len(stood) == 0 {
+				continue
+			}
+			c.Plain++
+			switch {
+			case again:
+				c.PlainSame++
+			case near:
+				c.PlainArea++
+			case any:
+				c.PlainNew++
+			default:
+				c.PlainNone++
+			}
 			continue
 		}
 		c.Approved++
@@ -428,6 +457,14 @@ func (p *PastPlan) Compare(texts []TwiceRead) (posts, comments PastStands, words
 			c.Area++
 		case other:
 			c.Other++
+			switch {
+			case again:
+				c.OtherStood++
+			case near:
+				c.OtherArea++
+			default:
+				c.OtherNew++
+			}
 		default:
 			c.None++
 		}

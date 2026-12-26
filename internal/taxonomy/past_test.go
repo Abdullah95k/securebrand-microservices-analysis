@@ -137,18 +137,25 @@ func TestPastCompare(t *testing.T) {
 		{Post: true, Past: []string{"eco.fuel"}, Now: []string{"eco.maybe", "eco"}},
 		{Post: true, Past: []string{"eco.fuel"}, Now: []string{"eco", "@x"}},
 		{Post: true, Past: []string{"eco.fuel"}, Now: []string{"war"}},
+		{Post: true, Past: []string{"eco.fuel", "war"}, Now: []string{"war"}},
+		{Post: true, Past: []string{"eco.fuel", "war.old", "@x"}, Now: []string{"war"}},
 		{Post: true, Past: []string{"eco.fuel"}, Now: []string{"@x"}},
 		{Post: true, Past: []string{"eco.water"}, Now: []string{"eco.h2o"}},
 		{Post: true, Past: []string{"eco.gossip", "eco"}, Now: []string{"eco.fresh"}},
+		{Post: true, Past: []string{"eco"}, Now: []string{"war", "eco"}},
+		{Post: true, Past: []string{"eco"}, Now: []string{"war"}},
+		{Post: true, Past: []string{"eco"}, Now: []string{"@x"}},
+		{Post: true, Past: []string{"@x"}, Now: []string{"eco"}},
 		{Past: []string{"eco"}, Now: []string{"eco.fresh"}},
 		{Past: []string{"eco"}, Now: []string{"eco.fresh", "eco.rare"}},
 		{Past: []string{"eco.same"}, Now: []string{"eco.same"}},
 	}
 	posts, comments, words := p.Compare(texts)
-	if want := (PastStands{Texts: 9, Approved: 8, Same: 1, Listed: 3, Proposed: 1, Area: 1, Other: 1, None: 1}); posts != want {
+	if want := (PastStands{Texts: 15, Approved: 10, Same: 1, Listed: 3, Proposed: 1, Area: 1, Other: 3, None: 1, OtherStood: 1, OtherArea: 1, OtherNew: 1,
+		Plain: 4, PlainSame: 1, PlainArea: 1, PlainNew: 1, PlainNone: 1}); posts != want {
 		t.Errorf("posts %+v\nwant  %+v", posts, want)
 	}
-	if want := (PastStands{Texts: 3, Approved: 1, Same: 1}); comments != want {
+	if want := (PastStands{Texts: 3, Approved: 1, Same: 1, Plain: 2, PlainArea: 2}); comments != want {
 		t.Errorf("comments %+v\nwant     %+v", comments, want)
 	}
 	if want := (PastWords{All: 5, SameID: 1, SameName: 1, SameTexts: 1, New: 1, Few: 1}); words != want {

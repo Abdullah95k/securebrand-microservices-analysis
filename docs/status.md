@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 26 December 2026, 19:30 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 26 December 2026, 20:15 (Iraq time).*
 
 ## Where it stands
 
@@ -1437,5 +1437,16 @@
   - **Our answer** (19:22): **yes, bring them back,** as a reading taken over needs only the ID. The curation adds the Arabic words as new texts bring them. Until then new Arabic texts get no ID from this alone.
   - **Not named since: 32% of November's IDs** in the 69,392 texts read twice. The other way round it is 19%, which is about what two readings of one text differ by. So roughly 12 points are the shorter list.
   - **The curation of names pauses meanwhile** (`analysis.entities.auto: false`). It could give a ministry known only by its English name a second ID, as the model never saw the first one; after that the name links to neither.
-  - **The change** (in review; no migration): the curation compares the English names too and never makes two entities of one name. The report gives the refused ones by kind, counts only. A refused person stays refused under the name of then. How it works: [the runbook](runbooks/analysis.md#past-readings), step 3, and [the review of names](runbooks/analysis.md#entities-brand-list-and-review).
+  - **The change** (#201, merged 19:34 as `ecb632e`, live since 19:59; no migration): the curation compares the English names too and never makes two entities of one name. The report gives the refused ones by kind, counts only. A refused person stays refused under the name of then. How it works: [the runbook](runbooks/analysis.md#past-readings), step 3, and [the review of names](runbooks/analysis.md#entities-brand-list-and-review).
   - **After it is live:** `names --apply` once more (it prints the kinds and puts the refused people's names on the list), then `entities.auto: true` with `curate_every: 1h`.
+- **26 Dec, 20:05 Iraq time: the names are back** (the platform, with `ecb632e` and a copy of the databases from before). The list has 3,291 names, 1,731 of them from November under their old IDs, and 12,835 names in our own readings got an ID. `past_readings.apply`, `entities.auto` and `curate_every: 1h` follow at about 20:30.
+  - **33 stay out because they were refused since:** 17 public people (39,407 mentions), 8 positions, 3 organisations, 2 brands, 2 places and 1 media outlet. For only 2 of them a word of the texts was the reason; for the rest it is the list's own name.
+  - **Asked by the platform: why were they refused?** The reason isn't stored, so it can't be counted afterwards. A list for the team, on the server only, comes with a change of its own.
+- **26 Dec, 20:04 Iraq time: the topics count is here** (the platform; `ecb632e`, a fresh copy of the databases is kept). Nothing is brought back yet: the owner decides, because a longer list costs money every day.
+  - **What would come back:** 331 of the 334 topics approved in November, carried 1,065,556 times; also 258 merges and 192 refusals, so nobody pays for those decisions again.
+  - **What the longer list costs,** out of $18 a day: $4.31 for all 331, $3.33 for the 242 with at least 20 readings, $2.23 for the 157 with at least 200. The 174 that would wait then carry at most 3.3% of the readings. **Our advice so far: 200.**
+  - **What it brings:** 16% of the posts read twice (10,539 of 65,372) carried such a topic. 77% of those have only a broad one today.
+  - **The list also grows by itself:** 46 topics were approved in under four days, because five texts are enough (`topics.approve_min_items`). At that pace it costs about a third more within a month. We advise about 50 texts; the number follows from the next count.
+  - **Our report had a gap:** it couldn't say whether the 3,074 posts that carry a topic of another area today were read differently, or only lost their finer topic.
+  - **The change** (in review; report only, no migration): it splits those posts by all topics that stood there in November and puts the usual difference between two readings beside it; it shows the share of the readings each limit keeps, up to 2,000; and it counts the new topics by how many texts carry them.
+  - **Asked by the platform: only the fitting topics in each request?** No. The same list in every request is read from the cache at a tenth of the price; one chosen per request can't be, and would cost more. Leaving out the third copy of each topic's ID (as an allowed parent of a proposal) would save about a sixth of what the list costs. We offered to build it as a setting, off by default.

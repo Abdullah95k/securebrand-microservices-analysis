@@ -1505,7 +1505,11 @@ archiveReport.report: past-topics
 archiveReport.args: ["--from", "2026-11-01", "--until", "2026-12-20"]
 ```
 
-It changes nothing and prints counts only, never a topic: what was approved, merged or rejected then and what would become of it; what the texts read twice carry today where an approved topic stood; and **what the longer list costs.** The whole list goes along with every request, so each topic more makes every request dearer. The table shows it for several limits of `--min-readings`, from the requests of the last 24 hours, as a share of `--daily-usd` (18). A `?` means that no request was made in that time.
+It changes nothing and prints counts only, never a topic: what was approved, merged or rejected then and what would become of it; what the texts read twice carry today where an approved topic stood; how fast the list grows; and **what the longer list costs.**
+
+- **A broad topic of another area:** split by all that stood in the text then, approved or not. `stood there then too`: only the finer topic is missing. `neither`: the two readings differ. The line `to compare` gives the same for texts without an approved topic, which is how much two readings of one text differ anyway.
+- **New topics of this database:** how many proposals, and how many topics approved since, reach 5 to 200 texts. A topic stays on the list for good, so this helps to choose `analysis.topics.approve_min_items`.
+- **What the list costs:** the whole list goes along with every request, so each topic more makes every request dearer. The table shows it for several limits of `--min-readings`, with the share of the readings that the topics back on the list carry. It uses the requests of the last 24 hours and gives the cost as a share of `--daily-usd` (18). A `?` means that no request was made in that time.
 
 Copy the analysis database, then run it with `"--apply"` added to `args` (and `"--min-readings", "20"`, the default, to choose the limit). All in one transaction, about 15 seconds as measured here (787 decisions, 600,000 of our own readings, 1.5 million past ones); proposals of new topics wait that long.
 
