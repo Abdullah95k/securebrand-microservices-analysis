@@ -1,0 +1,161 @@
+package store
+
+import (
+	"context"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+)
+
+// oldSteps are the places of the old items (core.OldPost first) in the order
+// analysis.history.newest_first claims them: those not worked out yet
+// (BackfillOldOrder) last.
+var oldSteps = []int{core.OldPost, core.OldSample, core.OldComment, core.OldUnknown}
+
+// anyOld is above every place: a top-up takes old entries whatever theirs.
+const anyOld = 4
+
+// commentShare is the comment sample's share (1 when unset: every comment is
+// in it).
+func (s *Store) commentShare() float64 {
+	if s.CommentShare <= 0 {
+		return 1
+	}
+	return s.CommentShare
+}
+
+// claimOld leases up to limit history entries (core.PriorityHistory) in the
+// order of analysis.history.newest_first: every post before any comment, the
+// sample's comments before the others, each the newest published first. The
+// platforms take turns inside a step, one entry each, so a platform with
+// fewer leaves its part to the others. A step is claimed only once the ones
+// before it have too few left to fill the limit.
+func (s *Store) claimOld(ctx context.Context, lane, route string, codes []string, limit int, lease time.Duration) ([]Claimed, error) {
+	var out []Claimed
+	for _, step := range oldSteps {
+		rest := limit - len(out)
+		if rest <= 0 {
+			break
+		}
+		// Chosen first and locked after, so no more rows are locked than are
+		// claimed: each platform is read for the whole limit.
+		cs, err := s.claimRows(ctx, `
+			WITH p AS MATERIALIZED (
+				SELECT x.content_id, x.turn, x.created_at FROM unnest($3::text[]) AS p(code)
+				CROSS JOIN LATERAL (
+					SELECT y.content_id, y.created_at, row_number() OVER (ORDER BY y.created_at DESC, y.content_id) AS turn FROM (
+						SELECT content_id, created_at FROM analysis.analysis_queue
+						WHERE lane = 'batch' AND priority = 3 AND route = $2 AND old_order = $4
+						  AND split_part(content_id, ':', 1) = p.code
+						  AND not_before <= now() AND (lease_until IS NULL OR lease_until < now())
+						ORDER BY created_at DESC
+						LIMIT $5) y) x
+				ORDER BY x.turn, x.created_at DESC, x.content_id
+				LIMIT $5),
+			c AS (
+				SELECT q.content_id, q.route, p.turn FROM p JOIN analysis.analysis_queue q ON q.content_id = p.content_id AND q.route = $2
+				WHERE q.lane = $1 AND q.priority = 3 AND q.not_before <= now() AND (q.lease_until IS NULL OR q.lease_until < now())
+				FOR UPDATE OF q SKIP LOCKED),
+			u AS (
+				UPDATE analysis.analysis_queue q SET lease_until = now() + make_interval(secs => $6), attempts = q.attempts + 1
+				FROM c WHERE q.content_id = c.content_id AND q.route = c.route
+				RETURNING q.content_id, q.created_at, q.route, q.lane, q.priority, q.reason, q.attempts, q.last_error, c.turn)
+			SELECT content_id, created_at, route, lane, priority, reason, attempts, coalesce(last_error, '') FROM u
+			ORDER BY turn, created_at DESC, content_id`,
+			lane, route, codes, step, rest, lease.Seconds())
+		if err != nil {
+			return out, err
+		}
+		out = append(out, cs...)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return s.loadClaimed(ctx, out)
+}
+
+// OldWaiting are a platform's old posts and comments not sent yet, by their
+// place in line; Unknown have none yet (BackfillOldOrder).
+type OldWaiting struct {
+	Posts, Sample, Comments, Unknown int64
+}
+
+// OldWaiting counts the old entries (history) no request carries, by
+// platform, whose stored name name gives for an ID's code. Read-only.
+func (s *Store) OldWaiting(ctx context.Context, name func(code string) string) (map[string]OldWaiting, error) {
+	rows, err := s.DB.Query(ctx, `SELECT split_part(content_id, ':', 1), count(*) FILTER (WHERE old_order = 1), count(*) FILTER (WHERE old_order = 2),
+			count(*) FILTER (WHERE old_order = 3), count(*) FILTER (WHERE old_order = 0)
+		FROM analysis.analysis_queue WHERE lane = 'batch' AND priority = 3 AND request_id IS NULL GROUP BY 1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]OldWaiting{}
+	for rows.Next() {
+		var code string
+		var w OldWaiting
+		if err := rows.Scan(&code, &w.Posts, &w.Sample, &w.Comments, &w.Unknown); err != nil {
+			return nil, err
+		}
+		out[name(code)] = w
+	}
+	return out, rows.Err()
+}
+
+// BackfillOldOrder is the backfill that gives the old entries queued before
+// migration 00067 their place in the order (analysis_queue.old_order).
+const BackfillOldOrder = "queue-old-order"
+
+// lockOldOrder keeps two replicas from running a pass of it at once.
+const lockOldOrder = 4200120
+
+// BackfillOldOrderPass reads the next rows old entries without a place, in
+// content-ID order from where the last pass stopped, and gives each its own
+// (core.OldOrder). It reports whether the backfill has reached the end: a
+// pass reads fewer than rows. If another replica holds the pass, it does
+// nothing.
+func (s *Store) BackfillOldOrderPass(ctx context.Context, rows int) (done bool, err error) {
+	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		cursor, finished, locked, err := startBackfillPass(ctx, tx, BackfillOldOrder, lockOldOrder)
+		if err != nil || !locked || finished {
+			done = finished
+			return err
+		}
+		r, err := tx.Query(ctx, `SELECT content_id FROM analysis.analysis_queue
+			WHERE content_id > $1 AND priority = $2 AND old_order = $3 ORDER BY content_id LIMIT $4`,
+			cursor, core.PriorityHistory, core.OldUnknown, rows)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(r, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		order := make([]int, len(ids))
+		for i, id := range ids {
+			order[i] = core.OldOrder(id, s.commentShare())
+		}
+		var updated int64
+		if len(ids) > 0 {
+			cursor = ids[len(ids)-1]
+			// An entry another transaction holds right now is passed over: it
+			// stays without a place, and is claimed last if it waits again.
+			tag, err := tx.Exec(ctx, `
+				WITH k AS (
+					SELECT q.content_id, q.route, v.n FROM unnest($1::text[], $2::int[]) AS v(id, n)
+					JOIN analysis.analysis_queue q ON q.content_id = v.id
+					WHERE q.priority = $3 AND q.old_order = $4 FOR UPDATE OF q SKIP LOCKED)
+				UPDATE analysis.analysis_queue q SET old_order = k.n FROM k WHERE q.content_id = k.content_id AND q.route = k.route`,
+				ids, order, core.PriorityHistory, core.OldUnknown)
+			if err != nil {
+				return err
+			}
+			updated = tag.RowsAffected()
+		}
+		done = len(ids) < rows
+		return endBackfillPass(ctx, tx, BackfillOldOrder, cursor, int64(len(ids)), updated, done)
+	})
+	return done, err
+}

@@ -25,6 +25,9 @@ type Claimed struct {
 	// LastError is why the entry came back last time ("" if it never
 	// failed): see ItemFault.
 	LastError string
+	// Old is a history entry's place in the order old items are read in
+	// (core.OldPost first) while NewestFirst is on; 0 otherwise.
+	Old int
 }
 
 // ItemFault reports whether a queue entry's last failure was about its own
@@ -126,6 +129,9 @@ func (s *Store) Claim(ctx context.Context, lane, route string, limit int, lease,
 // first among themselves, and an entry stops counting as recent once its
 // item is older than recent, so the backlog still drains, oldest first,
 // whenever fewer recent entries wait than a round claims.
+//
+// With s.NewestFirst, history is claimed in its own order (claimOld), still
+// behind every other entry.
 func (s *Store) ClaimShared(ctx context.Context, lane, route string, limit int, lease, recent time.Duration) ([]Claimed, error) {
 	codes, err := s.queuePlatforms(ctx, lane, route)
 	if err != nil || len(codes) == 0 {
@@ -185,8 +191,22 @@ func (s *Store) ClaimShared(ctx context.Context, lane, route string, limit int, 
 			return out, err
 		}
 	}
+	// History, which comes after every other entry, has an order of its own
+	// with NewestFirst.
+	old := s.NewestFirst && lane == core.LaneBatch && maxPriority(ctx) >= core.PriorityHistory
 	if rest := limit - len(out); rest > 0 {
-		more, err := s.Claim(ctx, lane, route, rest, lease, 0)
+		cctx := ctx
+		if old {
+			cctx = NoHistory(ctx)
+		}
+		more, err := s.Claim(cctx, lane, route, rest, lease, 0)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, more...)
+	}
+	if rest := limit - len(out); rest > 0 && old {
+		more, err := s.claimOld(ctx, lane, route, codes, rest, lease)
 		if err != nil {
 			return out, err
 		}
@@ -310,25 +330,32 @@ func (s *Store) queuePlatforms(ctx context.Context, lane, route string) ([]strin
 // not taken: they go alone when claimed in turn. A round's requests then
 // carry a thread's waiting comments together, so the cached prompt is read
 // once for many of them.
-func (s *Store) ClaimThreads(ctx context.Context, lane, route string, threads []string, room []int, limit int, lease time.Duration) ([]Claimed, error) {
-	return s.claimBy(ctx, "thread_id", lane, route, threads, room, limit, lease)
+//
+// With s.NewestFirst, history joins only up to its place old (the last one
+// the round has come to, core.OldPost first; 0: none): a top-up brings no
+// old comment ahead of its turn.
+func (s *Store) ClaimThreads(ctx context.Context, lane, route string, threads []string, room []int, limit int, lease time.Duration, old int) ([]Claimed, error) {
+	return s.claimBy(ctx, "thread_id", lane, route, threads, room, limit, lease, old)
 }
 
 // ClaimPages is ClaimThreads for short posts: more waiting short posts of
 // the given pages (queue entries carrying the page: QueueSource), so a
 // request carries a page's posts together, with the page's context once.
-func (s *Store) ClaimPages(ctx context.Context, lane, route string, pages []string, room []int, limit int, lease time.Duration) ([]Claimed, error) {
-	return s.claimBy(ctx, "source_id", lane, route, pages, room, limit, lease)
+func (s *Store) ClaimPages(ctx context.Context, lane, route string, pages []string, room []int, limit int, lease time.Duration, old int) ([]Claimed, error) {
+	return s.claimBy(ctx, "source_id", lane, route, pages, room, limit, lease, old)
 }
 
 // claimBy claims up to room[i] waiting entries whose column col (thread_id
 // or source_id, both indexed for this) is keys[i], at most limit in all.
-func (s *Store) claimBy(ctx context.Context, col, lane, route string, keys []string, room []int, limit int, lease time.Duration) ([]Claimed, error) {
+func (s *Store) claimBy(ctx context.Context, col, lane, route string, keys []string, room []int, limit int, lease time.Duration, old int) ([]Claimed, error) {
 	if len(keys) == 0 || len(keys) != len(room) || limit <= 0 {
 		return nil, nil
 	}
 	if col != "thread_id" && col != "source_id" {
 		return nil, fmt.Errorf("claim by %q", col)
+	}
+	if !s.NewestFirst {
+		old = anyOld
 	}
 	rows, err := s.DB.Query(ctx, `
 		WITH c AS (
@@ -337,6 +364,7 @@ func (s *Store) claimBy(ctx context.Context, col, lane, route string, keys []str
 				SELECT content_id, route FROM analysis.analysis_queue
 				WHERE `+col+` = t.key AND route = $2 AND lane = $1 AND NOT `+itemFaultSQL+`
 				  AND not_before <= now() AND (lease_until IS NULL OR lease_until < now()) AND priority <= $7
+				  AND (priority < 3 OR $8::int = 4 OR old_order BETWEEN 1 AND $8::int)
 				ORDER BY priority, enqueued_at
 				LIMIT t.room FOR UPDATE SKIP LOCKED) x
 			LIMIT $5),
@@ -346,7 +374,7 @@ func (s *Store) claimBy(ctx context.Context, col, lane, route string, keys []str
 			RETURNING q.content_id, q.created_at, q.route, q.lane, q.priority, q.reason, q.attempts, q.enqueued_at, q.last_error)
 		SELECT content_id, created_at, route, lane, priority, reason, attempts, coalesce(last_error, '') FROM u
 		ORDER BY priority, enqueued_at, content_id`,
-		lane, route, keys, room, limit, lease.Seconds(), maxPriority(ctx))
+		lane, route, keys, room, limit, lease.Seconds(), maxPriority(ctx), old)
 	if err != nil {
 		return nil, err
 	}
@@ -397,6 +425,9 @@ func (s *Store) loadClaimed(ctx context.Context, cs []Claimed) ([]Claimed, error
 			continue
 		}
 		c.Item = it
+		if s.NewestFirst && c.Priority == core.PriorityHistory {
+			c.Old = core.OldOrder(it.ContentID, s.commentShare())
+		}
 		out = append(out, c)
 	}
 	if len(gone) > 0 {

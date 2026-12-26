@@ -226,10 +226,13 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 		state = 'analyzed', updated_at = now() WHERE content_id = $1`, it.ContentID, version, r.InputHash, r.Route)
 	w.queue(it.ContentID, `INSERT INTO analysis.rollup_dirty (day) VALUES ($1) ON CONFLICT (day) DO UPDATE SET marked_at = now()`, day)
 	if s.EmbedEnabled && (it.Kind == core.KindPost || it.Kind == core.KindComment || it.Kind == core.KindReply) {
-		// Its text, now analysed, is embedded (again, after an edit).
-		w.queue(it.ContentID, `INSERT INTO analysis.embed_queue (content_id, created_at) VALUES ($1, $2)
-			ON CONFLICT (content_id) DO UPDATE SET created_at = EXCLUDED.created_at, enqueued_at = now(), lease_until = NULL, tries = 0`,
-			it.ContentID, it.CreatedAt)
+		// Its text, now analysed, is embedded (again, after an edit); an old
+		// item's behind the new ones', or not for now (analysis.embed.skip_old).
+		old, args := s.embedOld(analyzedHash, r.InputHash)
+		w.queue(it.ContentID, `INSERT INTO analysis.embed_queue (content_id, created_at, old) VALUES ($1, $2, `+old+`)
+			ON CONFLICT (content_id) DO UPDATE SET created_at = EXCLUDED.created_at, enqueued_at = now(), lease_until = NULL, tries = 0,
+				old = EXCLUDED.old`,
+			append([]any{it.ContentID, it.CreatedAt}, args...)...)
 	}
 	// Only items read through the platform's contract are published: their
 	// results carry contract IDs and the analysed envelope.version. Results
@@ -250,6 +253,24 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 			it.ContentID, fu, it.CreatedAt, it.ThreadID, core.PriorityBackground, fu, QueueSource(*it, fu))
 	}
 	return true, false, dequeue(w, it.ContentID, r.Route, req)
+}
+
+// embedOld is the SQL that says whether an item analysed now ($1 its ID, $2
+// when it was published) counts as old for its embedding, and what it needs
+// from $3 on. On its first analysis: whether it was read as history (its
+// queue entry's priority). Analysed again with the same text: whether it was
+// already old when it first came, as the entry's priority no longer says.
+// With another text it is new: a vector it may have is of the text before,
+// which must not stay.
+func (s *Store) embedOld(before, now []byte) (string, []any) {
+	switch {
+	case before == nil:
+		return `EXISTS (SELECT 1 FROM analysis.analysis_queue WHERE content_id = $1 AND priority = $3)`, []any{core.PriorityHistory}
+	case s.HistoryAfter > 0 && bytes.Equal(before, now):
+		return `EXISTS (SELECT 1 FROM analysis.content_items WHERE created_at = $2 AND content_id = $1
+			AND first_seen_at > created_at + make_interval(secs => $3))`, []any{s.HistoryAfter.Seconds()}
+	}
+	return `false`, nil
 }
 
 // duplicate reports whether a result for an already analysed input adds

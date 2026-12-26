@@ -49,6 +49,7 @@ var (
 	QRCodes           = metrics.AnalysisQRCodes
 	Embedded          = metrics.AnalysisEmbedded
 	EmbedPending      = metrics.AnalysisEmbedPending
+	EmbedOld          = metrics.AnalysisEmbedOld
 	EmbedSecs         = metrics.AnalysisEmbedSecs
 	FacesRequests     = metrics.AnalysisFacesRequests
 	FacesRequestSecs  = metrics.AnalysisFacesRequestSecs

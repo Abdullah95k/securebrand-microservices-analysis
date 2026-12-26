@@ -99,6 +99,10 @@ type AnalysisEmbed struct {
 	// analysis.budget.daily_usd (0 = only the daily total). Unused with the
 	// own server, which has no bill.
 	DailyUSD float64 `koanf:"daily_usd"`
+	// SkipOld leaves old items (analysis.history) without an embedding. They
+	// stay in analysis.embed_queue, marked old, so they can be found, and
+	// are embedded, behind the new ones, once this is off again.
+	SkipOld bool `koanf:"skip_old"`
 	// Batch is how many texts go in one request; MaxChars cuts a text
 	// (the server also truncates to the model's 8192 tokens).
 	Batch    int `koanf:"batch"`
@@ -731,6 +735,12 @@ type AnalysisHistory struct {
 	// (1 = no reserve). It also waits whenever the comment sample does
 	// (comments.sample_budget_share).
 	BudgetShare float64 `koanf:"budget_share"`
+	// NewestFirst changes the order history is read in: posts first, then
+	// the comments of the sample, then the other comments, each the newest
+	// published first, the platforms taking turns. Off: the longest waiting
+	// first, whatever it is. Either way it stays behind everything else and
+	// within BudgetShare.
+	NewestFirst bool `koanf:"newest_first"`
 }
 
 // AnalysisComments: which comments are analysed.

@@ -190,10 +190,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 		var adopt []*core.Item
 		var moved []itemKey
 		now := time.Now().UTC()
-		share := s.CommentShare
-		if share <= 0 {
-			share = 1
-		}
+		share := s.commentShare()
 		type dayPlatform struct {
 			day      string
 			platform string
@@ -532,13 +529,14 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 			if seen {
 				reason = "edit"
 			}
-			b.Queue(`INSERT INTO analysis.analysis_queue (content_id, route, created_at, thread_id, source_id, lane, priority, reason)
-				VALUES ($1,$2,$3,$4,$8,$5,$6,$7)
+			b.Queue(`INSERT INTO analysis.analysis_queue (content_id, route, created_at, thread_id, source_id, lane, priority, reason, old_order)
+				VALUES ($1,$2,$3,$4,$8,$5,$6,$7,$9)
 				ON CONFLICT (content_id, route) DO UPDATE SET lane = EXCLUDED.lane,
 					priority = LEAST(analysis.analysis_queue.priority, EXCLUDED.priority), reason = EXCLUDED.reason,
 					not_before = now(), lease_until = NULL, request_id = NULL, attempts = 0, enqueued_at = now(),
-					source_id = EXCLUDED.source_id`,
-				it.ContentID, p.Route, it.CreatedAt, nilIfEmpty(it.ThreadID), p.Lane, p.Priority, reason, QueueSource(*it, p.Route))
+					source_id = EXCLUDED.source_id, old_order = EXCLUDED.old_order`,
+				it.ContentID, p.Route, it.CreatedAt, nilIfEmpty(it.ThreadID), p.Lane, p.Priority, reason, QueueSource(*it, p.Route),
+				core.OldOrder(it.ContentID, share))
 		}
 		accountIDs := make([]string, 0, len(accounts))
 		for id := range accounts {
@@ -607,10 +605,12 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 			}
 			// No current analysis after all: analysed as an edit.
 			p := plan(it)
-			if _, err := tx.Exec(ctx, `INSERT INTO analysis.analysis_queue (content_id, route, created_at, thread_id, source_id, lane, priority, reason)
-				VALUES ($1,$2,$3,$4,$7,$5,$6,'edit') ON CONFLICT (content_id, route) DO UPDATE SET not_before = now(), lease_until = NULL,
-					request_id = NULL, attempts = 0, enqueued_at = now(), reason = 'edit', source_id = EXCLUDED.source_id`,
-				it.ContentID, p.Route, it.CreatedAt, nilIfEmpty(it.ThreadID), p.Lane, p.Priority, QueueSource(*it, p.Route)); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO analysis.analysis_queue (content_id, route, created_at, thread_id, source_id, lane, priority, reason, old_order)
+				VALUES ($1,$2,$3,$4,$7,$5,$6,'edit',$8) ON CONFLICT (content_id, route) DO UPDATE SET not_before = now(), lease_until = NULL,
+					request_id = NULL, attempts = 0, enqueued_at = now(), reason = 'edit', source_id = EXCLUDED.source_id,
+					old_order = EXCLUDED.old_order`,
+				it.ContentID, p.Route, it.CreatedAt, nilIfEmpty(it.ThreadID), p.Lane, p.Priority, QueueSource(*it, p.Route),
+				core.OldOrder(it.ContentID, share)); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(ctx, `UPDATE analysis.content_index SET state = 'queued' WHERE content_id = $1`, it.ContentID); err != nil {

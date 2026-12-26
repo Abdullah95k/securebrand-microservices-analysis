@@ -134,7 +134,7 @@ func TestWorkerEmbedsAnalysedItems(t *testing.T) {
 	}
 	analyse(t, s, mk("fb:comment:1", "بغداد اليوم"))
 	analyse(t, s, mk("fb:comment:2", "اربيل"))
-	if n, _ := s.EmbedQueueDepth(ctx); n != 2 {
+	if n, _, _ := s.EmbedQueue(ctx); n != 2 {
 		t.Fatalf("%d queued, want 2", n)
 	}
 	f := &fake{dims: 4}
@@ -142,7 +142,7 @@ func TestWorkerEmbedsAnalysedItems(t *testing.T) {
 	if n, err := w.Once(ctx); err != nil || n != 2 {
 		t.Fatalf("embedded %d (%v)", n, err)
 	}
-	if n, _ := s.EmbedQueueDepth(ctx); n != 0 {
+	if n, _, _ := s.EmbedQueue(ctx); n != 0 {
 		t.Fatalf("%d left in the queue", n)
 	}
 	var model string
@@ -251,7 +251,7 @@ func TestNotQueuedWhenOff(t *testing.T) {
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	analyse(t, s, &core.Item{ContentID: "fb:comment:9", Platform: "facebook", Kind: core.KindComment, SourceID: "fb:page:1",
 		ThreadID: "fb:post:1", ParentID: "fb:post:1", CreatedAt: at, ObservedAt: at, Text: "نص", Status: core.StatusVisible})
-	if n, _ := s.EmbedQueueDepth(context.Background()); n != 0 {
+	if n, _, _ := s.EmbedQueue(context.Background()); n != 0 {
 		t.Fatalf("%d queued with embeddings off", n)
 	}
 }
