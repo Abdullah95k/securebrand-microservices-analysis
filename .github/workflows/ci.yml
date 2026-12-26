@@ -401,6 +401,15 @@ jobs:
             ! helm template sba $c -f $c/values-production.yaml --set "modelServers.$name.enabled=true,speechServer=$name,speechCompare=$name" > /dev/null 2>&1 || { echo "accepted: $name beside itself"; exit 1; }
           done
           ! grep -q 'compare:' /tmp/production.yaml || exit 1
+          # A changed setting restarts the workers: the checksum on their pods
+          # covers the whole config file, whichever value a setting comes
+          # from. What isn't in that file restarts nothing.
+          sums() { for set in "$@"; do helm template sba $c -f $c/values-production.yaml --set "$set" | sed -n 's/^ *checksum\/config: //p' | sort -u; done; }
+          on=modelServers.cohere.enabled=true
+          sums x=1 $on $on,speechCompare=cohere $on,speechServer=cohere $on,speechServer=cohere,modelServers.cohere.splitSeconds=20 \
+            faces.enabled=true whisper.replicas=2 embed.enabled=true keywords.enabled=true config.analysis.budget.daily_usd=9 > /tmp/sums
+          test "$(wc -l < /tmp/sums)" = 10 && test "$(sort -u /tmp/sums | wc -l)" = 10 || { echo "a changed setting restarts no worker"; cat -n /tmp/sums; exit 1; }
+          test "$(sums $on $on,modelServers.cohere.resources.limits.cpu=3 | sort -u | wc -l)" = 1
       - name: Compose files are valid (test stack and the pilot deployment)
         run: |
           docker compose -f deploy/dev/compose.yml config -q
