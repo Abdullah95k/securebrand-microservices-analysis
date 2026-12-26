@@ -160,14 +160,13 @@ func faceAt(t *testing.T, s *Store, sha string, idx int) int64 {
 }
 
 // TestFaceActionsOneFace: the portal's actions on single faces and on
-// people (REQ-028 F5 part 2, the master's answers of 20 Dec). One face is
-// linked apart from its group, which stays as it is; unlinked, it goes
-// back to its group's person, or, when its group is that person's, out
-// into a new unknown group. Faces defined as a person are linked one by
-// one. A move from a person to another relinks the face. A person merged
-// into another hands over every link and open proposal and is withdrawn,
-// pointing to them; one undo puts it all back. A definition seeded from
-// an account does both in one action.
+// people (REQ-028 F5 part 2, the master's answers of 20 Dec; since 26 Dec a
+// face given to a person leaves its group). One face linked to a person
+// goes into the person's group; unlinked, out into a new unknown group.
+// Faces defined as a person are linked together. A move from a person to
+// another relinks the face. A person merged into another hands over every
+// link and open proposal and is withdrawn, pointing to them; one undo puts
+// it all back. A definition seeded from an account does both in one action.
 func TestFaceActionsOneFace(t *testing.T) {
 	s := facesStore(t)
 	ctx := context.Background()
@@ -183,21 +182,21 @@ func TestFaceActionsOneFace(t *testing.T) {
 	fa, fa2, fc, fd, fe := faceAt(t, s, shas[0], 0), faceAt(t, s, shas[1], 0), faceAt(t, s, shas[2], 0), faceAt(t, s, shas[3], 0), faceAt(t, s, shas[4], 0)
 	p1 := mustAct(t, s, FaceAction{Kind: FaceActDefine, Group: a, Name: "Person One"}).Person
 
-	// One face linked apart from its group.
+	// One face linked to the person goes into the person's group.
 	mustAct(t, s, FaceAction{Kind: FaceActLink, Face: fc, Person: p1})
-	if g, m, p := groupOf(t, s, shas[2], 0); g != c || m != FaceLinked || p == nil || *p != p1 {
-		t.Fatalf("linked face: group %d (want %d), %q, %v", g, c, m, p)
+	if g, m, p := groupOf(t, s, shas[2], 0); g != a || m != FaceLinked || p == nil || *p != p1 {
+		t.Fatalf("linked face: group %d (want %d), %q, %v", g, a, m, p)
 	}
-	if _, st := groupCount(t, s, c); st != "open" {
-		t.Fatalf("its group is %s, want open", st)
+	if n, st := groupCount(t, s, c); n != 0 || st != "open" {
+		t.Fatalf("the group it was in: %d faces, %s; want empty and open", n, st)
 	}
 	_, err := act(t, s, FaceAction{Kind: FaceActLink, Face: fc, Person: p1})
 	refused(t, err, "link a linked face")
 	_, err = act(t, s, FaceAction{Kind: FaceActUnlink, Face: fd, Person: p1})
 	refused(t, err, "unlink a face from a person it isn't linked to")
-	// Unlinked, it goes back to its group's person: none.
-	mustAct(t, s, FaceAction{Kind: FaceActUnlink, Face: fc, Person: p1})
-	if g, m, p := groupOf(t, s, shas[2], 0); g != c || m != FaceUnknown || p != nil {
+	// Unlinked, it goes out of the person's group into a new one.
+	c = mustAct(t, s, FaceAction{Kind: FaceActUnlink, Face: fc, Person: p1}).Group
+	if g, m, p := groupOf(t, s, shas[2], 0); g != c || g == a || m != FaceUnknown || p != nil {
 		t.Fatalf("unlinked face: group %d, %q, %v", g, m, p)
 	}
 
@@ -216,17 +215,18 @@ func TestFaceActionsOneFace(t *testing.T) {
 		t.Fatalf("after the undo: group %d, %q, %v", g, m, p)
 	}
 
-	// Faces defined as a new person: linked one by one, their groups
-	// unchanged.
+	// Faces defined as a new person: together in one of their own groups,
+	// which they fill alone, and which is the person's now.
 	const ref = "3e2d1c0b-9a8f-4e7d-8c6b-5a4f3e2d1c0b"
 	p2 := mustAct(t, s, FaceAction{Kind: FaceActDefine, Faces: []int64{fc, fd}, Name: "Person Two", PersonRef: ref}).Person
+	g2, _, _ := groupOf(t, s, shas[2], 0)
 	for _, sha := range shas[2:4] {
-		if g, m, p := groupOf(t, s, sha, 0); g == 0 || m != FaceLinked || p == nil || *p != p2 {
-			t.Fatalf("defined face: group %d, %q, %v", g, m, p)
+		if g, m, p := groupOf(t, s, sha, 0); g != g2 || m != FaceLinked || p == nil || *p != p2 {
+			t.Fatalf("defined face: group %d (want %d), %q, %v", g, g2, m, p)
 		}
 	}
-	if _, st := groupCount(t, s, c); st != "open" {
-		t.Fatalf("a defined face's group is %s, want open", st)
+	if n, st := groupCount(t, s, g2); n != 2 || st != "linked" {
+		t.Fatalf("the defined faces' group: %d faces, %s; want 2, linked", n, st)
 	}
 	_, err = act(t, s, FaceAction{Kind: FaceActDefine, Faces: []int64{fa}, Name: "Person Three"})
 	refused(t, err, "define a linked face")
@@ -235,8 +235,8 @@ func TestFaceActionsOneFace(t *testing.T) {
 	_, err = act(t, s, FaceAction{Kind: FaceActMove, Face: fd, FromPerson: p1, IntoPerson: p2})
 	refused(t, err, "move a face from a person it isn't linked to")
 	mustAct(t, s, FaceAction{Kind: FaceActMove, Face: fd, FromPerson: p2, IntoPerson: p1})
-	if _, m, p := groupOf(t, s, shas[3], 0); m != FaceLinked || p == nil || *p != p1 {
-		t.Fatalf("moved face: %q %v", m, p)
+	if g, m, p := groupOf(t, s, shas[3], 0); g != a || m != FaceLinked || p == nil || *p != p1 {
+		t.Fatalf("moved face: group %d (want %d), %q %v", g, a, m, p)
 	}
 
 	// Person two merged into person one, with an open proposal.
@@ -306,5 +306,118 @@ func TestFaceActionsOneFace(t *testing.T) {
 	}
 	if _, m, p := groupOf(t, s, shas[4], 0); m == FaceLinked || p != nil {
 		t.Fatalf("the defined face after the undo: %q %v", m, p)
+	}
+}
+
+// TestFacesLeaveMixedGroup (the master, 26 Dec): the faces our team gives to
+// a person out of a mixed group leave it, together and into one group of that
+// person's, so they no longer count in its average; one undo puts all back.
+// The next ones go to the same group, and an accepted match does too. An
+// entity's user's link moves nothing until our team confirms it. Two faces of
+// one picture are never one person.
+func TestFacesLeaveMixedGroup(t *testing.T) {
+	s := facesStore(t)
+	ctx := context.Background()
+	shas := storePeople(t, s, []int{1}, []int{1}, []int{1}, []int{2}, []int{2}, []int{3, 4})
+	if _, err := s.MatchFaces(ctx, testMatch, 100); err != nil {
+		t.Fatal(err)
+	}
+	mixed, _, _ := groupOf(t, s, shas[3], 0)
+	putInGroup(t, s, mixed, shas[:5]...)
+	var f [5]int64
+	for i := range f {
+		f[i] = faceAt(t, s, shas[i], 0)
+	}
+	// alike is how alike person 1's third face is to the group on average.
+	alike := func() (v float64) {
+		t.Helper()
+		if err := s.DB.QueryRow(ctx, `SELECT -(g.vsum <#> f.vector::vector) / g.faces FROM analysis.face_groups g, analysis.faces f
+			WHERE g.group_id = $1 AND f.face_id = $2`, mixed, f[2]).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	where := func(want int64, person int64, idx ...int) {
+		t.Helper()
+		for _, i := range idx {
+			g, _, p := groupOf(t, s, shas[i], 0)
+			if g != want || ptrID(p) != person {
+				t.Fatalf("face %d: group %d, person %d; want group %d, person %d", i, g, ptrID(p), want, person)
+			}
+		}
+	}
+	before := alike()
+
+	p1 := mustAct(t, s, FaceAction{ID: "named", Kind: FaceActDefine, Faces: []int64{f[0], f[1]}, Name: "Person One"}).Person
+	own, _, _ := groupOf(t, s, shas[0], 0)
+	if own == mixed {
+		t.Fatal("the named faces are still in the mixed group")
+	}
+	where(own, p1, 0, 1)
+	where(mixed, 0, 2, 3, 4)
+	if n, st := groupCount(t, s, own); n != 2 || st != "linked" {
+		t.Fatalf("the person's group: %d faces, %s", n, st)
+	}
+	if n, st := groupCount(t, s, mixed); n != 3 || st != "open" {
+		t.Fatalf("the mixed group: %d faces, %s", n, st)
+	}
+	if now := alike(); now > before-0.1 {
+		t.Fatalf("person 1 is still %.2f alike to the mixed group (%.2f before)", now, before)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.face_taken_out WHERE group_id = $1`, mixed); n != 2 {
+		t.Fatalf("%d faces kept as taken out of the mixed group, want 2", n)
+	}
+
+	// One undo: all back, the group it made empty and nobody's.
+	mustAct(t, s, FaceAction{ID: "back", Kind: FaceActUndo, Undo: "named"})
+	where(mixed, 0, 0, 1, 2, 3, 4)
+	if n, st := groupCount(t, s, own); n != 0 || st != "open" {
+		t.Fatalf("the group it made, after the undo: %d faces, %s", n, st)
+	}
+	if now := alike(); now < before-0.001 || now > before+0.001 {
+		t.Fatalf("after the undo %.3f alike, want %.3f", now, before)
+	}
+	mustAct(t, s, FaceAction{Kind: FaceActUndo, Undo: "back"})
+	where(own, p1, 0, 1)
+
+	// The next face goes to the same group: moved there, or its match accepted.
+	mustAct(t, s, FaceAction{ID: "third", Kind: FaceActMove, Face: f[2], IntoPerson: p1})
+	where(own, p1, 0, 1, 2)
+	mustAct(t, s, FaceAction{Kind: FaceActUndo, Undo: "third"})
+	where(mixed, 0, 2)
+	if n, st := groupCount(t, s, own); n != 2 || st != "linked" {
+		t.Fatalf("the person's group after the undo of a move: %d faces, %s", n, st)
+	}
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.face_proposals (kind, face_id, person_id, score) VALUES ('possible_match', $1, $2, 0.6)`, f[2], p1); err != nil {
+		t.Fatal(err)
+	}
+	mustAct(t, s, FaceAction{Kind: FaceActAccept, Proposal: openProposal(t, s, "possible_match", f[2], 0, p1)})
+	where(own, p1, 0, 1, 2)
+
+	// An entity's user: linked, but in its group until our team confirms.
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.clients (client_id, name) VALUES ('acme', 'Acme');
+		INSERT INTO analysis.client_sources (client_id, source_id) VALUES ('acme', 'fb:page:1')`); err != nil {
+		t.Fatal(err)
+	}
+	p2 := mustAct(t, s, FaceAction{Kind: FaceActDefine, Faces: []int64{f[3]}, Name: "Person Two",
+		Actor: FaceActor{ID: "u1", Role: FaceRoleEntity, Entity: "acme"}}).Person
+	where(mixed, p2, 3)
+	mustAct(t, s, FaceAction{Kind: FaceActAccept, Proposal: openProposal(t, s, faceConfirmLink, f[3], 0, p2)})
+	two, _, _ := groupOf(t, s, shas[3], 0)
+	if n, st := groupCount(t, s, two); two == mixed || n != 1 || st != "linked" {
+		t.Fatalf("the confirmed face: group %d, %d faces, %s", two, n, st)
+	}
+	// The last face of the mixed group fills it alone: the person's group is
+	// the larger one all the same, so they stay in one.
+	mustAct(t, s, FaceAction{Kind: FaceActLink, Face: f[4], Person: p2})
+	where(two, p2, 3, 4)
+
+	// Two faces of one picture.
+	_, err := act(t, s, FaceAction{Kind: FaceActDefine, Faces: []int64{faceAt(t, s, shas[5], 0), faceAt(t, s, shas[5], 1)}, Name: "Two People"})
+	refused(t, err, "two faces of one picture as one person")
+	mustAct(t, s, FaceAction{Kind: FaceActLink, Face: faceAt(t, s, shas[5], 0), Person: p1})
+	mustAct(t, s, FaceAction{Kind: FaceActLink, Face: faceAt(t, s, shas[5], 1), Person: p1})
+	if n := count(t, s, `SELECT count(DISTINCT group_id) FROM analysis.faces WHERE sha256 = $1`, shas[5]); n != 2 {
+		t.Fatalf("two faces of one picture in %d group, want each in its own", n)
 	}
 }

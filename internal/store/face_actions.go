@@ -174,8 +174,8 @@ type FaceAction struct {
 	// from_person_id), if given.
 	FromGroup  int64
 	FromPerson int64
-	// IntoPerson: the person a move links the face to (it stays in its
-	// group), or a merge_persons merges Person into.
+	// IntoPerson: the person a move links the face to (toPerson), or a
+	// merge_persons merges Person into.
 	IntoPerson int64
 	// PersonRef: the portal's UUID for the person a define or person_add
 	// makes (DEFINE's person_ref); one person each.
@@ -188,7 +188,17 @@ type FaceAction struct {
 	// when applied (its first outcome, kept in analysis.face_action_outcomes).
 	Answer bool
 
-	seedFaces []int64 // a define seeded from Account: the account's faces
+	seedFaces []int64    // a define seeded from Account: the account's faces
+	toPerson  []toPerson // the faces it takes to the person's group (planToPerson)
+}
+
+// toPerson is faces of one face model that our team gives to a person by
+// hand, and the group they go into: the person's (known), one of their own
+// that they fill alone, or 0 for a new one.
+type toPerson struct {
+	faces []int64
+	into  int64
+	known bool
 }
 
 // FaceActionResult says what an action did.
@@ -242,7 +252,7 @@ type faceSnap struct {
 // faceChanges is what an action changed: each row's state before and
 // after. A row the action made has its "before" set to what undoing it
 // leaves: a person withdrawn, a proposal stale; a group it made stays,
-// empty, so it has none.
+// empty, so it has none, unless it is linked: then nobody's.
 type faceChanges struct {
 	Faces     map[int64][2]*faceState     `json:"faces,omitempty"`
 	Groups    map[int64][2]*groupState    `json:"groups,omitempty"`
@@ -395,8 +405,13 @@ func diffRows[T any](before, after map[int64]T, made func(T) *T) map[int64][2]*T
 // diffFaces keeps the rows whose decisions changed.
 func diffFaces(before, after faceSnap) faceChanges {
 	return faceChanges{
-		Faces:  diffRows(before.Faces, after.Faces, func(faceState) *faceState { return nil }),
-		Groups: diffRows(before.Groups, after.Groups, func(groupState) *groupState { return nil }),
+		Faces: diffRows(before.Faces, after.Faces, func(faceState) *faceState { return nil }),
+		Groups: diffRows(before.Groups, after.Groups, func(g groupState) *groupState {
+			if g.Person == nil {
+				return nil
+			}
+			return &groupState{State: "open"}
+		}),
 		Proposals: diffRows(before.Proposals, after.Proposals, func(proposalState) *proposalState {
 			return &proposalState{State: "stale"}
 		}),
@@ -661,8 +676,8 @@ func (s *Store) faceAct(ctx context.Context, a *FaceAction) (FaceActionResult, e
 			VALUES ($1, $2, $3, $4, nullif($5, ''), $6, $7, $8, $9)`, a.ID, a.Kind, a.Actor.ID, a.Actor.Role, a.Actor.Entity, tj, a.Note, cj, undoes); err != nil {
 			return err
 		}
-		if a.Kind == FaceActMove || a.Kind == FaceActUnlink {
-			if _, err := tx.Exec(ctx, keepTakenOut+` AND a.action_id = $1) x `+takenOutRows, a.ID); err != nil {
+		if a.Kind == FaceActMove || a.Kind == FaceActUnlink || len(a.toPerson) > 0 {
+			if _, err := tx.Exec(ctx, keepTakenOut+`a.action_id = $1) x `+takenOutRows, a.ID); err != nil {
 				return fmt.Errorf("keep what was taken out: %w", err)
 			}
 		}
@@ -912,8 +927,7 @@ func planFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope
 			}
 			sc.group(a.Group)
 		}
-		// One face, or faces defined as a person, are linked one by one
-		// and stay in their groups (the master, 20 Dec).
+		// One face, or faces defined as a person, are linked one by one.
 		faces := a.Faces
 		if a.Kind == FaceActLink {
 			faces = []int64{a.Face}
@@ -932,6 +946,11 @@ func planFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope
 			sc.face(id)
 		}
 		sc.person(a.Person)
+		if a.Group == 0 {
+			if err := planToPerson(ctx, tx, a, sc, faces, a.Person); err != nil {
+				return err
+			}
+		}
 		if a.Kind == FaceActDefine && a.Account != "" {
 			ids, err := seedFaces(ctx, tx, a.Account)
 			if err != nil {
@@ -1048,7 +1067,6 @@ func planFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope
 			sc.face(id)
 			sc.person(ptrID(person))
 			if a.IntoPerson != 0 {
-				// To a person: linked to them, it stays in its group.
 				if ptrID(person) == a.IntoPerson {
 					return refuse(RefusedConflict, "face %d is linked to person %d already", id, a.IntoPerson)
 				}
@@ -1064,6 +1082,9 @@ func planFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope
 				return refuse(RefusedConflict, "face %d comes from another model than the faces it would join", id)
 			}
 			sc.group(ptrID(group))
+		}
+		if a.IntoPerson != 0 {
+			return planToPerson(ctx, tx, a, sc, a.Faces, a.IntoPerson)
 		}
 	case FaceActUnlink:
 		if a.Face != 0 {
@@ -1130,9 +1151,12 @@ func planFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope
 				}
 			}
 		}
-		// A face's proposal changes that face only, not its group: an
-		// entity's user decides it even when the group holds faces of
-		// other entities' media.
+		// A face's proposal changes that face only, not its group, when an
+		// entity's user decides it: they do even when the group holds faces
+		// of other entities' media.
+		if a.Kind == FaceActAccept && p.face != 0 && p.person != 0 {
+			return planToPerson(ctx, tx, a, sc, []int64{p.face}, p.person)
+		}
 	case FaceActSeed:
 		if a.Person != 0 {
 			if err := checkPerson(ctx, tx, a.Person); err != nil {
@@ -1146,6 +1170,99 @@ func planFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope
 		}
 		a.seedFaces = ids
 		sc.face(ids...)
+	}
+	return nil
+}
+
+// planToPerson finds the group for faces that our team gives to a person by
+// hand (the master, 26 Dec; before, they stayed in their groups): out of a
+// group that isn't linked to that person, they no longer count in its average
+// and new faces like them no longer join it. They go into the person's group
+// (the largest our team linked that has no other face of their pictures), or
+// into one of their own groups that they fill alone, or into a new one; person
+// 0 is one the action makes. A face in a group linked to the person stays.
+//
+// An entity's user's link moves nothing until our team confirms it: the
+// groups are everybody's.
+//
+// Two faces of one picture are two people: refused, whoever asks.
+func planToPerson(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope, faces []int64, person int64) error {
+	const onePicture = `q.sha256 = p.sha256 AND q.frame_ms IS NOT DISTINCT FROM p.frame_ms`
+	var one, two int64
+	err := tx.QueryRow(ctx, `SELECT p.face_id, q.face_id FROM analysis.faces p JOIN analysis.faces q ON `+onePicture+` AND q.face_id > p.face_id
+		WHERE p.face_id = ANY($1) AND q.face_id = ANY($1) ORDER BY 1, 2 LIMIT 1`, faces).Scan(&one, &two)
+	if err == nil {
+		return refuse(RefusedConflict, "faces %d and %d are in one picture: they can't both be one person", one, two)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) || a.Actor.Role == FaceRoleEntity {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	rows, err := tx.Query(ctx, `SELECT f.embedder, array_agg(f.face_id ORDER BY f.face_id),
+			coalesce(array_agg(DISTINCT f.group_id) FILTER (WHERE f.group_id IS NOT NULL), '{}')
+		FROM analysis.faces f LEFT JOIN analysis.face_groups g ON g.group_id = f.group_id
+		WHERE f.face_id = ANY($1) AND ($2::bigint = 0 OR g.person_id IS DISTINCT FROM $2) GROUP BY f.embedder ORDER BY f.embedder`, faces, person)
+	if err != nil {
+		return err
+	}
+	type leaving struct {
+		embedder      string
+		faces, groups []int64
+	}
+	all, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (l leaving, err error) {
+		err = r.Scan(&l.embedder, &l.faces, &l.groups)
+		return l, err
+	})
+	if err != nil {
+		return err
+	}
+	for _, l := range all {
+		t := toPerson{faces: l.faces}
+		sc.group(l.groups...)
+		if err := tx.QueryRow(ctx, `SELECT coalesce((SELECT g.group_id FROM analysis.face_groups g
+			WHERE g.person_id = $1 AND g.state = 'linked' AND g.link_entity IS NULL AND g.embedder = $2 AND g.faces > 0
+			  AND NOT EXISTS (SELECT 1 FROM analysis.faces p JOIN analysis.faces q ON `+onePicture+` AND q.face_id <> p.face_id
+				WHERE p.face_id = ANY($3) AND q.group_id = g.group_id)
+			ORDER BY g.faces DESC, g.group_id LIMIT 1), 0)`, person, l.embedder, l.faces).Scan(&t.into); err != nil {
+			return err
+		}
+		if t.known = t.into != 0; !t.known {
+			if err := tx.QueryRow(ctx, `SELECT coalesce((SELECT g.group_id FROM analysis.face_groups g WHERE g.group_id = ANY($1) AND g.state = 'open'
+				  AND NOT EXISTS (SELECT 1 FROM analysis.faces f WHERE f.group_id = g.group_id AND NOT f.face_id = ANY($2))
+				ORDER BY g.faces DESC, g.group_id LIMIT 1), 0)`, l.groups, l.faces).Scan(&t.into); err != nil {
+				return err
+			}
+		}
+		sc.group(t.into)
+		a.toPerson = append(a.toPerson, t)
+	}
+	return nil
+}
+
+// takeToPerson puts the faces linked to the person into the groups
+// planToPerson found, which are the person's from then on.
+func takeToPerson(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope, res *FaceActionResult, person int64) error {
+	for _, t := range a.toPerson {
+		if t.into == 0 {
+			if err := tx.QueryRow(ctx, `INSERT INTO analysis.face_groups (embedder) SELECT embedder FROM analysis.faces WHERE face_id = $1
+				RETURNING group_id`, t.faces[0]).Scan(&t.into); err != nil {
+				return err
+			}
+			sc.group(t.into)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE analysis.faces SET group_id = $2, searchable = true WHERE face_id = ANY($1)`, t.faces, t.into); err != nil {
+			return err
+		}
+		if !t.known {
+			if err := linkGroup(ctx, tx, t.into, person, a.Actor.ID, nil); err != nil {
+				return err
+			}
+		}
+		if res.Group == 0 {
+			res.Group = t.into
+		}
 	}
 	return nil
 }
@@ -1352,7 +1469,10 @@ func doFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope, 
 	case FaceActLink:
 		res.Person, res.Group = a.Person, a.Group
 		if a.Face != 0 {
-			return linkFace(ctx, tx, a.Face, a.Person, by, actorLink(a.Actor))
+			if err := linkFace(ctx, tx, a.Face, a.Person, by, actorLink(a.Actor)); err != nil {
+				return err
+			}
+			return takeToPerson(ctx, tx, a, sc, res, a.Person)
 		}
 		return linkGroup(ctx, tx, a.Group, a.Person, by, actorLink(a.Actor))
 	case FaceActDefine:
@@ -1371,6 +1491,9 @@ func doFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope, 
 			if err := linkFace(ctx, tx, f, id, by, actorLink(a.Actor)); err != nil {
 				return err
 			}
+		}
+		if err := takeToPerson(ctx, tx, a, sc, res, id); err != nil {
+			return err
 		}
 		if a.Account != "" {
 			// Seeded from the public figure's own account, in the same
@@ -1398,7 +1521,7 @@ func doFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope, 
 					return err
 				}
 			}
-			return nil
+			return takeToPerson(ctx, tx, a, sc, res, a.IntoPerson)
 		}
 		into := a.Into
 		if a.NewGroup {
@@ -1480,8 +1603,10 @@ func doFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope, 
 					WHERE group_id = $1 AND person_id = $2 AND match = 'linked'`, p.group, p.person)
 				return err
 			}
-			_, err := tx.Exec(ctx, `UPDATE analysis.faces SET link_entity = NULL, link_rejected = false WHERE face_id = $1`, p.face)
-			return err
+			if _, err := tx.Exec(ctx, `UPDATE analysis.faces SET link_entity = NULL, link_rejected = false WHERE face_id = $1`, p.face); err != nil {
+				return err
+			}
+			return takeToPerson(ctx, tx, a, sc, res, p.person)
 		case p.kind == "merge":
 			// The smaller group goes into the larger; of two the same
 			// size, the later into the earlier.
@@ -1506,9 +1631,11 @@ func doFaceAction(ctx context.Context, tx pgx.Tx, a *FaceAction, sc *faceScope, 
 			return mergeGroups(ctx, tx, from, into, a.Actor)
 		case p.face != 0:
 			// One face is this person.
-			_, err := tx.Exec(ctx, `UPDATE analysis.faces SET person_id = $2, match = 'linked', link_entity = $3, link_rejected = false
-				WHERE face_id = $1`, p.face, p.person, actorLink(a.Actor))
-			return err
+			if _, err := tx.Exec(ctx, `UPDATE analysis.faces SET person_id = $2, match = 'linked', link_entity = $3, link_rejected = false
+				WHERE face_id = $1`, p.face, p.person, actorLink(a.Actor)); err != nil {
+				return err
+			}
+			return takeToPerson(ctx, tx, a, sc, res, p.person)
 		default:
 			g, err := readFaceGroup(ctx, tx, p.group)
 			if err != nil {
@@ -1582,8 +1709,8 @@ func proposeSeed(ctx context.Context, tx pgx.Tx, faces []int64, person int64, ac
 	return err
 }
 
-// linkFace links one face to a person, apart from its group, which stays
-// as it is. linkEntity is the entity whose user made the link, nil when
+// linkFace links one face to a person, apart from its group (which it leaves
+// by takeToPerson). linkEntity is the entity whose user made the link, nil when
 // our team did. The face's possible matches (and seeds) with that person
 // are accepted, with anyone else stale; a link waiting for our team to
 // confirm is stale if it was to someone else, and accepted when our team

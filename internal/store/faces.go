@@ -167,7 +167,7 @@ func (s *Store) EnsureFaces(ctx context.Context) error {
 				taken_at  timestamptz NOT NULL DEFAULT now(),
 				UNIQUE NULLS NOT DISTINCT (face_id, group_id, person_id)
 			)`,
-			keepTakenOut + ` AND NOT EXISTS (SELECT 1 FROM analysis.face_taken_out)) x ` + takenOutRows,
+			keepTakenOut + takenOutBefore + takenOutRows,
 		} {
 			if _, err := tx.Exec(ctx, q); err != nil {
 				return err

@@ -440,9 +440,10 @@ func lockProposals(ctx context.Context, tx pgx.Tx) error {
 	return err
 }
 
-// keepTakenOut and takenOutRows keep what moving and unlinking actions took
-// out: each face with the group it left, and the person it is no longer
-// linked to. Where the face is now is read when it is asked for, so an
+// keepTakenOut and takenOutRows keep what an action took out (moving,
+// unlinking, giving a face to a person): each face with the group it left, and
+// the person it is no longer linked to. takenOutBefore are the actions from
+// before the table, when only the first two took a face out. Where the face is now is read when it is asked for, so an
 // undone action counts for nothing.
 const (
 	keepTakenOut = `INSERT INTO analysis.face_taken_out (face_id, group_id, person_id)
@@ -450,8 +451,9 @@ const (
 			SELECT e.key::bigint AS face_id,
 				CASE WHEN e.value->0->>'g' IS DISTINCT FROM e.value->1->>'g' THEN (e.value->0->>'g')::bigint END AS g,
 				CASE WHEN e.value->0->>'p' IS DISTINCT FROM e.value->1->>'p' THEN (e.value->0->>'p')::bigint END AS p
-			FROM analysis.face_actions a, jsonb_each(a.changes->'faces') e WHERE a.kind IN ('` + FaceActMove + `', '` + FaceActUnlink + `')`
-	takenOutRows = `WHERE (x.g IS NOT NULL OR x.p IS NOT NULL) AND EXISTS (SELECT 1 FROM analysis.faces f WHERE f.face_id = x.face_id)
+			FROM analysis.face_actions a, jsonb_each(a.changes->'faces') e WHERE `
+	takenOutBefore = `a.kind IN ('` + FaceActMove + `', '` + FaceActUnlink + `') AND NOT EXISTS (SELECT 1 FROM analysis.face_taken_out)) x `
+	takenOutRows   = `WHERE (x.g IS NOT NULL OR x.p IS NOT NULL) AND EXISTS (SELECT 1 FROM analysis.faces f WHERE f.face_id = x.face_id)
 		ON CONFLICT DO NOTHING`
 )
 
