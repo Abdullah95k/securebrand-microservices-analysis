@@ -37,7 +37,7 @@ var faceActionKinds = map[string]string{
 	"undo":          store.FaceActUndo,
 }
 
-const faceActionsUsage = "person-add, link, define, merge, merge-persons, move, not-a-face, unlink, accept, reject, seed, erase-person, undo, proposals, show, log or calibrate"
+const faceActionsUsage = "person-add, link, define, merge, merge-persons, move, not-a-face, unlink, accept, reject, seed, erase-person, undo, proposals, show, log, calibrate or compare"
 
 // faceActionFlags reads an action's flags. The action's id is --id, or a
 // new random one.

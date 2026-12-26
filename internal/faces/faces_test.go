@@ -293,3 +293,46 @@ func encodePNG(t *testing.T, img image.Image) []byte {
 	}
 	return buf.Bytes()
 }
+
+// TestCompareServer checks the comparison's server (D-133) with today's
+// real model, beside the live one: from the crop the live server gave, it
+// gives the live vector again. CI's images job runs both. Skipped without
+// SB_TEST_FACES_COMPARE_URL and the two of TestServer.
+func TestCompareServer(t *testing.T) {
+	live, side, path := os.Getenv("SB_TEST_FACES_URL"), os.Getenv("SB_TEST_FACES_COMPARE_URL"), os.Getenv("SB_TEST_FACES_IMAGE")
+	if live == "" || side == "" || path == "" {
+		t.Skip("SB_TEST_FACES_URL, SB_TEST_FACES_COMPARE_URL and SB_TEST_FACES_IMAGE not set")
+	}
+	ctx := context.Background()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := New(config.AnalysisFaces{URL: live, Timeout: time.Minute, MinFacePx: 40, MinScore: 0.8, MaxYaw: 0.45, MaxFaces: 30,
+		DetectMaxSide: 1280, CropQuality: 90}).Detect(ctx, raw)
+	if err != nil || len(r.Faces) != 1 {
+		t.Fatalf("the live server: %v", err)
+	}
+	c := &Compare{URL: side, HTTP: &http.Client{Timeout: time.Minute}}
+	models, err := c.Models(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := c.Embed(ctx, r.Faces[0].Crop, models)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range models {
+		n := Similarity(v.Vectors[m], v.Vectors[m])
+		t.Logf("%s: %d values, %.1f ms", m, len(v.Vectors[m]), v.Millis[m])
+		if n < 0.999 || n > 1.001 {
+			t.Errorf("%s: a vector of length %.3f", m, n)
+		}
+	}
+	if s := Similarity(v.Vectors[Embedder], r.Faces[0].Vector); s < 0.98 {
+		t.Errorf("today's model from the stored crop: %.3f alike to the live vector", s)
+	}
+	if _, err := c.Embed(ctx, raw, models); !errors.Is(err, ErrUnreadable) {
+		t.Errorf("a whole picture: %v, want ErrUnreadable", err)
+	}
+}

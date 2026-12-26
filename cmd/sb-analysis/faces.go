@@ -26,11 +26,15 @@ import (
 //	faces person-add|link|define|merge|merge-persons|move|not-a-face|unlink|accept|reject|seed|erase-person|undo ... --by NAME
 //	faces proposals|show|log ...
 //	faces calibrate [--embedder E] [--pairs N]
+//	faces compare [--sample S] [--faces N] [--people FILE] [--url U] [--wait D]
 func facesCmd(args []string) error {
 	if len(args) == 0 {
 		return errors.New("faces: health, bench, " + faceActionsUsage)
 	}
 	sub, args := args[0], args[1:]
+	if sub == "compare" {
+		return faceCompareCmd(args)
+	}
 	if sub != "health" && sub != "bench" {
 		return faceActionsCmd(sub, args)
 	}

@@ -139,6 +139,8 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
                  | undo --action ID: face actions (F3b), each with --by NAME [--note why] [--id ID], kept and undoable
                  | proposals [--kind merge|possible_match|seed|confirm_link] | show (--group G | --person P) | log [--limit n]
                  | calibrate [--embedder E] [--pairs 5000]: the thresholds' error rates on labelled faces (read-only)
+                 | compare [--sample 1] [--faces 20000] [--people FILE] [--url U]: face models side by side on a sample of the
+                 stored crops (D-133), in the test's own tables; counts only
   dialect        train [--days 90] [--until D] [--kinds comment,post] [--max-rows-read N] [--rows-per-hour N] [--estimate] [--dry-run]:
                  the local dialect detector (D-101 L2) from the AI's labels in the platform's ClickHouse (the Secret
                  clickhouse-ro's keys in the environment), kept in analysis.dialect_models; counts only

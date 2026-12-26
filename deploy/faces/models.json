@@ -1,0 +1,12 @@
+{
+  "models": [
+    {
+      "name": "sface-2021dec",
+      "kind": "sface",
+      "file": "/models/face_recognition_sface_2021dec.onnx",
+      "mirror": true,
+      "licence": "Apache 2.0",
+      "source": "https://huggingface.co/opencv/face_recognition_sface"
+    }
+  ]
+}
