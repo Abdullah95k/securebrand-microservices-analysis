@@ -162,3 +162,37 @@ func TestBucketCrops(t *testing.T) {
 		t.Errorf("denied: %v", err)
 	}
 }
+
+// TestAtOnce: every item is done, never more than n at the same time, and
+// the first error ends it.
+func TestAtOnce(t *testing.T) {
+	ctx := context.Background()
+	var running, most, done atomic.Int32
+	items := make([]int, 50)
+	if err := atOnce(ctx, 3, items, func(context.Context, int) error {
+		now := running.Add(1)
+		for m := most.Load(); now > m && !most.CompareAndSwap(m, now); m = most.Load() {
+		}
+		time.Sleep(time.Millisecond)
+		running.Add(-1)
+		done.Add(1)
+		return nil
+	}); err != nil || done.Load() != 50 || most.Load() != 3 {
+		t.Fatalf("%v: %d done, %d at once", err, done.Load(), most.Load())
+	}
+	done.Store(0)
+	bad := errors.New("bad")
+	if err := atOnce(ctx, 0, items, func(context.Context, int) error {
+		if done.Add(1) == 5 {
+			return bad
+		}
+		return nil
+	}); !errors.Is(err, bad) || done.Load() != 5 {
+		t.Fatalf("%v after %d, want the fifth's error", err, done.Load())
+	}
+	gone, stop := context.WithCancel(ctx)
+	stop()
+	if err := atOnce(gone, 2, items, func(context.Context, int) error { return nil }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("stopped: %v", err)
+	}
+}

@@ -8,8 +8,9 @@ vector per model out. The live face server (server.py) knows nothing of it.
 The models are in models.json (COMPARE_MODELS), each a file of the image
 with its licence and source beside it:
   kind    sface: OpenCV's FaceRecognizerSF, as live
-          arcface: an ONNX file that takes 1x3x112x112, red first, each
-          value (v - 127.5) / 127.5
+          arcface: an ONNX file that takes 1x3x112x112, each value
+          (v - 127.5) / 127.5
+  order   an arcface model's colours: rgb (red first, the default) or bgr
   mirror  also as "<name>+mirror": the crop's and its mirror image's
           vectors added up
 
@@ -36,7 +37,9 @@ MIRROR = "+mirror"
 
 
 class SFace:
-    def __init__(self, path):
+    def __init__(self, path, order=None):
+        if order is not None:
+            raise ValueError("sface has its own order of colours")
         self.net = cv2.FaceRecognizerSF.create(path, "")
 
     def embed(self, crop):
@@ -45,11 +48,14 @@ class SFace:
 
 
 class ArcFace:
-    def __init__(self, path):
-        self.net = cv2.dnn.readNetFromONNX(path)
+    def __init__(self, path, order="rgb"):
+        if order not in ("rgb", "bgr"):
+            raise ValueError(f"order {order!r}: rgb or bgr")
+        self.net, self.red_first = cv2.dnn.readNetFromONNX(path), order == "rgb"
 
     def embed(self, crop):
-        self.net.setInput(cv2.dnn.blobFromImage(crop, 1 / 127.5, (SIDE, SIDE), (127.5, 127.5, 127.5), swapRB=True))
+        # OpenCV reads a picture blue first.
+        self.net.setInput(cv2.dnn.blobFromImage(crop, 1 / 127.5, (SIDE, SIDE), (127.5, 127.5, 127.5), swapRB=self.red_first))
         return np.array(self.net.forward(), np.float32).reshape(-1)
 
 
@@ -68,7 +74,9 @@ class Models:
 
     def __init__(self, specs, kinds=None):
         kinds = kinds or KINDS
-        self.models = [(s["name"], kinds[s["kind"]](s["file"]), bool(s.get("mirror"))) for s in specs]
+        self.models = [
+            (s["name"], kinds[s["kind"]](s["file"], **{k: s[k] for k in ("order",) if k in s}), bool(s.get("mirror"))) for s in specs
+        ]
 
     def names(self):
         out = []

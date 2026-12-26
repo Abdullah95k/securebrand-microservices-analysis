@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 26 December 2026, 10:30 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 26 December 2026, 10:45 (Iraq time).*
 
 ## Where it stands
 
@@ -1365,3 +1365,7 @@
 - **26 Dec, 10:04 Iraq time: the stored faces are grouped again**, by the stricter rules, in 20 minutes and without an error (started 09:44; the master). About 103,000 faces were matched again, none was kept back, and 191 (0.2 in 100) were kept out of a group because it held another face of their picture. After it the job for suggestions looked at 79,109 groups: 9,489 to merge, 5,073 possible matches. The portal holds the same groups. Before the owner starts naming, the master counts the large groups again.
 - **26 Dec, 10:06 Iraq time: `b4563cf` is live** (the master), with old posts' pictures in batches (`analysis.media.batch.enabled: true`); the first were sent by 10:18. The master measures the cost after one and three hours.
 - **26 Dec, about 10:30 Iraq time: face models can be compared on our own faces** (the owner's D-133; `faceCompare`, off by default; [runbook](runbooks/analysis.md)). A Job with its own image, on a sample of 20,000 stored crops, with counts only as its result. So far it holds today's model alone, plain and with its mirror image. The two open models of D-133 are added after the owner's yes to downloading them. Nothing live changes.
+- **26 Dec, 10:24 Iraq time: the groups are clearly better** (the master's count). 39 groups hold over 100 faces, with 6.2% of all faces (before: 126 groups, 30%); none is under 0.50 alike inside (before: 60 under 0.40). Open: the largest, of 2,134 faces, may still be several people, and 13,366 weak possible matches for the one person named so far suggest that this person's faces aren't all theirs. A count of both runs before more people are named.
+- **26 Dec, about 10:25 Iraq time: the owner's yes to downloading AuraFace, HyperFace and a set of computer-made faces**, to compare the two with ours on our own server.
+- **26 Dec, 10:37 Iraq time: the comparison of face models is merged** (#189, `685baff`), off, with today's model alone.
+- **26 Dec, about 10:45 Iraq time: AuraFace and HyperFace are in the comparison** ([runbook](runbooks/analysis.md)), as files of the test's image, each pinned by its SHA-256. HyperFace's checkpoint becomes an ONNX file in the build; its vectors are those of the published network in PyTorch. On computer-made faces HyperFace finds a little more than today's model and AuraFace less. That decides nothing: the run on our own faces does.

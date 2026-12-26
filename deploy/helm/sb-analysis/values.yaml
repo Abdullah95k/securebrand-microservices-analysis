@@ -393,12 +393,17 @@ faceCompare:
   # their face numbers, no name. Empty: none, and then no model can be said
   # to find more. It can come later, with the same sample.
   peopleSecret: ""
-  # A stopped pod is started again and goes on.
+  # Faces at the same time, each on a core of its own. With 2, give it 2
+  # CPUs and 6Gi (2.5Gi a worker): it takes half as long, and the models'
+  # times a face stay those of one core.
+  atOnce: 1
+  # A stopped pod is started again and goes on. 20,000 faces take about 6
+  # hours on one core (the largest model 0.3 seconds, twice a face).
   backoffLimit: 3
-  activeDeadlineSeconds: 21600
+  activeDeadlineSeconds: 36000
   resources:
-    requests: {cpu: 500m, memory: 1Gi}
-    limits: {cpu: "1", memory: 3Gi}
+    requests: {cpu: 500m, memory: 2560Mi}
+    limits: {cpu: "1", memory: 4Gi}
 
 podSecurityContext:
   runAsNonRoot: true

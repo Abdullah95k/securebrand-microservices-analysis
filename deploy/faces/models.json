@@ -7,6 +7,23 @@
       "mirror": true,
       "licence": "Apache 2.0",
       "source": "https://huggingface.co/opencv/face_recognition_sface"
+    },
+    {
+      "name": "hyperface-50k-stylegan",
+      "kind": "arcface",
+      "order": "bgr",
+      "file": "/models/hyperface-50k-stylegan.onnx",
+      "mirror": true,
+      "licence": "MIT",
+      "source": "https://huggingface.co/Idiap/HyperFace-50k-StyleGAN"
+    },
+    {
+      "name": "auraface-v1",
+      "kind": "arcface",
+      "file": "/models/auraface-v1-glintr100.onnx",
+      "mirror": true,
+      "licence": "Apache 2.0",
+      "source": "https://huggingface.co/fal/AuraFace-v1"
     }
   ]
 }

@@ -332,6 +332,31 @@ func TestCompareServer(t *testing.T) {
 	if s := Similarity(v.Vectors[Embedder], r.Faces[0].Vector); s < 0.98 {
 		t.Errorf("today's model from the stored crop: %.3f alike to the live vector", s)
 	}
+	// Every model knows the same face again in a darker, coarser copy.
+	img, err := jpeg.Decode(bytes.NewReader(r.Faces[0].Crop))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dark := image.NewRGBA(img.Bounds())
+	draw.Draw(dark, dark.Bounds(), img, img.Bounds().Min, draw.Src)
+	for i := range dark.Pix {
+		if i%4 != 3 {
+			dark.Pix[i] = uint8(int(dark.Pix[i]) * 3 / 4)
+		}
+	}
+	var copied bytes.Buffer
+	if err := jpeg.Encode(&copied, dark, &jpeg.Options{Quality: 50}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := c.Embed(ctx, copied.Bytes(), models)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range models {
+		if s := Similarity(v.Vectors[m], again.Vectors[m]); s < 0.8 {
+			t.Errorf("%s: a darker copy is %.3f alike", m, s)
+		}
+	}
 	if _, err := c.Embed(ctx, raw, models); !errors.Is(err, ErrUnreadable) {
 		t.Errorf("a whole picture: %v, want ErrUnreadable", err)
 	}

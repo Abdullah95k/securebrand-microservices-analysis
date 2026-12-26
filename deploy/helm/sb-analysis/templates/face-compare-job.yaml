@@ -35,8 +35,10 @@ spec:
         - name: face-compare
           image: "{{ required "faceCompare.image.repository: the build of the target analysis-faces-compare" $c.image.repository }}:{{ $c.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ $c.image.pullPolicy }}
-          args: {{- toJson (concat $c.args (ternary (list "--people" "/etc/face-compare/people.txt") list (ne $c.peopleSecret ""))) | nindent 12 }}
-          env: {{- include "sba.env" . | nindent 12 }}
+          args: {{- toJson (concat $c.args (list "--at-once" (toString $c.atOnce)) (ternary (list "--people" "/etc/face-compare/people.txt") list (ne $c.peopleSecret ""))) | nindent 12 }}
+          env:
+            {{- include "sba.env" . | nindent 12 }}
+            - {name: FACES_WORKERS, value: {{ $c.atOnce | quote }}}
           {{- if .Values.secretEnv.existingSecret }}
           envFrom:
             - secretRef:

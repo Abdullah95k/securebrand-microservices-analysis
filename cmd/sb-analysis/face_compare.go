@@ -27,6 +27,7 @@ func faceCompareCmd(args []string) error {
 	n := fs.Int("faces", 20_000, "faces in the sample, besides the people's")
 	people := fs.String("people", "", "a file with one person a line: their face numbers, and no name")
 	url := fs.String("url", "http://127.0.0.1:8080", "the comparison's server (deploy/faces/compare.py)")
+	atOnce := fs.Int("at-once", 1, "faces asked for at the same time: as many as the server has workers (FACES_WORKERS)")
 	wait := fs.Duration("wait", 2*time.Minute, "how long the server may take to start, or to come back")
 	return withApp("faces compare", args, fs, func(ctx context.Context, a *app.App) error {
 		if *n < 1 || *sample == "" {
@@ -51,7 +52,7 @@ func faceCompareCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		sm, r, err := a.CompareFaces(ctx, app.FaceCompare{Sample: *sample, Faces: *n, People: who, Wait: *wait,
+		sm, r, err := a.CompareFaces(ctx, app.FaceCompare{Sample: *sample, Faces: *n, People: who, AtOnce: *atOnce, Wait: *wait,
 			Server: &faces.Compare{URL: *url, HTTP: &http.Client{Timeout: time.Minute}}, Crop: app.BucketCrops(s3, bucket)})
 		if err != nil {
 			return err

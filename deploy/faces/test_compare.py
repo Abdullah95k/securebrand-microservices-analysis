@@ -73,15 +73,21 @@ class ModelsTest(unittest.TestCase):
             m.vectors(crop(1, 2), ["b"])
 
     def test_arcface_input(self):
-        """Red first, each value (v - 127.5) / 127.5."""
+        """Each value (v - 127.5) / 127.5; red first unless the model's own
+        order is blue first."""
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "means.onnx")
             with open(path, "wb") as f:
                 f.write(COLOUR_MEANS)
             img = np.zeros((112, 112, 3), np.uint8)
             img[:] = (0, 127, 255)  # blue, green, red
-            got = compare.ArcFace(path).embed(img)
-        np.testing.assert_allclose(got, [1, (127 - 127.5) / 127.5, -1], atol=1e-4)
+            spec = {"name": "m", "kind": "arcface", "file": path}
+            got = [compare.Models([s]).models[0][1].embed(img) for s in (spec, spec | {"order": "bgr"})]
+            for kind, order in (("arcface", "gbr"), ("sface", "bgr")):
+                with self.assertRaises(ValueError):
+                    compare.Models([spec | {"kind": kind, "order": order}])
+        np.testing.assert_allclose(got[0], [1, (127 - 127.5) / 127.5, -1], atol=1e-4)
+        np.testing.assert_allclose(got[1], [-1, (127 - 127.5) / 127.5, 1], atol=1e-4)
 
     def test_list(self):
         """Each model says its kind, licence and source."""
