@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 26 December 2026, 10:55 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 26 December 2026, 11:05 (Iraq time).*
 
 ## Where it stands
 
@@ -1371,4 +1371,4 @@
 - **26 Dec, about 10:45 Iraq time: AuraFace and HyperFace are in the comparison** ([runbook](runbooks/analysis.md)), as files of the test's image, each pinned by its SHA-256. HyperFace's checkpoint becomes an ONNX file in the build; its vectors are those of the published network in PyTorch. On computer-made faces HyperFace finds a little more than today's model and AuraFace less. That decides nothing: the run on our own faces does.
 - **26 Dec, 10:46 Iraq time: naming people can start** (the master's count of 10:43). In 14 of the 15 largest groups hardly any two faces are unlike each other. The largest, of 2,147 faces, is the one person named so far, with some 50 to 100 wrong pictures (an estimate) to take out by hand. For possible matches I advised the line `faces.match.possible: 0.50` (0.40 before): with one person named, 13,411 of 14,032 were under it. Nothing already stored is closed or deleted.
 - **26 Dec, 10:50 Iraq time: #190 is merged** (`878e799`): AuraFace and HyperFace in the comparison.
-- **26 Dec, about 10:55 Iraq time: the comparison can say which model finds more without a list by hand.** It measures pages' own pictures of different days and the people our team named, each apart. A public figure shown by many accounts no longer counts as a mistake. This is the version to pin for the run of 27 or 28 December.
+- **26 Dec, about 10:55 Iraq time: the comparison can say which model finds more without a list by hand.** It measures pages' own pictures of different days and the people our team named, each apart. A public figure shown by many accounts no longer counts as a mistake. This is the version to pin for the run of 27 or 28 December. The same PR corrects a test of the picture batches that failed once in CI: it did not allow for a stop between storing the last answer and closing the batch. The live service handles that (the batch is closed 10 minutes later, each answer paid for once), and a new test holds it to that.

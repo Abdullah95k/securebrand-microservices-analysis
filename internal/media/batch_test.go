@@ -378,6 +378,50 @@ func TestErasedWhileInBatch(t *testing.T) {
 	}
 }
 
+// TestStopWhileCollecting: the worker stopped after a picture's result was
+// stored and before its request and its batch were closed. The next try
+// closes them: the answer is paid for once and the result stored once.
+func TestStopWhileCollecting(t *testing.T) {
+	e := newBatchEnv(t, nil)
+	ctx := context.Background()
+	e.announce(t, "", "one", "two")
+	e.work(t, 2)
+	e.w.SendBatch(ctx, 0)
+	e.poll(t)
+	paid := func() (n int, usd float64) {
+		t.Helper()
+		if err := e.st.DB.QueryRow(ctx, `SELECT count(*), coalesce(sum(cost_usd), 0)::float8 FROM analysis.provider_requests WHERE status = 'done'`).Scan(&n, &usd); err != nil {
+			t.Fatal(err)
+		}
+		return n, usd
+	}
+	n, usd := paid()
+	if n != 2 || usd <= 0 {
+		t.Fatalf("%d answers paid for with $%f, want 2", n, usd)
+	}
+	for _, sql := range []string{
+		`UPDATE analysis.provider_requests SET status = 'submitted', cost_usd = NULL WHERE content_ids = '{media:two}'`,
+		`UPDATE analysis.provider_batches SET status = 'media_open', ended_at = NULL`,
+	} {
+		if tag, err := e.st.DB.Exec(ctx, sql); err != nil || tag.RowsAffected() != 1 {
+			t.Fatal(tag, err)
+		}
+	}
+	e.poll(t)
+	if _, b := e.batched(t); b != 0 {
+		t.Errorf("%d batches open, want none", b)
+	}
+	if n2, usd2 := paid(); n2 != n || usd2 != usd {
+		t.Errorf("%d answers paid for with $%f, want %d with $%f", n2, usd2, n, usd)
+	}
+	if n := e.count(t, `SELECT count(*) FROM analysis.media_analyses`); n != 2 {
+		t.Errorf("%d results, want 2", n)
+	}
+	if n := e.count(t, `SELECT count(*) FROM analysis.media_jobs WHERE state = 'done'`); n != 2 {
+		t.Errorf("%d done, want 2", n)
+	}
+}
+
 // TestRunSendsAndCollectsBatches: the running worker fills, sends and
 // collects batches by itself, several workers at once, and sends what it
 // holds when it is told to stop.
@@ -408,7 +452,8 @@ func TestRunSendsAndCollectsBatches(t *testing.T) {
 	}
 	// Ten in two full batches, collected; two in the one being filled.
 	wait("ten done", func() bool { return e.count(t, `SELECT count(*) FROM analysis.media_jobs WHERE state = 'done'`) == 10 })
-	wait("two in a batch", func() bool { p, _ := e.batched(t); return p == 2 })
+	// A picture is done a moment before its batch is closed.
+	wait("two in a batch, the full ones closed", func() bool { p, b := e.batched(t); return p == 2 && b == 0 })
 	cancel()
 	if err := <-ended; err != nil {
 		t.Fatal(err)
