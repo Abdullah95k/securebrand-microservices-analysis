@@ -789,7 +789,7 @@ func (p *Pipeline) collect(ctx context.Context, kind BatchKind, b store.OpenBatc
 	if kind.Unanswered != nil {
 		switch {
 		case answered > 0:
-			ametrics.BatchUnanswered.WithLabelValues(b.Route).Set(0)
+			p.answered(b.Route)
 		case len(reasons) == 1 && total >= unansweredMin:
 			if err := kind.Unanswered(ctx, b, results, reasons[0].reason); err != nil {
 				return true, fmt.Errorf("without an answer: %w", err)

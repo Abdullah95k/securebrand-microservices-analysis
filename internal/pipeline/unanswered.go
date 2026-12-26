@@ -21,7 +21,8 @@ const (
 	// every text could be the reason, and its tries must end some day.
 	unansweredMin = 10
 	// unansweredPause is how long a route sends no batch after one came back
-	// so. A restart, as after a changed setting, ends it.
+	// so. An answered batch ends it, and so does a restart, as after a
+	// changed setting.
 	unansweredPause = 15 * time.Minute
 	// reasonsLogged is how many of a batch's reasons are logged, the most
 	// frequent first.
@@ -80,6 +81,15 @@ func (p *Pipeline) unanswered(ctx context.Context, b store.OpenBatch, results []
 	slog.Error("analysis: a whole batch came back without an answer; no try counted, the route's batches pause", "batch", b.ID,
 		"route", b.Route, "model", b.Model, "requests", len(ids), "reason", reason, "until", until.Format(time.RFC3339))
 	return nil
+}
+
+// answered ends the route's pause: the provider takes its requests. After a
+// changed setting an older batch can still come back unanswered.
+func (p *Pipeline) answered(route string) {
+	ametrics.BatchUnanswered.WithLabelValues(route).Set(0)
+	p.downMu.Lock()
+	defer p.downMu.Unlock()
+	delete(p.paused, route)
 }
 
 // batchesPaused reports whether the route sends no batch now, because its

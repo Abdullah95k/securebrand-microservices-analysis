@@ -90,4 +90,39 @@ func TestBatchUnanswered(t *testing.T) {
 	if gauge() != 0 {
 		t.Error("the metric still says no batch is answered")
 	}
+
+	// An answered batch ends the pause.
+	send := func(first int) {
+		t.Helper()
+		more := make([]*core.Item, comments)
+		for i := range more {
+			more[i] = comment(i+1, "خدمة سيئة جدا هذا اليوم "+string(rune('ا'+i))+fmt.Sprint(first))
+			more[i].ContentID = fmt.Sprintf("fb:comment:%d", first+i)
+		}
+		e.ingest(t, more...)
+		if err := e.p.SubmitBatches(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	batches := func() int { return e.count(t, `SELECT count(*) FROM analysis.provider_batches`) }
+	if _, err := e.s.DB.Exec(ctx, `DELETE FROM analysis.analysis_queue`); err != nil {
+		t.Fatal(err)
+	}
+	send(200) // two batches on their way
+	send(300)
+	before := batches()
+	sent := 0
+	e.primary.Fail = func(provider.Request) error {
+		if sent++; sent <= comments {
+			return tooComplex // the first comes back unanswered
+		}
+		return nil
+	}
+	if err := e.p.PollBatches(ctx); err != nil {
+		t.Fatal(err)
+	}
+	send(400)
+	if n := batches() - before; n != 1 || gauge() != 0 {
+		t.Errorf("%d batches sent after an answered one, metric %v", n, gauge())
+	}
 }
