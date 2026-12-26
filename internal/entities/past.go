@@ -66,7 +66,8 @@ type PastFate string
 // ID, and one of the two becomes a former ID of the other (PastFormer:
 // today's stays; PastBack: the past one stays, as more readings carry it);
 // it comes back as it was; or it is left out: a private person, or refused
-// since.
+// since. PastUndone came back although its name was refused since (the version
+// of 26 December let seldom named ones through): it is taken off again.
 const (
 	PastSame    PastFate = "same"
 	PastFormer  PastFate = "former"
@@ -74,6 +75,7 @@ const (
 	PastNew     PastFate = "new"
 	PastPrivate PastFate = "private"
 	PastRefused PastFate = "refused"
+	PastUndone  PastFate = "undone"
 )
 
 // PastStep is what to do with one past entity.
@@ -103,6 +105,13 @@ type PastSince struct {
 	Refused func(norm, typ string) bool
 	Keep    func(id string) bool
 	Named   func(id string) int
+	// Made is when today's entity was made: one that came back has the time
+	// of its first past reading.
+	Made func(id string) time.Time
+}
+
+func (s PastSince) cameBack(p PastEntity) bool {
+	return s.Made != nil && !p.First.IsZero() && s.Made(p.ID).Equal(p.First)
 }
 
 // PlanPast decides what becomes of the past entities, the most named first.
@@ -128,13 +137,16 @@ func PlanPast(reg *Registry, past []PastEntity, since PastSince) []PastStep {
 	now := func(id string) string { return cmp.Or(moved[id], id) }
 	steps := make([]PastStep, 0, len(past))
 	for _, p := range past {
+		own, word := p.refused(since)
 		st := PastStep{Past: p, Into: p.ID}
 		name, ar := pastNames(p)
-		if e, ok := reg.Get(p.ID); ok {
+		if e, ok := reg.Get(p.ID); ok && e.ID == p.ID && own && !since.Keep(p.ID) && since.cameBack(p) {
+			st.Fate = PastUndone
+		} else if ok {
 			st.Fate, st.Into = PastSame, now(e.ID)
 		} else if p.Type == "person_private" {
 			st.Fate = PastPrivate
-		} else if own, word := p.refused(since); own || word {
+		} else if own || word {
 			st.Fate, st.ByWord = PastRefused, !own
 		} else if self := reg.pastSelf(p, name); self != "" {
 			if both[self] || moved[self] != "" || since.Keep(self) || since.Named(self) > p.Mentions {
@@ -150,7 +162,7 @@ func PlanPast(reg *Registry, past []PastEntity, since PastSince) []PastStep {
 		} else {
 			st.Fate, st.Name, st.NameAR = PastNew, name, ar
 		}
-		if st.Fate == PastPrivate || st.Fate == PastRefused {
+		if st.Fate == PastPrivate || st.Fate == PastRefused || st.Fate == PastUndone {
 			steps = append(steps, st)
 			continue
 		}
@@ -195,10 +207,12 @@ func PlanPast(reg *Registry, past []PastEntity, since PastSince) []PastStep {
 }
 
 // refused reports whether the registry's own name for it was refused since,
-// or a sure word of the texts.
+// or a sure word of the texts. The registry's name counts however seldom it
+// was named; one that stood for it only now and then, beside its real name,
+// doesn't.
 func (p PastEntity) refused(since PastSince) (own, word bool) {
 	for _, s := range p.Spellings {
-		if s.sure() && since.Refused(textnorm.Normalize(s.Text), p.Type) {
+		if (s.sure() || !s.learned && 2*s.Linked >= p.Mentions) && since.Refused(textnorm.Normalize(s.Text), p.Type) {
 			own, word = own || !s.learned, word || s.learned
 		}
 	}

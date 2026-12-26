@@ -115,7 +115,7 @@ func TestPastNames(t *testing.T) {
 		}
 		return b.String()
 	}
-	for _, c := range []struct {
+	for i, c := range []struct {
 		apply bool
 		want  []string
 	}{
@@ -125,7 +125,15 @@ func TestPastNames(t *testing.T) {
 		{false, []string{"(today's list has 0)"}},
 		{true, []string{"done: today's list has 1; 0 names"}},
 		{true, []string{"       1 entities,         4 and         0 times: known today by the same ID", "       0 entities,         0 and         0 times: not known today", "done: today's list has 1"}},
+		// Refused since it came back.
+		{true, []string{"       1 entities,         4 and         0 times: came back although the name was refused since", "         1 brand, 4 times; of these", "done: today's list has 0"}},
+		{false, []string{"       2 entities,         8 and         0 times: left out: the name was refused since", "       0 entities,         0 and         0 times: came back"}},
 	} {
+		if i == 4 {
+			if _, err := db.Exec(ctx, `INSERT INTO analysis.entity_candidates (norm, type, surface, status) VALUES ('كورك', 'brand', 'كورك', 'rejected')`); err != nil {
+				t.Fatal(err)
+			}
+		}
 		out := run(c.apply)
 		for _, w := range c.want {
 			if !strings.Contains(out, w) {

@@ -245,3 +245,93 @@ func TestRestoreEntities(t *testing.T) {
 		t.Errorf("a second run linked %d and changed the list", linked)
 	}
 }
+
+// TestUndoRestored: an entity that came back although its name was refused
+// goes off the list again, with all that was linked to it; one that a client
+// follows stays.
+func TestUndoRestored(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	at := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
+	ent := func(id, name string) core.Entity { return core.Entity{ID: id, Name: name, Type: "person_public"} }
+	for i, e := range []core.Entity{ent("somebody", "فلان الفلاني"), ent("somebody", "فلان الفلاني"), ent("followed", "علان العلاني")} {
+		savePast(t, s, pastOf(comment(fmt.Sprintf("fb:comment:past%d", i), "نص", at, "a"), 1, func(r *PastReading) {
+			r.Result.Entities, r.Prov.AnalyzedAt = []core.Entity{e}, at
+		}))
+	}
+	past, err := s.PastEntities(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := comment("fb:comment:now", "فلان", time.Now().UTC().Add(-time.Hour), "b")
+	if _, err := s.Ingest(ctx, []*core.Item{it}, plan); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddCandidates(ctx, []Candidate{{Surface: "فلان الفلاني", Type: "person_public", ContentID: it.ContentID},
+		{Surface: "علان العلاني", Type: "person_public", ContentID: it.ContentID}, {Surface: "Somebody", Type: "person_public", ContentID: it.ContentID}}); err != nil {
+		t.Fatal(err)
+	}
+	run := func(want map[string]entities.PastFate) {
+		t.Helper()
+		reg, err := s.LoadRegistry(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		since, err := s.PastSince(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		steps := entities.PlanPast(reg, past, since)
+		for _, st := range steps {
+			if st.Fate != want[st.Past.ID] {
+				t.Errorf("%s: %s, want %s", st.Past.ID, st.Fate, want[st.Past.ID])
+			}
+		}
+		if _, err := s.RestoreEntities(ctx, steps); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// As the first version brought them back: before the refusal counted.
+	run(map[string]entities.PastFate{"somebody": entities.PastNew, "followed": entities.PastNew})
+	if _, err := s.WriteResults(ctx, []ItemResult{{Item: *it, Route: core.RouteComment, InputHash: it.InputHash(), Prov: core.Provenance{Model: "haiku", AnalyzedAt: time.Now()},
+		Result: core.Result{Sentiment: "negative", Topics: []string{"economy", "@somebody"}, Entities: []core.Entity{ent("somebody", "فلان الفلاني")}}}}, RequestOutcome{}); err != nil {
+		t.Fatal(err)
+	}
+	// The curation gives it one more name meanwhile: that doesn't keep it.
+	if err := s.AddCandidates(ctx, []Candidate{{Surface: "ابو فلان", Type: "person_public", ContentID: it.ContentID}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DecideCandidate(ctx, textnorm.Normalize("ابو فلان"), "person_public", EntityDecision{Action: "merge", Into: "somebody", By: "curator"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`UPDATE analysis.entity_candidates SET status = 'rejected', resolved_by = 'curator' WHERE surface IN ('فلان الفلاني', 'علان العلاني')`,
+		`INSERT INTO analysis.clients (client_id, name) VALUES ('c', 'c')`,
+		`INSERT INTO analysis.client_entities (client_id, entity_id, role) VALUES ('c', 'followed', 'self')`,
+		`DELETE FROM analysis.rollup_dirty`,
+	} {
+		if _, err := s.DB.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(map[string]entities.PastFate{"somebody": entities.PastUndone, "followed": entities.PastSame})
+	for q, want := range map[string]int{
+		`SELECT count(*) FROM analysis.entities WHERE entity_id = 'somebody' AND status = 'rejected'`:                                                     1,
+		`SELECT count(*) FROM analysis.entities WHERE entity_id = 'followed' AND status = 'active'`:                                                       1,
+		`SELECT count(*) FROM analysis.entity_aliases WHERE entity_id = 'somebody'`:                                                                       0,
+		`SELECT count(*) FROM analysis.entity_mentions WHERE content_id = 'fb:comment:now' AND entity_id IS NULL AND topics = '{economy}'`:                1,
+		`SELECT count(*) FROM analysis.analyses WHERE content_id = 'fb:comment:now' AND topics = '{economy}'`:                                             1,
+		`SELECT count(*) FROM analysis.rollup_dirty`:                                                                                                      1,
+		`SELECT count(*) FROM analysis.entity_candidates WHERE status = 'rejected' AND surface = 'فلان الفلاني'`:                                          1,
+		`SELECT count(*) FROM analysis.entity_candidates WHERE status = 'pending' AND surface IN ('Somebody', 'ابو فلان') AND resolved_entity_id IS NULL`: 2,
+	} {
+		if got := count(t, s, q); got != want {
+			t.Errorf("%s: %d, want %d", q, got, want)
+		}
+	}
+	// Once more: it is one of the refused now, and stays off.
+	run(map[string]entities.PastFate{"somebody": entities.PastRefused, "followed": entities.PastSame})
+	if n := count(t, s, `SELECT count(*) FROM analysis.entities WHERE status = 'active'`); n != 1 {
+		t.Errorf("%d entities, want 1", n)
+	}
+}

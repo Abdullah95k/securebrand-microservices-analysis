@@ -3,12 +3,14 @@ package entities
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
 )
 
 // TestPlanPast: what becomes of November's entities on today's list.
 func TestPlanPast(t *testing.T) {
+	first := time.Date(2026, 11, 3, 10, 0, 0, 0, time.UTC)
 	reg := New([]Entity{
 		{ID: "asiacell", Name: "Asiacell", NameAR: "اسياسيل", Type: "brand"},
 		{ID: "basra-oil-co", Name: "Basra Oil Co", NameAR: "شركة نفط البصرة", Type: "organization"},
@@ -16,6 +18,9 @@ func TestPlanPast(t *testing.T) {
 		{ID: "kept", Name: "Kept", Type: "brand"},
 		{ID: "tigris", Name: "Tigris", NameAR: "نهر دجلة", Type: "place"},
 		{ID: "oil-ministry", Name: "Oil Ministry", NameAR: "وزارة النفط", Type: "organization"},
+		{ID: "undone", Name: "Undone", Type: "person_public"},
+		{ID: "undone-kept", Name: "Undone Kept", Type: "person_public"},
+		{ID: "undone-ours", Name: "Undone Ours", Type: "person_public"},
 	}, []Alias{{Alias: "كريم", EntityID: "kept", Ambiguous: true}}, map[string]string{"asia": "asiacell"})
 	name := func(text string, linked, all int) PastSpelling {
 		return PastSpelling{Text: text, Linked: linked, All: all}
@@ -25,7 +30,7 @@ func TestPlanPast(t *testing.T) {
 		for _, s := range sp {
 			n += s.Linked
 		}
-		return PastEntity{ID: id, Type: typ, Mentions: n, Spellings: sp}
+		return PastEntity{ID: id, Type: typ, Mentions: n, First: first, Spellings: sp}
 	}
 	steps := PlanPast(reg, []PastEntity{
 		// The same ID, also through a merge since: only its spellings count.
@@ -46,6 +51,16 @@ func TestPlanPast(t *testing.T) {
 		past("korek-2", "brand", name("كورك", 3, 3)),
 		past("somebody", "person_private", name("فلان", 9, 9)),
 		past("refused-one", "person_public", name("فلان الفلاني", 9, 9)),
+		// Refused, however seldom it was named, or meant.
+		past("refused-seldom", "person_public", name("فلان الفلاني", 1, 1)),
+		past("refused-shared", "person_public", name("فلان الفلاني", 4, 12)),
+		// The refused name stood for it now and then only.
+		past("refused-aside", "person_public", name("علان العلاني", 20, 20), name("فلان الفلاني", 2, 12)),
+		// These came back although they were refused: off again, unless
+		// somebody keeps one, or it was on the list before.
+		past("undone", "person_public", name("فلان الفلاني", 2, 2)),
+		past("undone-kept", "person_public", name("فلان الفلاني", 2, 2)),
+		past("undone-ours", "person_public", name("فلان الفلاني", 2, 2)),
 		// Only its short title was refused, a word of the texts.
 		past("prime-minister", "position", name("Prime Minister", 30, 30), PastSpelling{Text: "رئيس الوزراء", Linked: 5, All: 5, learned: true, texts: 5, meant: 5}),
 		// Named by a general word only: it comes back, the word as a hint.
@@ -54,7 +69,13 @@ func TestPlanPast(t *testing.T) {
 		Refused: func(norm, typ string) bool {
 			return typ == "person_public" && norm == textnorm.Normalize("فلان الفلاني") || typ == "position" && norm == textnorm.Normalize("رئيس الوزراء")
 		},
-		Keep:  func(id string) bool { return id == "basra-oil-co" },
+		Keep: func(id string) bool { return id == "basra-oil-co" || id == "undone-kept" },
+		Made: func(id string) time.Time {
+			if id == "undone-ours" {
+				return first.Add(time.Hour)
+			}
+			return first
+		},
 		Named: func(id string) int { return map[string]int{"oil-ministry": 20, "tigris": 500}[id] },
 	})
 	type want struct {
@@ -76,6 +97,12 @@ func TestPlanPast(t *testing.T) {
 		"korek-2":               {fate: PastNew, into: "korek-2", name: "Korek 2", takenByOthers: 1},
 		"somebody":              {fate: PastPrivate, into: "somebody"},
 		"refused-one":           {fate: PastRefused, into: "refused-one"},
+		"refused-seldom":        {fate: PastRefused, into: "refused-seldom"},
+		"refused-shared":        {fate: PastRefused, into: "refused-shared"},
+		"refused-aside":         {fate: PastNew, into: "refused-aside", name: "Refused Aside", ar: "علان العلاني"},
+		"undone":                {fate: PastUndone, into: "undone"},
+		"undone-kept":           {fate: PastSame, into: "undone-kept", hints: []string{"فلان الفلاني"}},
+		"undone-ours":           {fate: PastSame, into: "undone-ours", takenByOthers: 1},
 		"prime-minister":        {fate: PastRefused, into: "prime-minister"},
 		"prime-minister-office": {fate: PastNew, into: "prime-minister-office", name: "Prime Minister Office", hints: []string{"المكتب"}},
 	}

@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 26 December 2026, 20:25 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 26 December 2026, 20:30 (Iraq time).*
 
 ## Where it stands
 
@@ -1450,8 +1450,13 @@
   - **Our report had a gap:** it couldn't say whether the 3,074 posts that carry a topic of another area today were read differently, or only lost their finer topic.
   - **The change** (#202, merged 20:20 as `a629b71`, sent to the master; report only, no migration): it splits those posts by all topics that stood there in November and puts the usual difference between two readings beside it; it shows the share of the readings each limit keeps, up to 2,000; and it counts the new topics by how many texts carry them.
   - **Asked by the platform: only the fitting topics in each request?** No. The same list in every request is read from the cache at a tenth of the price; one chosen per request can't be, and would cost more. Leaving out the third copy of each topic's ID (as an allowed parent of a proposal) would save about a sixth of what the list costs. The platform said yes to that (20:12), as a setting that is off.
-- **26 Dec, 20:12 Iraq time: a shorter request, off by default** (agreed with the platform; in review; no migration).
+- **26 Dec, 20:12 Iraq time: a shorter request, off by default** (agreed with the platform; #203, merged 20:28 as `b1333e6`, sent to the master; no migration).
   - **Why:** each topic's ID stands in every text request three times: in the list, as a topic allowed and as a parent allowed. Our code checks the answers either way.
   - **`analysis.topics.schema_ids`:** `all` (as today), `topics` (without the parents, saves about a sixth of what the list costs) or `none` (without both, about a third).
   - **First the check the platform asked for:** a Job (`archiveReport.report: topic-ids`) reads the same few hundred texts four times, twice as today and once each shorter way. It counts how far topics, moods, names and proposals differ, beside the difference between two equal readings. It costs under a dollar of the day's money, stores no reading and prints counts only. How it works: [the runbook](runbooks/analysis.md#a-shorter-request).
   - **A topic that a client's page is built on needn't wait for enough texts:** `sb-analysis topics approve` puts it on the list at any number, and the curation leaves a person's decision alone. The platform asks the portal which topics its pages use.
+- **26 Dec, 20:23 Iraq time: our mistake: some refused names came back at 20:05.** A name refused since stayed out only if November had named it at least 3 times and nearly always as that entity. One named once or twice, or only sometimes meant, came back. That breaks the rule that refused names don't come back as accepted; how many they are, the next report counts.
+  - **What it does meanwhile:** the refused word is only a hint to the AI, it links nothing by itself. Taking over November's readings publishes nothing.
+  - **The change** (in review; no migration): the list's own name counts however seldom it was named. `past-readings names` counts those that came back by the mistake, and `--apply` takes them off again: off the list (the row stays, as `rejected`), and the ID away from our own readings. One that a person decided, or the portal or a client follows, stays. How it works: [the runbook](runbooks/analysis.md#past-readings), step 3.
+  - **Agreed with the platform** (20:28): it keeps the copy of the databases from before 20:05 for 30 days, runs the report with the new version, and `--apply` after our word on the output. The hourly curation goes on: it can't make such a name stay (tested).
+  - **Live meanwhile** (the platform's change, merged 20:22): `past_readings.apply`, `entities.auto` and `curate_every: 1h`.
