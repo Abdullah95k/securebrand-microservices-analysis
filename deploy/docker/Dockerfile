@@ -5,6 +5,8 @@
 #     workers (video key frames and audio for speech-to-text)
 #   --target analysis-faces: the face server (REQ-028), Python with OpenCV's
 #     YuNet and SFace on CPU (deploy/faces)
+#   --target analysis-faces-compare: a test's image (D-133), sb-analysis with
+#     the face models it compares; nothing live runs it
 FROM golang:1.27-alpine AS build
 WORKDIR /src
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath GOTOOLCHAIN=local
@@ -65,6 +67,16 @@ WORKDIR /opt/faces
 USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/usr/bin/tini", "--", "/opt/faces/venv/bin/python", "/opt/faces/server.py"]
+
+# Face models side by side (D-133; deploy/faces/compare.py): a test's image,
+# run once as a Job (the chart's faceCompare). Every model in models.json is
+# a file here, pinned by its SHA-256 as above, its licence and source in
+# models.json; none is in git.
+FROM analysis-faces AS analysis-faces-compare
+COPY --from=gcr.io/distroless/static-debian12:nonroot /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=build /out/sb-analysis /usr/local/bin/sb-analysis
+COPY deploy/faces/compare.py deploy/faces/compare.sh deploy/faces/models.json deploy/faces/test_compare.py /opt/faces/
+ENTRYPOINT ["/usr/bin/tini", "--", "/opt/faces/compare.sh"]
 
 FROM gcr.io/distroless/static-debian12:nonroot AS sb-analysis
 COPY --from=build /out/ /usr/local/bin/

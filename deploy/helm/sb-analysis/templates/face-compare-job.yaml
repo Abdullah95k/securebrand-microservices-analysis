@@ -1,0 +1,61 @@
+{{- if .Values.faceCompare.enabled }}
+{{- /* Face models side by side (D-133): "sb-analysis faces compare" beside
+the models' own server (deploy/faces/compare.sh), a test on a sample of the
+stored crops. It writes to the test's own tables only and logs counts only,
+never a name, a picture or a face number. Each run is a reviewed change that
+sets faceCompare.run to a new value: the Job's name, so a finished Job is
+never changed. Old Jobs are kept, not pruned (their logs hold the counts,
+also in Loki). */}}
+{{- $c := .Values.faceCompare }}
+{{- if not .Values.faces.enabled }}{{ fail "faceCompare needs faces.enabled: it reads the faces' crops" }}{{ end }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "sba.fullname" . }}-face-compare-{{ required "faceCompare.run names the run (a new value for each run)" $c.run }}
+  labels: {{- include "sba.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
+spec:
+  backoffLimit: {{ $c.backoffLimit }}
+  activeDeadlineSeconds: {{ $c.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "sba.selector" (dict "root" . "name" "face-compare") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: face-compare
+          image: "{{ required "faceCompare.image.repository: the build of the target analysis-faces-compare" $c.image.repository }}:{{ $c.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ $c.image.pullPolicy }}
+          args: {{- toJson (concat $c.args (ternary (list "--people" "/etc/face-compare/people.txt") list (ne $c.peopleSecret ""))) | nindent 12 }}
+          env: {{- include "sba.env" . | nindent 12 }}
+          {{- if .Values.secretEnv.existingSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.secretEnv.existingSecret }}
+          {{- end }}
+          resources: {{- toYaml $c.resources | nindent 12 }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            {{- include "sba.volumeMounts" . | nindent 12 }}
+            {{- if $c.peopleSecret }}
+            - {name: people, mountPath: /etc/face-compare, readOnly: true}
+            {{- end }}
+      volumes:
+        {{- include "sba.volumesFor" (dict "root" . "configMap" (printf "%s-config" (include "sba.fullname" .))) | nindent 8 }}
+        {{- if $c.peopleSecret }}
+        - name: people
+          secret:
+            secretName: {{ $c.peopleSecret }}
+            defaultMode: 0440
+            items: [{key: people.txt, path: people.txt}]
+        {{- end }}
+{{- end }}

@@ -719,13 +719,18 @@ func (a *App) faceCrops(fc config.AnalysisFaces) media.Crops {
 	return crops
 }
 
+// faceMatchParams takes the matcher's settings from analysis.faces.match.
+func faceMatchParams(m config.FaceMatch) store.FaceMatchParams {
+	return store.FaceMatchParams{Link: float32(m.Link), Possible: float32(m.Possible), Join: float32(m.Join), JoinOne: float32(m.JoinOne),
+		JoinMean: float32(m.JoinMean), JoinRise: float32(m.JoinRise),
+		Merge: float32(m.Merge), AutoLink: m.AutoLink, Neighbours: m.Neighbours, SingleDays: m.SingleDays, Round: m.Regroup}
+}
+
 // faceMatching runs the faces' matcher (their known person and unknown
 // group, REQ-028 F3) and the proposals job, in the media role with faces
 // on. Each runs on one pod at a time (advisory locks).
 func (a *App) faceMatching(m config.FaceMatch) []func(context.Context) error {
-	p := store.FaceMatchParams{Link: float32(m.Link), Possible: float32(m.Possible), Join: float32(m.Join), JoinOne: float32(m.JoinOne),
-		JoinMean: float32(m.JoinMean), JoinRise: float32(m.JoinRise),
-		Merge: float32(m.Merge), AutoLink: m.AutoLink, Neighbours: m.Neighbours, SingleDays: m.SingleDays, Round: m.Regroup}
+	p := faceMatchParams(m)
 	proposals := func(ctx context.Context) error {
 		st, err := a.Store.ProposeFaces(ctx, p)
 		ametrics.FaceProposals.WithLabelValues("merge").Add(float64(st.Merge))
