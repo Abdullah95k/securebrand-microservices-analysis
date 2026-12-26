@@ -68,12 +68,34 @@ USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/usr/bin/tini", "--", "/opt/faces/venv/bin/python", "/opt/faces/server.py"]
 
+# HyperFace (Idiap; MIT) is published as a PyTorch checkpoint: its numbers go
+# into an ONNX file here (deploy/faces/hyperface.py), without PyTorch and
+# without running anything from it. The file must be the very one that was
+# compared with the published network in PyTorch (26 Dec 2026: every value
+# the same to 0.000001).
+FROM analysis-faces AS hyperface
+USER 0:0
+RUN /opt/faces/venv/bin/pip install --no-cache-dir --disable-pip-version-check onnx==1.24.0 protobuf==7.37.1 ml_dtypes==0.7.0
+ADD --checksum=sha256:75e192a8036091a57d2f5162513fd4e31518ffec6aded92691cd7b8ddf8c563e \
+    https://huggingface.co/Idiap/HyperFace-50k-StyleGAN/resolve/f9443b0d250541369522ade6d1cd6b98aea20a3d/HyperFace_50k_StyleGAN.ckpt \
+    /build/hyperface.ckpt
+COPY deploy/faces/hyperface.py deploy/faces/test_hyperface.py /build/
+WORKDIR /build
+RUN /opt/faces/venv/bin/python -m unittest test_hyperface \
+ && /opt/faces/venv/bin/python hyperface.py hyperface.ckpt hyperface.onnx \
+ && echo "779773b42b8ffebd5640ef1ae7c1d7f2423500a2c1484fd7dde629768e2efa0e  hyperface.onnx" | sha256sum -c -
+
 # Face models side by side (D-133; deploy/faces/compare.py): a test's image,
 # run once as a Job (the chart's faceCompare). Every model in models.json is
 # a file here, pinned by its SHA-256 as above, its licence and source in
 # models.json; none is in git.
 FROM analysis-faces AS analysis-faces-compare
 COPY --from=gcr.io/distroless/static-debian12:nonroot /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+# AuraFace (fal; Apache 2.0): of its repository the recognition model only.
+ADD --checksum=sha256:a7933ea5330113b01c9b60351d8f4c33003f145d8470ac5f0e52ee2effe25c60 --chmod=0444 \
+    https://huggingface.co/fal/AuraFace-v1/resolve/af6d057c9b0ec4071d4c49c80e3539258798b609/glintr100.onnx \
+    /models/auraface-v1-glintr100.onnx
+COPY --from=hyperface --chmod=0444 /build/hyperface.onnx /models/hyperface-50k-stylegan.onnx
 COPY --from=build /out/sb-analysis /usr/local/bin/sb-analysis
 COPY deploy/faces/compare.py deploy/faces/compare.sh deploy/faces/models.json deploy/faces/test_compare.py /opt/faces/
 ENTRYPOINT ["/usr/bin/tini", "--", "/opt/faces/compare.sh"]

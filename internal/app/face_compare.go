@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/minio/minio-go/v7"
@@ -25,6 +26,8 @@ type FaceCompare struct {
 	Server *faces.Compare
 	// Crop reads a stored crop; errNoCrop when it is gone.
 	Crop func(ctx context.Context, key string) ([]byte, error)
+	// AtOnce is how many faces are asked for at the same time (at least 1).
+	AtOnce int
 	// Wait is how long the server may take to load its models, and to come
 	// back when a request fails.
 	Wait time.Duration
@@ -70,23 +73,21 @@ func (a *App) CompareFaces(ctx context.Context, c FaceCompare) (store.FaceSample
 	var after int64
 	done, said := 0, time.Now()
 	for {
-		todo, err := a.Store.CompareTodo(ctx, c.Sample, models, after, 200)
+		todo, err := a.Store.CompareTodo(ctx, c.Sample, models, after, 100)
 		if err != nil {
 			return sample, out, err
 		}
 		if len(todo) == 0 {
 			break
 		}
-		for _, f := range todo {
-			after = f.Face
-			if err := c.face(ctx, a.Store, f); err != nil {
-				return sample, out, err
-			}
-			done++
-			if time.Since(said) >= time.Minute {
-				slog.Info("faces compare: vectors", "done", done)
-				said = time.Now()
-			}
+		after = todo[len(todo)-1].Face
+		if err := atOnce(ctx, c.AtOnce, todo, func(ctx context.Context, f store.CompareCrop) error { return c.face(ctx, a.Store, f) }); err != nil {
+			return sample, out, err
+		}
+		done += len(todo)
+		if time.Since(said) >= time.Minute {
+			slog.Info("faces compare: vectors", "done", done)
+			said = time.Now()
 		}
 	}
 	slog.Info("faces compare: vectors complete, measuring", "done", done)
@@ -129,4 +130,27 @@ func (c FaceCompare) retry(ctx context.Context, fn func() error) error {
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// atOnce runs f for every item, up to n at the same time. The first error
+// stops the others and is returned.
+func atOnce[T any](ctx context.Context, n int, items []T, f func(context.Context, T) error) error {
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	var wg sync.WaitGroup
+	free := make(chan struct{}, max(n, 1))
+	for _, item := range items {
+		free <- struct{}{}
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Go(func() {
+			defer func() { <-free }()
+			if err := f(ctx, item); err != nil {
+				stop(err)
+			}
+		})
+	}
+	wg.Wait()
+	return context.Cause(ctx)
 }

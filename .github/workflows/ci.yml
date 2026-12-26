@@ -204,10 +204,10 @@ jobs:
           go run ./cmd/sb-analysis faces bench --url http://localhost:8080 --dir /tmp/bench --repeat 20
           go run ./cmd/sb-analysis faces bench --url http://localhost:8080 --dir /tmp/bench --repeat 20 --concurrency 4
           # The face models' comparison (D-133, a test's image): its tests,
-          # today's real model beside the live server, and its entry point.
+          # the real models on a crop of the live server, and its entry point.
           docker build -f deploy/docker/Dockerfile --target analysis-faces-compare -t sb-analysis-faces-compare:ci .
           docker run --rm --entrypoint /opt/faces/venv/bin/python sb-analysis-faces-compare:ci -m unittest -v test_compare
-          docker run -d --name compare -p 8081:8080 -e COMPARE_HOST=0.0.0.0 --read-only --tmpfs /tmp --cpus 1 --memory 3g \
+          docker run -d --name compare -p 8081:8080 -e COMPARE_HOST=0.0.0.0 --read-only --tmpfs /tmp --cpus 1 --memory 4g \
             --entrypoint /opt/faces/venv/bin/python sb-analysis-faces-compare:ci /opt/faces/compare.py
           for i in $(seq 1 60); do curl -sf localhost:8081/healthz && break; sleep 1; done
           echo
@@ -314,7 +314,8 @@ jobs:
           ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/fc.yaml
           grep -q "name: sba-face-compare-4" /tmp/fc.yaml
           grep -q 'image: "example/fc:' /tmp/fc.yaml
-          grep -q '\["--sample","1","--faces","20000"\]' /tmp/fc.yaml
+          grep -q '\["--sample","1","--faces","20000","--at-once","1"\]' /tmp/fc.yaml
+          grep -q '{name: FACES_WORKERS, value: "1"}' /tmp/fc.yaml
           helm template sba $c -f $c/values-production.yaml --set faces.enabled=true,faceCompare.enabled=true,faceCompare.image.repository=example/fc,faceCompare.peopleSecret=some-people > /tmp/fcp.yaml
           ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/fcp.yaml
           grep -q '"--people","/etc/face-compare/people.txt"\]' /tmp/fcp.yaml
