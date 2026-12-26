@@ -92,7 +92,7 @@ func pastNames(ctx context.Context, w io.Writer, st *store.Store, apply bool) er
 	}
 	fates := map[entities.PastFate]*sum{}
 	type refusal struct{ ids, past, byWord, byWordPast int }
-	refused := map[string]*refusal{}
+	refused := map[entities.PastFate]map[string]*refusal{entities.PastRefused: {}, entities.PastUndone: {}}
 	var all, hinted sum
 	sure, hints, taken := 0, 0, 0
 	for i, s := range steps {
@@ -101,9 +101,9 @@ func pastNames(ctx context.Context, w io.Writer, st *store.Store, apply bool) er
 		}
 		add(fates[s.Fate], i)
 		add(&all, i)
-		if s.Fate == entities.PastRefused {
-			r := cmp.Or(refused[s.Past.Type], &refusal{})
-			refused[s.Past.Type] = r
+		if kinds := refused[s.Fate]; kinds != nil {
+			r := cmp.Or(kinds[s.Past.Type], &refusal{})
+			kinds[s.Past.Type] = r
 			r.ids, r.past = r.ids+1, r.past+s.Past.Mentions
 			if s.ByWord {
 				r.byWord, r.byWordPast = r.byWord+1, r.byWordPast+s.Past.Mentions
@@ -126,15 +126,13 @@ func pastNames(ctx context.Context, w io.Writer, st *store.Store, apply bool) er
 		{entities.PastBack, "known today by another ID that fewer readings carry: the past one stays, today's becomes a former ID"},
 		{entities.PastFormer, "known today by another ID that a person decided, a client follows, the past had too or more readings carry: that one stays, the past one becomes a former ID"},
 		{entities.PastRefused, "left out: the name was refused since"},
+		{entities.PastUndone, "came back although the name was refused since: --apply takes them off again"},
 		{entities.PastPrivate, "left out: a private person"},
 	} {
 		n := cmp.Or(fates[f.fate], &sum{})
 		o.printf("  %6d entities, %9d and %9d times: %s\n", n.ids, n.past, n.since, f.says)
-		if f.fate != entities.PastRefused {
-			continue
-		}
-		for _, typ := range slices.Sorted(maps.Keys(refused)) {
-			r := refused[typ]
+		for _, typ := range slices.Sorted(maps.Keys(refused[f.fate])) {
+			r := refused[f.fate][typ]
 			o.printf("    %6d %s, %d times; of these only by a word of the texts, not by the list's own name: %d, %d times\n", r.ids, typ, r.past, r.byWord, r.byWordPast)
 		}
 	}

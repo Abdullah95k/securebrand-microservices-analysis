@@ -197,13 +197,26 @@ func (s *Store) PastSince(ctx context.Context) (since entities.PastSince, err er
 	}); err != nil {
 		return since, err
 	}
+	rows, err = s.DB.Query(ctx, `SELECT entity_id, created_at FROM analysis.entities WHERE status = 'active'`)
+	if err != nil {
+		return since, err
+	}
+	made := map[string]time.Time{}
+	var at time.Time
+	if _, err := pgx.ForEachRow(rows, []any{&id, &at}, func() error {
+		made[id] = at
+		return nil
+	}); err != nil {
+		return since, err
+	}
 	return entities.PastSince{Refused: func(norm, typ string) bool { return refused[[2]string{norm, typ}] },
-		Keep: func(id string) bool { return keep[id] }, Named: func(id string) int { return named[id] }}, nil
+		Keep: func(id string) bool { return keep[id] }, Named: func(id string) int { return named[id] },
+		Made: func(id string) time.Time { return made[id] }}, nil
 }
 
 // NamedSince counts, for each step of a plan, how often this database's own
 // readings name its entity: those linked to it today, and those of its sure
-// names that carry no ID yet.
+// names that carry no ID yet (of a refused one, its names of then).
 func (s *Store) NamedSince(ctx context.Context, since entities.PastSince, steps []entities.PastStep) ([]int, error) {
 	counted := map[string]bool{}
 	out := make([]int, len(steps))
@@ -216,8 +229,15 @@ func (s *Store) NamedSince(ctx context.Context, since entities.PastSince, steps 
 				out[i], counted[id] = out[i]+since.Named(id), true
 			}
 		}
-		for _, name := range append(slices.Clone(st.Sure), st.Name, st.NameAR) {
-			if name != "" && st.Fate != entities.PastPrivate && st.Fate != entities.PastRefused {
+		own := append(slices.Clone(st.Sure), st.Name, st.NameAR)
+		switch st.Fate {
+		case entities.PastPrivate:
+			continue
+		case entities.PastRefused, entities.PastUndone:
+			own = st.Past.Names()
+		}
+		for _, name := range own {
+			if name != "" {
 				names, of = append(names, name), append(of, int32(i))
 			}
 		}
@@ -289,7 +309,12 @@ func restoreEntity(ctx context.Context, tx pgx.Tx, st entities.PastStep, l *past
 	switch st.Fate {
 	case entities.PastPrivate:
 		return nil
-	case entities.PastRefused:
+	case entities.PastRefused, entities.PastUndone:
+		if st.Fate == entities.PastUndone {
+			if err := undoRestored(ctx, tx, p); err != nil {
+				return err
+			}
+		}
 		if p.Type != "person_public" {
 			return nil
 		}
@@ -393,4 +418,35 @@ func restoreEntity(ctx context.Context, tx pgx.Tx, st entities.PastStep, l *past
 		return nil
 	})
 	return err
+}
+
+// undoRestored takes an entity that came back off the list again: its row
+// stays, as rejected, and what this database's readings linked to it since
+// loses the ID. Nothing changes when somebody decided on it meanwhile.
+func undoRestored(ctx context.Context, tx pgx.Tx, p entities.PastEntity) error {
+	tag, err := tx.Exec(ctx, `UPDATE analysis.entities SET status = 'rejected', updated_at = now()
+		WHERE entity_id = $1 AND status = 'active' AND created_at = $2 AND NOT from_portal
+			AND NOT EXISTS (SELECT 1 FROM analysis.client_entities WHERE entity_id = $1)
+			AND NOT EXISTS (SELECT 1 FROM analysis.persons WHERE $1 IN (entity_id, defined_entity))
+			AND NOT EXISTS (SELECT 1 FROM analysis.tracked_brands WHERE entity_id = $1)`, p.ID, p.First)
+	if err != nil || tag.RowsAffected() == 0 {
+		return err
+	}
+	for _, sql := range []string{
+		`INSERT INTO analysis.rollup_dirty (day) SELECT DISTINCT day FROM analysis.entity_mentions WHERE entity_id = $1
+			ON CONFLICT (day) DO UPDATE SET marked_at = now()`,
+		`UPDATE analysis.entity_mentions SET entity_id = NULL WHERE entity_id = $1`,
+		`UPDATE analysis.analyses SET topics = analysis.topics_replace(topics, '@' || $1, NULL) WHERE topics @> ARRAY['@' || $1]`,
+		`UPDATE analysis.entity_mentions SET topics = analysis.topics_replace(topics, '@' || $1, NULL) WHERE topics @> ARRAY['@' || $1]`,
+		// Its spellings would keep others from them, and names that were
+		// decided by it wait for the curation again.
+		`DELETE FROM analysis.entity_aliases WHERE entity_id = $1`,
+		`UPDATE analysis.entity_candidates SET status = 'pending', resolved_entity_id = NULL, resolved_by = NULL, resolved_at = NULL
+			WHERE resolved_entity_id = $1`,
+	} {
+		if _, err := tx.Exec(ctx, sql, p.ID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
