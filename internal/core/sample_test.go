@@ -40,3 +40,24 @@ func TestInSample(t *testing.T) {
 		t.Error("shares of 1 and above take everything, 0 and below nothing")
 	}
 }
+
+// TestOldOrder: posts, then the sample's comments, then the others.
+func TestOldOrder(t *testing.T) {
+	in, out := "", ""
+	for i := 0; in == "" || out == ""; i++ {
+		id := fmt.Sprintf("tt:comment:%d", i)
+		if InSample(id, 0.1) {
+			in = id
+		} else {
+			out = id
+		}
+	}
+	for id, want := range map[string]int{"fb:post:1": OldPost, "yt:post:abc": OldPost, in: OldSample, out: OldComment} {
+		if got := OldOrder(id, 0.1); got != want {
+			t.Errorf("%s: %d, want %d", id, got, want)
+		}
+	}
+	if got := OldOrder(out, 1); got != OldSample {
+		t.Errorf("every comment is in a sample of all: %d", got)
+	}
+}

@@ -75,7 +75,8 @@ var (
 	AnalysisSpeechComparisons = analysisCounter("speech_comparisons_total", "Videos today's speech model found speech in, as candidates for a second one to hear too (analysis.media.video.compare), by outcome (ok: both texts kept; failed, timeout: kept as that; not_suitable: too long for a person to listen to, or no link to its post; account_full: enough of its account; kind_full: the last places are for longer videos or a loud background; busy: left out, the model was hearing another; behind: left out, videos wait for today's model; over: all videos done, or the time is up; unreachable: no answer from the second model's server; not_kept: the video's analysis went meanwhile; error; stopped: shutting down). The video's own result is stored before, in every case.", "outcome")
 	// Embeddings (D-086).
 	AnalysisEmbedded     = analysisCounter("embeddings_total", "Analysed items through the embed role, by outcome (embedded; empty: no text left, dropped; failed: the embedding request failed, put back; deferred: the budget is reached, put back).", "outcome")
-	AnalysisEmbedPending = analysisGauge("embed_pending", "Analysed items waiting to be embedded.")
+	AnalysisEmbedPending = analysisGauge("embed_pending", "Analysed items waiting to be embedded; without the old ones while analysis.embed.skip_old leaves them out.")
+	AnalysisEmbedOld     = analysisGauge("embed_old", "Old items (analysis.history) analysed and without an embedding: behind the new ones, or left out for now (analysis.embed.skip_old).")
 	AnalysisEmbedSecs    = analysisHist("embed_request_seconds", "Embedding server request latency, per batch.", prometheus.ExponentialBuckets(0.05, 2, 12))
 
 	// Faces (REQ-028).

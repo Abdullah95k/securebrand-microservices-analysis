@@ -47,7 +47,7 @@ func TestClaimHistoryLast(t *testing.T) {
 	take(LiveOnly(ctx), 10, "fb:comment:live")
 	take(NoHistory(ctx), 10, "fb:comment:sample")
 	take(NoHistory(ctx), 10)
-	if more, err := s.ClaimThreads(NoHistory(ctx), core.LaneBatch, core.RouteComment, []string{"fb:post:1"}, []int{10}, 10, time.Minute); err != nil || len(more) != 0 {
+	if more, err := s.ClaimThreads(NoHistory(ctx), core.LaneBatch, core.RouteComment, []string{"fb:post:1"}, []int{10}, 10, time.Minute, 0); err != nil || len(more) != 0 {
 		t.Fatalf("a top-up without history took %d (%v)", len(more), err)
 	}
 	take(ctx, 10, "fb:comment:old")

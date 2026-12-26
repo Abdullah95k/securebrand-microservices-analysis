@@ -174,14 +174,18 @@ func (p *Pipeline) SubmitBatches(ctx context.Context) error {
 // Groups packs only what was claimed. Items retried after a fault of their
 // own answer (sent alone) don't take part, nor does the post route (long
 // posts pack together whatever their page). The platforms' threads and pages
-// take turns (byTurns), so the limit doesn't go to one platform.
+// take turns (byTurns), so the limit doesn't go to one platform. With
+// history.newest_first, old comments join only once the round has come to
+// their place in line (store.ClaimThreads).
 func (p *Pipeline) topUp(ctx context.Context, route string, claimed []store.Claimed, limit int) ([]store.Claimed, error) {
 	per := p.Cfg.Grouping.MaxItems
 	if limit <= 0 || per <= 1 || route == core.RoutePost {
 		return claimed, nil
 	}
 	var threads, pages keyRoom
+	old := 0 // how far the round has come in the order of old items
 	for _, c := range claimed {
+		old = max(old, c.Old)
 		switch {
 		case soloRetry(c):
 		case c.Item.Kind == core.KindPost:
@@ -191,12 +195,12 @@ func (p *Pipeline) topUp(ctx context.Context, route string, claimed []store.Clai
 		}
 	}
 	tk, tr := threads.room(per)
-	more, err := p.Store.ClaimThreads(ctx, core.LaneBatch, route, tk, tr, limit, p.submitLease())
+	more, err := p.Store.ClaimThreads(ctx, core.LaneBatch, route, tk, tr, limit, p.submitLease(), old)
 	if err != nil {
 		return claimed, err
 	}
 	pk, pr := pages.room(per)
-	posts, err := p.Store.ClaimPages(ctx, core.LaneBatch, route, pk, pr, limit-len(more), p.submitLease())
+	posts, err := p.Store.ClaimPages(ctx, core.LaneBatch, route, pk, pr, limit-len(more), p.submitLease(), old)
 	claimed = append(append(claimed, more...), posts...)
 	if err != nil {
 		return claimed, err

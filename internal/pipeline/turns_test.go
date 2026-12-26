@@ -7,8 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
 
 // waitingThreads queues per comments on each of threads posts of a platform,
@@ -145,5 +148,43 @@ func TestTurnsKeepLiveFirst(t *testing.T) {
 	round(t, e)
 	if fb, tt := sent(t, e, "fb"), sent(t, e, "tt"); fb == 0 || tt != 0 {
 		t.Fatalf("sent fb %d, tt %d, want fb's live comments only", fb, tt)
+	}
+}
+
+// TestOldPostsBeforeOldComments: with history.newest_first a round's money
+// goes to the old posts first, also when another platform with only old
+// comments has had less of it today.
+func TestOldPostsBeforeOldComments(t *testing.T) {
+	for _, newest := range []bool{true, false} {
+		e := setup(t, func(c *config.Analysis) {
+			smallRounds(0.02)(c)
+			c.History.BudgetShare, c.Comments.SampleBudgetShare = 1, 1
+		})
+		e.s.NewestFirst = newest
+		ctx := context.Background()
+		at := time.Now().UTC().Add(-20 * 24 * time.Hour).Truncate(time.Second)
+		var posts []*core.Item
+		for i := range 60 {
+			posts = append(posts, &core.Item{ContentID: fmt.Sprintf("fb:post:%d", i), Platform: "facebook", Kind: core.KindPost,
+				SourceID: fmt.Sprintf("fb:page:%d", i/10), AuthorKey: []byte{byte(i)}, CreatedAt: at, ObservedAt: at,
+				Text: fmt.Sprintf("منشور قصير رقم %d", i), Status: core.StatusVisible, Version: 1})
+		}
+		e.ingest(t, posts...)
+		waitingThreads(t, e, "tt", 6, 10, 20*24*time.Hour)
+		if _, err := e.s.DB.Exec(ctx, `UPDATE analysis.analysis_queue SET priority = $1`, core.PriorityHistory); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.s.RecordCall(ctx, store.RequestRow{ID: uuid.New(), Route: core.RouteComment, Lane: core.LaneBatch, Provider: "p", Model: "m",
+			ContentIDs: []string{"fb:comment:earlier"}}, store.RequestOutcome{CostUSD: 0.012}); err != nil {
+			t.Fatal(err)
+		}
+		round(t, e)
+		fb, tt := sent(t, e, "fb"), sent(t, e, "tt")
+		if newest && (fb == 0 || tt != 0) {
+			t.Errorf("newest first: sent %d old posts and %d old comments, want posts only while the money lasts", fb, tt)
+		}
+		if !newest && tt == 0 {
+			t.Errorf("switch off: sent %d old posts and %d old comments, want the platform with less money first", fb, tt)
+		}
 	}
 }

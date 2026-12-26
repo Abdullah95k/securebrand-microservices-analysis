@@ -237,6 +237,13 @@ analysis:
   history:
     after: 72h
     budget_share: 0.5
+    # true: posts first, then the comments of the sample, then the other
+    # comments (top, hot accounts, brands), each the newest published first,
+    # the platforms taking turns; all three for what was published within
+    # first_within, then for what is older (0 = no such first part). false:
+    # the longest waiting first. Nothing is dropped either way.
+    newest_first: false
+    first_within: 720h     # 30 days
   backpressure:
     max_queue: 200000
     resume_queue: 150000
@@ -286,6 +293,10 @@ analysis:
     model: BAAI/bge-m3
     dims: 1024
     daily_usd: 3           # an outside provider's line (route embed)
+    # New items are embedded before old ones (history). true: old ones not at
+    # all; they stay in analysis.embed_queue, marked old, and are embedded
+    # once this is false again.
+    skip_old: false
     batch: 32
     max_chars: 4000
     poll: 2s
@@ -585,6 +596,10 @@ analysis:
     recent_first: 0
     deadline_share: 0.25
     deadline_within: 12h
+    # true: those claims take old posts' and comments' files too (history),
+    # which otherwise come after all new ones, also in their last hours. For
+    # days with money for more than what is new.
+    deadline_old: false
     # QR codes in images and videos (the owner's D-109), read here by a
     # library: no AI, no cost, and no link is opened. Published in
     # MediaAnalysis.qr_codes (contracts v1.14.0). A Wi-Fi password, a login

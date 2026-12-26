@@ -76,6 +76,17 @@ func statsCmd(args []string) error {
 		if r.Backfills, err = a.Store.Backfills(ctx); err != nil {
 			return err
 		}
+		r.NewestFirst, r.OldFirst = a.Cfg.Analysis.History.NewestFirst, a.Cfg.Analysis.History.FirstWithin
+		if r.OldWaiting, err = a.Store.OldWaiting(ctx, adapter.PlatformName); err != nil {
+			return err
+		}
+		if e := a.Cfg.Analysis.Embed; e.Enabled {
+			w := store.EmbedsWaiting{SkipOld: e.SkipOld}
+			if w.New, w.Old, err = a.Store.EmbedQueue(ctx); err != nil {
+				return err
+			}
+			r.Embeds = &w
+		}
 		r.DailyCap, r.RouteCaps = a.Cfg.Analysis.Budget.DailyUSD, map[string]float64{}
 		for name, rc := range a.Cfg.Analysis.Routes {
 			if rc.DailyUSD > 0 {
@@ -164,6 +175,60 @@ func printStats(w io.Writer, r store.PlatformReport, since time.Duration) error 
 	return err
 }
 
+// backfillState is a backfill's progress in words.
+func backfillState(all []store.Backfill, name, given string) string {
+	for _, f := range all {
+		if f.Name != name {
+			continue
+		}
+		state := "running"
+		switch {
+		case !f.FinishedAt.IsZero():
+			state = "done"
+		case f.LastAt.IsZero():
+			state = "started, no pass yet"
+		}
+		return fmt.Sprintf("%s: %d queue entries read, %d given %s", state, f.Scanned, f.Updated, given)
+	}
+	return "not started yet"
+}
+
+// printOld adds the old posts and comments that wait, in the order they are
+// read in, and the items waiting for an embedding.
+func printOld(b *strings.Builder, r store.PlatformReport) {
+	if len(r.OldWaiting) > 0 {
+		order := "the longest waiting first (history.newest_first off)"
+		if r.NewestFirst {
+			order = "posts first, then the sample's comments, then the others, each the newest published first"
+			if r.OldFirst > 0 {
+				order = fmt.Sprintf("those of the last %.0f days before the older ones, and in both ", r.OldFirst.Hours()/24) + order
+			}
+		}
+		fmt.Fprintf(b, "old posts and comments not sent yet, read %s:\n", order)
+		for _, p := range slices.Sorted(maps.Keys(r.OldWaiting)) {
+			w := r.OldWaiting[p]
+			fmt.Fprintf(b, "  %s: %d posts, %d comments of the sample, %d other comments", p, w.Posts, w.Sample, w.Comments)
+			if w.Unknown > 0 {
+				fmt.Fprintf(b, ", %d without a place in line yet", w.Unknown)
+			}
+			if r.OldFirst > 0 {
+				fmt.Fprintf(b, "; %d of all these published in the last %.0f days", w.First, r.OldFirst.Hours()/24)
+			}
+			b.WriteString("\n")
+		}
+		if r.NewestFirst {
+			fmt.Fprintf(b, "  places in line of the entries queued before 00067: %s\n", backfillState(r.Backfills, store.BackfillOldOrder, "their place"))
+		}
+	}
+	if e := r.Embeds; e != nil {
+		old := "behind the new ones"
+		if e.SkipOld {
+			old = "left out for now (embed.skip_old), kept in the queue"
+		}
+		fmt.Fprintf(b, "waiting for an embedding: %d new, %d old (%s)\n", e.New, e.Old, old)
+	}
+}
+
 // printRequests adds the provider requests by route and lane, and the
 // real-time lane's setup.
 func printRequests(b *strings.Builder, r store.PlatformReport) {
@@ -246,21 +311,9 @@ func printRequests(b *strings.Builder, r store.PlatformReport) {
 			}
 		}
 	}
-	pages := "not started yet"
-	for _, f := range r.Backfills {
-		if f.Name != store.BackfillPages {
-			continue
-		}
-		state := "running"
-		switch {
-		case !f.FinishedAt.IsZero():
-			state = "done"
-		case f.LastAt.IsZero():
-			state = "started, no pass yet"
-		}
-		pages = fmt.Sprintf("%s: %d queue entries read, %d given their page", state, f.Scanned, f.Updated)
-	}
-	fmt.Fprintf(b, "page backfill (short posts queued before 00011 given their page, for the page top-up): %s\n", pages)
+	fmt.Fprintf(b, "page backfill (short posts queued before 00011 given their page, for the page top-up): %s\n",
+		backfillState(r.Backfills, store.BackfillPages, "their page"))
+	printOld(b, r)
 	for _, q := range r.Tries {
 		fmt.Fprintf(b, "queue now, %s route, by tries counted: %d none, %d one, %d two, %d three or more; %d last failed on their own answer (sent alone)\n",
 			q.Route, q.None, q.One, q.Two, q.ThreeOrMore, q.ItemFaults)

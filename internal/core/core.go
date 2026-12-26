@@ -3,6 +3,7 @@
 package core
 
 import (
+	"strings"
 	"time"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/location"
@@ -59,6 +60,32 @@ const (
 // 23 Dec 2026). An unknown time, or after 0, is not history.
 func IsHistory(published, seen time.Time, after time.Duration) bool {
 	return after > 0 && !published.IsZero() && !seen.IsZero() && seen.Sub(published) > after
+}
+
+// The places of the old items (history) in the order they are read in while
+// analysis.history.newest_first is on: posts, then the comments of the
+// sample, then the other comments (the top ones, those of hot accounts, those
+// naming a brand). The sample comes first because it is the fair base for
+// percentages. OldUnknown: queued before the order was kept.
+const (
+	OldUnknown = 0
+	OldPost    = 1
+	OldSample  = 2
+	OldComment = 3
+)
+
+// OldOrder is an item's place in that order, by its ID alone. A comment in
+// the sample (InSample) that is also read for another reason counts as the
+// sample's: without it the base would lack the loudest comments.
+func OldOrder(contentID string, share float64) int {
+	_, rest, _ := strings.Cut(contentID, ":")
+	switch {
+	case strings.HasPrefix(rest, "post:"):
+		return OldPost
+	case InSample(contentID, share):
+		return OldSample
+	}
+	return OldComment
 }
 
 // Item is a content item, decoded by an adapter from the platform's contract

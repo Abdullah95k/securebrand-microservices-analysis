@@ -433,7 +433,8 @@ func (w *Worker) Once(ctx context.Context) (int, error) {
 // the master's rule, 13 Nov: a file in its last hours isn't starved by new
 // ones while the budget has room). Files marked as history (an old post's or
 // comment's) come after all of these, nearest deadline first: a new post's
-// file that has waited for the budget goes before them.
+// file that has waited for the budget goes before them. With deadline_old
+// they have their part of deadline_share's claims.
 func (w *Worker) claim(ctx context.Context) ([]core.MediaJob, error) {
 	imagesOnly, framesDue := w.sttFull(), w.Cfg.Video.FramesOnlyWithin
 	get := func(o store.MediaOrder) ([]core.MediaJob, error) {
@@ -443,7 +444,11 @@ func (w *Worker) claim(ctx context.Context) ([]core.MediaJob, error) {
 		return get(store.MediaOrder{})
 	}
 	if w.deadlineTurn() {
-		if jobs, err := get(store.MediaOrder{DueWithin: w.Cfg.DeadlineWithin, Files: store.NewFiles}); err != nil || len(jobs) > 0 {
+		due := store.MediaOrder{DueWithin: w.Cfg.DeadlineWithin, Files: store.NewFiles}
+		if w.Cfg.DeadlineOld {
+			due.Files = store.AllFiles
+		}
+		if jobs, err := get(due); err != nil || len(jobs) > 0 {
 			return jobs, err
 		}
 	}

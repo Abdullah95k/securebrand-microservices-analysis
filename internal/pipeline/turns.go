@@ -19,11 +19,23 @@ import (
 // history still go after every live item of every platform, and each
 // platform's own requests keep the order they were claimed in.
 type turns struct {
-	// waiting are the requests not handed out yet, by priority and
+	// waiting are the requests not handed out yet, by place in line and
 	// platform, each in claim order.
-	waiting map[int]map[string][]turn
+	waiting map[place]map[string][]turn
 	// spent is each platform's money today, this round's included.
 	spent map[string]float64
+}
+
+// place is where a request stands in line: its priority, and among old items
+// (history) their order while history.newest_first is on (store.Claimed.Old,
+// 0 otherwise).
+type place struct{ priority, old int }
+
+func (p place) before(q place) bool {
+	if p.priority != q.priority {
+		return p.priority < q.priority
+	}
+	return p.old < q.old
 }
 
 // turn is a request and its place in the claim order.
@@ -35,26 +47,28 @@ type turn struct {
 // newTurns shares groups out by spent, the platforms' spend today on the
 // route (by platform code; nil: none).
 func newTurns(groups []group, spent map[string]float64) *turns {
-	t := &turns{waiting: map[int]map[string][]turn{}, spent: map[string]float64{}}
+	t := &turns{waiting: map[place]map[string][]turn{}, spent: map[string]float64{}}
 	for code, usd := range spent {
 		t.spent[code] = usd
 	}
 	for i, g := range groups {
-		if t.waiting[g.priority] == nil {
-			t.waiting[g.priority] = map[string][]turn{}
+		at := place{g.priority, g.old}
+		if t.waiting[at] == nil {
+			t.waiting[at] = map[string][]turn{}
 		}
 		code := g.platform()
-		t.waiting[g.priority][code] = append(t.waiting[g.priority][code], turn{i, g})
+		t.waiting[at][code] = append(t.waiting[at][code], turn{i, g})
 	}
 	return t
 }
 
 // next is the request whose turn it is (false: none is left).
 func (t *turns) next() (group, bool) {
-	first, found := 0, false
-	for pri := range t.waiting {
-		if !found || pri < first {
-			first, found = pri, true
+	var first place
+	found := false
+	for at := range t.waiting {
+		if !found || at.before(first) {
+			first, found = at, true
 		}
 	}
 	if !found {
@@ -132,10 +146,12 @@ func byTurns(keys []string) []string {
 	return out
 }
 
-// groupPriority is the priority a request takes its turn at: its most
-// urgent item's.
+// groupPriority is the priority a request takes its turn at, its most urgent
+// item's, and for one of old items only the first of their places in line.
 func groupPriority(g *group, c store.Claimed) {
 	if len(g.items) == 0 || c.Priority < g.priority {
-		g.priority = c.Priority
+		g.priority, g.old = c.Priority, c.Old
+	} else if c.Priority == g.priority && c.Old < g.old {
+		g.old = c.Old
 	}
 }

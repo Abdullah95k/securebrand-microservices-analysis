@@ -88,6 +88,8 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 		st.NamesLimit, st.NamesHeldDays = n.DailyLimit, n.HeldDays
 	}
 	st.EmbedEnabled = cfg.Analysis.Embed.Enabled
+	st.HistoryAfter = cfg.Analysis.History.After
+	st.NewestFirst, st.OldFirst = cfg.Analysis.History.NewestFirst, cfg.Analysis.History.FirstWithin
 	st.KeywordOutcomes = cfg.Analysis.Keywords.Discover.Actions.Outcomes
 	st.AudienceEdges = cfg.Analysis.Audience.Enabled
 	st.AudienceKeepDays = cfg.Analysis.Audience.KeepDays
@@ -492,11 +494,17 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 				return w.Run(ctx)
 			}, func(ctx context.Context) error {
 				return Every(ctx, "embed-queue", time.Minute, func(ctx context.Context) error {
-					n, err := a.Store.EmbedQueueDepth(ctx)
-					if err == nil {
-						ametrics.EmbedPending.Set(float64(n))
+					fresh, old, err := a.Store.EmbedQueue(ctx)
+					if err != nil {
+						return err
 					}
-					return err
+					if ec.SkipOld {
+						ametrics.EmbedPending.Set(float64(fresh))
+					} else {
+						ametrics.EmbedPending.Set(float64(fresh + old))
+					}
+					ametrics.EmbedOld.Set(float64(old))
+					return nil
 				})
 			})
 		case "relay":
@@ -514,7 +522,13 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 			// variants, bot scoring (each takes a database lock or a
 			// lease, so replicas do not overlap),
 			// and the page backfill of queued short posts (migration
-			// 00011), until it is done.
+			// 00011), until it is done; with history.newest_first also the
+			// one that gives old entries their place in line (00067).
+			if cfg.History.NewestFirst {
+				fns = append(fns, func(ctx context.Context) error {
+					return a.Store.RunBackfillOldOrder(ctx, store.BackfillRows, store.BackfillPause)
+				})
+			}
 			fns = append(fns, func(ctx context.Context) error {
 				return a.Store.RunBackfillPages(ctx, store.BackfillRows, store.BackfillPause)
 			}, func(ctx context.Context) error {

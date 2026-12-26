@@ -230,7 +230,7 @@ var errDeferred = errors.New("embed: budget reached")
 
 // Once embeds one batch; it returns how many items it took off the queue.
 func (w *Worker) Once(ctx context.Context) (int, error) {
-	jobs, err := w.Store.ClaimEmbeds(ctx, max(w.Cfg.Batch, 1), w.Cfg.Lease)
+	jobs, err := w.Store.ClaimEmbeds(ctx, max(w.Cfg.Batch, 1), w.Cfg.Lease, w.Cfg.SkipOld)
 	if err != nil || len(jobs) == 0 {
 		return 0, err
 	}

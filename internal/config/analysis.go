@@ -99,6 +99,10 @@ type AnalysisEmbed struct {
 	// analysis.budget.daily_usd (0 = only the daily total). Unused with the
 	// own server, which has no bill.
 	DailyUSD float64 `koanf:"daily_usd"`
+	// SkipOld leaves old items (analysis.history) without an embedding. They
+	// stay in analysis.embed_queue, marked old, so they can be found, and
+	// are embedded, behind the new ones, once this is off again.
+	SkipOld bool `koanf:"skip_old"`
 	// Batch is how many texts go in one request; MaxChars cuts a text
 	// (the server also truncates to the model's 8192 tokens).
 	Batch    int `koanf:"batch"`
@@ -731,6 +735,14 @@ type AnalysisHistory struct {
 	// (1 = no reserve). It also waits whenever the comment sample does
 	// (comments.sample_budget_share).
 	BudgetShare float64 `koanf:"budget_share"`
+	// NewestFirst changes the order history is read in: posts first, then
+	// the comments of the sample, then the other comments, each the newest
+	// published first, the platforms taking turns; all of it first for what
+	// was published within FirstWithin of now, then for what is older (0: no
+	// such first part). Off: the longest waiting first, whatever it is.
+	// Either way it stays behind everything else and within BudgetShare.
+	NewestFirst bool          `koanf:"newest_first"`
+	FirstWithin time.Duration `koanf:"first_within"`
 }
 
 // AnalysisComments: which comments are analysed.
@@ -895,7 +907,11 @@ type AnalysisMedia struct {
 	// first to the files due within DeadlineWithin, nearest deadline first,
 	// so a file in its last hours isn't starved while new files arrive
 	// faster than the workers take them.
-	RecentFirst    time.Duration `koanf:"recent_first"`
+	RecentFirst time.Duration `koanf:"recent_first"`
+	// DeadlineOld: deadline_share's claims take old posts' files too
+	// (history), not only new ones: while there is money for more than what
+	// is new, theirs aren't left to expire.
+	DeadlineOld    bool          `koanf:"deadline_old"`
 	DeadlineShare  float64       `koanf:"deadline_share"`
 	DeadlineWithin time.Duration `koanf:"deadline_within"`
 	Video          VideoConfig   `koanf:"video"`
@@ -1180,8 +1196,9 @@ func (a *Analysis) Validate() error {
 	if a.Comments.SampleBudgetShare <= 0 || a.Comments.SampleBudgetShare > 1 {
 		errs = append(errs, fmt.Errorf("analysis.comments.sample_budget_share %v must be above 0 and at most 1", a.Comments.SampleBudgetShare))
 	}
-	if a.History.After < 0 || a.History.BudgetShare <= 0 || a.History.BudgetShare > 1 {
-		errs = append(errs, fmt.Errorf("analysis.history: after %v must be >= 0 and budget_share %v above 0 and at most 1", a.History.After, a.History.BudgetShare))
+	if h := a.History; h.After < 0 || h.FirstWithin < 0 || h.BudgetShare <= 0 || h.BudgetShare > 1 {
+		errs = append(errs, fmt.Errorf("analysis.history: after %v and first_within %v must be >= 0 and budget_share %v above 0 and at most 1",
+			h.After, h.FirstWithin, h.BudgetShare))
 	}
 	if a.Media.MonitoredWait < 0 {
 		errs = append(errs, errors.New("analysis.media.monitored_wait must be >= 0"))

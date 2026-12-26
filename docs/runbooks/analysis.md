@@ -140,6 +140,16 @@ Credentials come from the platform's secrets (`platform-credentials`, `ai-provid
 **Old items wait behind everything else** (the master, 23 Dec). A first read of an account brings weeks of its posts, and only YouTube's collector marks them as a backfill, so they used up each day's budget within hours and the day's new posts waited for the next day.
 - **What counts as history:** a post or comment published more than `analysis.history.after` (72h) before its collector saw it, whatever the mark, the account's tier or the names in it; anything marked `CRAWL_MODE_BACKFILL`; and the pictures and videos of such a post or comment (counted to when the file was announced). An unknown time isn't history. An account's own picture never is.
 - **The order:** history has the last priority (3), behind urgent (0), live (1) and the comment sample (2), always in the batch lane.
+- **The order among old items** (`analysis.history.newest_first`, off by default, since 26 Dec): off, the longest waiting go first, whatever they are. On:
+  1. every old post;
+  2. then the old comments of the 1-in-10 sample, also those that are read for another reason too: the sample is the fair base for percentages;
+  3. then the other old comments (a post's top ones, those of hot accounts, those naming a brand).
+  - **The last 30 days come first** (`analysis.history.first_within`, 720h): all three steps for what was published in them, then all three for what is older. `0`: no such first part.
+  - In each step the newest published go first, and the platforms take turns, one item each. Old items stay behind everything else and within `budget_share`.
+  - A request is still filled up with its thread's other comments, or its page's other short posts, but not with old ones whose step hasn't come.
+  - **What waited before this** (migration 00067) gets its place in line once the switch is on, 10,000 entries every 2 seconds: about 10 minutes for 2 million. Until then those entries come last. `sb-analysis stats` shows how far it is.
+  - **To see it:** `sb-analysis stats` lists, by platform, the old posts, sample comments and other comments not sent yet, and how many of them are of the last 30 days.
+  - **To go back:** set it to `false` and restart. Nothing is lost either way.
 - **The budget:** history is sent only while its route's spend today is under `analysis.history.budget_share` (0.5) of the route's `daily_usd`, or of the day's cap for a route without its own. It also waits whenever the comment sample does (`sample_budget_share`). The route's whole spend counts, live items too, so half of each cap is always left for live items.
 - **Nothing is dropped here:** posts and comments wait in the queue. **Pictures and videos can be lost:** they look again every hour, but their collector deletes them at their deadline (72 hours). Old files come after new ones (see [Media](#media)). Watch `sb_analysis_media_ttl_at_risk`; `sb_analysis_media_total{outcome="history_waits"}` counts each time one was put back.
 - **To see it:** `sb-analysis stats` gives each platform's history among the waiting. `sb_analysis_queue_oldest_seconds` leaves history out.
@@ -229,6 +239,7 @@ A comment stored before (or by an older version) keeps its stored reason, or non
 - **Old posts' files after new ones** (since 25 Dec; no setting, only with `media.recent_first`; migration 00065). Before, a new post's picture that had waited for the budget longer than `recent_first` stood in one line with all the old posts' pictures.
   - **How:** at its first look, a file whose post or comment is history (`analysis.history.after`) is marked (`media_jobs.history`), its faces are looked for, and it goes back, due at once (`sb_analysis_media_total{outcome="history_marked"}`). Every claim above takes unmarked files only. A marked one is taken when no unmarked file is due, nearest deadline first.
   - **So old files get what is left.** When new files use up each hour's money, old ones are deleted by their collector unread. Their faces were looked for.
+  - **`media.deadline_old`** (off by default, since 26 Dec) lets `deadline_share`'s claims take old posts' files too. For days with money for more than what is new: without it an old file in its last hours still waits for every new one. History's part of the cap (`history.budget_share`) holds for them as before.
   - **A file whose post's date isn't known, and an account's own picture, count as new.**
   - **A file past its deadline** is looked up in storage before it waits for the budget again. When its collector has deleted it, the job is closed (`gone`). Before, it came back every hour.
 - **The platforms take turns** (since 25 Dec; no setting, only with `media.recent_first`): a claim of new files takes the newest file of the platform whose turn it is. Before, it took the newest of all, so the platform announcing the most got nearly all the work and the money.
@@ -620,6 +631,11 @@ Since 20 Dec 2026 (D-086): analysed posts and comments become vectors made by a 
 - **On:** `embed.enabled: true` in the chart starts the server (one pod, a 10 GiB volume for the model). It turns on `analysis.embed`, sets its url, and adds the `embed` role to the component that runs the pipeline.
 - **Database:** the vectors need **pgvector** in the analysis database: a superuser runs `CREATE EXTENSION vector` once (pgvector 0.7 or later, for `halfvec`). The role makes `analysis.embeddings` (`halfvec(1024)` keyed by `content_id`, with an HNSW index for cosine distance) and the agent view `agent.item_embeddings` at start. Without pgvector it logs `analysis: embeddings not set up; the embed role waits` every 10 minutes, and the pod's other roles carry on.
 - **Flow:** storing an item's analysis queues it in `analysis.embed_queue`; an edit, analysed again, queues it again. The role takes `analysis.embed.batch` items at a time and stores their vectors. An item with no text left is dropped with its vector. A failed request puts the batch back for a minute.
+- **New before old** (since 26 Dec): items that were read as [history](#history) are marked `old` in the queue. New items go first, the longest waiting first; then old ones, the newest published first.
+- **Without old items** (`analysis.embed.skip_old: true`, off by default): old items get no vector for now.
+  - **They stay in the queue, marked**, so nothing has to be found again: `SELECT count(*) FROM analysis.embed_queue WHERE old`. `sb-analysis stats` and `sb_analysis_embed_old` count them; `sb_analysis_embed_pending` leaves them out.
+  - **To embed them later:** set it to `false` and restart. They go behind the new ones, within `daily_usd`.
+  - An old item whose text changes is embedded with the new ones, so no vector of an earlier text stays.
 - **Watch:**
   - `sb_analysis_embed_pending` should stay small. It grows if the server can't keep up: give it more CPU, or a second server.
   - `sb_analysis_embeddings_total{outcome}`: embedded, empty, failed.

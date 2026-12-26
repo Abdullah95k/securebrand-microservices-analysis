@@ -36,22 +36,10 @@ type Backfill struct {
 // the pass, it does nothing.
 func (s *Store) BackfillPagesPass(ctx context.Context, rows int) (done bool, err error) {
 	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		var locked bool
-		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, lockBackfill).Scan(&locked); err != nil || !locked {
+		cursor, finished, locked, err := startBackfillPass(ctx, tx, BackfillPages, lockBackfill)
+		if err != nil || !locked || finished {
+			done = finished
 			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO analysis.backfills (name) VALUES ($1) ON CONFLICT (name) DO NOTHING`, BackfillPages); err != nil {
-			return err
-		}
-		var cursor string
-		var finished *time.Time
-		if err := tx.QueryRow(ctx, `SELECT cursor, finished_at FROM analysis.backfills WHERE name = $1`, BackfillPages).
-			Scan(&cursor, &finished); err != nil {
-			return err
-		}
-		if finished != nil {
-			done = true
-			return nil
 		}
 		var last string
 		var scanned, updated int64
@@ -70,12 +58,30 @@ func (s *Store) BackfillPagesPass(ctx context.Context, rows int) (done bool, err
 			return err
 		}
 		done = scanned < int64(rows)
-		_, err := tx.Exec(ctx, `UPDATE analysis.backfills SET cursor = $2, scanned = scanned + $3, updated = updated + $4,
-			last_at = now(), finished_at = CASE WHEN $5 THEN now() END WHERE name = $1`,
-			BackfillPages, last, scanned, updated, done)
-		return err
+		return endBackfillPass(ctx, tx, BackfillPages, last, scanned, updated, done)
 	})
 	return done, err
+}
+
+// startBackfillPass takes the backfill's lock for this transaction (locked
+// false: another replica has it) and reads where its last pass stopped, and
+// whether it has reached the end.
+func startBackfillPass(ctx context.Context, tx pgx.Tx, name string, lock int64) (cursor string, finished, locked bool, err error) {
+	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, lock).Scan(&locked); err != nil || !locked {
+		return "", false, false, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO analysis.backfills (name) VALUES ($1) ON CONFLICT (name) DO NOTHING`, name); err != nil {
+		return "", false, false, err
+	}
+	err = tx.QueryRow(ctx, `SELECT cursor, finished_at IS NOT NULL FROM analysis.backfills WHERE name = $1`, name).Scan(&cursor, &finished)
+	return cursor, finished, true, err
+}
+
+// endBackfillPass keeps where a pass stopped and what it did.
+func endBackfillPass(ctx context.Context, tx pgx.Tx, name, cursor string, scanned, updated int64, done bool) error {
+	_, err := tx.Exec(ctx, `UPDATE analysis.backfills SET cursor = $2, scanned = scanned + $3, updated = updated + $4,
+		last_at = now(), finished_at = CASE WHEN $5 THEN now() END WHERE name = $1`, name, cursor, scanned, updated, done)
+	return err
 }
 
 // Backfill pass size and pause (the master, 11 Nov: about 10,000 rows a
@@ -89,17 +95,26 @@ const (
 // pause; a failed pass is tried again a minute later. Once done it waits
 // for ctx, so it can run beside the other jobs of a role.
 func (s *Store) RunBackfillPages(ctx context.Context, rows int, pause time.Duration) error {
+	return runBackfill(ctx, BackfillPages, s.BackfillPagesPass, rows, pause)
+}
+
+// RunBackfillOldOrder is RunBackfillPages for BackfillOldOrderPass.
+func (s *Store) RunBackfillOldOrder(ctx context.Context, rows int, pause time.Duration) error {
+	return runBackfill(ctx, BackfillOldOrder, s.BackfillOldOrderPass, rows, pause)
+}
+
+func runBackfill(ctx context.Context, name string, pass func(context.Context, int) (bool, error), rows int, pause time.Duration) error {
 	for {
-		done, err := s.BackfillPagesPass(ctx, rows)
+		done, err := pass(ctx, rows)
 		wait := pause
 		switch {
 		case ctx.Err() != nil:
 			return nil
 		case err != nil:
-			slog.Warn("analysis: page backfill pass failed, trying again in a minute", "err", err)
+			slog.Warn("analysis: backfill pass failed, trying again in a minute", "backfill", name, "err", err)
 			wait = time.Minute
 		case done:
-			slog.Info("analysis: page backfill done")
+			slog.Info("analysis: backfill done", "backfill", name)
 			<-ctx.Done()
 			return nil
 		}

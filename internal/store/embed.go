@@ -142,15 +142,30 @@ type EmbedJob struct {
 	Spans []textnorm.Span
 }
 
-// ClaimEmbeds leases up to limit queued items, the longest waiting first,
-// with their stored text. An item without text any more (redacted, or
-// gone) comes back with an empty Text: DropEmbeds removes it.
-func (s *Store) ClaimEmbeds(ctx context.Context, limit int, lease time.Duration) ([]EmbedJob, error) {
+// ClaimEmbeds leases up to limit queued items with their stored text: the
+// new ones first, the longest waiting of them first, then the old ones
+// (embed_queue.old), the newest published first; with skipOld no old one,
+// which then waits in the queue until that is off again. An item without
+// text any more (redacted, or gone) comes back with an empty Text:
+// DropEmbeds removes it.
+func (s *Store) ClaimEmbeds(ctx context.Context, limit int, lease time.Duration, skipOld bool) ([]EmbedJob, error) {
+	out, err := s.claimEmbeds(ctx, `NOT old`, `enqueued_at`, limit, lease)
+	if err != nil || skipOld || len(out) >= limit {
+		return out, err
+	}
+	old, err := s.claimEmbeds(ctx, `old`, `created_at DESC`, limit-len(out), lease)
+	if err != nil && len(out) > 0 {
+		return out, nil // the new ones are claimed: they go now
+	}
+	return append(out, old...), err
+}
+
+func (s *Store) claimEmbeds(ctx context.Context, which, order string, limit int, lease time.Duration) ([]EmbedJob, error) {
 	rows, err := s.DB.Query(ctx, `
 		WITH c AS (
 			SELECT content_id FROM analysis.embed_queue
-			WHERE lease_until IS NULL OR lease_until < now()
-			ORDER BY enqueued_at LIMIT $1 FOR UPDATE SKIP LOCKED),
+			WHERE `+which+` AND (lease_until IS NULL OR lease_until < now())
+			ORDER BY `+order+` LIMIT $1 FOR UPDATE SKIP LOCKED),
 		q AS (
 			UPDATE analysis.embed_queue e SET lease_until = now() + make_interval(secs => $2), tries = e.tries + 1
 			FROM c WHERE e.content_id = c.content_id
@@ -248,11 +263,12 @@ func (s *Store) ReleaseEmbeds(ctx context.Context, ids []string, delay time.Dura
 	return err
 }
 
-// EmbedQueueDepth counts the items waiting to be embedded.
-func (s *Store) EmbedQueueDepth(ctx context.Context) (int64, error) {
-	var n int64
-	err := s.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.embed_queue`).Scan(&n)
-	return n, err
+// EmbedQueue counts the items waiting to be embedded: the new ones and the
+// old ones (embed_queue.old).
+func (s *Store) EmbedQueue(ctx context.Context) (fresh, old int64, err error) {
+	err = s.DB.QueryRow(ctx, `SELECT (SELECT count(*) FROM analysis.embed_queue WHERE NOT old),
+		(SELECT count(*) FROM analysis.embed_queue WHERE old)`).Scan(&fresh, &old)
+	return fresh, old, err
 }
 
 // VectorLiteral writes a vector as pgvector's text form, "[0.1,-0.2,...]".

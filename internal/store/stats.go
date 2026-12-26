@@ -104,12 +104,29 @@ type PlatformReport struct {
 	DefaultOutPerItem float64
 	// The backfills and their progress (Backfills).
 	Backfills []Backfill
+	// OldWaiting are the old posts and comments (history) not sent yet, by
+	// platform and kind (OldWaiting); NewestFirst is whether they have an
+	// order of their own (analysis.history.newest_first), and OldFirst which
+	// part comes first in it (history.first_within).
+	OldWaiting  map[string]OldWaiting
+	NewestFirst bool
+	OldFirst    time.Duration
+	// Embeds are the items waiting to be embedded (nil: embeddings are off).
+	Embeds *EmbedsWaiting
 	// MediaDue and MediaLost: the files due within 12 hours and those deleted
 	// before their analysis since, by platform and age (MediaDeadlines).
 	MediaDue, MediaLost map[string]MediaAges
 	// RecentWindow is batch.recent_first, which PlatformStats.Recent counts
 	// by (0: off, not counted).
 	RecentWindow time.Duration
+}
+
+// EmbedsWaiting are the analysed items without an embedding, new and old
+// (EmbedQueue), and whether the old ones are left out for now
+// (analysis.embed.skip_old).
+type EmbedsWaiting struct {
+	New, Old int64
+	SkipOld  bool
 }
 
 // PlatformCounts counts, per platform, what came in and what came out since t.

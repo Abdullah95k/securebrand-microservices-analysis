@@ -246,8 +246,10 @@ type group struct {
 	items  []core.Item
 	urgent bool
 	// priority is its most urgent item's (core.PriorityUrgent first), for
-	// the order a batch round sends its requests in (turns).
-	priority int
+	// the order a batch round sends its requests in (turns). old is, for a
+	// request of old items, the first of their places in line
+	// (store.Claimed.Old).
+	priority, old int
 }
 
 // Groups packs claimed items into requests: a thread's items together (up
@@ -270,7 +272,7 @@ func (p *Pipeline) Groups(ctx context.Context, route string, cs []store.Claimed)
 	var out []group
 	for _, c := range cs {
 		if soloRetry(c) {
-			out = append(out, group{route: route, items: []core.Item{c.Item}, urgent: c.Priority == core.PriorityUrgent, priority: c.Priority})
+			out = append(out, group{route: route, items: []core.Item{c.Item}, urgent: c.Priority == core.PriorityUrgent, priority: c.Priority, old: c.Old})
 			continue
 		}
 		key := c.Item.ThreadID

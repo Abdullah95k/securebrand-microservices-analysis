@@ -217,7 +217,7 @@ func TestClaimLiveOnly(t *testing.T) {
 	if err != nil || len(cs) != 1 || cs[0].Item.ContentID != "fb:comment:live" {
 		t.Fatalf("live-only claim: %d %v", len(cs), err)
 	}
-	more, err := s.ClaimThreads(LiveOnly(ctx), core.LaneBatch, core.RouteComment, []string{"fb:post:1"}, []int{10}, 10, time.Minute)
+	more, err := s.ClaimThreads(LiveOnly(ctx), core.LaneBatch, core.RouteComment, []string{"fb:post:1"}, []int{10}, 10, time.Minute, 0)
 	if err != nil || len(more) != 0 {
 		t.Fatalf("live-only top-up took %d (%v)", len(more), err)
 	}
