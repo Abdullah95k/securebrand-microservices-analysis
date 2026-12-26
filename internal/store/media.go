@@ -276,30 +276,40 @@ func (s *Store) ClaimMediaJobs(ctx context.Context, limit int, lease time.Durati
 			`+claim+`)
 		UPDATE analysis.media_jobs m SET lease_until = now() + make_interval(secs => $2), tries = m.tries + 1
 		FROM c WHERE m.media_id = c.media_id
-		RETURNING m.media_id, coalesce(m.owner_content_id, ''), m.platform, coalesce(m.source_id, ''), m.kind, m.bucket, m.key,
-		          coalesce(m.size_bytes, 0), coalesce(m.content_type, ''), coalesce(m.duration_ms, 0), coalesce(m.alt_text, ''),
-		          m.delete_after, m.ack_format, m.tries, coalesce(m.role, ''), coalesce(m.sha256, ''),
-		          m.attempt, m.received_at, coalesce(m.owner_kind, ''), m.history`, args...)
+		RETURNING `+mediaJobColumns, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []core.MediaJob
 	for rows.Next() {
-		var j core.MediaJob
-		// No deadline: NULL (pgx can't scan 'infinity' into a time.Time).
-		var del *time.Time
-		if err := rows.Scan(&j.MediaID, &j.OwnerContentID, &j.Platform, &j.SourceID, &j.Kind, &j.Bucket, &j.Key, &j.Size,
-			&j.ContentType, &j.DurationMS, &j.AltText, &del, &j.AckFormat, &j.Tries, &j.Role, &j.Sha256, &j.Attempt, &j.ReceivedAt,
-			&j.OwnerKind, &j.History); err != nil {
+		j, err := scanMediaJob(rows)
+		if err != nil {
 			return nil, err
-		}
-		if del != nil {
-			j.DeleteAfter = *del
 		}
 		out = append(out, j)
 	}
 	return out, rows.Err()
+}
+
+// mediaJobColumns are a job's (m) as scanMediaJob reads them.
+const mediaJobColumns = `m.media_id, coalesce(m.owner_content_id, ''), m.platform, coalesce(m.source_id, ''), m.kind, m.bucket, m.key,
+	coalesce(m.size_bytes, 0), coalesce(m.content_type, ''), coalesce(m.duration_ms, 0), coalesce(m.alt_text, ''),
+	m.delete_after, m.ack_format, m.tries, coalesce(m.role, ''), coalesce(m.sha256, ''),
+	m.attempt, m.received_at, coalesce(m.owner_kind, ''), m.history, m.batch_off`
+
+// scanMediaJob reads mediaJobColumns, and what the query has after them.
+func scanMediaJob(row pgx.Row, more ...any) (core.MediaJob, error) {
+	var j core.MediaJob
+	// No deadline: NULL (pgx can't scan 'infinity' into a time.Time).
+	var del *time.Time
+	err := row.Scan(append([]any{&j.MediaID, &j.OwnerContentID, &j.Platform, &j.SourceID, &j.Kind, &j.Bucket, &j.Key, &j.Size,
+		&j.ContentType, &j.DurationMS, &j.AltText, &del, &j.AckFormat, &j.Tries, &j.Role, &j.Sha256, &j.Attempt, &j.ReceivedAt,
+		&j.OwnerKind, &j.History, &j.BatchOff}, more...)...)
+	if del != nil {
+		j.DeleteAfter = *del
+	}
+	return j, err
 }
 
 // MediaResult is a finished media analysis.
@@ -336,8 +346,8 @@ func (s *Store) FinishMedia(ctx context.Context, r MediaResult) error {
 			return err
 		}
 		if r.SkipReason != "" {
-			if _, err := tx.Exec(ctx, `UPDATE analysis.media_jobs SET state = 'skipped', last_error = $2, done_at = now(), lease_until = NULL
-				WHERE media_id = $1`, j.MediaID, r.SkipReason); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE analysis.media_jobs SET state = 'skipped', last_error = $2, done_at = now(), lease_until = NULL,
+				batch_request = NULL, batch_context = NULL WHERE media_id = $1`, j.MediaID, r.SkipReason); err != nil {
 				return err
 			}
 			return ackTx(ctx, tx, j, r.Consumer, "skipped", r.SkipReason, "")
@@ -403,8 +413,8 @@ func (s *Store) FinishMedia(ctx context.Context, r MediaResult) error {
 				return err
 			}
 		}
-		if _, err := tx.Exec(ctx, `UPDATE analysis.media_jobs SET state = 'done', done_at = now(), lease_until = NULL, last_error = NULL
-			WHERE media_id = $1`, j.MediaID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE analysis.media_jobs SET state = 'done', done_at = now(), lease_until = NULL, last_error = NULL,
+			batch_request = NULL, batch_context = NULL WHERE media_id = $1`, j.MediaID); err != nil {
 			return err
 		}
 		// Published for media announced through the contract; results of
@@ -601,8 +611,8 @@ func (s *Store) FailMedia(ctx context.Context, j core.MediaJob, consumer, code, 
 				not_before = now() + make_interval(secs => least(1800, 30 * power(2, tries))) WHERE media_id = $1`, j.MediaID, detail)
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE analysis.media_jobs SET state = 'failed', lease_until = NULL, last_error = left($2, 500), done_at = now()
-			WHERE media_id = $1`, j.MediaID, detail); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE analysis.media_jobs SET state = 'failed', lease_until = NULL, last_error = left($2, 500), done_at = now(),
+			batch_request = NULL, batch_context = NULL WHERE media_id = $1`, j.MediaID, detail); err != nil {
 			return err
 		}
 		status := "failed_permanent"
@@ -641,12 +651,16 @@ func ackTx(ctx context.Context, tx pgx.Tx, j *core.MediaJob, consumer, status, r
 
 // MediaGone marks waiting jobs whose files were deleted from storage
 // (content.media.deleted.v1): there is nothing left to analyse, and no
-// acknowledgement is owed. It returns how many jobs it closed.
+// acknowledgement is owed. A picture in a batch the provider has accepted
+// isn't lost: its answer comes, so its job stays. It returns how many jobs
+// it closed.
 func (s *Store) MediaGone(ctx context.Context, gone []*core.MediaGone) (int, error) {
 	n := 0
 	for _, g := range gone {
 		tag, err := s.DB.Exec(ctx, `UPDATE analysis.media_jobs SET state = 'gone', lease_until = NULL, done_at = now(),
-			last_error = 'file deleted: ' || $2 WHERE media_id = $1 AND state = 'pending'`, g.MediaID, g.Reason)
+			last_error = 'file deleted: ' || $2 WHERE media_id = $1 AND state = 'pending' AND NOT EXISTS (
+				SELECT 1 FROM analysis.provider_requests r WHERE r.request_id = batch_request AND r.batch_id IS NOT NULL AND r.status = 'submitted')`,
+			g.MediaID, g.Reason)
 		if err != nil {
 			return n, err
 		}
@@ -752,9 +766,10 @@ func (s *Store) KurdishPosts(ctx context.Context, sourceID string, n int) (kurdi
 	return kurdish, posts, err
 }
 
-// PendingMedia counts media jobs waiting to be analysed, by kind.
+// PendingMedia counts media jobs waiting to be analysed, by kind; not the
+// pictures in a batch.
 func (s *Store) PendingMedia(ctx context.Context) (map[string]int64, error) {
-	rows, err := s.DB.Query(ctx, `SELECT kind, count(*) FROM analysis.media_jobs WHERE state = 'pending' GROUP BY kind`)
+	rows, err := s.DB.Query(ctx, `SELECT kind, count(*) FROM analysis.media_jobs WHERE state = 'pending' AND NOT `+mediaInBatch+` GROUP BY kind`)
 	if err != nil {
 		return nil, err
 	}
@@ -772,10 +787,10 @@ func (s *Store) PendingMedia(ctx context.Context) (map[string]int64, error) {
 }
 
 // TTLAtRisk counts pending media jobs within margin of their deletion, and
-// of them those not marked as history.
+// of them those not marked as history. A picture in a batch isn't at risk.
 func (s *Store) TTLAtRisk(ctx context.Context, margin time.Duration) (all, newer int64, err error) {
 	err = s.DB.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE NOT history) FROM analysis.media_jobs WHERE state = 'pending'
-		AND delete_after < now() + make_interval(secs => $1)`, margin.Seconds()).Scan(&all, &newer)
+		AND delete_after < now() + make_interval(secs => $1) AND NOT `+mediaInBatch, margin.Seconds()).Scan(&all, &newer)
 	return all, newer, err
 }
 
@@ -807,7 +822,7 @@ func (s *Store) MediaDeadlines(ctx context.Context, since time.Time, after time.
 			FROM analysis.media_jobs m
 			LEFT JOIN analysis.content_index i ON i.content_id = m.owner_content_id
 			LEFT JOIN analysis.comment_holds h ON h.content_id = m.owner_content_id
-			WHERE (m.state = 'pending' AND m.delete_after < now() + interval '12 hours')
+			WHERE (m.state = 'pending' AND m.delete_after < now() + interval '12 hours' AND NOT `+mediaInBatch+`)
 			   OR (m.done_at >= $1 AND (m.state = 'gone' OR (m.state = 'failed' AND m.last_error LIKE '%object not found%'))))
 		SELECT platform, due,
 		       CASE WHEN kind IS NULL OR kind NOT IN ('post', 'comment') THEN 'accounts and others'

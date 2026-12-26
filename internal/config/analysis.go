@@ -932,6 +932,7 @@ type AnalysisMedia struct {
 	DeadlineOld    bool          `koanf:"deadline_old"`
 	DeadlineShare  float64       `koanf:"deadline_share"`
 	DeadlineWithin time.Duration `koanf:"deadline_within"`
+	Batch          MediaBatch    `koanf:"batch"`
 	Video          VideoConfig   `koanf:"video"`
 	QR             QRConfig      `koanf:"qr"`
 	// Screenshots and NewsCards: optional questions in every image and
@@ -945,6 +946,27 @@ type AnalysisMedia struct {
 	// topic (inputs fb and fb-media).
 	FacebookResults FacebookResultsConfig `koanf:"facebook_results"`
 }
+
+// MediaBatch sends old posts' and comments' pictures through the provider's
+// batch API, at half the price and with answers within 24 hours. New ones,
+// accounts' own pictures and videos go in real time as ever. Batches already
+// sent are collected whether it is enabled or not.
+type MediaBatch struct {
+	Enabled bool `koanf:"enabled"`
+	// A batch is filled in a file on the scratch disk, and sent when it holds
+	// MaxRequests pictures or MaxBytes, or MaxWait after its first one.
+	MaxRequests int           `koanf:"max_requests"`
+	MaxBytes    int64         `koanf:"max_bytes"`
+	MaxWait     time.Duration `koanf:"max_wait"`
+	// MaxOpen: while this many batches are sent and not collected, no
+	// picture goes into another.
+	MaxOpen int `koanf:"max_open"`
+}
+
+// MediaBatchSending is the most time sending a batch of pictures takes, its
+// retries included. A request not sent batch.submit_lease after it was made
+// is closed, so a batch must be filled and sent within it.
+const MediaBatchSending = 9 * time.Minute
 
 // FacebookResultsConfig: fbs's own files' results on analysis.media.v1,
 // under the contract's IDs. Off, they stay in our database only. The owner's
@@ -1374,6 +1396,10 @@ func (a *Analysis) Validate() error {
 			c.SplitSeconds != 0 && (c.SplitSeconds < 20 || c.SplitSeconds > 35) {
 			errs = append(errs, errors.New("analysis.media.video.compare needs videos from 1 to 100, stop_after over 0 and at most 720h, timeout over 0 and at most 30m, and split_seconds 0 or from 20 to 35 when enabled"))
 		}
+	}
+	if b := a.Media.Batch; b.Enabled && (b.MaxRequests < 1 || b.MaxRequests > 10000 || b.MaxBytes < 1<<20 || b.MaxBytes > 200<<20 ||
+		b.MaxWait <= 0 || b.MaxWait+MediaBatchSending > a.Batch.SubmitLease || b.MaxOpen < 1) {
+		errs = append(errs, fmt.Errorf("analysis.media.batch needs max_requests from 1 to 10000, max_bytes from 1 MiB to 200 MiB, max_wait over 0 and at least %s below analysis.batch.submit_lease, and max_open >= 1 when enabled", MediaBatchSending))
 	}
 	if a.Media.RecentFirst < 0 || a.Media.DeadlineWithin < 0 || a.Media.DeadlineShare < 0 || a.Media.DeadlineShare > 1 {
 		errs = append(errs, errors.New("analysis.media.recent_first and deadline_within must be >= 0, deadline_share from 0 to 1"))

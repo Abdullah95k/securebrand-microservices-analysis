@@ -27,7 +27,7 @@ func registered(t *testing.T) map[string]bool {
 		AnalysisRefusals, AnalysisFollowUps, AnalysisDeduplicated, AnalysisDeadLetters, AnalysisQueueDepth, AnalysisQueueAge,
 		AnalysisSpentToday, AnalysisBudgetUSD, AnalysisBudgetPaused, AnalysisOpenBatches, AnalysisBatchLastPoll, AnalysisBatchLastCollect,
 		AnalysisMedia, AnalysisMediaAtRisk, AnalysisMediaAtRiskNew,
-		AnalysisMediaPending, AnalysisTranscriptions, AnalysisSTTDeferred, AnalysisTranscriptsCut, AnalysisSpeechPieces, AnalysisKurdishVideos,
+		AnalysisMediaPending, AnalysisMediaBatches, AnalysisMediaInBatch, AnalysisTranscriptions, AnalysisSTTDeferred, AnalysisTranscriptsCut, AnalysisSpeechPieces, AnalysisKurdishVideos,
 		AnalysisOutboxBacklog, AnalysisPublished, AnalysisPublishFailed, AnalysisOutboxHeld, AnalysisErasures, AnalysisRollupDays, AnalysisRateFallback,
 		AnalysisErasureAnswer, AnalysisErasureUnansw, AnalysisErasuresWait, AnalysisErasureRepl,
 		AnalysisClientSources, AnalysisClientSourcesBehind,

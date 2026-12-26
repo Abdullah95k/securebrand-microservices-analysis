@@ -109,6 +109,8 @@ type Worker struct {
 	// a bucket, and analysis.faces in Postgres).
 	Faces FaceFinder
 	Crops Crops
+	// batches holds the batch of old posts' pictures being filled (batch.go).
+	batches batches
 }
 
 // errSTTBusy: every speech-to-text slot is taken; the video goes back to
@@ -387,6 +389,7 @@ func (w *Worker) Run(ctx context.Context) error {
 	}
 	// While the queue is empty one worker polls, less and less often up to
 	// media.idle_poll (run.Idle): the database is shared.
+	batches := w.runBatches(ctx)
 	idle := &run.Idle{Min: w.Cfg.Poll, Max: w.Cfg.IdlePoll}
 	if idle.Min <= 0 {
 		idle.Min = time.Second
@@ -409,6 +412,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		}()
 	}
 	wg.Wait()
+	batches()
 	w.compares.Wait()
 	return nil
 }
@@ -559,6 +563,10 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 		res, asked, err = w.analyse(ctx, j, &sound)
 	}
 	if err != nil {
+		if errors.Is(err, errBatched) || errors.Is(err, errNotBatched) {
+			// In a batch, its job stays leased until the answer is stored.
+			return
+		}
 		if ctx.Err() != nil {
 			// Shutting down: the job was cut, not failed. It comes back
 			// without losing a try (the TTL still applies).
@@ -602,6 +610,13 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 			// Not a failure either: live files keep the rest of the cap.
 			ametrics.Media.WithLabelValues(j.Kind, "history_waits").Inc()
 			if rerr := w.P.Store.ReleaseMedia(context.WithoutCancel(ctx), j.MediaID, historyRetryAfter); rerr != nil {
+				slog.Error("analysis: media job not released", "media", j.MediaID, "err", rerr)
+			}
+			return
+		}
+		if wait := (*batchWait)(nil); errors.As(err, &wait) {
+			ametrics.Media.WithLabelValues(j.Kind, wait.Outcome).Inc()
+			if rerr := w.P.Store.ReleaseMedia(context.WithoutCancel(ctx), j.MediaID, wait.For); rerr != nil {
 				slog.Error("analysis: media job not released", "media", j.MediaID, "err", rerr)
 			}
 			return
@@ -774,6 +789,15 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 	} else if waits {
 		return nil, provider.Request{}, w.facesMeanwhile(ctx, j, errHistory)
 	}
+	// An old post's picture goes into a batch, at half the price.
+	batch := w.inBatch(route, rc, j, owner)
+	if batch {
+		if wait, err := w.batchWaits(ctx, j); err != nil {
+			return nil, provider.Request{}, err
+		} else if wait != nil {
+			return nil, provider.Request{}, w.facesMeanwhile(ctx, j, wait)
+		}
+	}
 	// A video without the platform's captions needs speech-to-text: it
 	// takes a slot before the file is fetched, so a busy server sends it
 	// back to the queue before any work is done.
@@ -901,7 +925,11 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 	if transcript != "" {
 		spoken = len(transcript)
 	}
-	est := w.P.Pricing.Estimate(rc.Model, len(system), len(postText)+spoken, len(images), 250, false).HitUSD + speechCost
+	price := w.P.Pricing.Estimate(rc.Model, len(system), len(postText)+spoken, len(images), 250, batch)
+	if batch {
+		price = w.batchPrice(ctx, route, price)
+	}
+	est := price.HitUSD + speechCost
 	if ok, err := w.P.Budget.Allow(ctx, route, est, false); err != nil || !ok {
 		if err == nil {
 			err = errBudget
@@ -995,6 +1023,9 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 		Effort:     rc.Effort,
 		Thinking:   rc.Thinking,
 	}
+	if batch {
+		return nil, provider.Request{}, w.addToBatch(ctx, j, rc, req, price, codes)
+	}
 	resp, prov, model, fallback, err := w.call(ctx, route, rc, req)
 	if err != nil {
 		return nil, provider.Request{}, err
@@ -1006,13 +1037,10 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 		return &store.MediaResult{Job: j, Consumer: w.Cfg.Consumer, SkipReason: "refused:" + model}, req, nil
 	}
 	tax := w.P.Taxonomy()
-	mr, problems, err := prompt.ParseMedia(resp.Text, tax, reg)
+	mr, err := w.described(j, route, resp.Text, codes)
 	if err != nil {
 		return nil, provider.Request{}, err
 	}
-	ownCards(j, &mr)
-	countCards(route, &mr, problems.Dropped)
-	mr.QRCodes = codes
 	mr.Transcript, mr.TranscriptCut, mr.TranscriptPieces = transcript, transcriptCut, pieces
 	if transcript != "" {
 		// The contract wants both with every transcript: "und"
@@ -1028,12 +1056,25 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 		}
 		ametrics.KurdishVideos.WithLabelValues(kurdish, outcome).Inc()
 	}
-	mr.Topics = pipelineTopics(mr.Topics, mr.Entities)
 	parts := w.P.MediaParts()
 	return &store.MediaResult{Job: j, Result: mr, OwnerTime: ownerAt, Consumer: w.Cfg.Consumer, CostUSD: cost + speechCost,
 		Prov: core.Provenance{Provider: prov, Model: model, PromptVersion: parts.PromptVersion(), TaxonomyVersion: tax.Version,
 			SchemaVersion: parts.SchemaVersion(), Route: route, Lane: core.LaneRealtime, Fallback: fallback, AnalyzedAt: time.Now().UTC(),
 			RequestID: req.ID}}, req, nil
+}
+
+// described reads the model's answer about a file, with the QR codes found in
+// it here.
+func (w *Worker) described(j core.MediaJob, route, answer string, codes []core.QRCode) (core.MediaResult, error) {
+	mr, problems, err := prompt.ParseMedia(answer, w.P.Taxonomy(), w.P.Entities())
+	if err != nil {
+		return mr, err
+	}
+	ownCards(j, &mr)
+	countCards(route, &mr, problems.Dropped)
+	mr.QRCodes = codes
+	mr.Topics = pipelineTopics(mr.Topics, mr.Entities)
+	return mr, nil
 }
 
 var errBudget = errors.New("media: daily budget reached")
@@ -1198,11 +1239,21 @@ func (w *Worker) record(ctx context.Context, id, route, prov, model string, fall
 		slog.Warn("analysis: media request not recorded", "err", err)
 		return
 	}
-	if _, err := w.P.Store.WriteResults(ctx, nil, store.RequestOutcome{ID: rid, Provider: prov, Model: model, Fallback: fallback,
-		Usage:   [4]int{resp.Usage.InputTokens, resp.Usage.OutputTokens, resp.Usage.CacheReadTokens, resp.Usage.CacheWriteTokens},
-		CostUSD: cost, LatencyMS: int(resp.Latency.Milliseconds())}); err != nil {
+	if err := w.closeRequest(ctx, rid, prov, model, fallback, resp, cost); err != nil {
 		slog.Warn("analysis: media request not closed", "err", err)
 	}
+	countCost(route, model, resp, cost)
+}
+
+// closeRequest records a request's answer: its tokens and what it cost.
+func (w *Worker) closeRequest(ctx context.Context, id uuid.UUID, prov, model string, fallback bool, resp *provider.Response, cost float64) error {
+	_, err := w.P.Store.WriteResults(ctx, nil, store.RequestOutcome{ID: id, Provider: prov, Model: model, Fallback: fallback,
+		Usage:   [4]int{resp.Usage.InputTokens, resp.Usage.OutputTokens, resp.Usage.CacheReadTokens, resp.Usage.CacheWriteTokens},
+		CostUSD: cost, LatencyMS: int(resp.Latency.Milliseconds())})
+	return err
+}
+
+func countCost(route, model string, resp *provider.Response, cost float64) {
 	ametrics.CostUSD.WithLabelValues(model, route).Add(cost)
 	ametrics.Tokens.WithLabelValues(model, route, "input").Add(float64(resp.Usage.InputTokens))
 	ametrics.Tokens.WithLabelValues(model, route, "output").Add(float64(resp.Usage.OutputTokens))

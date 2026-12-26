@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +42,9 @@ type Provider struct {
 	// Unfinished, when set, makes BatchDone report the batches it matches
 	// as still running.
 	Unfinished func(id string) bool
+	// Submitting, when set, runs before a batch file is taken; a non-nil
+	// error is returned instead.
+	Submitting func(size int64, requests int) error
 
 	mu      sync.Mutex
 	batches map[string][]provider.Request
@@ -300,6 +304,24 @@ func (p *Provider) SubmitBatch(_ context.Context, reqs []provider.Request) (stri
 	id := fmt.Sprintf("fakebatch_%d", p.seq)
 	p.batches[id] = append([]provider.Request(nil), reqs...)
 	return id, nil
+}
+
+// NewBatchFile starts a batch in a file; it is done as soon as it is sent.
+func (p *Provider) NewBatchFile(dir string) (*provider.BatchFile, error) {
+	return provider.NewBatchFile(dir, "[", "]",
+		func(req provider.Request) ([]byte, error) { return json.Marshal(req) },
+		func(ctx context.Context, body io.Reader, size int64, requests int) (string, error) {
+			if p.Submitting != nil {
+				if err := p.Submitting(size, requests); err != nil {
+					return "", err
+				}
+			}
+			var reqs []provider.Request
+			if err := json.NewDecoder(body).Decode(&reqs); err != nil {
+				return "", fmt.Errorf("fake: batch file: %w", err)
+			}
+			return p.SubmitBatch(ctx, reqs)
+		})
 }
 
 // BatchDone is true for known batches, unless Unfinished says otherwise.

@@ -118,6 +118,38 @@ func TestMediaRecentFirst(t *testing.T) {
 	}
 }
 
+// TestMediaBatchConfig: batches of old pictures are off by default with
+// values that hold once they are on, and a batch must be filled and sent
+// before its requests would be closed as not sent.
+func TestMediaBatchConfig(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := c.Analysis.Media.Batch
+	if b != (MediaBatch{MaxRequests: 500, MaxBytes: 64 << 20, MaxWait: 5 * time.Minute, MaxOpen: 30}) {
+		t.Fatalf("defaults %+v", b)
+	}
+	for name, edit := range map[string]func(*MediaBatch){
+		"":                func(*MediaBatch) {},
+		"no pictures":     func(b *MediaBatch) { b.MaxRequests = 0 },
+		"too many":        func(b *MediaBatch) { b.MaxRequests = 10001 },
+		"too few bytes":   func(b *MediaBatch) { b.MaxBytes = 1000 },
+		"too many bytes":  func(b *MediaBatch) { b.MaxBytes = 256 << 20 },
+		"never sent":      func(b *MediaBatch) { b.MaxWait = 0 },
+		"sent too late":   func(b *MediaBatch) { b.MaxWait = 7 * time.Minute },
+		"no batch at all": func(b *MediaBatch) { b.MaxOpen = 0 },
+	} {
+		m := b
+		m.Enabled = true
+		edit(&m)
+		c.Analysis.Media.Batch = m
+		if err := c.Validate(); (err == nil) != (name == "") {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+}
+
 // analysis.media.compare (D-108): off by default; on, it asks a server of
 // our own only, never a paid service, about 1,000 images at most.
 func TestMediaCompare(t *testing.T) {

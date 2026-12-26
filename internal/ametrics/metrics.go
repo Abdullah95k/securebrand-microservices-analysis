@@ -43,6 +43,8 @@ var (
 	MediaAtRisk       = metrics.AnalysisMediaAtRisk
 	MediaAtRiskNew    = metrics.AnalysisMediaAtRiskNew
 	MediaPending      = metrics.AnalysisMediaPending
+	MediaBatches      = metrics.AnalysisMediaBatches
+	MediaInBatch      = metrics.AnalysisMediaInBatch
 	QRFiles           = metrics.AnalysisQRFiles
 	FBResults         = metrics.AnalysisFBResults
 	FBWaiting         = metrics.AnalysisFBWaiting

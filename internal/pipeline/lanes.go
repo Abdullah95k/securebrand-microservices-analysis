@@ -658,7 +658,37 @@ const (
 // polls before it is tried again.
 const failedHold = 10 * time.Minute
 
-// PollBatches checks up to pollMax open batches, those checked longest ago
+// BatchKind is how the batches of one kind are collected: the text lanes'
+// here, the media worker's of pictures.
+type BatchKind struct {
+	// Claim leases open batches of the kind to look at, those checked
+	// longest ago first.
+	Claim func(ctx context.Context, limit int, lease time.Duration) ([]store.OpenBatch, error)
+	// Result stores one result. One handled already does nothing.
+	Result func(ctx context.Context, r provider.BatchResult) error
+	// Missing closes a request the finished batch gave no result for.
+	Missing func(ctx context.Context, request uuid.UUID) error
+	// Collected, when set, runs after each batch collected.
+	Collected func()
+	// WaitForAPI: a batch whose provider has no batch API configured now
+	// waits until it has one again, rather than being closed as failed.
+	WaitForAPI bool
+}
+
+// PollBatches collects the finished batches of the text lanes.
+func (p *Pipeline) PollBatches(ctx context.Context) error {
+	ametrics.BatchLastPoll.SetToCurrentTime()
+	if n, err := p.Store.OpenBatchCount(ctx); err == nil {
+		ametrics.OpenBatches.Set(float64(n))
+	}
+	return p.CollectBatches(ctx, BatchKind{Claim: p.Store.ClaimOpenBatches, Result: p.collectOne,
+		Missing: func(ctx context.Context, id uuid.UUID) error {
+			return p.Store.FailRequest(ctx, id, "no result in batch", p.Cfg.Limits.MaxAttempts)
+		},
+		Collected: ametrics.BatchLastCollect.SetToCurrentTime})
+}
+
+// CollectBatches checks up to pollMax open batches, those checked longest ago
 // first (ClaimOpenBatches), and collects the finished ones. Each is claimed
 // as it is checked, so the lease covers its own collection; the ones not
 // finished go back when the poll ends, behind the others, so the next poll
@@ -667,15 +697,11 @@ const failedHold = 10 * time.Minute
 // the provider, about twenty newer batches that had ended waited for hours.
 // One whose collection fails is held back for failedHold, so the others
 // are collected meanwhile.
-func (p *Pipeline) PollBatches(ctx context.Context) error {
-	ametrics.BatchLastPoll.SetToCurrentTime()
-	if n, err := p.Store.OpenBatchCount(ctx); err == nil {
-		ametrics.OpenBatches.Set(float64(n))
-	}
+func (p *Pipeline) CollectBatches(ctx context.Context, kind BatchKind) error {
 	var errs []error
 	var waiting []string
 	for range pollMax {
-		open, err := p.Store.ClaimOpenBatches(ctx, 1, collectLease)
+		open, err := kind.Claim(ctx, 1, collectLease)
 		if err != nil {
 			errs = append(errs, err)
 			break
@@ -685,7 +711,7 @@ func (p *Pipeline) PollBatches(ctx context.Context) error {
 		}
 		b := open[0]
 		cctx, cancel := context.WithTimeout(ctx, collectTimeout)
-		done, err := p.collect(cctx, b)
+		done, err := p.collect(cctx, kind, b)
 		cancel()
 		switch {
 		case err != nil:
@@ -695,8 +721,8 @@ func (p *Pipeline) PollBatches(ctx context.Context) error {
 			}
 		case !done:
 			waiting = append(waiting, b.ID)
-		default:
-			ametrics.BatchLastCollect.SetToCurrentTime()
+		case kind.Collected != nil:
+			kind.Collected()
 		}
 	}
 	for _, id := range waiting {
@@ -722,8 +748,11 @@ const progressEvery = 250
 // A result that can't be stored is left for the next try (its request
 // stays submitted; one stored already is skipped then), the others are
 // stored, and the batch ends only once every result is stored.
-func (p *Pipeline) collect(ctx context.Context, b store.OpenBatch) (bool, error) {
+func (p *Pipeline) collect(ctx context.Context, kind BatchKind, b store.OpenBatch) (bool, error) {
 	batcher, ok := p.Providers.Batcher(b.Provider)
+	if !ok && kind.WaitForAPI {
+		return false, fmt.Errorf("provider %s has no batch API configured", b.Provider)
+	}
 	if !ok {
 		return true, p.Store.EndBatch(ctx, b.ID, "failed", "provider "+b.Provider+" has no batch API configured")
 	}
@@ -765,7 +794,7 @@ func (p *Pipeline) collect(ctx context.Context, b store.OpenBatch) (bool, error)
 				next++
 				mu.Unlock()
 				rctx, cancel := context.WithTimeout(ctx, resultTimeout)
-				err := p.collectOne(rctx, r)
+				err := kind.Result(rctx, r)
 				cancel()
 				mu.Lock()
 				tried++
@@ -799,7 +828,7 @@ func (p *Pipeline) collect(ctx context.Context, b store.OpenBatch) (bool, error)
 		return true, fmt.Errorf("requests without a result: %w", err)
 	}
 	for _, id := range stale {
-		if err := p.Store.FailRequest(ctx, id, "no result in batch", p.Cfg.Limits.MaxAttempts); err != nil {
+		if err := kind.Missing(ctx, id); err != nil {
 			return true, fmt.Errorf("request %s without a result: %w", id, err)
 		}
 	}
@@ -808,6 +837,7 @@ func (p *Pipeline) collect(ctx context.Context, b store.OpenBatch) (bool, error)
 	return true, p.Store.EndBatch(ctx, b.ID, "ended", "")
 }
 
+// collectOne stores the result of a text request.
 func (p *Pipeline) collectOne(ctx context.Context, r provider.BatchResult) error {
 	id, err := uuid.Parse(r.ID)
 	if err != nil {

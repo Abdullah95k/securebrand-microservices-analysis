@@ -546,17 +546,23 @@ type RequestRow struct {
 // StartRequest records a provider request and ties its queue entries to it.
 func (s *Store) StartRequest(ctx context.Context, r RequestRow) error {
 	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO analysis.provider_requests (request_id, batch_id, route, lane, provider, model,
-			items, content_ids, input_hashes, status, fallback, est_cost_usd, est_max_usd, old_line)
-			VALUES ($1, NULLIF($2,''), $3, $4, $5, $6, $7, $8, $9, 'submitted', $10, $11, $12, $13)`,
-			r.ID, r.BatchID, r.Route, r.Lane, r.Provider, r.Model, len(r.ContentIDs), r.ContentIDs, r.InputHashes, r.Fallback,
-			r.EstCostUSD, max(r.EstMaxUSD, r.EstCostUSD), r.OldLine); err != nil {
+		if err := insertRequest(ctx, tx, r); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `UPDATE analysis.analysis_queue SET request_id = $1 WHERE content_id = ANY($2) AND route = $3`,
 			r.ID, r.ContentIDs, r.Route)
 		return err
 	})
+}
+
+// insertRequest records a provider request.
+func insertRequest(ctx context.Context, tx pgx.Tx, r RequestRow) error {
+	_, err := tx.Exec(ctx, `INSERT INTO analysis.provider_requests (request_id, batch_id, route, lane, provider, model,
+		items, content_ids, input_hashes, status, fallback, est_cost_usd, est_max_usd, old_line)
+		VALUES ($1, NULLIF($2,''), $3, $4, $5, $6, $7, $8, $9, 'submitted', $10, $11, $12, $13)`,
+		r.ID, r.BatchID, r.Route, r.Lane, r.Provider, r.Model, len(r.ContentIDs), r.ContentIDs, r.InputHashes, r.Fallback,
+		r.EstCostUSD, max(r.EstMaxUSD, r.EstCostUSD), r.OldLine)
+	return err
 }
 
 // SetBatchID records the provider batch of submitted requests, and leases
@@ -888,7 +894,7 @@ type OpenBatch struct {
 	SubmittedAt                time.Time
 }
 
-// OpenBatchCount is how many provider batches are in progress.
+// OpenBatchCount is how many provider batches of text are in progress.
 func (s *Store) OpenBatchCount(ctx context.Context) (int64, error) {
 	var n int64
 	err := s.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.provider_batches WHERE status = 'in_progress'`).Scan(&n)
@@ -903,8 +909,14 @@ func (s *Store) OpenBatchCount(ctx context.Context) (int64, error) {
 // ten oldest each time, still running at the provider, and the newer
 // batches that had ended were never checked.
 func (s *Store) ClaimOpenBatches(ctx context.Context, limit int, lease time.Duration) ([]OpenBatch, error) {
+	return s.claimBatches(ctx, "in_progress", limit, lease)
+}
+
+// claimBatches is ClaimOpenBatches for the batches of a status (one of this
+// package's own words).
+func (s *Store) claimBatches(ctx context.Context, status string, limit int, lease time.Duration) ([]OpenBatch, error) {
 	rows, err := s.DB.Query(ctx, `
-		WITH c AS (SELECT batch_id FROM analysis.provider_batches WHERE status = 'in_progress'
+		WITH c AS (SELECT batch_id FROM analysis.provider_batches WHERE status = '`+status+`'
 		           AND (lease_until IS NULL OR lease_until < now()) ORDER BY lease_until NULLS FIRST, submitted_at
 		           LIMIT $1 FOR UPDATE SKIP LOCKED)
 		UPDATE analysis.provider_batches b SET lease_until = now() + make_interval(secs => $2)
@@ -944,7 +956,7 @@ func (s *Store) RecentBatches(ctx context.Context, since time.Time) ([]BatchInfo
 			count(r.request_id) FILTER (WHERE r.status = 'done'),
 			count(r.request_id) FILTER (WHERE r.status = 'failed')
 		FROM analysis.provider_batches b LEFT JOIN analysis.provider_requests r ON r.batch_id = b.batch_id
-		WHERE b.status = 'in_progress' OR b.submitted_at >= $1
+		WHERE b.status IN ('in_progress', '`+mediaBatchOpen+`') OR b.submitted_at >= $1
 		GROUP BY b.batch_id ORDER BY b.submitted_at`, since)
 	if err != nil {
 		return nil, err

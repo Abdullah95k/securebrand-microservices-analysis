@@ -71,7 +71,8 @@ func (s *Store) RecordedErasure(ctx context.Context, requestID string) (Recorded
 
 // ackPendingMedia acknowledges and closes pending media jobs matching where.
 func (s *Store) ackPendingMedia(ctx context.Context, tx pgx.Tx, where string, arg any, consumer string) error {
-	rows, err := tx.Query(ctx, `UPDATE analysis.media_jobs SET state = 'skipped', last_error = 'erased', done_at = now(), lease_until = NULL
+	rows, err := tx.Query(ctx, `UPDATE analysis.media_jobs SET state = 'skipped', last_error = 'erased', done_at = now(), lease_until = NULL,
+			batch_request = NULL, batch_context = NULL
 		WHERE state = 'pending' AND `+where+` RETURNING media_id, ack_format`, arg)
 	if err != nil {
 		return err
