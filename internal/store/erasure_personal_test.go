@@ -614,7 +614,7 @@ func TestFirstWriterMigration(t *testing.T) {
 	if n := count(t, s, `SELECT count(*) FROM analysis.replaced_writers`); n != 3 {
 		t.Fatalf("%d replaced writers kept, want 3", n)
 	}
-	migrateTo(t, s, 62) // what an erasure needs today
+	migrateTo(t, s, 69) // what an erasure needs today
 	// Erased, no ID of the person stays; the others' rows do.
 	if _, err := s.ErasePersonal(ctx, core.PersonalErasure{RequestID: "r1", Subject: "account", SubjectID: "fb:account:pfbidA", Platform: "facebook",
 		ReplacementID: "fb:account:erased:r1", OrderRef: "D-098/r1", RequestedAt: at}, "analysis"); err != nil {

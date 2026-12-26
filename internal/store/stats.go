@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 )
 
@@ -56,6 +58,9 @@ type PlatformStats struct {
 	// sample (never stored), files of pages and accounts (their owner is no
 	// post), and files past their wait.
 	PendingPast, Pending12h, Pending24h, Pending48h, PendingLater, PendingForPost, PendingWithoutPost int64
+	// MediaInBatch are the pictures in a batch now, waiting for its answer;
+	// not among the pending ones above.
+	MediaInBatch int64
 }
 
 // MediaWait is analysis.media.owner_wait and owner_margin: a file waits
@@ -316,7 +321,7 @@ func (s *Store) PlatformCounts(ctx context.Context, since time.Time, recent time
 			       AND now() < least(m.received_at + make_interval(secs => $3::float8),
 			                         coalesce(m.delete_after - make_interval(secs => $4::float8), 'infinity'::timestamptz)) AS waits
 			FROM analysis.media_jobs m LEFT JOIN analysis.content_index i ON i.content_id = m.owner_content_id
-			WHERE m.state = 'pending' AND $1::timestamptz IS NOT NULL)
+			WHERE m.state = 'pending' AND NOT `+mediaInBatch+` AND $1::timestamptz IS NOT NULL)
 		SELECT platform,
 			count(*) FILTER (WHERE delete_after < now()),
 			count(*) FILTER (WHERE delete_after >= now() AND delete_after < now() + interval '12 hours'),
@@ -342,6 +347,17 @@ func (s *Store) PlatformCounts(ctx context.Context, since time.Time, recent time
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
+		return PlatformReport{}, err
+	}
+	// Those whose picture is in a batch, which wait for its answer.
+	rows, err = s.DB.Query(ctx, `SELECT platform, count(*) FROM analysis.media_jobs
+		WHERE state = 'pending' AND `+mediaInBatch+` GROUP BY 1`)
+	if err != nil {
+		return PlatformReport{}, err
+	}
+	var in string
+	var pictures int64
+	if _, err := pgx.ForEachRow(rows, []any{&in, &pictures}, func() error { get(in).MediaInBatch = pictures; return nil }); err != nil {
 		return PlatformReport{}, err
 	}
 

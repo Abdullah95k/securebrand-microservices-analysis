@@ -6,8 +6,11 @@ package anthropic
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"time"
 
@@ -164,28 +167,62 @@ func classify(err error) error {
 	return &provider.Error{Retryable: !errors.Is(err, context.Canceled), Err: err}
 }
 
+// batchRequest is one request of a Message Batch; its ID becomes the custom
+// ID.
+func batchRequest(req provider.Request) sdk.MessageBatchNewParamsRequest {
+	b := build(req)
+	return sdk.MessageBatchNewParamsRequest{
+		CustomID: req.ID,
+		Params: sdk.MessageBatchNewParamsRequestParams{
+			Model:        req.Model,
+			MaxTokens:    maxTokens(req),
+			System:       b.system,
+			Messages:     b.messages,
+			OutputConfig: b.output,
+			Thinking:     b.thinking,
+		},
+	}
+}
+
 // SubmitBatch creates a Message Batch; request ids become custom ids.
 func (p *Provider) SubmitBatch(ctx context.Context, reqs []provider.Request) (string, error) {
 	items := make([]sdk.MessageBatchNewParamsRequest, len(reqs))
 	for i, req := range reqs {
-		b := build(req)
-		items[i] = sdk.MessageBatchNewParamsRequest{
-			CustomID: req.ID,
-			Params: sdk.MessageBatchNewParamsRequestParams{
-				Model:        req.Model,
-				MaxTokens:    maxTokens(req),
-				System:       b.system,
-				Messages:     b.messages,
-				OutputConfig: b.output,
-				Thinking:     b.thinking,
-			},
-		}
+		items[i] = batchRequest(req)
 	}
 	batch, err := p.client.Messages.Batches.New(ctx, sdk.MessageBatchNewParams{Requests: items})
 	if err != nil {
 		return "", classify(err)
 	}
 	return batch.ID, nil
+}
+
+// uploadTimeout bounds one attempt to send a batch from its file, which is
+// far larger than what the client's own timeout is made for.
+const uploadTimeout = 2 * time.Minute
+
+// NewBatchFile starts a Message Batch in a file: the same body as
+// SubmitBatch's, streamed from disk when it is sent. The client doesn't
+// retry it (the caller does, from the file's start).
+func (p *Provider) NewBatchFile(dir string) (*provider.BatchFile, error) {
+	return provider.NewBatchFile(dir, `{"requests":[`, `]}`,
+		func(req provider.Request) ([]byte, error) { return json.Marshal(batchRequest(req)) },
+		func(ctx context.Context, body io.Reader, size int64, _ int) (string, error) {
+			var batch sdk.MessageBatch
+			err := p.client.Post(ctx, "v1/messages/batches", body, &batch, option.WithMaxRetries(0), option.WithRequestTimeout(uploadTimeout),
+				// The body's length is known: sent as such, not in chunks.
+				option.WithMiddleware(func(r *http.Request, next option.MiddlewareNext) (*http.Response, error) {
+					r.ContentLength = size
+					return next(r)
+				}))
+			if err != nil {
+				return "", classify(err)
+			}
+			if batch.ID == "" {
+				return "", &provider.Error{Retryable: true, Err: errors.New("batch created without an ID")}
+			}
+			return batch.ID, nil
+		})
 }
 
 // BatchStatus reports the batch's processing status and request counts.

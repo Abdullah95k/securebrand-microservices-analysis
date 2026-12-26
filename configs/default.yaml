@@ -608,6 +608,24 @@ analysis:
     # which otherwise come after all new ones, also in their last hours. For
     # days with money for more than what is new.
     deadline_old: false
+    # Old posts' and comments' pictures (history) through the provider's batch
+    # API: half the price, the answer within 24 hours, mostly within one. New
+    # posts' pictures, accounts' own and all videos go in real time as ever.
+    # A batch is filled in a file on the scratch disk (/tmp), never in memory,
+    # and sent when it holds max_requests pictures or max_bytes, or max_wait
+    # after its first one; no picture goes into another while max_open are
+    # sent and not collected. A picture is safe from its collector's deletion
+    # once its batch is accepted, and acknowledged once its result is stored.
+    # Off: nothing new goes into a batch, and those sent are still collected.
+    # Half price holds as far as the prompt is read from the cache: in batches
+    # that is best effort. With fewer than about 6 in 10 reads a batch costs
+    # as much as real time: see the cost by lane in `sb-analysis stats`.
+    batch:
+      enabled: false
+      max_requests: 500
+      max_bytes: 67108864  # 64 MiB: about 250 pictures at image_max_side 1024
+      max_wait: 5m
+      max_open: 30
     # QR codes in images and videos (the owner's D-109), read here by a
     # library: no AI, no cost, and no link is opened. Published in
     # MediaAnalysis.qr_codes (contracts v1.14.0). A Wi-Fi password, a login

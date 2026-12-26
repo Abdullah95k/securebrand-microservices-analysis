@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -19,14 +20,16 @@ type fakeAPI struct {
 	mu     sync.Mutex
 	bodies []map[string]any
 	paths  []string
-	status int
-	stop   string
+	// lengths are the requests' announced body lengths (-1: not announced).
+	lengths []int64
+	status  int
+	stop    string
 }
 
 func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.paths = append(f.paths, r.Method+" "+r.URL.Path)
+	f.paths, f.lengths = append(f.paths, r.Method+" "+r.URL.Path), append(f.lengths, r.ContentLength)
 	// SDK v2 sends the key as a bearer token (older versions: X-Api-Key).
 	if r.Header.Get("Authorization") != "Bearer test-key" && r.Header.Get("X-Api-Key") != "test-key" {
 		http.Error(w, `{"type":"error","error":{"type":"authentication_error","message":"bad key"}}`, http.StatusUnauthorized)
@@ -188,5 +191,43 @@ func TestBatchFlow(t *testing.T) {
 	}
 	if res[1].Err == nil || !provider.Retryable(res[1].Err) || res[2].Err == nil {
 		t.Fatalf("errored/expired %+v %+v", res[1], res[2])
+	}
+}
+
+// TestBatchFromFile: a batch sent from a file is the one SubmitBatch sends,
+// with its length announced; after an overload it can be sent again.
+func TestBatchFromFile(t *testing.T) {
+	p, api := newTest(t)
+	ctx := context.Background()
+	r2 := req("claude-haiku-5-5", "off")
+	r2.ID, r2.User = "r2", `"quoted" <b>نص</b>`
+	reqs := []provider.Request{req("claude-haiku-5-5", "off"), r2}
+	if _, err := p.SubmitBatch(ctx, reqs); err != nil {
+		t.Fatal(err)
+	}
+	f, err := p.NewBatchFile(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	for _, r := range reqs {
+		if err := f.Add(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	api.status = 529
+	if _, err := f.Submit(ctx); !provider.Retryable(err) {
+		t.Fatalf("529 must be retryable: %v", err)
+	}
+	api.status = 0
+	id, err := f.Submit(ctx)
+	if err != nil || id != "msgbatch_1" {
+		t.Fatalf("submit %s %v", id, err)
+	}
+	if len(api.bodies) != 2 || !reflect.DeepEqual(api.bodies[0], api.bodies[1]) {
+		t.Fatalf("the file's batch differs:\n%v\n%v", api.bodies[0], api.bodies[len(api.bodies)-1])
+	}
+	if n := api.lengths[len(api.lengths)-1]; n < f.Size() {
+		t.Fatalf("announced %d bytes of at least %d", n, f.Size())
 	}
 }

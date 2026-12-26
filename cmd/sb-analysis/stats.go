@@ -150,6 +150,9 @@ func printStats(w io.Writer, r store.PlatformReport, since time.Duration) error 
 				"%d waiting for their post or comment, %d going ahead without it (comments outside the sample, pages' and accounts' files, waits ended)\n",
 				p.PendingPast, p.Pending12h, p.Pending24h, p.Pending48h, p.PendingLater, p.PendingForPost, p.PendingWithoutPost)
 		}
+		if p.MediaInBatch > 0 {
+			fmt.Fprintf(&b, "  %d old posts' pictures in a batch, waiting for its answer (not among the pending ones)\n", p.MediaInBatch)
+		}
 		if m := r.MediaDue[p.Platform]; len(m) > 0 {
 			fmt.Fprintf(&b, "  due within 12 h or past it, files of: %s\n", countsByCount(m))
 		}

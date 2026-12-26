@@ -252,6 +252,9 @@ type MediaJob struct {
 	// History: marked as the file of an old post or comment (IsHistory),
 	// which goes after those of new ones (set when claimed).
 	History bool
+	// BatchOff: a batch gave no usable answer for this picture, so it goes
+	// alone, in real time (set when claimed).
+	BatchOff bool
 }
 
 // Media acknowledgement formats.

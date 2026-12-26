@@ -579,6 +579,12 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 		  AND `+fmt.Sprintf(mediaAuthor, "m.owner_content_id", "m.source_id")+` = $3`, media, ids, rep); err != nil {
 		return nil, err
 	}
+	// And those of its pictures in a batch now, whose results come later.
+	if err := exec("", `UPDATE analysis.media_jobs m SET batch_context = m.batch_context - 'codes'
+		WHERE m.batch_request IS NOT NULL AND m.batch_context ? 'codes'
+		  AND `+fmt.Sprintf(mediaAuthor, "m.owner_content_id", "m.source_id")+` = $1`, rep); err != nil {
+		return nil, err
+	}
 	if stats["republished_media"], err = s.republishMedia(ctx, tx, media, ids); err != nil {
 		return nil, err
 	}
