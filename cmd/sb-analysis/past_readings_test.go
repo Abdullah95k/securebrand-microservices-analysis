@@ -85,3 +85,54 @@ func TestPastCopy(t *testing.T) {
 	}
 	has(run(false), "fb comment: 1, taken 0") // once more changes nothing
 }
+
+// TestPastNames: the names are counted first and brought back only when told
+// to; no name and no ID is printed.
+func TestPastNames(t *testing.T) {
+	db := testenv.Postgres(t)
+	ctx := context.Background()
+	if err := store.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	st := store.New(db, time.UTC)
+	var rs []store.PastReading
+	for _, id := range []string{"1", "2", "3", "4"} {
+		rs = append(rs, store.PastReading{ContentID: "fb:comment:" + id, InputHash: bytes.Repeat([]byte{7}, 32), Version: 1, Route: core.RouteComment,
+			Prov:   core.Provenance{Model: "haiku", AnalyzedAt: time.Now()},
+			Result: core.Result{Entities: []core.Entity{{ID: "korek-telecom", Name: "كورك", Type: "brand"}, {ID: "someone", Name: "فلان", Type: "person_public"}}}})
+	}
+	if _, err := st.SavePast(ctx, rs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO analysis.entity_candidates (norm, type, surface, status) VALUES ('فلان', 'person_public', 'فلان', 'rejected')`); err != nil {
+		t.Fatal(err)
+	}
+	run := func(apply bool) string {
+		t.Helper()
+		var b strings.Builder
+		if err := pastNames(ctx, &b, st, apply); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	for _, c := range []struct {
+		apply bool
+		want  []string
+	}{
+		{false, []string{"       2 entities,         8 and         0 times: all (today's list has 0)", "       1 entities,         4 and         0 times: not known today",
+			"       1 entities,         4 and         0 times: left out: the name was refused since", "nothing changed"}},
+		{false, []string{"(today's list has 0)"}},
+		{true, []string{"done: today's list has 1; 0 names"}},
+		{true, []string{"       1 entities,         4 and         0 times: known today by the same ID", "       0 entities,         0 and         0 times: not known today", "done: today's list has 1"}},
+	} {
+		out := run(c.apply)
+		for _, w := range c.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("no %q in:\n%s", w, out)
+			}
+		}
+		if strings.Contains(out, "korek") || strings.Contains(out, "كورك") || strings.Contains(out, "فلان") {
+			t.Errorf("a name is printed:\n%s", out)
+		}
+	}
+}

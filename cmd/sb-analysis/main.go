@@ -157,6 +157,8 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
   past-readings  copy --from 2026-11-01 --until 2026-12-01 [--step N] [--rows-per-hour N] [--dry-run]: the readings the AI made
                  before this database began, from the platform's ClickHouse into analysis.past_readings, for the items that
                  come in again unchanged (analysis.past_readings); counts only
+                 | names [--apply]: the entities those readings carry the IDs of, against today's list; --apply brings
+                 them back, before the readings are taken; counts only
                  | report: how many are held and how many were taken (read-only)
   media-compare  report [--model m]: how far a second model agrees with today's on the same images (D-108,
                  analysis.media.compare; read-only; counts and scores only)

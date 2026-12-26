@@ -314,39 +314,47 @@ func (s *Store) MergeEntity(ctx context.Context, from, into string) error {
 		if err := lockRegistry(ctx, tx); err != nil {
 			return err
 		}
-		var active int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM analysis.entities WHERE entity_id IN ($1, $2) AND status = 'active'`, from, into).Scan(&active); err != nil {
+		if err := mergeEntity(ctx, tx, from, into); err != nil {
 			return err
-		}
-		if active != 2 {
-			return fmt.Errorf("merge %q into %q: want two active entities", from, into)
-		}
-		one, two := []any{from}, []any{from, into}
-		for _, q := range []struct {
-			sql  string
-			args []any
-		}{
-			{`INSERT INTO analysis.rollup_dirty (day) SELECT DISTINCT day FROM analysis.entity_mentions WHERE entity_id = $1
-			  ON CONFLICT (day) DO UPDATE SET marked_at = now()`, one},
-			{`UPDATE analysis.entity_mentions SET entity_id = $2 WHERE entity_id = $1`, two},
-			{`UPDATE analysis.analyses SET topics = analysis.topics_replace(topics, '@' || $1, '@' || $2) WHERE topics @> ARRAY['@' || $1]`, two},
-			{`UPDATE analysis.entity_mentions SET topics = analysis.topics_replace(topics, '@' || $1, '@' || $2) WHERE topics @> ARRAY['@' || $1]`, two},
-			{`INSERT INTO analysis.entity_aliases (alias_norm, entity_id, alias, source, ambiguous)
-			  SELECT alias_norm, $2, alias, source, ambiguous FROM analysis.entity_aliases WHERE entity_id = $1
-			  ON CONFLICT (alias_norm, entity_id) DO UPDATE SET source = EXCLUDED.source, ambiguous = EXCLUDED.ambiguous
-			  WHERE entity_aliases.source = 'portal' AND EXCLUDED.source <> 'portal'`, two},
-			{`DELETE FROM analysis.entity_aliases WHERE entity_id = $1`, one},
-			{`INSERT INTO analysis.client_entities (client_id, entity_id, role)
-			  SELECT client_id, $2, role FROM analysis.client_entities WHERE entity_id = $1 ON CONFLICT DO NOTHING`, two},
-			{`DELETE FROM analysis.client_entities WHERE entity_id = $1`, one},
-			{`UPDATE analysis.entities SET from_portal = from_portal AND (SELECT from_portal FROM analysis.entities WHERE entity_id = $1),
-			  updated_at = now() WHERE entity_id = $2`, two},
-			{`UPDATE analysis.entities SET status = 'merged', merged_into = $2, updated_at = now() WHERE entity_id = $1`, two},
-		} {
-			if _, err := tx.Exec(ctx, q.sql, q.args...); err != nil {
-				return err
-			}
 		}
 		return moveBrands(ctx, tx, from, into)
 	})
+}
+
+// mergeEntity is MergeEntity without the portal's brands.
+func mergeEntity(ctx context.Context, tx pgx.Tx, from, into string) error {
+	var active int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM analysis.entities WHERE entity_id IN ($1, $2) AND status = 'active'`, from, into).Scan(&active); err != nil {
+		return err
+	}
+	if active != 2 {
+		return fmt.Errorf("merge %q into %q: want two active entities", from, into)
+	}
+	one, two := []any{from}, []any{from, into}
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO analysis.rollup_dirty (day) SELECT DISTINCT day FROM analysis.entity_mentions WHERE entity_id = $1
+		  ON CONFLICT (day) DO UPDATE SET marked_at = now()`, one},
+		{`UPDATE analysis.entity_mentions SET entity_id = $2 WHERE entity_id = $1`, two},
+		{`UPDATE analysis.analyses SET topics = analysis.topics_replace(topics, '@' || $1, '@' || $2) WHERE topics @> ARRAY['@' || $1]`, two},
+		{`UPDATE analysis.entity_mentions SET topics = analysis.topics_replace(topics, '@' || $1, '@' || $2) WHERE topics @> ARRAY['@' || $1]`, two},
+		{`INSERT INTO analysis.entity_aliases (alias_norm, entity_id, alias, source, ambiguous)
+		  SELECT alias_norm, $2, alias, source, ambiguous FROM analysis.entity_aliases WHERE entity_id = $1
+		  ON CONFLICT (alias_norm, entity_id) DO UPDATE SET source = EXCLUDED.source, ambiguous = EXCLUDED.ambiguous
+		  WHERE entity_aliases.source = 'portal' AND EXCLUDED.source <> 'portal'`, two},
+		{`DELETE FROM analysis.entity_aliases WHERE entity_id = $1`, one},
+		{`INSERT INTO analysis.client_entities (client_id, entity_id, role)
+		  SELECT client_id, $2, role FROM analysis.client_entities WHERE entity_id = $1 ON CONFLICT DO NOTHING`, two},
+		{`DELETE FROM analysis.client_entities WHERE entity_id = $1`, one},
+		{`UPDATE analysis.entities SET from_portal = from_portal AND (SELECT from_portal FROM analysis.entities WHERE entity_id = $1),
+		  updated_at = now() WHERE entity_id = $2`, two},
+		{`UPDATE analysis.entities SET status = 'merged', merged_into = $2, updated_at = now() WHERE entity_id = $1`, two},
+	} {
+		if _, err := tx.Exec(ctx, q.sql, q.args...); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -590,6 +590,14 @@ func moveBrands(ctx context.Context, tx pgx.Tx, from, into string) error {
 	if _, err := tx.Exec(ctx, `UPDATE analysis.tracked_brands SET entity_id = $2 WHERE entity_id = $1`, from, into); err != nil {
 		return err
 	}
+	if err := answerBrandsOf(ctx, tx, into); err != nil {
+		return err
+	}
+	return reviewBrands(ctx, tx)
+}
+
+// answerBrandsOf answers an entity's brands again.
+func answerBrandsOf(ctx context.Context, tx pgx.Tx, into string) error {
 	rows, err := tx.Query(ctx, `UPDATE analysis.tracked_brands SET decided_at = now() WHERE entity_id = $1 RETURNING brand_ref`, into)
 	if err != nil {
 		return err
@@ -608,11 +616,17 @@ func moveBrands(ctx context.Context, tx pgx.Tx, from, into string) error {
 			return err
 		}
 	}
-	rows, err = tx.Query(ctx, `SELECT brand_ref FROM analysis.tracked_brands WHERE state = 'under_review' ORDER BY brand_ref`)
+	return nil
+}
+
+// reviewBrands looks at the brands under review again.
+func reviewBrands(ctx context.Context, tx pgx.Tx) error {
+	rows, err := tx.Query(ctx, `SELECT brand_ref FROM analysis.tracked_brands WHERE state = 'under_review' ORDER BY brand_ref`)
 	if err != nil {
 		return err
 	}
-	if refs, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+	refs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
 		return err
 	}
 	for _, ref := range refs {

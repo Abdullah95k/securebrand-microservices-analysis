@@ -1470,7 +1470,23 @@ archiveReport.activeDeadlineSeconds: "14400"
 
 **2. `analysis.past_readings.enabled: true`** only counts: every `sweep_every` (30 minutes) it goes through all that waits, and `sb_analysis_past_readings_waiting{kind,reading}` says for how many there is a reading to take (`same`), one of another text (`changed`), one with other questions or another model (`other`), or none.
 
-**3. `analysis.past_readings.apply: true`** takes them: right after an item comes in, and on each sweep for those that waited already. `sb_analysis_past_readings_total{kind,outcome}` counts them (`taken`; `stale`: changed or read meanwhile).
+**3. Bring the names back, before anything is taken.** Our list of brands, people and places began again from the file on 23 December, and the curation gives an ID to at most 100 new names a run. So most names of November's readings aren't on it, or have another ID (the platform's count of 26 Dec: only 21 to 37% of the posts read twice name the same IDs). The readings themselves say which names November knew:
+
+```bash
+kubectl exec deploy/<release>-analysis -- sb-analysis past-readings names
+```
+
+It changes nothing and prints counts only, never a name: per group how many entities, and how often November's readings and our own since name them. Then, with `--apply`:
+
+- **Not known today:** it comes back with its ID and its names. `created_at` is when November first had it, and its names' source is `archive`.
+- **Known today by another ID:** the ID that more readings carry stays, the other becomes a former ID (`status` `merged`). Our own readings since get the ID that stays; the platform's stored ones keep what they had. Today's ID always stays when a person decided it, it is in our file, the portal or a client follows it, or a person of the team page is it.
+- **Left out:** private people, and names refused since. November's own refusals aren't known any more: such a name goes through the curation again.
+- **Which spellings:** one that was this entity at least 9 of 10 times (and 3 times or more) links by itself again; one that was it at least 1 in 5 times is only a hint to the AI. One that another entity has today isn't added.
+- **Our own readings since** that name one of them without an ID get it, and the names' open candidates are closed.
+- **Again:** a second run finds them known and changes nothing.
+- **Measured here:** with 1.5 million readings and 8,000 entities the counts take 5 seconds and 60 MB, bringing them back 45 seconds, in steps of 50 entities.
+
+**4. `analysis.past_readings.apply: true`** takes them: right after an item comes in, and on each sweep for those that waited already. `sb_analysis_past_readings_total{kind,outcome}` counts them (`taken`; `stale`: changed or read meanwhile).
 
 - **What the reading is then:** November's, on today's lists. An entity that was merged or is known by its name gets today's ID, a merged topic the one it went into. No second opinion follows (escalation, audit).
 - **How to recognise one:** `analysis.analyses.taken_from` is `archive` and `taken_at` says when it was taken; `analyzed_at` is when the AI read it. Both are empty for every other reading.
