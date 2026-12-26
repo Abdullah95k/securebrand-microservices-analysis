@@ -1429,3 +1429,4 @@
 - **26 Dec, 18:54 Iraq time: the speech check is done, 30 of 30 videos** (the platform), from 21 accounts, none failed. A minute of sound takes the small Cohere model 9 seconds and Whisper 19. It used 1.1 GB of memory at most. It wrote nothing for one video, and 2 of its 59 pieces stopped at the text limit.
   - **The owner reads the page next.** The empty text is on it as "(لم يكتب شيئًا)", and the owner's mark counts for it as for any other.
   - **One server is enough for a switch:** at that speed it hears about 160 hours of sound a day (a rough figure, from 25 minutes). The video money of 23 December paid for about 45.
+- **26 Dec, 19:09 Iraq time: CI failed once on #200, not from the change.** The chart's check downloads the public descriptions of Kubernetes' objects from GitHub, and one download failed three times in a row, as on 25 December. They are kept from run to run now.

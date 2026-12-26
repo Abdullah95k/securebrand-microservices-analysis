@@ -219,12 +219,18 @@ jobs:
           docker logs faces
           docker rm -f faces
       - uses: azure/setup-helm@v4
+      # Kept from run to run: a run that has them all asks nobody for them.
+      - uses: actions/cache@v4
+        with:
+          path: /tmp/schemas
+          key: k8s-schemas-${{ hashFiles('deploy/helm/sb-analysis/templates/**') }}
+          restore-keys: k8s-schemas-
       - name: Helm chart (lint, render, Kubernetes schemas)
         run: |
           go install github.com/yannh/kubeconform/cmd/kubeconform@v0.6.7
-          # Each Kubernetes schema is downloaded once a job, not once a
-          # check: a dozen checks asked GitHub for the same files, and one
-          # download that failed three times failed the job (25 Dec 2026).
+          # Each Kubernetes schema is downloaded once, not once a check: a
+          # dozen checks asked GitHub for the same files, and one download
+          # that failed three times failed the job (25 and 26 Dec 2026).
           mkdir -p /tmp/schemas
           c=deploy/helm/sb-analysis
           helm lint $c
