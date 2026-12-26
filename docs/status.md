@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 26 December 2026, 13:50 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 26 December 2026, 13:46 (Iraq time).*
 
 ## Where it stands
 
@@ -1380,4 +1380,4 @@
 - **26 Dec, 13:40 Iraq time: the check before the speech switch starts** (the master, after the owner asked how to compare the 30 transcripts): the small Cohere model hears 30 videos beside Whisper. It goes live at about 14:05 with `b4563cf`. Then the owner says for each video which text is better. Nothing that is stored or published changes.
   - **It fills today or tonight** (the master's estimate): at most 5 videos waited 56% of the last six hours, and about 62 an hour are transcribed.
   - **Off again** with the change that starts the comparison of face models (27 Dec, about 23:45), if the 30 are done. If not, both run together.
-- **26 Dec, 13:50 Iraq time: old posts' videos no longer hold that check back** (in review). It waits while more than 5 videos wait for Whisper, and it counted old posts' videos too, which wait by design. With many of them it might never have begun. Now only new posts' videos count. The master puts it in on 27 December at about 23:45, in place of `eaa415e`, or earlier if the 30 aren't full by the morning.
+- **26 Dec, 13:44 Iraq time: old posts' videos no longer hold that check back** (#193, in review). It waits while more than 5 videos wait for Whisper, and it counted old posts' videos too, which wait by design. With many of them it might never have begun. Now only new posts' videos count. The master puts it in on 27 December at about 23:45, in place of `eaa415e`, or earlier if the 30 aren't full by the morning.
