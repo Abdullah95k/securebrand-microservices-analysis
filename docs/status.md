@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 26 December 2026, 09:10 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 26 December 2026, 09:32 (Iraq time).*
 
 ## Where it stands
 
@@ -1358,3 +1358,5 @@
 - **26 Dec, 08:30 Iraq time: the master's count.** 323,704 old posts and comments of the last 30 days wait (411,641 at 04:46), so about 23,500 fewer an hour. $24.52 of $83 spent. Comments in batches cost $0.046 per 1,000, long posts $0.107, pictures $0.384. Of the old pictures 1,688 were read in two hours and 14,618 deleted unread: there the money is short.
 - **26 Dec, 08:48 Iraq time: more for pictures, less for videos** (the master, within the same $83): pictures $16.50 a day, videos $1.50, and 90% instead of 80% of each hour's part of the comments' money for the sample. Pinned at 09:05 together with `19bf562`; the way back on 27 December has them.
 - **26 Dec, about 09:10 Iraq time: old posts' pictures at half price** (`analysis.media.batch`, off by default; [runbook](runbooks/analysis.md); the master's yes at 08:48). They go through the provider's batch API, as comments do already; new posts' pictures stay as they are. A batch is filled on disk, not in memory. A picture is safe from its collector's deletion once its batch is accepted. Turning it off still collects what was sent. Migration 00069, additions only. Expected: $0.21 to $0.28 per 1,000 instead of $0.38, so the same money reads about a third to four fifths more. Half price ($0.19) would need the prompt to be read from the cache every time, which the provider doesn't promise in batches; the real cost shows in `sb-analysis stats`.
+- **26 Dec, 09:31 Iraq time: old posts' pictures at half price are merged** (#187, `beabaca`), sent to the master with the one value to set: `analysis.media.batch.enabled: true`. The master decides at 23:30, by the measured cost, whether pictures get more of the day's money at midnight.
+- **26 Dec, about 09:32 Iraq time: a comment of the sample that becomes one of its post's top 50 later goes out again as `top`** (contracts v1.19.1; asked by the client session, the master's yes at 08:48; [runbook](runbooks/analysis.md#reading-the-loud-comments)). It kept `sample` before, so whoever scales the sample to all comments counted one of the most liked for ten. Its result is published once more with a higher `analysis_version`; nothing is read again and it costs nothing. Migration 00070 puts the posts of those that climbed before on the ranking job's list once. A test now holds our draw of the sample to the contract's copy of it (`InCommentSample`): a change of the rule goes to the contract first.
