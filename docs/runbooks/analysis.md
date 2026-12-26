@@ -1486,6 +1486,21 @@ It changes nothing and prints counts only, never a name: per group how many enti
   - The list's own name counts however seldom November named it. Until the version of 26 December, late evening, it counted only from 3 times and 9 of 10 meant, so some refused names came back at 20:05 that day. The report has a line for them (`came back although the name was refused since`), and `--apply` takes them off the list again: the entity stays in the table as `rejected`, our readings that carry its ID lose it, and a name that was decided by it waits for the curation again. One that a person decided, or the portal or a client follows, stays.
   - A refused person's name on the list of then goes on today's list of refused names too. Otherwise the readings taken over, which use that name, would bring the person up again as somebody new.
   - The others go through the curation once more, under that name, when readings taken over name them.
+- **The list of the refused ones, for our team.** The curation refuses a name without storing why, and it can be wrong. This shows each one's names, its kind, how often November's readings and ours name it, and who refused it when: people first, then the rest, the most often named first.
+
+  ```bash
+  kubectl exec -it deploy/<release>-analysis -- sb-analysis past-readings refused --show-names
+  ```
+
+  It prints names of people, so only to a terminal (`-it`): never in a Job, and please don't copy it into a chat or a file. Under each stands the command that brings it back:
+
+  ```bash
+  kubectl exec deploy/<release>-analysis -- sb-analysis past-readings refused --accept <entity ID>
+  ```
+
+  - Several IDs go in one command, separated by commas. It prints counts only, and changes nothing when one of the IDs isn't a refused one's.
+  - The entity comes back with its ID of then, and what our own readings named by a sure name of it is linked. It is a person's decision from then on: the curation and this step leave it alone.
+  - A word of the texts that was refused as too general stays refused.
 - **The words of the texts.** A reading keeps only the list's own name of what it linked ("Korek Telecom"), never the word that stood there. So the words are learned from the texts read twice, without the AI: where November's reading has one entity and the reading since has one name in its place, that name is its spelling.
   - From 3 texts or more, and at least 9 of 10 times that entity: a sure name, which links by itself again.
   - From 2 texts or more, and at least 1 of 5 times: only a hint to the AI, which decides from the text. From one text only: left out.

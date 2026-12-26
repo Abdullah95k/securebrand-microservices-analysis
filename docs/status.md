@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 26 December 2026, 20:30 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 26 December 2026, 20:38 (Iraq time).*
 
 ## Where it stands
 
@@ -1457,6 +1457,9 @@
   - **A topic that a client's page is built on needn't wait for enough texts:** `sb-analysis topics approve` puts it on the list at any number, and the curation leaves a person's decision alone. The platform asks the portal which topics its pages use.
 - **26 Dec, 20:23 Iraq time: our mistake: some refused names came back at 20:05.** A name refused since stayed out only if November had named it at least 3 times and nearly always as that entity. One named once or twice, or only sometimes meant, came back. That breaks the rule that refused names don't come back as accepted; how many they are, the next report counts.
   - **What it does meanwhile:** the refused word is only a hint to the AI, it links nothing by itself. Taking over November's readings publishes nothing.
-  - **The change** (in review; no migration): the list's own name counts however seldom it was named. `past-readings names` counts those that came back by the mistake, and `--apply` takes them off again: off the list (the row stays, as `rejected`), and the ID away from our own readings. One that a person decided, or the portal or a client follows, stays. How it works: [the runbook](runbooks/analysis.md#past-readings), step 3.
+  - **The change** (#204, merged 20:38 as `9ed3bb0`, sent to the master; no migration): the list's own name counts however seldom it was named. `past-readings names` counts those that came back by the mistake, and `--apply` takes them off again: off the list (the row stays, as `rejected`), and the ID away from our own readings. One that a person decided, or the portal or a client follows, stays. How it works: [the runbook](runbooks/analysis.md#past-readings), step 3.
   - **Agreed with the platform** (20:28): it keeps the copy of the databases from before 20:05 for 30 days, runs the report with the new version, and `--apply` after our word on the output. The hourly curation goes on: it can't make such a name stay (tested).
   - **Live meanwhile** (the platform's change, merged 20:22): `past_readings.apply`, `entities.auto` and `curate_every: 1h`.
+- **26 Dec, 20:28 Iraq time: the team's list holds every refused name, not only the 33** (the platform's wish: people apart from the rest, the most often named first).
+  - **The change** (in review; no migration): `sb-analysis past-readings refused --show-names` lists each one's names, its kind, how often it was named then and since, and who refused it when. It prints to a terminal only and refuses to run in a Job, so no log holds a name. `--accept <entity ID>` brings one back with its old ID; that is a person's decision, and the curation leaves it alone from then on. How it works: [the runbook](runbooks/analysis.md#past-readings), step 3.
+  - **Not in it: why a name was refused.** The curation gives no reason, so none is stored.

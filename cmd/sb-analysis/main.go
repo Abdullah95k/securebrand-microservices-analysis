@@ -161,6 +161,8 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
                  come in again unchanged (analysis.past_readings); counts only
                  | names [--apply]: the entities those readings carry the IDs of, against today's list; --apply brings
                  them back, before the readings are taken; counts only
+                 | refused --show-names: those that stay out as a name of theirs was refused since (names, to a terminal only)
+                 | refused --accept <entity ID>[,<entity ID>]: a person brings these back
                  | topics [--from 2026-11-01] [--until 2026-12-20] [--min-readings 20] [--daily-usd 18] [--apply]: the topics
                  decided before then, from ClickHouse, against today's list, and what the longer list costs; --apply
                  brings them back; counts only
