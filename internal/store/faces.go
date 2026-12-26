@@ -495,6 +495,9 @@ func eraseFaces(ctx context.Context, tx pgx.Tx, where string, arg any) (map[stri
 // on now's day (the store's day), and reports whether it was within limit;
 // over it, nothing is counted.
 func (s *Store) FaceAvatarSlot(ctx context.Context, now time.Time, limit int) (bool, error) {
+	if limit <= 0 {
+		return false, nil
+	}
 	var n int
 	err := s.DB.QueryRow(ctx, `INSERT INTO analysis.face_avatar_days AS d (day, checked) VALUES ($1::date, 1)
 		ON CONFLICT (day) DO UPDATE SET checked = d.checked + 1 WHERE d.checked < $2

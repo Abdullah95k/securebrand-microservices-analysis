@@ -599,6 +599,7 @@ func TestFacesDefaults(t *testing.T) {
 	f := c.Analysis.Faces
 	if f.Enabled || f.URL != "" || f.MinFacePx != 40 || f.MinScore != 0.8 || f.MaxYaw != 0.45 || f.MinSharpness != 0 ||
 		f.MaxFaces != 30 || f.DetectMaxSide != 1280 || f.CropQuality != 90 || f.Timeout != 30*time.Second ||
+		f.AvatarDailyCap != 200000 || f.AvatarFirst != (AvatarFirst{Comments: 3, Pages: 2}) ||
 		f.Actions != (AnalysisFaceActions{ConsumerGroup: "analysis-face-actions"}) {
 		t.Fatalf("defaults: %+v", f)
 	}
@@ -620,6 +621,8 @@ func TestFacesDefaults(t *testing.T) {
 		"crop_quality":    func(f *AnalysisFaces) { f.CropQuality = 101 },
 		"timeout":         func(f *AnalysisFaces) { f.Timeout = 0 },
 		"actions":         func(f *AnalysisFaces) { f.Actions = AnalysisFaceActions{Enabled: true} },
+		"avatar_first":    func(f *AnalysisFaces) { f.AvatarFirst = AvatarFirst{Enabled: true, Comments: 3} },
+		"its apply alone": func(f *AnalysisFaces) { f.AvatarFirst.Apply = true },
 	} {
 		c2 := *c
 		bad(&c2.Analysis.Faces)

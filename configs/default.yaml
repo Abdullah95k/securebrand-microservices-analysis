@@ -350,6 +350,21 @@ analysis:
     # next day (the master: about 1 million in the first backlog, then
     # tens of thousands a day). 0: commenters' pictures aren't checked.
     avatar_daily_cap: 200000
+    # Whose pictures use the cap first, for when more come than it lets
+    # through in the 72 hours a file has (26 Dec: 142,000 in an hour, from
+    # TikTok alone). First: people our team named and accounts a client
+    # follows, even over the cap; an account with no comment here, as it may
+    # be a new page; and a commenter with at least `comments` comments, or on
+    # at least `pages` pages. The others get what is left: they fill the cap
+    # evenly over the day, and one there is no room for before its deadline
+    # is acknowledged without its faces. enabled only looks up and counts
+    # (face_avatar_people_total); apply makes the others wait. Off until the
+    # owner decides: it leaves some people's pictures out for good.
+    avatar_first:
+      enabled: false
+      apply: false
+      comments: 3
+      pages: 2
     # Known people and unknown groups (F3, design note section 4).
     # Cosine similarities between faces of one embedder. The join lines
     # were measured on 26 Dec on the 133,538 faces then stored (15 million

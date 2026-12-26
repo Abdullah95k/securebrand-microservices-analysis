@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 26 December 2026, 16:58 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 26 December 2026, 17:12 (Iraq time).*
 
 ## Where it stands
 
@@ -1391,7 +1391,14 @@
 - **26 Dec, 14:43 Iraq time: the speech check runs** (the master). At 14:40, 25 minutes after the restart: 5 of 30 videos, none failed. A minute of sound took the Cohere model 9 seconds (slowest 17) and Whisper 21 (slowest 35). The Cohere server has used 1.0 GB of its 5 at most.
 - **26 Dec, 16:50 Iraq time: it has slowed down: 6 of 30, one new video in two hours** (the master). Of the videos looked at in 160 minutes, 17 were left out because their account had its two already, and 15 because old posts' videos waited (cured in #193). The 6 are from 4 accounts, so only two accounts were full, and those two brought all 17.
   - **Videos that Whisper has already read can't be used** (the master's question): once we acknowledge a file, all four collectors delete it, within 10 minutes at the latest. The 72 hours are only for files we haven't acknowledged.
-  - **The change** (#195, in review): `analysis.media.video.compare.per_account`, 2 by default. The master sets 5 tonight. `report` prints the most from one account; `score` says how the accounts went, and whether the decision still holds without the one that counts most for it.
+  - **The change** (#195, merged 17:06 as `a2fdff2`, sent to the master for this evening): `analysis.media.video.compare.per_account`, 2 by default. The master sets 5 tonight. `report` prints the most from one account; `score` says how the accounts went, and whether the decision still holds without the one that counts most for it.
   - **What to expect:** about 20 to 25 videos by the morning of 27 December, not surely 30. With 20 one model needs 15 for a clear answer. The page can be read then; later videos get new numbers.
-- **26 Dec, 16:54 Iraq time: at 130,000 TikTok commenters' pictures an hour most would never be checked for faces.** They wait for the daily cap only until about an hour before their file's deadline (72 hours); then they are acknowledged unchecked, and the file is deleted. In 72 hours the cap lets through about 1.2 million at most (400,000 a day, 200,000 after 27 December, 23:50), which is 8 to 9 hours at that pace. No post, comment, name or picture of a post is lost. The master has the sum, and was asked for two counts before it changes the cap.
+- **26 Dec, 16:54 Iraq time: at 130,000 TikTok commenters' pictures an hour most would never be checked for faces.** They wait for the daily cap only until 6 hours before their file's deadline (72 hours); then they are acknowledged unchecked, and the file is deleted. In 72 hours the cap lets through about 1.2 million at most (400,000 a day, 200,000 after 27 December, 23:50), which is 8 to 9 hours at that pace. No post, comment, name or picture of a post is lost. The master has the sum, and was asked for two counts before it changes the cap.
   - **Measured here:** with a million of them waiting, a worker finds its next file in 0.03 seconds on average, 0.15 at most.
+- **26 Dec, 17:02 Iraq time: the owner decided whose pictures go first: regular commenters** (the master, from the owner's word in its chat). They know that many who commented only once will never get a face check, and that comments, names and accounts all stay. The daily cap stays at 400,000, also after 27 December, 23:50.
+  - **The counts behind it** (the master, 16:57 and 17:01): TikTok commenters' pictures came at 142,065 an hour, after 38,838 and 12,234 in the two hours before. New accounts go on at 40 an hour until about 22:15; about 2,800 more follow over the days after. Of 278,233 files of all kinds checked in 17 hours, 51,245 faces were kept: at most 18 for every 100 files.
+  - **Nothing was stuck.** A picture of an account we have no post from waits 2 hours on purpose (`analysis.media.monitored_wait`), so the checks run 2 to 3 hours behind what arrives.
+  - **A picture that is lost doesn't come back:** TikTok's collector fetches each one once, and again only when the person changes it.
+  - **The change** (#196, in review): `analysis.faces.avatar_first`, off by default. First, even over the cap: people our team named, and accounts a client follows. Then, within the cap: accounts with no comment here (they may be new pages), and commenters with at least 3 comments or on at least 2 pages. The others fill the cap evenly over the day with what is left; those there is no room for are counted as `left_out`, apart from `dropped`. `enabled` only counts, `apply` acts.
+  - **Measured here:** looking a commenter up takes 1.5 ms among 3.6 million comments (5 ms at most).
+  - **Next:** pages' own pictures in front of all commenters' pictures, with a switch of its own.

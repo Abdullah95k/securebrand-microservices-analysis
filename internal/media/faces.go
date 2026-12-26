@@ -96,12 +96,18 @@ func (w *Worker) frameSide(j core.MediaJob) int {
 // facesCanWait reports whether a file whose faces couldn't be looked for
 // may go back to the queue: its deadline (or, without one, a day after it
 // arrived) more than media.video.frames_only_within away, at least an hour.
-func (w *Worker) facesCanWait(j core.MediaJob) bool {
+func (w *Worker) facesCanWait(j core.MediaJob) bool { return w.facesWait(j) > 0 }
+
+// facesWait is how much longer such a file may wait (facesCanWait); 0 or
+// less: it goes on now.
+func (w *Worker) facesWait(j core.MediaJob) time.Duration {
 	if j.DeleteAfter.IsZero() {
-		return !j.ReceivedAt.IsZero() && time.Since(j.ReceivedAt) < 24*time.Hour
+		if j.ReceivedAt.IsZero() {
+			return 0
+		}
+		return 24*time.Hour - time.Since(j.ReceivedAt)
 	}
-	within := max(w.Cfg.Video.FramesOnlyWithin, time.Hour)
-	return time.Until(j.DeleteAfter) > within
+	return time.Until(j.DeleteAfter) - max(w.Cfg.Video.FramesOnlyWithin, time.Hour)
 }
 
 // fileSHA is the file's hex SHA-256: the announced one when well formed,
@@ -417,54 +423,6 @@ func (w *Worker) facesAlone(ctx context.Context, j core.MediaJob) error {
 		return nil
 	}
 	return w.findFaces(ctx, j, faceImg)
-}
-
-// avatarWait: the day's analysis.faces.avatar_daily_cap is reached; the
-// picture waits For, until the next day, without losing a try.
-type avatarWait struct{ For time.Duration }
-
-func (e *avatarWait) Error() string {
-	return "media: commenters' pictures checked today reached the cap"
-}
-
-// avatarFaces looks for the faces of a commenter's profile picture (the
-// owner's D-097), within analysis.faces.avatar_daily_cap pictures sent a
-// day (0: none). A picture looked at before (the same SHA-256: a default
-// avatar, say) is only linked, and uses none of the cap. Over the cap it
-// waits for the next day (*avatarWait), unless its deadline is near: then
-// it goes on without its faces. errFacesUnavailable gives its slot back.
-func (w *Worker) avatarFaces(ctx context.Context, j core.MediaJob) error {
-	limit := w.P.Cfg.Faces.AvatarDailyCap
-	if limit <= 0 {
-		return nil
-	}
-	if known, err := w.facesKnown(ctx, j); err != nil {
-		return fmt.Errorf("%w: %w", errFacesUnavailable, err)
-	} else if known {
-		ametrics.FaceAvatars.WithLabelValues("reused").Inc()
-		return nil
-	}
-	now := time.Now()
-	ok, err := w.P.Store.FaceAvatarSlot(ctx, now, limit)
-	if err != nil {
-		return fmt.Errorf("%w: %w", errFacesUnavailable, err)
-	}
-	if !ok {
-		if w.facesCanWait(j) {
-			ametrics.FaceAvatars.WithLabelValues("capped").Inc()
-			return &avatarWait{For: w.P.Store.DayStart(now).AddDate(0, 0, 1).Sub(now) + time.Minute}
-		}
-		ametrics.FaceAvatars.WithLabelValues("dropped").Inc()
-		return nil
-	}
-	if err := w.facesOnly(ctx, j); err != nil {
-		if uerr := w.P.Store.FaceAvatarUnslot(context.WithoutCancel(ctx), now); uerr != nil {
-			slog.Warn("analysis: a commenter's picture slot not given back", "err", uerr)
-		}
-		return err
-	}
-	ametrics.FaceAvatars.WithLabelValues("checked").Inc()
-	return nil
 }
 
 // DeleteCrops deletes up to limit crops an erasure queued, and returns how
