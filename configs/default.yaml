@@ -796,6 +796,14 @@ analysis:
     # "none". Our code checks both either way, and each copy costs about a
     # sixth of what the list costs. Compare first: sb-analysis topics compare.
     schema_ids: all
+    # A topic that few texts carry can rest: off the list, until
+    # approve_min_items new texts propose it. Its name, its ID and the stored
+    # readings stay, and nothing is published. Counted once a day over what
+    # was read within "after" (3 weeks), for topics that were on the list all
+    # that time: fewer than min_share of it (1 in 10,000) is few. Never a
+    # topic of the taxonomy file, one a person decided on, or one with
+    # sub-topics on the list. apply: false only counts them.
+    rest: {apply: false, after: 504h, min_share: 0.0001}
     curation: {provider: anthropic, model: claude-sonnet-5-5, thinking: "off", effort: low, max_tokens: 8000}
   # New entities without a person: names the model found at least min_seen
   # times (brands, organisations, public figures, positions, places...) go

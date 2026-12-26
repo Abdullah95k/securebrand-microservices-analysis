@@ -560,6 +560,8 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 						_, err := cur.Run(ctx)
 						return err
 					})
+				}, func(ctx context.Context) error {
+					return Every(ctx, "topic-rest", 24*time.Hour, cur.Rest)
 				})
 			}
 			if cfg.Entities.Auto {
@@ -636,7 +638,8 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 	return fns, nil
 }
 
-// candidatesWaiting shows how many names and topics wait for the curation.
+// candidatesWaiting shows how many names and topics wait for the curation, and
+// how long the topic list is.
 func (a *App) candidatesWaiting(ctx context.Context) error {
 	c := a.Cfg.Analysis
 	names, topics, err := a.Store.WaitingCandidates(ctx, c.Entities.MinSeen, c.Topics.ApproveMinItems)
@@ -645,6 +648,12 @@ func (a *App) candidatesWaiting(ctx context.Context) error {
 	}
 	ametrics.CandidatesWaiting.WithLabelValues("entities").Set(float64(names))
 	ametrics.CandidatesWaiting.WithLabelValues("topics").Set(float64(topics))
+	listed, resting, err := a.Store.TopicsListed(ctx)
+	if err != nil {
+		return err
+	}
+	ametrics.Topics.WithLabelValues("listed").Set(float64(listed))
+	ametrics.Topics.WithLabelValues("resting").Set(float64(resting))
 	return nil
 }
 

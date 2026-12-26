@@ -170,13 +170,13 @@ func decidedTopics(ctx context.Context, q querier, status string) ([]taxonomy.De
 	rows, err := q.Query(ctx, `SELECT topic_id, coalesce(parent_id, ''), name_en, coalesce(name_ar, ''), status, coalesce(merged_into, ''),
 			source NOT IN ('model', $2),
 			-- A decision and the version it made have the same time.
-			EXISTS (SELECT 1 FROM analysis.taxonomy_versions v WHERE v.note LIKE 'owner %' AND v.created_at IN (t.approved_at, t.updated_at)), seen
+			EXISTS (SELECT 1 FROM analysis.taxonomy_versions v WHERE v.note LIKE 'owner %' AND v.created_at IN (t.approved_at, t.updated_at)), seen, rested_at IS NOT NULL AND status = 'candidate'
 		FROM analysis.topics t WHERE $1 = '' OR status = $1 ORDER BY ord, topic_id`, status, PastArchive)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (d taxonomy.Decided, err error) {
-		err = r.Scan(&d.ID, &d.Parent, &d.EN, &d.AR, &d.Status, &d.Into, &d.File, &d.ByHand, &d.Seen)
+		err = r.Scan(&d.ID, &d.Parent, &d.EN, &d.AR, &d.Status, &d.Into, &d.File, &d.ByHand, &d.Seen, &d.Rests)
 		return d, err
 	})
 }
@@ -346,6 +346,9 @@ type TopicRow struct {
 	ID, Parent, EN, AR, Status, MergedInto, Source string
 	Seen                                           int
 	FirstSeen, LastSeen                            time.Time
+	// Known: a candidate that was on a list before (it rests, or an earlier
+	// list had it). It comes back once it is proposed often enough, unasked.
+	Known bool
 }
 
 // Topics lists topics with the given status ("" for all), most used
@@ -354,15 +357,14 @@ func (s *Store) Topics(ctx context.Context, status string, minSeen int) ([]Topic
 	// A candidate's use is counted from the current analyses that carry it
 	// (the seen counter can over-count when a write is retried), and only from
 	// this database's own: a reading taken over is no new use. One that was
-	// approved before this database began has the readings of then: only the
-	// proposals since say whether it is needed again.
-	rows, err := s.DB.Query(ctx, `SELECT topic_id, parent_id, name_en, name_ar, status, merged_into, source, used, first_seen, last_seen FROM (
-		SELECT t.topic_id, coalesce(t.parent_id, '') AS parent_id, t.name_en, coalesce(t.name_ar, '') AS name_ar, t.status,
-			coalesce(t.merged_into, '') AS merged_into, t.source, t.ord, t.first_seen, t.last_seen,
-			CASE WHEN t.status = 'candidate' AND t.source <> $3 THEN (SELECT count(*) FROM analysis.analyses a
-					WHERE a.is_current AND a.taken_from IS NULL AND a.topics @> ARRAY[t.topic_id])
-			     ELSE t.seen END AS used
-		FROM analysis.topics t WHERE ($1 = '' OR t.status = $1)) x
+	// on a list before has the readings of then: only the proposals since say
+	// whether it is needed again.
+	rows, err := s.DB.Query(ctx, `SELECT topic_id, coalesce(parent_id, ''), name_en, coalesce(name_ar, ''), status, coalesce(merged_into, ''),
+			source, used, first_seen, last_seen, known FROM (
+		SELECT t.*, k.known, CASE WHEN t.status = 'candidate' AND NOT k.known THEN (SELECT count(*) FROM analysis.analyses a
+				WHERE a.is_current AND a.taken_from IS NULL AND a.topics @> ARRAY[t.topic_id]) ELSE t.seen END AS used
+		FROM analysis.topics t, LATERAL (SELECT t.status = 'candidate' AND (t.source = $3 OR t.rested_at IS NOT NULL) AS known) k
+		WHERE $1 = '' OR t.status = $1) x
 		WHERE used >= $2 ORDER BY (status = 'candidate') DESC, used DESC, ord`, status, minSeen, PastArchive)
 	if err != nil {
 		return nil, err
@@ -371,7 +373,7 @@ func (s *Store) Topics(ctx context.Context, status string, minSeen int) ([]Topic
 	var out []TopicRow
 	for rows.Next() {
 		var t TopicRow
-		if err := rows.Scan(&t.ID, &t.Parent, &t.EN, &t.AR, &t.Status, &t.MergedInto, &t.Source, &t.Seen, &t.FirstSeen, &t.LastSeen); err != nil {
+		if err := rows.Scan(&t.ID, &t.Parent, &t.EN, &t.AR, &t.Status, &t.MergedInto, &t.Source, &t.Seen, &t.FirstSeen, &t.LastSeen, &t.Known); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -501,7 +503,7 @@ func (s *Store) applyTopic(ctx context.Context, tx pgx.Tx, d TopicDecision) ([]*
 			}
 		}
 		if _, err := tx.Exec(ctx, `UPDATE analysis.topics SET status = 'active', name_en = $2, name_ar = NULLIF($3,''),
-			approved_at = coalesce(approved_at, now()), updated_at = now() WHERE topic_id = $1`, t.ID, en, ar); err != nil {
+			approved_at = coalesce(approved_at, now()), rested_at = NULL, updated_at = now() WHERE topic_id = $1`, t.ID, en, ar); err != nil {
 			return nil, false, err
 		}
 		if err := addAliases(ctx, tx, t.ID, en, ar); err != nil {

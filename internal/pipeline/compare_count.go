@@ -10,19 +10,16 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
 )
 
-// trialFields are what two readings of a text are compared by.
+// trialFields are what two readings of a text are compared by: they differ
+// when what they gave isn't the same.
 var trialFields = []struct {
 	name string
 	of   func(*core.Result) string
 }{
-	{"topics", func(r *core.Result) string { return joined(r.Topics) }},
-	{"topics' areas", func(r *core.Result) string {
-		areas := make([]string, len(r.Topics))
-		for i, id := range r.Topics {
-			areas[i], _, _ = strings.Cut(id, ".")
-		}
-		return joined(areas)
-	}},
+	{"topics", topics},
+	{noTopic, topics},
+	{"topics' areas", areas},
+	{noArea, areas},
 	{"a topic proposed", func(r *core.Result) string { return yes(len(r.NewTopics) > 0) }},
 	{"mood", func(r *core.Result) string { return r.Sentiment }},
 	{"names", func(r *core.Result) string {
@@ -40,6 +37,30 @@ var trialFields = []struct {
 	{"language", func(r *core.Result) string { return r.Lang + "/" + r.Dialect }},
 }
 
+// Of these two fields, two readings differ only when they share nothing: one
+// topic more or less makes the lists differ, not what the text is about.
+const (
+	noTopic = "no topic in common"
+	noArea  = "no area in common"
+)
+
+func topics(r *core.Result) string { return joined(r.Topics) }
+
+func areas(r *core.Result) string {
+	out := make([]string, len(r.Topics))
+	for i, id := range r.Topics {
+		out[i], _, _ = strings.Cut(id, ".")
+	}
+	return joined(out)
+}
+
+// apart reports whether two joined lists share nothing; two empty ones are
+// the same.
+func apart(a, b string) bool {
+	in := strings.Split(b, sep)
+	return !slices.ContainsFunc(strings.Split(a, sep), func(x string) bool { return slices.Contains(in, x) })
+}
+
 func yes(b bool) string {
 	if b {
 		return "yes"
@@ -47,13 +68,15 @@ func yes(b bool) string {
 	return "no"
 }
 
+const sep = "\x00"
+
 // joined is a list as a set, in one string.
 func joined(xs []string) string {
 	set := map[string]bool{}
 	for _, x := range xs {
 		set[x] = true
 	}
-	return strings.Join(slices.Sorted(maps.Keys(set)), "\x00")
+	return strings.Join(slices.Sorted(maps.Keys(set)), sep)
 }
 
 // FieldDiff says how often a field differs, in shares of the texts: Noise
@@ -80,10 +103,11 @@ func TrialDiffs(texts []TrialText, w int) []FieldDiff {
 	for f, field := range trialFields {
 		d := FieldDiff{Field: field.name}
 		differs := func(a, b *core.Result) float64 {
-			if field.of(a) != field.of(b) {
-				return 1
+			x, y := field.of(a), field.of(b)
+			if x == y || (field.name == noTopic || field.name == noArea) && !apart(x, y) {
+				return 0
 			}
-			return 0
+			return 1
 		}
 		more := map[int][]float64{} // by request
 		var noise, way float64
