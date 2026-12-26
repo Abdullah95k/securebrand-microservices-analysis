@@ -37,6 +37,7 @@ var (
 	OpenBatches       = metrics.AnalysisOpenBatches
 	BatchLastPoll     = metrics.AnalysisBatchLastPoll
 	BatchLastCollect  = metrics.AnalysisBatchLastCollect
+	BatchUnanswered   = metrics.AnalysisBatchUnanswered
 	Media             = metrics.AnalysisMedia
 	MediaPagePictures = metrics.AnalysisMediaPagePictures
 	PastTaken         = metrics.AnalysisPastTaken

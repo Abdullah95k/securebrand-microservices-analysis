@@ -47,6 +47,8 @@ type Pipeline struct {
 	// (cleared by a successful submission).
 	downMu sync.Mutex
 	down   map[string]time.Time
+	// paused is until when a route sends no batch (unanswered); under downMu.
+	paused map[string]time.Time
 
 	// tax is the topic list in use, with the prompts and schemas built
 	// from it; the dynamic topic list swaps in new versions.
@@ -63,7 +65,7 @@ type Pipeline struct {
 // New builds a pipeline.
 func New(st *store.Store, providers *registry.Registry, tax *taxonomy.Taxonomy, cfg config.Analysis, calib map[string]*Calibration) *Pipeline {
 	p := &Pipeline{Store: st, Providers: providers, Cfg: cfg, Pricing: provider.Pricing(cfg.Pricing), Calib: calib,
-		now: time.Now, down: map[string]time.Time{}}
+		now: time.Now, down: map[string]time.Time{}, paused: map[string]time.Time{}}
 	p.SetTaxonomy(tax)
 	var watchlists func(context.Context) ([]string, error)
 	if cfg.Urgent.Watchlists && st != nil {

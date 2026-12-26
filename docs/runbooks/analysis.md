@@ -71,6 +71,10 @@ Credentials come from the platform's secrets (`platform-credentials`, `ai-provid
   - **To watch:** `sb_analysis_batch_last_poll_timestamp_seconds` (the collector is alive) and `sb_analysis_batch_last_collect_timestamp_seconds` (a batch was last collected then). An alert on the second staying more than an hour old while `sb_analysis_open_batches` is above 0 catches a stuck collector; `sb-analysis batches --since 4h` shows which batches have ended at the provider.
   - **To see it:** every round logs `analysis: batch round` (route, items claimed, items after the top-up, requests sent, batches, seconds), or `analysis: batch round: nothing to claim`. Each collection logs `analysis: batch collected` with its route and seconds. A round held back by the provider's circuit logs `analysis: batch provider unavailable (circuit open)`, and every circuit change logs `analysis: provider circuit changed`.
   - **Collection keeps up:** at about 170 requests a minute it collects about 50,000 comments an hour at 4–5 a request, against about 25,000 an hour that the $30 comment cap allows on average. If `sb_analysis_open_batches` keeps growing, collection is falling behind. Items of a batch not collected within `batch.lease` (26 h) would be sent again.
+- **Requests that fail in a batch** (since 27 Dec): the log names the reason once per batch and reason, the three most frequent, with how many failed: `analysis: batch requests failed` (text and picture batches). Before, the reason stood only in the database.
+  - **A whole text batch without an answer** (at least 10 requests, all failed for the same reason) is the fault of what every request shares, such as the answer's schema, the account or the provider, and not of the texts. So no text loses one of its `limits.max_attempts` tries, and the route sends no further batch for 15 minutes. An answered batch ends the pause, and so does a restart, so a changed setting is tried at once.
+  - **To see it:** `analysis: a whole batch came back without an answer` in the log, `sb_analysis_batch_unanswered{route}` at 1, and the alarm `AnalysisBatchesUnanswered`. It goes back to 0 with the first answer.
+  - **"Schema is too complex for compilation":** the topic list is too long for the answer's schema. Set `analysis.topics.schema_ids` to `topics`, and to `none` if that fails too ([a shorter request](#a-shorter-request)).
 - **Work a stopped round left behind** (a crash or restart between claim and send) comes back at the start of the next round, with `analysis: released batch work that was claimed but never sent` in the log:
   - requests recorded but never given a batch, older than `batch.submit_lease`, are marked failed, so their estimates stop counting against the day's budget;
   - items leased long but not in a sent batch are released.
@@ -1593,6 +1597,8 @@ The whole topic list goes along with every text request, so each topic costs mon
 - **`none`**: without both. Saves about a third.
 
 The model reads the list in every case, and our code checks every answer: a topic that isn't on the list is dropped, and a proposal with an unknown parent goes to the parent's own area or to `other`. `sb_analysis_output_repairs_total` counts both, as `invalid_topic` and `invalid_parent`.
+
+**A long list can make the request fail.** On 27 December the list grew from 158 to 478 topics, and with `all` every text batch failed from then on. Picture requests, whose schema lists the topics once, went through. The provider gives no number for how long a list may be.
 
 **Compare before switching.** A Job reads a few hundred recent texts four times: twice as today, then each shorter way.
 

@@ -39,6 +39,17 @@ groups:
           summary: Batches are open but none has been collected for 2 hours
           description: "The collector is stuck or slow, or the provider hasn't ended any batch. Check `sb-analysis batches --since 4h` (ended at the provider, not collected here?) and the log's \"analysis: batch collecting\" lines."
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#lanes-real-time-or-batch
+      # What every request shares is at fault, so nothing of the route is read
+      # until it is put right. On 27 Dec every text batch failed for half an
+      # hour with nothing in the log.
+      - alert: AnalysisBatchesUnanswered
+        expr: max by (route) (sb_analysis_batch_unanswered) > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "Text batches of the route {{ $labels.route }} come back without a single answer"
+          description: "Every request of the last batch failed for the same reason. The log says which (\"a whole batch came back without an answer\"). No text is lost or loses a try; the route sends its next batch 15 minutes later, or after a restart."
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#lanes-real-time-or-batch
       - alert: AnalysisMediaTTLAtRisk
         expr: max(sb_analysis_media_ttl_at_risk_new) > 0
         for: 15m
