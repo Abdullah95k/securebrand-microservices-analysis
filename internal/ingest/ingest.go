@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -365,6 +367,17 @@ func (c *Consumer) Flush(ctx context.Context, recs []*kgo.Record) error {
 		if _, err := c.store.WakeMediaOf(ctx, ids); err != nil {
 			slog.Warn("ingest: media waiting for their posts not woken", "err", err)
 		}
+		// The accounts' own pictures, announced before their first post: from
+		// now on they go before the commenters' (analysis.media.pages_first).
+		sources := map[string]bool{}
+		for _, it := range items {
+			sources[it.SourceID] = true
+		}
+		n, err := c.store.WakePageMedia(ctx, slices.Sorted(maps.Keys(sources)))
+		if err != nil {
+			slog.Warn("ingest: pages' own pictures not woken", "err", err)
+		}
+		ametrics.MediaPagePictures.WithLabelValues("moved_up").Add(float64(n))
 	}
 	if len(media) > 0 {
 		// An announcement without a media ID, bucket or key can't be

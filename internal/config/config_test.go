@@ -99,6 +99,9 @@ func TestMediaRecentFirst(t *testing.T) {
 	if m.RecentFirst != 0 || m.DeadlineShare != 0.25 || m.DeadlineWithin != 12*time.Hour {
 		t.Errorf("defaults recent_first %v, deadline_share %v, deadline_within %v; want off, 0.25, 12h", m.RecentFirst, m.DeadlineShare, m.DeadlineWithin)
 	}
+	if c.Analysis.Media.PagesFirst {
+		t.Error("analysis.media.pages_first is on by default")
+	}
 	for _, bad := range []func(*AnalysisMedia){
 		func(m *AnalysisMedia) { m.DeadlineShare = 1.5 },
 		func(m *AnalysisMedia) { m.DeadlineShare = -0.1 },

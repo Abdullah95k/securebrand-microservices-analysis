@@ -38,6 +38,7 @@ var (
 	BatchLastPoll     = metrics.AnalysisBatchLastPoll
 	BatchLastCollect  = metrics.AnalysisBatchLastCollect
 	Media             = metrics.AnalysisMedia
+	MediaPagePictures = metrics.AnalysisMediaPagePictures
 	Screenshots       = metrics.AnalysisScreenshots
 	NewsCards         = metrics.AnalysisNewsCards
 	MediaAtRisk       = metrics.AnalysisMediaAtRisk

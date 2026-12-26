@@ -40,6 +40,10 @@ type Store struct {
 	// too. FBResult, when set, counts them by outcome (FBSent, ...).
 	FBResults bool
 	FBResult  func(outcome string, n int)
+	// PagesFirst is analysis.media.pages_first: a page's own waiting
+	// picture is marked (media_jobs.page), so the workers can take it before
+	// all commenters' pictures.
+	PagesFirst bool
 	// CommentShare is analysis.comments.sample_share: the share of new
 	// comments stored and analysed (0 = all).
 	CommentShare float64

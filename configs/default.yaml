@@ -617,6 +617,12 @@ analysis:
     # deadline_within, nearest deadline first, so those aren't starved while
     # new files keep arriving.
     recent_first: 0
+    # true: the pages' own pictures (profile pictures and banners of accounts
+    # with a stored item) before every other file. Otherwise they stand in one
+    # line with all commenters' pictures, which can be a hundred thousand an
+    # hour. A picture that came before its page's first post moves to the
+    # front when that is stored.
+    pages_first: false
     deadline_share: 0.25
     deadline_within: 12h
     # true: those claims take old posts' and comments' files too (history),
