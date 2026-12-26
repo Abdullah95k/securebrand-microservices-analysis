@@ -96,6 +96,10 @@ type PastStep struct {
 	// ByWord: of a refused one, only a word of the texts was refused since
 	// ("رئيس الوزراء" alone), not the name the registry had for it.
 	ByWord bool
+	// RefusedAs are its names that were refused since. Accepted: a person
+	// wants it back all the same (PastSince.Accepted).
+	RefusedAs []string
+	Accepted  bool
 }
 
 // PastSince is what was decided since: names refused as an entity of a type,
@@ -108,6 +112,9 @@ type PastSince struct {
 	// Made is when today's entity was made: one that came back has the time
 	// of its first past reading.
 	Made func(id string) time.Time
+	// Accepted are those a person wants back although a name of theirs was
+	// refused. It can be nil.
+	Accepted func(id string) bool
 }
 
 func (s PastSince) cameBack(p PastEntity) bool {
@@ -137,17 +144,23 @@ func PlanPast(reg *Registry, past []PastEntity, since PastSince) []PastStep {
 	now := func(id string) string { return cmp.Or(moved[id], id) }
 	steps := make([]PastStep, 0, len(past))
 	for _, p := range past {
-		own, word := p.refused(since)
-		st := PastStep{Past: p, Into: p.ID}
+		own, words := p.refused(since)
+		st := PastStep{Past: p, Into: p.ID, RefusedAs: append(own, words...)}
+		if len(st.RefusedAs) > 0 && since.Accepted != nil && since.Accepted(p.ID) {
+			// The words of the texts stay refused: "رئيس الوزراء" alone
+			// doesn't say which one.
+			st.Accepted = true
+			p.Spellings = slices.DeleteFunc(slices.Clone(p.Spellings), func(s PastSpelling) bool { return s.learned && slices.Contains(words, s.Text) })
+		}
 		name, ar := pastNames(p)
-		if e, ok := reg.Get(p.ID); ok && e.ID == p.ID && own && !since.Keep(p.ID) && since.cameBack(p) {
+		if e, ok := reg.Get(p.ID); ok && e.ID == p.ID && len(own) > 0 && !st.Accepted && !since.Keep(p.ID) && since.cameBack(p) {
 			st.Fate = PastUndone
 		} else if ok {
 			st.Fate, st.Into = PastSame, now(e.ID)
 		} else if p.Type == "person_private" {
 			st.Fate = PastPrivate
-		} else if own || word {
-			st.Fate, st.ByWord = PastRefused, !own
+		} else if len(st.RefusedAs) > 0 && !st.Accepted {
+			st.Fate, st.ByWord = PastRefused, len(own) == 0
 		} else if self := reg.pastSelf(p, name); self != "" {
 			if both[self] || moved[self] != "" || since.Keep(self) || since.Named(self) > p.Mentions {
 				st.Fate, st.Into = PastFormer, now(self)
@@ -206,17 +219,21 @@ func PlanPast(reg *Registry, past []PastEntity, since PastSince) []PastStep {
 	return steps
 }
 
-// refused reports whether the registry's own name for it was refused since,
-// or a sure word of the texts. The registry's name counts however seldom it
+// refused are its names that were refused since: those the registry had for
+// it, and the sure words of the texts. The registry's name counts however seldom it
 // was named; one that stood for it only now and then, beside its real name,
 // doesn't.
-func (p PastEntity) refused(since PastSince) (own, word bool) {
+func (p PastEntity) refused(since PastSince) (own, words []string) {
 	for _, s := range p.Spellings {
-		if (s.sure() || !s.learned && 2*s.Linked >= p.Mentions) && since.Refused(textnorm.Normalize(s.Text), p.Type) {
-			own, word = own || !s.learned, word || s.learned
+		switch {
+		case !s.sure() && (s.learned || 2*s.Linked < p.Mentions) || !since.Refused(textnorm.Normalize(s.Text), p.Type):
+		case s.learned:
+			words = append(words, s.Text)
+		default:
+			own = append(own, s.Text)
 		}
 	}
-	return own, word
+	return own, words
 }
 
 // Names are the names the registry had for it: what a reading taken over

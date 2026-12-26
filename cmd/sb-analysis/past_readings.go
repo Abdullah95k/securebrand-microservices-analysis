@@ -27,6 +27,7 @@ const pastReadingsUsage = `usage: sb-analysis past-readings copy --from 2026-11-
                            [--leave-out careem,baly] [--dry-run]
        sb-analysis past-readings report
        sb-analysis past-readings names [--apply]
+       sb-analysis past-readings refused --show-names | --accept <entity ID>[,<entity ID>]
        sb-analysis past-readings topics [--from 2026-11-01] [--until 2026-12-20] [--min-readings 20] [--daily-usd 18] [--apply]`
 
 // pastReadingsCmd brings the readings the AI made before this database began
@@ -55,37 +56,56 @@ func pastReadingsCmd(args []string) error {
 		}
 		defer done()
 		return pastNames(context.Background(), os.Stdout, st, *apply)
+	case "refused":
+		return pastRefusedCmd(args[1:])
 	case "topics":
 		return pastTopicsCmd(args[1:])
 	}
 	return errors.New(pastReadingsUsage)
 }
 
-// pastNames works out the entities the past readings carry the IDs of, and
-// what becomes of each on today's list; with apply it brings them back.
-func pastNames(ctx context.Context, w io.Writer, st *store.Store, apply bool) error {
+// pastPlan is what becomes of the past entities; named is how often this
+// database's own readings name each.
+type pastPlan struct {
+	reg   *entities.Registry
+	steps []entities.PastStep
+	named []int
+	twice entities.Compared
+}
+
+func planPast(ctx context.Context, st *store.Store, accepted func(id string) bool) (*pastPlan, error) {
 	past, err := st.PastEntities(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	reg, err := st.LoadRegistry(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	twice, err := st.ReadTwice(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	past, cmpd := entities.LearnPast(reg, past, twice)
+	p := &pastPlan{reg: reg}
+	past, p.twice = entities.LearnPast(reg, past, twice)
 	since, err := st.PastSince(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	steps := entities.PlanPast(reg, past, since)
-	named, err := st.NamedSince(ctx, since, steps)
+	since.Accepted = accepted
+	p.steps = entities.PlanPast(reg, past, since)
+	p.named, err = st.NamedSince(ctx, since, p.steps)
+	return p, err
+}
+
+// pastNames works out the entities the past readings carry the IDs of, and
+// what becomes of each on today's list; with apply it brings them back.
+func pastNames(ctx context.Context, w io.Writer, st *store.Store, apply bool) error {
+	plan, err := planPast(ctx, st, nil)
 	if err != nil {
 		return err
 	}
+	reg, steps, named, cmpd := plan.reg, plan.steps, plan.named, plan.twice
 	type sum struct{ ids, past, since int }
 	add := func(s *sum, i int) {
 		s.ids, s.past, s.since = s.ids+1, s.past+steps[i].Past.Mentions, s.since+named[i]

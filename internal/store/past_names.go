@@ -214,6 +214,28 @@ func (s *Store) PastSince(ctx context.Context) (since entities.PastSince, err er
 		Made: func(id string) time.Time { return made[id] }}, nil
 }
 
+// Refusal is who refused a name, and when.
+type Refusal struct {
+	By string
+	At time.Time
+}
+
+// Refusals are the refused names, by norm and type.
+func (s *Store) Refusals(ctx context.Context) (map[[2]string]Refusal, error) {
+	rows, err := s.DB.Query(ctx, `SELECT norm, type, coalesce(resolved_by, ''), coalesce(resolved_at, last_seen) FROM analysis.entity_candidates WHERE status = 'rejected'`)
+	if err != nil {
+		return nil, err
+	}
+	out := map[[2]string]Refusal{}
+	var norm, typ string
+	var r Refusal
+	_, err = pgx.ForEachRow(rows, []any{&norm, &typ, &r.By, &r.At}, func() error {
+		out[[2]string{norm, typ}] = r
+		return nil
+	})
+	return out, err
+}
+
 // NamedSince counts, for each step of a plan, how often this database's own
 // readings name its entity: those linked to it today, and those of its sure
 // names that carry no ID yet (of a refused one, its names of then).
@@ -331,7 +353,9 @@ func restoreEntity(ctx context.Context, tx pgx.Tx, st entities.PastStep, l *past
 		return nil
 	case entities.PastNew:
 		tag, err := tx.Exec(ctx, `INSERT INTO analysis.entities (entity_id, name, name_ar, type, public_figure, created_at)
-			VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6) ON CONFLICT DO NOTHING`, p.ID, st.Name, st.NameAR, p.Type, p.Type == "person_public", p.First)
+			VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6) ON CONFLICT (entity_id) DO UPDATE
+				SET status = 'active', name = EXCLUDED.name, name_ar = EXCLUDED.name_ar, updated_at = now() WHERE $7 AND entities.status = 'rejected'`,
+			p.ID, st.Name, st.NameAR, p.Type, p.Type == "person_public", p.First, st.Accepted)
 		if err != nil {
 			return err
 		}
@@ -383,6 +407,21 @@ func restoreEntity(ctx context.Context, tx pgx.Tx, st entities.PastStep, l *past
 	if st.Fate == entities.PastFormer {
 		// One more former ID: the portal's brands of it are answered again.
 		if err := answerBrandsOf(ctx, tx, st.Into); err != nil {
+			return err
+		}
+	}
+	if st.Accepted {
+		// A person's decision takes the place of the refusal of its own
+		// names, and keeps it from now on (PastSince).
+		var norms []string
+		for _, name := range p.Names() {
+			norms = append(norms, textnorm.Normalize(name))
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO analysis.entity_candidates (norm, type, surface, seen, status, resolved_entity_id, resolved_by, resolved_at)
+			SELECT norm, $3, surface, 0, $5, $4, 'owner', now() FROM unnest($1::text[], $2::text[]) AS t(norm, surface)
+			ON CONFLICT (norm, type) DO UPDATE SET status = EXCLUDED.status, resolved_entity_id = EXCLUDED.resolved_entity_id, resolved_by = 'owner', resolved_at = now()
+			WHERE entity_candidates.status IN ('pending', 'rejected')`,
+			norms, p.Names(), p.Type, st.Into, map[bool]string{true: "accepted", false: "merged"}[st.Into == p.ID]); err != nil {
 			return err
 		}
 	}

@@ -271,6 +271,7 @@ func TestUndoRestored(t *testing.T) {
 		{Surface: "علان العلاني", Type: "person_public", ContentID: it.ContentID}, {Surface: "Somebody", Type: "person_public", ContentID: it.ContentID}}); err != nil {
 		t.Fatal(err)
 	}
+	var accepted func(id string) bool
 	run := func(want map[string]entities.PastFate) {
 		t.Helper()
 		reg, err := s.LoadRegistry(ctx)
@@ -281,6 +282,7 @@ func TestUndoRestored(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		since.Accepted = accepted
 		steps := entities.PlanPast(reg, past, since)
 		for _, st := range steps {
 			if st.Fate != want[st.Past.ID] {
@@ -333,5 +335,13 @@ func TestUndoRestored(t *testing.T) {
 	run(map[string]entities.PastFate{"somebody": entities.PastRefused, "followed": entities.PastSame})
 	if n := count(t, s, `SELECT count(*) FROM analysis.entities WHERE status = 'active'`); n != 1 {
 		t.Errorf("%d entities, want 1", n)
+	}
+	// A person accepts it: on the list again, with its ID, and it stays.
+	accepted = func(id string) bool { return id == "somebody" }
+	run(map[string]entities.PastFate{"somebody": entities.PastNew, "followed": entities.PastSame})
+	accepted = nil
+	run(map[string]entities.PastFate{"somebody": entities.PastSame, "followed": entities.PastSame})
+	if n := count(t, s, `SELECT count(*) FROM analysis.entity_candidates WHERE status = 'accepted' AND resolved_by = 'owner' AND resolved_entity_id = 'somebody'`); n != 1 {
+		t.Errorf("%d names accepted by a person, want 1", n)
 	}
 }
