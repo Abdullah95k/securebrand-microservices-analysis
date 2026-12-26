@@ -737,10 +737,12 @@ type AnalysisHistory struct {
 	BudgetShare float64 `koanf:"budget_share"`
 	// NewestFirst changes the order history is read in: posts first, then
 	// the comments of the sample, then the other comments, each the newest
-	// published first, the platforms taking turns. Off: the longest waiting
-	// first, whatever it is. Either way it stays behind everything else and
-	// within BudgetShare.
-	NewestFirst bool `koanf:"newest_first"`
+	// published first, the platforms taking turns; all of it first for what
+	// was published within FirstWithin of now, then for what is older (0: no
+	// such first part). Off: the longest waiting first, whatever it is.
+	// Either way it stays behind everything else and within BudgetShare.
+	NewestFirst bool          `koanf:"newest_first"`
+	FirstWithin time.Duration `koanf:"first_within"`
 }
 
 // AnalysisComments: which comments are analysed.
@@ -1190,8 +1192,9 @@ func (a *Analysis) Validate() error {
 	if a.Comments.SampleBudgetShare <= 0 || a.Comments.SampleBudgetShare > 1 {
 		errs = append(errs, fmt.Errorf("analysis.comments.sample_budget_share %v must be above 0 and at most 1", a.Comments.SampleBudgetShare))
 	}
-	if a.History.After < 0 || a.History.BudgetShare <= 0 || a.History.BudgetShare > 1 {
-		errs = append(errs, fmt.Errorf("analysis.history: after %v must be >= 0 and budget_share %v above 0 and at most 1", a.History.After, a.History.BudgetShare))
+	if h := a.History; h.After < 0 || h.FirstWithin < 0 || h.BudgetShare <= 0 || h.BudgetShare > 1 {
+		errs = append(errs, fmt.Errorf("analysis.history: after %v and first_within %v must be >= 0 and budget_share %v above 0 and at most 1",
+			h.After, h.FirstWithin, h.BudgetShare))
 	}
 	if a.Media.MonitoredWait < 0 {
 		errs = append(errs, errors.New("analysis.media.monitored_wait must be >= 0"))

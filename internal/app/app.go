@@ -89,7 +89,7 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	}
 	st.EmbedEnabled = cfg.Analysis.Embed.Enabled
 	st.HistoryAfter = cfg.Analysis.History.After
-	st.NewestFirst = cfg.Analysis.History.NewestFirst
+	st.NewestFirst, st.OldFirst = cfg.Analysis.History.NewestFirst, cfg.Analysis.History.FirstWithin
 	st.KeywordOutcomes = cfg.Analysis.Keywords.Discover.Actions.Outcomes
 	st.AudienceEdges = cfg.Analysis.Audience.Enabled
 	st.AudienceKeepDays = cfg.Analysis.Audience.KeepDays

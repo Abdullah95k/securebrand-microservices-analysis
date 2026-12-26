@@ -56,10 +56,12 @@ type Store struct {
 	NamesHeldDays int
 	// HistoryAfter is analysis.history.after: how old an item was when it
 	// came to be history. NewestFirst (history.newest_first): history is
-	// claimed in its own order, posts first and each the newest published
-	// first (claimOld), instead of the longest waiting first.
+	// claimed in its own order (claimOld): what was published within OldFirst
+	// (history.first_within) first, posts before comments, each the newest
+	// published first, instead of the longest waiting first.
 	HistoryAfter time.Duration
 	NewestFirst  bool
+	OldFirst     time.Duration
 	// EmbedEnabled is analysis.embed.enabled: analysed posts and comments
 	// are queued in analysis.embed_queue for the embed role.
 	EmbedEnabled bool

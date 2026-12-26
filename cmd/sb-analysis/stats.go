@@ -76,7 +76,7 @@ func statsCmd(args []string) error {
 		if r.Backfills, err = a.Store.Backfills(ctx); err != nil {
 			return err
 		}
-		r.NewestFirst = a.Cfg.Analysis.History.NewestFirst
+		r.NewestFirst, r.OldFirst = a.Cfg.Analysis.History.NewestFirst, a.Cfg.Analysis.History.FirstWithin
 		if r.OldWaiting, err = a.Store.OldWaiting(ctx, adapter.PlatformName); err != nil {
 			return err
 		}
@@ -200,6 +200,9 @@ func printOld(b *strings.Builder, r store.PlatformReport) {
 		order := "the longest waiting first (history.newest_first off)"
 		if r.NewestFirst {
 			order = "posts first, then the sample's comments, then the others, each the newest published first"
+			if r.OldFirst > 0 {
+				order = fmt.Sprintf("those of the last %.0f days before the older ones, and in both ", r.OldFirst.Hours()/24) + order
+			}
 		}
 		fmt.Fprintf(b, "old posts and comments not sent yet, read %s:\n", order)
 		for _, p := range slices.Sorted(maps.Keys(r.OldWaiting)) {
@@ -207,6 +210,9 @@ func printOld(b *strings.Builder, r store.PlatformReport) {
 			fmt.Fprintf(b, "  %s: %d posts, %d comments of the sample, %d other comments", p, w.Posts, w.Sample, w.Comments)
 			if w.Unknown > 0 {
 				fmt.Fprintf(b, ", %d without a place in line yet", w.Unknown)
+			}
+			if r.OldFirst > 0 {
+				fmt.Fprintf(b, "; %d of all these published in the last %.0f days", w.First, r.OldFirst.Hours()/24)
 			}
 			b.WriteString("\n")
 		}

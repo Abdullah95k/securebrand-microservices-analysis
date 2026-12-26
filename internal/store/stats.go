@@ -105,10 +105,12 @@ type PlatformReport struct {
 	// The backfills and their progress (Backfills).
 	Backfills []Backfill
 	// OldWaiting are the old posts and comments (history) not sent yet, by
-	// platform and place in line (OldWaiting); NewestFirst is whether that
-	// order is on (analysis.history.newest_first).
+	// platform and kind (OldWaiting); NewestFirst is whether they have an
+	// order of their own (analysis.history.newest_first), and OldFirst which
+	// part comes first in it (history.first_within).
 	OldWaiting  map[string]OldWaiting
 	NewestFirst bool
+	OldFirst    time.Duration
 	// Embeds are the items waiting to be embedded (nil: embeddings are off).
 	Embeds *EmbedsWaiting
 	// MediaDue and MediaLost: the files due within 12 hours and those deleted

@@ -131,8 +131,33 @@ func TestClaimNewestFirst(t *testing.T) {
 		}
 		freeAll(t, s)
 	}
-	// The claim says each one's place, for the order of the requests.
+	// With first_within, everything published in it comes before the rest.
+	s.OldFirst = 45 * 24 * time.Hour
+	first := []string{fbOut[1],
+		"fb:post:2", "fb:post:3", fbIn[1], ttIn[0], fbOut[0],
+		"tt:post:1", "fb:post:1", fbIn[0],
+		fbOut[2]}
+	if got := claim(ctx, 100); !slices.Equal(got, first) {
+		t.Fatalf("the last 45 days first: claimed\n %v, want\n %v", got, first)
+	}
+	freeAll(t, s)
 	cs, err := s.ClaimShared(ctx, core.LaneBatch, core.RouteComment, 100, time.Minute, 0)
+	if err != nil || len(cs) != len(first) {
+		t.Fatalf("claimed %d (%v)", len(cs), err)
+	}
+	for i, want := range []int{0, 1, 1, 2, 2, 3, 4, 4, 5, 3} {
+		if cs[i].Old != want {
+			t.Errorf("%s: place %d, want %d", cs[i].Item.ContentID, cs[i].Old, want)
+		}
+	}
+	freeAll(t, s)
+	w, err := s.OldWaiting(ctx, strings.ToUpper)
+	if err != nil || w["FB"] != (OldWaiting{3, 2, 1, 1, 5}) || w["TT"] != (OldWaiting{1, 1, 0, 0, 1}) {
+		t.Fatalf("waiting %+v (%v)", w, err)
+	}
+	s.OldFirst = 0
+	// The claim says each one's place, for the order of the requests.
+	cs, err = s.ClaimShared(ctx, core.LaneBatch, core.RouteComment, 100, time.Minute, 0)
 	if err != nil || len(cs) != len(want) {
 		t.Fatalf("claimed %d (%v)", len(cs), err)
 	}
@@ -141,12 +166,6 @@ func TestClaimNewestFirst(t *testing.T) {
 		if c.Old != places[i] {
 			t.Errorf("%s: place %d, want %d", c.Item.ContentID, c.Old, places[i])
 		}
-	}
-	// What waits, by platform and place.
-	freeAll(t, s)
-	w, err := s.OldWaiting(ctx, strings.ToUpper)
-	if err != nil || len(w) != 2 || w["FB"] != (OldWaiting{3, 2, 1, 1}) || w["TT"] != (OldWaiting{1, 1, 0, 0}) {
-		t.Fatalf("waiting %+v (%v)", w, err)
 	}
 }
 
@@ -174,6 +193,43 @@ func TestTopUpKeepsTheOldOrder(t *testing.T) {
 		cs, err := s.ClaimThreads(ctx, core.LaneBatch, core.RouteComment, []string{"fb:post:1"}, []int{10}, 10, time.Minute, tc.old)
 		if err != nil || len(cs) != tc.want {
 			t.Fatalf("newest first %v, come to %d: topped up with %v (%v), want %d", tc.newest, tc.old, claimedIDs(cs), err, tc.want)
+		}
+		freeAll(t, s)
+	}
+}
+
+// TestTopUpNewestPosts: a page's other old posts join a round the newest
+// published first, however long they have waited.
+func TestTopUpNewestPosts(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	s.NewestFirst = true
+	now := time.Now().UTC().Truncate(time.Second)
+	for i, days := range []int{90, 10, 50, 20} { // the oldest came first
+		if _, err := s.Ingest(ctx, []*core.Item{oldPost(fmt.Sprintf("fb:post:%d", days), now.Add(-time.Duration(days)*24*time.Hour))}, historyPlan); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.DB.Exec(ctx, `UPDATE analysis.analysis_queue SET enqueued_at = now() - make_interval(hours => $2) WHERE content_id = $1`,
+			fmt.Sprintf("fb:post:%d", days), 9-i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		newest bool
+		first  int // days
+		room   int
+		want   []string
+	}{{true, 0, 2, []string{"fb:post:10", "fb:post:20"}}, {false, 0, 2, []string{"fb:post:10", "fb:post:90"}},
+		{true, 15, 4, []string{"fb:post:10"}}, {true, 60, 4, []string{"fb:post:10", "fb:post:20", "fb:post:50"}}} {
+		s.NewestFirst, s.OldFirst = tc.newest, time.Duration(tc.first)*24*time.Hour
+		cs, err := s.ClaimPages(ctx, core.LaneBatch, core.RouteComment, []string{"fb:page:1"}, []int{tc.room}, 10, time.Minute, core.OldPost)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := claimedIDs(cs)
+		slices.Sort(got)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("newest first %v, the last %d days first: topped up with %v, want %v", tc.newest, tc.first, got, tc.want)
 		}
 		freeAll(t, s)
 	}

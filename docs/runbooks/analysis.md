@@ -144,10 +144,11 @@ Credentials come from the platform's secrets (`platform-credentials`, `ai-provid
   1. every old post;
   2. then the old comments of the 1-in-10 sample, also those that are read for another reason too: the sample is the fair base for percentages;
   3. then the other old comments (a post's top ones, those of hot accounts, those naming a brand).
+  - **The last 30 days come first** (`analysis.history.first_within`, 720h): all three steps for what was published in them, then all three for what is older. `0`: no such first part.
   - In each step the newest published go first, and the platforms take turns, one item each. Old items stay behind everything else and within `budget_share`.
-  - A request is still filled up with its thread's other comments, but not with old ones whose step hasn't come.
+  - A request is still filled up with its thread's other comments, or its page's other short posts, but not with old ones whose step hasn't come.
   - **What waited before this** (migration 00067) gets its place in line once the switch is on, 10,000 entries every 2 seconds: about 10 minutes for 2 million. Until then those entries come last. `sb-analysis stats` shows how far it is.
-  - **To see it:** `sb-analysis stats` lists, by platform, the old posts, sample comments and other comments not sent yet.
+  - **To see it:** `sb-analysis stats` lists, by platform, the old posts, sample comments and other comments not sent yet, and how many of them are of the last 30 days.
   - **To go back:** set it to `false` and restart. Nothing is lost either way.
 - **The budget:** history is sent only while its route's spend today is under `analysis.history.budget_share` (0.5) of the route's `daily_usd`, or of the day's cap for a route without its own. It also waits whenever the comment sample does (`sample_budget_share`). The route's whole spend counts, live items too, so half of each cap is always left for live items.
 - **Nothing is dropped here:** posts and comments wait in the queue. **Pictures and videos can be lost:** they look again every hour, but their collector deletes them at their deadline (72 hours). Old files come after new ones (see [Media](#media)). Watch `sb_analysis_media_ttl_at_risk`; `sb_analysis_media_total{outcome="history_waits"}` counts each time one was put back.

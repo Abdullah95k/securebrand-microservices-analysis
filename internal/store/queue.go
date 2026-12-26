@@ -25,8 +25,8 @@ type Claimed struct {
 	// LastError is why the entry came back last time ("" if it never
 	// failed): see ItemFault.
 	LastError string
-	// Old is a history entry's place in the order old items are read in
-	// (core.OldPost first) while NewestFirst is on; 0 otherwise.
+	// Old is a history entry's place in the order old items are read in, 1
+	// first (oldPlace), while NewestFirst is on; 0 otherwise.
 	Old int
 }
 
@@ -332,8 +332,9 @@ func (s *Store) queuePlatforms(ctx context.Context, lane, route string) ([]strin
 // once for many of them.
 //
 // With s.NewestFirst, history joins only up to its place old (the last one
-// the round has come to, core.OldPost first; 0: none): a top-up brings no
-// old comment ahead of its turn.
+// the round has come to, Claimed.Old; 0: none), the newest published
+// first: a top-up brings no old comment, and no older post of a page, ahead
+// of its turn.
 func (s *Store) ClaimThreads(ctx context.Context, lane, route string, threads []string, room []int, limit int, lease time.Duration, old int) ([]Claimed, error) {
 	return s.claimBy(ctx, "thread_id", lane, route, threads, room, limit, lease, old)
 }
@@ -354,7 +355,11 @@ func (s *Store) claimBy(ctx context.Context, col, lane, route string, keys []str
 	if col != "thread_id" && col != "source_id" {
 		return nil, fmt.Errorf("claim by %q", col)
 	}
-	if !s.NewestFirst {
+	const place = `(old_order + CASE WHEN created_at < $9 THEN 3 ELSE 0 END)`
+	order := `priority, enqueued_at`
+	if s.NewestFirst {
+		order = `priority, CASE WHEN priority = 3 THEN ` + place + ` END, CASE WHEN priority = 3 THEN created_at END DESC, enqueued_at`
+	} else {
 		old = anyOld
 	}
 	rows, err := s.DB.Query(ctx, `
@@ -364,8 +369,8 @@ func (s *Store) claimBy(ctx context.Context, col, lane, route string, keys []str
 				SELECT content_id, route FROM analysis.analysis_queue
 				WHERE `+col+` = t.key AND route = $2 AND lane = $1 AND NOT `+itemFaultSQL+`
 				  AND not_before <= now() AND (lease_until IS NULL OR lease_until < now()) AND priority <= $7
-				  AND (priority < 3 OR $8::int = 4 OR old_order BETWEEN 1 AND $8::int)
-				ORDER BY priority, enqueued_at
+				  AND (priority < 3 OR $8::int >= 7 OR old_order > 0 AND `+place+` <= $8::int)
+				ORDER BY `+order+`
 				LIMIT t.room FOR UPDATE SKIP LOCKED) x
 			LIMIT $5),
 		u AS (
@@ -374,7 +379,7 @@ func (s *Store) claimBy(ctx context.Context, col, lane, route string, keys []str
 			RETURNING q.content_id, q.created_at, q.route, q.lane, q.priority, q.reason, q.attempts, q.enqueued_at, q.last_error)
 		SELECT content_id, created_at, route, lane, priority, reason, attempts, coalesce(last_error, '') FROM u
 		ORDER BY priority, enqueued_at, content_id`,
-		lane, route, keys, room, limit, lease.Seconds(), maxPriority(ctx), old)
+		lane, route, keys, room, limit, lease.Seconds(), maxPriority(ctx), old, s.oldFrom())
 	if err != nil {
 		return nil, err
 	}
@@ -426,7 +431,7 @@ func (s *Store) loadClaimed(ctx context.Context, cs []Claimed) ([]Claimed, error
 		}
 		c.Item = it
 		if s.NewestFirst && c.Priority == core.PriorityHistory {
-			c.Old = core.OldOrder(it.ContentID, s.commentShare())
+			c.Old = s.oldPlace(it.ContentID, it.CreatedAt)
 		}
 		out = append(out, c)
 	}

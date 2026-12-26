@@ -9,13 +9,32 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 )
 
-// oldSteps are the places of the old items (core.OldPost first) in the order
-// analysis.history.newest_first claims them: those not worked out yet
-// (BackfillOldOrder) last.
-var oldSteps = []int{core.OldPost, core.OldSample, core.OldComment, core.OldUnknown}
+// olderPlaces is how much further back in line an old item stands that was
+// published before the part read first (OldFirst): the places are then
+// core.OldPost to core.OldComment for that part, and the same three after
+// them for the rest.
+const olderPlaces = core.OldComment
 
 // anyOld is above every place: a top-up takes old entries whatever theirs.
-const anyOld = 4
+const anyOld = 2*olderPlaces + 1
+
+// oldFrom is when the part of the old items read first begins (OldFirst);
+// without one, the beginning of time: they all belong to it.
+func (s *Store) oldFrom() time.Time {
+	if s.OldFirst <= 0 {
+		return time.Unix(0, 0)
+	}
+	return time.Now().Add(-s.OldFirst)
+}
+
+// oldPlace is an old item's place in line, 1 first.
+func (s *Store) oldPlace(contentID string, published time.Time) int {
+	place := core.OldOrder(contentID, s.commentShare())
+	if published.Before(s.oldFrom()) {
+		place += olderPlaces
+	}
+	return place
+}
 
 // commentShare is the comment sample's share (1 when unset: every comment is
 // in it).
@@ -27,14 +46,25 @@ func (s *Store) commentShare() float64 {
 }
 
 // claimOld leases up to limit history entries (core.PriorityHistory) in the
-// order of analysis.history.newest_first: every post before any comment, the
-// sample's comments before the others, each the newest published first. The
-// platforms take turns inside a step, one entry each, so a platform with
-// fewer leaves its part to the others. A step is claimed only once the ones
-// before it have too few left to fill the limit.
+// order of analysis.history.newest_first. First those published within
+// OldFirst: every post, then the sample's comments, then the others; then
+// the older ones in the same three steps; last the ones without a place yet
+// (BackfillOldOrder). In each step the newest published go first and the
+// platforms take turns, one entry each, so a platform with fewer leaves its
+// part to the others. A step is claimed only once the ones before it have too
+// few left to fill the limit.
 func (s *Store) claimOld(ctx context.Context, lane, route string, codes []string, limit int, lease time.Duration) ([]Claimed, error) {
+	from, always := s.oldFrom(), time.Now().AddDate(100, 0, 0)
+	steps := []struct {
+		order       int
+		since, till time.Time
+	}{
+		{core.OldPost, from, always}, {core.OldSample, from, always}, {core.OldComment, from, always},
+		{core.OldPost, time.Time{}, from}, {core.OldSample, time.Time{}, from}, {core.OldComment, time.Time{}, from},
+		{core.OldUnknown, time.Time{}, always},
+	}
 	var out []Claimed
-	for _, step := range oldSteps {
+	for _, step := range steps {
 		rest := limit - len(out)
 		if rest <= 0 {
 			break
@@ -48,7 +78,7 @@ func (s *Store) claimOld(ctx context.Context, lane, route string, codes []string
 					SELECT y.content_id, y.created_at, row_number() OVER (ORDER BY y.created_at DESC, y.content_id) AS turn FROM (
 						SELECT content_id, created_at FROM analysis.analysis_queue
 						WHERE lane = 'batch' AND priority = 3 AND route = $2 AND old_order = $4
-						  AND split_part(content_id, ':', 1) = p.code
+						  AND split_part(content_id, ':', 1) = p.code AND created_at >= $7 AND created_at < $8
 						  AND not_before <= now() AND (lease_until IS NULL OR lease_until < now())
 						ORDER BY created_at DESC
 						LIMIT $5) y) x
@@ -64,7 +94,7 @@ func (s *Store) claimOld(ctx context.Context, lane, route string, codes []string
 				RETURNING q.content_id, q.created_at, q.route, q.lane, q.priority, q.reason, q.attempts, q.last_error, c.turn)
 			SELECT content_id, created_at, route, lane, priority, reason, attempts, coalesce(last_error, '') FROM u
 			ORDER BY turn, created_at DESC, content_id`,
-			lane, route, codes, step, rest, lease.Seconds())
+			lane, route, codes, step.order, rest, lease.Seconds(), step.since, step.till)
 		if err != nil {
 			return out, err
 		}
@@ -76,18 +106,19 @@ func (s *Store) claimOld(ctx context.Context, lane, route string, codes []string
 	return s.loadClaimed(ctx, out)
 }
 
-// OldWaiting are a platform's old posts and comments not sent yet, by their
-// place in line; Unknown have none yet (BackfillOldOrder).
+// OldWaiting are a platform's old posts and comments not sent yet, by kind;
+// Unknown have no place in line yet (BackfillOldOrder). First are those of
+// them in the part read first (OldFirst).
 type OldWaiting struct {
-	Posts, Sample, Comments, Unknown int64
+	Posts, Sample, Comments, Unknown, First int64
 }
 
 // OldWaiting counts the old entries (history) no request carries, by
 // platform, whose stored name name gives for an ID's code. Read-only.
 func (s *Store) OldWaiting(ctx context.Context, name func(code string) string) (map[string]OldWaiting, error) {
 	rows, err := s.DB.Query(ctx, `SELECT split_part(content_id, ':', 1), count(*) FILTER (WHERE old_order = 1), count(*) FILTER (WHERE old_order = 2),
-			count(*) FILTER (WHERE old_order = 3), count(*) FILTER (WHERE old_order = 0)
-		FROM analysis.analysis_queue WHERE lane = 'batch' AND priority = 3 AND request_id IS NULL GROUP BY 1`)
+			count(*) FILTER (WHERE old_order = 3), count(*) FILTER (WHERE old_order = 0), count(*) FILTER (WHERE created_at >= $1)
+		FROM analysis.analysis_queue WHERE lane = 'batch' AND priority = 3 AND request_id IS NULL GROUP BY 1`, s.oldFrom())
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +127,7 @@ func (s *Store) OldWaiting(ctx context.Context, name func(code string) string) (
 	for rows.Next() {
 		var code string
 		var w OldWaiting
-		if err := rows.Scan(&code, &w.Posts, &w.Sample, &w.Comments, &w.Unknown); err != nil {
+		if err := rows.Scan(&code, &w.Posts, &w.Sample, &w.Comments, &w.Unknown, &w.First); err != nil {
 			return nil, err
 		}
 		out[name(code)] = w
