@@ -441,6 +441,6 @@ The fourth topic, and the test through Kafka:
 1. The portal couldn't learn which `person:<n>` its `person_ref` became: `analysis.v1.Person` had no `person_ref`. Proposed: add it (an addition, contracts v1.11.0), and we publish it.
 2. MERGE_PERSONS moves every group, face link and open proposal of the person to the target, then withdraws the person (kept; undo puts it back). Proposed: `Person.merged_into` in the same release, so readers can redirect.
 3. UNLINK of one face whose group is linked to that person moves the face out into a new unknown group (otherwise the next link of the group would put it back); a face linked apart from its group goes back to its group's person, or to none.
-4. MOVE to a person and DEFINE of faces link the faces one by one; they stay in their groups. An entity user's links become `confirm_link` proposals per face, as now.
+4. MOVE to a person and DEFINE of faces link the faces one by one; they stay in their groups (changed on 26 Dec: made by our team, they leave a group that isn't that person's, into the person's own). An entity user's links become `confirm_link` proposals per face, as now.
 5. UNDO: the contract lets an entity's user undo any action of the same entity; the engine allowed only their own. It now follows the contract.
 6. DEFINE with `seed_account_id`: define and seed in one action, which one undo takes back.
