@@ -46,11 +46,13 @@ func TestPlanPast(t *testing.T) {
 		past("korek-2", "brand", name("كورك", 3, 3)),
 		past("somebody", "person_private", name("فلان", 9, 9)),
 		past("refused-one", "person_public", name("فلان الفلاني", 9, 9)),
+		// Only its short title was refused, a word of the texts.
+		past("prime-minister", "position", name("Prime Minister", 30, 30), PastSpelling{Text: "رئيس الوزراء", Linked: 5, All: 5, learned: true, texts: 5, meant: 5}),
 		// Named by a general word only: it comes back, the word as a hint.
 		past("prime-minister-office", "position", name("المكتب", 40, 100)),
 	}, PastSince{
 		Refused: func(norm, typ string) bool {
-			return typ == "person_public" && norm == textnorm.Normalize("فلان الفلاني")
+			return typ == "person_public" && norm == textnorm.Normalize("فلان الفلاني") || typ == "position" && norm == textnorm.Normalize("رئيس الوزراء")
 		},
 		Keep:  func(id string) bool { return id == "basra-oil-co" },
 		Named: func(id string) int { return map[string]int{"oil-ministry": 20, "tigris": 500}[id] },
@@ -74,6 +76,7 @@ func TestPlanPast(t *testing.T) {
 		"korek-2":               {fate: PastNew, into: "korek-2", name: "Korek 2", takenByOthers: 1},
 		"somebody":              {fate: PastPrivate, into: "somebody"},
 		"refused-one":           {fate: PastRefused, into: "refused-one"},
+		"prime-minister":        {fate: PastRefused, into: "prime-minister"},
 		"prime-minister-office": {fate: PastNew, into: "prime-minister-office", name: "Prime Minister Office", hints: []string{"المكتب"}},
 	}
 	if len(steps) != len(wants) || steps[0].Past.ID != "asiacell" {
@@ -83,6 +86,12 @@ func TestPlanPast(t *testing.T) {
 		w := wants[s.Past.ID]
 		if s.Fate != w.fate || s.Into != w.into || s.From != w.from || s.Name != w.name || s.NameAR != w.ar || !slices.Equal(s.Sure, w.sure) || !slices.Equal(s.Hints, w.hints) || s.Taken != w.takenByOthers {
 			t.Errorf("%s: %+v\nwant %+v", s.Past.ID, s, w)
+		}
+		if s.ByWord != (s.Past.ID == "prime-minister") {
+			t.Errorf("%s: refused by a word %v", s.Past.ID, s.ByWord)
+		}
+		if got := s.Past.Names(); s.Past.ID == "prime-minister" && !slices.Equal(got, []string{"Prime Minister"}) {
+			t.Errorf("the registry's names: %v", got)
 		}
 	}
 }

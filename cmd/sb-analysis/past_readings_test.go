@@ -120,7 +120,8 @@ func TestPastNames(t *testing.T) {
 		want  []string
 	}{
 		{false, []string{"       2 entities,         8 and         0 times: all (today's list has 0)", "       1 entities,         4 and         0 times: not known today",
-			"       1 entities,         4 and         0 times: left out: the name was refused since", "nothing changed"}},
+			"       1 entities,         4 and         0 times: left out: the name was refused since",
+			"         1 person_public, 4 times; of these only by a word of the texts, not by the list's own name: 0, 0 times", "nothing changed"}},
 		{false, []string{"(today's list has 0)"}},
 		{true, []string{"done: today's list has 1; 0 names"}},
 		{true, []string{"       1 entities,         4 and         0 times: known today by the same ID", "       0 entities,         0 and         0 times: not known today", "done: today's list has 1"}},

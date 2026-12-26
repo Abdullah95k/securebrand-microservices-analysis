@@ -6,6 +6,7 @@ package entities
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"sort"
@@ -58,6 +59,8 @@ type Registry struct {
 	// portal marks the pairs known only from the portal's brands.
 	portal map[string]bool
 	maxN   int
+	// words counts the entities that have a word in one of their names.
+	words map[string]int
 }
 
 func pairKey(norm, id string) string { return norm + "\x00" + id }
@@ -65,7 +68,7 @@ func pairKey(norm, id string) string { return norm + "\x00" + id }
 // New builds a registry snapshot. merged maps merged ids to their target.
 func New(ents []Entity, aliases []Alias, merged map[string]string) *Registry {
 	r := &Registry{entities: map[string]*Entity{}, merged: merged, aliases: map[string][]string{}, ambiguous: map[string]bool{},
-		portal: map[string]bool{}}
+		portal: map[string]bool{}, words: map[string]int{}}
 	if r.merged == nil {
 		r.merged = map[string]string{}
 	}
@@ -124,7 +127,24 @@ func New(ents []Entity, aliases []Alias, merged map[string]string) *Registry {
 			}
 		}
 	}
+	has := map[string]bool{}
+	for norm, ids := range r.aliases {
+		for _, w := range strings.Fields(norm) {
+			for _, id := range ids {
+				if k := pairKey(w, id); !has[k] {
+					has[k] = true
+					r.words[w]++
+				}
+			}
+		}
+	}
 	return r
+}
+
+// weight is how much a word says about which entity is meant: "oil" more
+// than "ministry", which many have.
+func (r *Registry) weight(word string) float64 {
+	return 1 / (1 + math.Log(float64(max(1, r.words[word]))))
 }
 
 // Ambiguous reports whether a name is only a generic alias of registry
@@ -194,9 +214,20 @@ func (r *Registry) Get(id string) (*Entity, bool) {
 }
 
 // Similar returns up to n entities whose name or aliases resemble name
-// (word trigram similarity), most similar first, as "id: Name / الاسم",
+// (word trigram similarity, a word that few entities have counting more),
+// most similar first, as "id: Name / الاسم",
 // without those in skip.
 func (r *Registry) Similar(name string, n int, skip map[string]bool) []string {
+	return r.similar(name, n, 0.3, skip)
+}
+
+// Alike is Similar with only those that could well be the same one: half of
+// what the words say is.
+func (r *Registry) Alike(name string, n int, skip map[string]bool) []string {
+	return r.similar(name, n, 0.5, skip)
+}
+
+func (r *Registry) similar(name string, n int, floor float64, skip map[string]bool) []string {
 	if r == nil {
 		return nil
 	}
@@ -204,6 +235,13 @@ func (r *Registry) Similar(name string, n int, skip map[string]bool) []string {
 	if len(q) == 0 {
 		return nil
 	}
+	all := func(words []string) (sum float64) {
+		for _, w := range words {
+			sum += r.weight(w)
+		}
+		return sum
+	}
+	ofName := all(q)
 	best := map[string]float64{}
 	for alias, ids := range r.aliases {
 		at := strings.Fields(alias)
@@ -213,9 +251,9 @@ func (r *Registry) Similar(name string, n int, skip map[string]bool) []string {
 			for _, a := range at {
 				m = max(m, textnorm.Similarity(w, a))
 			}
-			score += m
+			score += m * r.weight(w)
 		}
-		score /= float64(max(len(q), len(at)))
+		score /= max(ofName, all(at))
 		for _, id := range ids {
 			if e, ok := r.Get(id); ok && !skip[e.ID] && score > best[e.ID] {
 				best[e.ID] = score
@@ -228,7 +266,7 @@ func (r *Registry) Similar(name string, n int, skip map[string]bool) []string {
 	}
 	var hits []hit
 	for id, sc := range best {
-		if sc >= 0.3 {
+		if sc >= floor {
 			hits = append(hits, hit{id, sc})
 		}
 	}

@@ -1,6 +1,7 @@
 package entities
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -242,5 +243,26 @@ func TestPortalSpellings(t *testing.T) {
 	}
 	if got := r.Similar("asiacel", 1, map[string]bool{"asiacell": true}); len(got) != 0 {
 		t.Errorf("an entity to be left out is shown: %v", got)
+	}
+	// Alike wants half of the words.
+	if got := r.Similar("asiacell of the far south", 1, nil); len(got) != 0 {
+		t.Errorf("one word of five is similar: %v", got)
+	}
+	if a, b := r.Similar("asiacell far south", 1, nil), r.Alike("asiacell far south", 1, nil); len(a) != 1 || len(b) != 0 {
+		t.Errorf("one word of three: similar %v, alike %v", a, b)
+	}
+	if got := r.Alike("asiacell south", 1, nil); len(got) != 1 {
+		t.Errorf("one word of two isn't alike: %v", got)
+	}
+	// The ministry of the same thing comes first, not one with more of the
+	// words that all of them have.
+	var ents []Entity
+	for _, of := range []string{"Electricity", "Health", "Education", "Oil", "Defence"} {
+		ents = append(ents, Entity{ID: "ministry-" + strings.ToLower(of), Name: "Ministry of " + of, Type: "organization"})
+	}
+	r = New(ents, []Alias{{Alias: "Iraqi Ministry of Education", EntityID: "ministry-education"}, {Alias: "Iraqi Ministry of Health", EntityID: "ministry-health"},
+		{Alias: "Iraqi Ministry of Electricity", EntityID: "ministry-electricity"}, {Alias: "Iraqi Ministry of Defence", EntityID: "ministry-defence"}}, nil)
+	if got := r.Alike("Iraqi Ministry of Oil", 3, nil); len(got) == 0 || !strings.HasPrefix(got[0], "ministry-oil:") {
+		t.Errorf("alike: %v", got)
 	}
 }

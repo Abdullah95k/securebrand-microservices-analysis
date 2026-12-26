@@ -353,9 +353,9 @@ func nowKey(reg *Registry, n Named) string {
 	return "@" + n.ID
 }
 
-// sortOf is the group of types one entity can be given: see sameSort.
+// sortOf is the group of types one entity can be given: see SameSort.
 func sortOf(typ string) string {
-	if sameSort(typ, "brand") {
+	if SameSort(typ, "brand") {
 		return "brand"
 	}
 	return typ

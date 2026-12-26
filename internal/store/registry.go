@@ -191,7 +191,9 @@ type EntityDecision struct {
 
 // DecideCandidate applies a decision in one transaction. Earlier unlinked
 // mentions of the name are linked to the entity (and their items get its
-// "@" topic), their rollup days rebuilt.
+// "@" topic), their rollup days rebuilt. A new entity of the model's that is
+// known already, by its ID or its name, becomes a spelling of that one: two
+// entities of one name would leave the name to neither.
 func (s *Store) DecideCandidate(ctx context.Context, norm, typ string, d EntityDecision) error {
 	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		if err := lockRegistry(ctx, tx); err != nil {
@@ -207,6 +209,15 @@ func (s *Store) DecideCandidate(ctx context.Context, norm, typ string, d EntityD
 		// person may still revisit a rejection.
 		if status != "pending" && (d.By != "owner" || status != "rejected") {
 			return fmt.Errorf("candidate %q already %s", norm, status)
+		}
+		if d.Action == "approve" && d.By != "owner" {
+			into, err := knownEntity(ctx, tx, d.ID, orDefault(d.Type, typ), orDefault(d.Name, surface), d.NameAR)
+			if err != nil {
+				return err
+			}
+			if into != "" {
+				d.Action, d.Into = "merge", into
+			}
 		}
 		entityID := ""
 		switch d.Action {
@@ -243,6 +254,9 @@ func (s *Store) DecideCandidate(ctx context.Context, norm, typ string, d EntityD
 				return fmt.Errorf("merge into %q: no such active entity", d.Into)
 			}
 			entityID = d.Into
+			if err := nameArabic(ctx, tx, entityID, d.NameAR); err != nil {
+				return err
+			}
 		case "reject":
 		default:
 			return fmt.Errorf("unknown action %q (accept/approve, merge, reject)", d.Action)
@@ -261,6 +275,57 @@ func (s *Store) DecideCandidate(ctx context.Context, norm, typ string, d EntityD
 		st := map[string]string{"approve": "accepted", "merge": "merged", "reject": "rejected"}[d.Action]
 		return closeCandidate(ctx, tx, norm, typ, st, entityID, d.By)
 	})
+}
+
+// nameArabic gives an entity known by its English name only (one of the past:
+// RestoreEntities) its Arabic name, unless another entity has that.
+func nameArabic(ctx context.Context, tx pgx.Tx, id, name string) error {
+	if textnorm.SpellingScript(name) != "arabic" {
+		return nil
+	}
+	norm := textnorm.Normalize(name)
+	tag, err := tx.Exec(ctx, `UPDATE analysis.entities SET name_ar = $2, updated_at = now() WHERE entity_id = $1 AND name_ar IS NULL AND NOT from_portal
+		AND NOT EXISTS (SELECT 1 FROM analysis.entity_aliases WHERE alias_norm = $3 AND entity_id <> $1)`, id, name, norm)
+	if err != nil || tag.RowsAffected() == 0 {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO analysis.entity_aliases (alias_norm, entity_id, alias, source) VALUES ($1, $2, $3, 'discovered') ON CONFLICT DO NOTHING`, norm, id, name)
+	return err
+}
+
+// knownEntity is the active entity of the same sort that has the ID (or was
+// merged from it), or else alone has one of the names as a sure one. "" when
+// there is none.
+func knownEntity(ctx context.Context, tx pgx.Tx, id, typ string, names ...string) (string, error) {
+	find := func(sql string, arg any) (string, error) {
+		rows, err := tx.Query(ctx, sql, arg)
+		if err != nil {
+			return "", err
+		}
+		var found []string
+		var e, t string
+		_, err = pgx.ForEachRow(rows, []any{&e, &t}, func() error {
+			if entities.SameSort(t, typ) {
+				found = append(found, e)
+			}
+			return nil
+		})
+		if err != nil || len(found) != 1 {
+			return "", err
+		}
+		return found[0], nil
+	}
+	e, err := find(`WITH RECURSIVE at AS (
+			SELECT entity_id, type, status, merged_into, 1 AS n FROM analysis.entities WHERE entity_id = $1
+			UNION ALL SELECT e.entity_id, e.type, e.status, e.merged_into, at.n + 1 FROM at JOIN analysis.entities e ON e.entity_id = at.merged_into WHERE at.n < 8)
+		SELECT entity_id, type FROM at WHERE status = 'active'`, id)
+	for _, name := range names {
+		if norm := textnorm.Normalize(name); err == nil && e == "" && norm != "" {
+			e, err = find(`SELECT e.entity_id, e.type FROM analysis.entity_aliases a JOIN analysis.entities e ON e.entity_id = a.entity_id AND e.status = 'active'
+				WHERE a.alias_norm = $1 AND NOT a.ambiguous`, norm)
+		}
+	}
+	return e, err
 }
 
 // linkCandidate points earlier unlinked mentions of a name at its entity:

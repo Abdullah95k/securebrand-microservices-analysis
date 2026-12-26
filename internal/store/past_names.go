@@ -287,7 +287,22 @@ func restoreEntity(ctx context.Context, tx pgx.Tx, st entities.PastStep, l *past
 	p := st.Past
 	sure := st.Sure
 	switch st.Fate {
-	case entities.PastPrivate, entities.PastRefused:
+	case entities.PastPrivate:
+		return nil
+	case entities.PastRefused:
+		if p.Type != "person_public" {
+			return nil
+		}
+		// A person stays refused under the registry's name of then too: the
+		// readings taken over name them by it.
+		for _, name := range p.Names() {
+			if _, err := tx.Exec(ctx, `INSERT INTO analysis.entity_candidates (norm, type, surface, seen, status, resolved_by, resolved_at)
+				VALUES ($1, $2, $3, 0, 'rejected', 'archive', now())
+				ON CONFLICT (norm, type) DO UPDATE SET status = 'rejected', resolved_by = 'archive', resolved_at = now()
+				WHERE entity_candidates.status = 'pending'`, textnorm.Normalize(name), p.Type, name); err != nil {
+				return err
+			}
+		}
 		return nil
 	case entities.PastNew:
 		tag, err := tx.Exec(ctx, `INSERT INTO analysis.entities (entity_id, name, name_ar, type, public_figure, created_at)

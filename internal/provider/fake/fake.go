@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -246,10 +247,12 @@ func keywordsAnswer(req provider.Request) string {
 
 // entityCurationAnswer approves every candidate whose name has a Latin
 // letter (id from the name), merges "اسيا سيل" into asiacell, and rejects
-// the rest (as a private person would be).
+// the rest (as a private person would be). "وزارة النفط" is new to it as the
+// Iraqi Ministry of Oil, unless it is shown the ministry-of-oil.
 func entityCurationAnswer(req provider.Request) string {
 	var cands []struct {
 		Key, Name, Type string
+		Similar         []string `json:"similar_entities"`
 	}
 	start, end := strings.Index(req.User, "<candidates>"), strings.LastIndex(req.User, "</candidates>")
 	if start >= 0 && end > start {
@@ -261,6 +264,10 @@ func entityCurationAnswer(req provider.Request) string {
 		switch {
 		case strings.Contains(c.Name, "اسيا"):
 			d["action"], d["into"] = "merge", "asiacell"
+		case c.Name == "وزارة النفط" && slices.ContainsFunc(c.Similar, func(s string) bool { return strings.HasPrefix(s, "ministry-of-oil:") }):
+			d["action"], d["into"], d["name_ar"] = "merge", "ministry-of-oil", c.Name
+		case c.Name == "وزارة النفط":
+			d["action"], d["id"], d["name"], d["name_ar"], d["type"] = "approve", "iraqi-ministry-of-oil", "Iraqi Ministry of Oil", c.Name, c.Type
 		case isLatin(textnorm.Normalize(c.Name)):
 			d["action"], d["id"], d["name"], d["type"] = "approve", strings.ReplaceAll(strings.ToLower(c.Name), " ", "-"), c.Name, c.Type
 			d["public_figure"] = c.Type == "person_public"
