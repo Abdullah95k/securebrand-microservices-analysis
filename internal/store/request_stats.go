@@ -27,7 +27,9 @@ type RequestStats struct {
 // (a retry after a failure, an errored or expired batch request), and the
 // sends beyond each item's first. A video's speech-to-text, logged as a
 // request of its own (done, no tokens), isn't a send: on 13 Nov it made
-// every transcribed video look sent twice.
+// every transcribed video look sent twice. Nor are the keyword and topic
+// jobs' requests counted: they are logged by their terms' numbers (1 to 25),
+// not by what they asked, so any two of them carry the same ones.
 type Resends struct {
 	Items, ExtraSends int64
 }
@@ -98,7 +100,7 @@ func (s *Store) RequestCounts(ctx context.Context, since time.Time) ([]RequestSt
 	resent := map[string]Resends{}
 	rows, err = s.DB.Query(ctx, `SELECT route, count(*), coalesce(sum(n - 1), 0) FROM (
 			SELECT r.route, cid, count(*) AS n FROM analysis.provider_requests r, unnest(r.content_ids) AS cid
-			WHERE r.created_at >= $1 AND NOT (r.status = 'done' AND coalesce(r.input_tokens, 0) = 0 AND coalesce(r.output_tokens, 0) = 0)
+			WHERE r.created_at >= $1 AND r.route <> ALL('{keywords,curation}') AND NOT (r.status = 'done' AND coalesce(r.input_tokens, 0) = 0 AND coalesce(r.output_tokens, 0) = 0)
 			GROUP BY 1, 2 HAVING count(*) > 1) x
 		GROUP BY 1`, since)
 	if err != nil {

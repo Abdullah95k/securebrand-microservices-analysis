@@ -114,6 +114,9 @@ func TestStatsRequestsAndUrgentSetup(t *testing.T) {
 			(gen_random_uuid(), 'comment', 'batch', 'anthropic', 'claude-haiku-5-5', 1, '{c9}', 'failed', NULL, NULL, NULL, NULL, NULL),
 			(gen_random_uuid(), 'comment', 'batch', 'anthropic', 'claude-haiku-5-5', 2, '{c7,c8}', 'submitted', NULL, NULL, NULL, NULL, NULL),
 			(gen_random_uuid(), 'post', 'realtime', 'anthropic', 'claude-haiku-5-5', 1, '{p1}', 'done', 900, 300, 6000, 0, 0.0004)`,
+		// Two checks of found keywords: other terms, the same numbers.
+		`INSERT INTO analysis.provider_requests (request_id, route, lane, provider, model, items, content_ids, status, input_tokens, output_tokens, cost_usd)
+			SELECT gen_random_uuid(), 'keywords', 'realtime', 'anthropic', 'claude-haiku-5-5', 2, '{discover:1,discover:2}', 'done', 900, 300, 0 FROM generate_series(1, 2)`,
 		// The request in flight: expected at $0.25, $1.50 at worst.
 		`UPDATE analysis.provider_requests SET est_cost_usd = 0.25, est_max_usd = 1.5 WHERE status = 'submitted'`,
 		`UPDATE analysis.provider_requests SET error = CASE WHEN items = 2
@@ -213,8 +216,8 @@ func TestStatsRequestsAndUrgentSetup(t *testing.T) {
 			t.Errorf("output lacks %q:\n%s", want, text)
 		}
 	}
-	if strings.Contains(text, "re-sent, post route") {
-		t.Errorf("post route shown as re-sent:\n%s", text)
+	if strings.Contains(text, "re-sent, post route") || strings.Contains(text, "re-sent, keywords route") {
+		t.Errorf("post or keywords route shown as re-sent:\n%s", text)
 	}
 	for _, c := range []struct {
 		b    store.Backfill
