@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 26 December 2026, 13:20 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 26 December 2026, 13:50 (Iraq time).*
 
 ## Where it stands
 
@@ -1174,7 +1174,7 @@
 - **22 Dec, 22:53 Iraq time: #153 is merged** (`ffd19b8`): the sound cutting, the names' counting and reading, and the small Cohere model as `cohere`. Pinned at 23:01 (the master) with `tracked_names.enabled` on (it only counts) and `apply` off.
 - **22 Dec, 22:58 Iraq time: the master agrees with the check before the speech switch,** off by default, with four additions: which 30 videos, a page that comes through SSH, the marks as one short line, and when it stops.
 - **22 Dec, 23:19 Iraq time: that check is built,** off by default: `analysis.media.video.compare`, in the chart `speechCompare: cohere`, migration 00051.
-  - **What it does:** the small model hears some of the videos Whisper has transcribed, in the background. Whisper's result and everything published stay as they are. It waits while more than 5 videos wait for Whisper, and stops at 30 videos or 72 hours after the first.
+  - **What it does:** the small model hears some of the videos Whisper has transcribed, in the background. Whisper's result and everything published stay as they are. It waits while more than 5 videos wait for Whisper (since 26 Dec: of new posts), and stops at 30 videos or 72 hours after the first.
   - **Three commands:** `sb-analysis speech-compare report` (counts and speeds), `sheet` (the reader's page: one Arabic file that works offline and on a phone, and doesn't say which model wrote which text) and `score "1A 2= 3B 4x"` (who won, and whether 30 are enough to decide).
   - **Music can't be told from other noise.** Something loud behind the speech can: 7 in 10 found on public recordings, about 1 in 20 wrong. At least 8 of the 30 are picked that way.
   - **New metric:** `sb_analysis_speech_comparisons_total`. Runbook: "The check before the switch".
@@ -1376,3 +1376,8 @@
 - **26 Dec, 11:14 Iraq time: old posts' pictures cost half** (the master's figures): $0.19 per 1,000 in batches, $0.39 in real time, none failed. They stay on.
 - **26 Dec, about 11:35 Iraq time: fewer weak suggestions about faces.** The master set `faces.match.possible` to 0.50. Suggestions stored before stay.
 - **26 Dec, 13:15 Iraq time: Facebook's old pictures are read before they are deleted** (the master's figures, 11:09 and 12:59). Past their deadline: 2,389, then 4. Due within 12 hours: 8,400, then 5,083. Gone before they were read in the last hour: 1,875, from the pile that was overdue. At this pace all 74,802 waiting are read before their deadline (an estimate). Of the last 30 days' posts and comments 182,328 wait, 220,317 at 11:09: about 9 hours more. A sample comment's result went out again as `top` for about 1 in 1,000 read.
+- **26 Dec, 13:24 Iraq time: #192 is merged** (`08551dd`, documents only).
+- **26 Dec, 13:40 Iraq time: the check before the speech switch starts** (the master, after the owner asked how to compare the 30 transcripts): the small Cohere model hears 30 videos beside Whisper. It goes live at about 14:05 with `b4563cf`. Then the owner says for each video which text is better. Nothing that is stored or published changes.
+  - **It fills today or tonight** (the master's estimate): at most 5 videos waited 56% of the last six hours, and about 62 an hour are transcribed.
+  - **Off again** with the change that starts the comparison of face models (27 Dec, about 23:45), if the 30 are done. If not, both run together.
+- **26 Dec, 13:50 Iraq time: old posts' videos no longer hold that check back** (in review). It waits while more than 5 videos wait for Whisper, and it counted old posts' videos too, which wait by design. With many of them it might never have begun. Now only new posts' videos count. The master puts it in on 27 December at about 23:45, in place of `eaa415e`, or earlier if the 30 aren't full by the morning.

@@ -166,8 +166,8 @@ func TestTheSpeechComparisonEndsAndWaits(t *testing.T) {
 	st, w, today, second, objs := speechWorker(t, nil)
 	asked := 0
 	second.Hear = func([]byte, string, int) (string, bool, error) { asked++; return "نص", false, nil }
-	// Videos wait for today's model: the second one isn't asked, and the time
-	// doesn't run.
+	// New posts' videos wait for today's model: the second one isn't asked,
+	// and the time doesn't run.
 	var waiting []*core.MediaJob
 	for i := range media.SpeechWaiting + 1 {
 		waiting = append(waiting, job(fmt.Sprintf("w%d", i), "reel"))
@@ -186,11 +186,16 @@ func TestTheSpeechComparisonEndsAndWaits(t *testing.T) {
 	if runs, err := st.SpeechRuns(ctx); err != nil || len(runs) != 0 || asked != 0 {
 		t.Fatalf("while videos wait: asked %d, %v %v", asked, runs, err)
 	}
-	hold(false)
+	// Old posts' videos wait by design: they hold nothing back.
+	if _, err := st.DB.Exec(ctx, `UPDATE analysis.media_jobs SET history = true WHERE media_id LIKE 'w%'`); err != nil {
+		t.Fatal(err)
+	}
+	hold(true)
 	watch(t, st, w, objs, "2", "fb:page:1", clip(t, 6, 2, false))
 	if asked != 1 {
-		t.Fatalf("asked %d times once none waits", asked)
+		t.Fatalf("asked %d times while only old ones wait", asked)
 	}
+	hold(false)
 	// Nobody else while a worker holds the model.
 	if ok, err := st.ClaimSpeechCompare(ctx, newSpeech, 30, 72*time.Hour, time.Minute); err != nil || !ok {
 		t.Fatal(ok, err)

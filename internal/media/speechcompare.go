@@ -22,8 +22,8 @@ const (
 	speechPerAccount = 2
 	// speechLongest: a person listens to every one of them.
 	speechLongest = 3 * time.Minute
-	// SpeechWaiting: with more videos waiting than this, today's speech
-	// model has fallen behind, and the comparison waits.
+	// SpeechWaiting: with more of the new posts' videos waiting than this,
+	// today's speech model has fallen behind, and the comparison waits.
 	SpeechWaiting = 5
 )
 

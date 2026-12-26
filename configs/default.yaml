@@ -700,7 +700,7 @@ analysis:
       # A test before a switch: a second speech model, on a server of our own,
       # hears some of the videos stt_provider's has found speech in, and a
       # person compares both texts ("sb-analysis speech-compare"). It changes
-      # no result. One video at a time; while more than 5 videos wait, it
+      # no result. One video at a time; while more than 5 new ones wait, it
       # waits. At most 2 videos an account and 3 minutes long; 8 of 30 longer
       # than a minute, 8 of 30 with a loud background. provider: an
       # openai_compat one of our own (http://, no key) with a transcribe_model

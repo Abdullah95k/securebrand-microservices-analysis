@@ -498,7 +498,7 @@ It says how often each model won, and in words whether that decides it. With 30 
 
 **When it waits or stops:**
 - One video at a time, over all workers. While the model is busy, other videos are left out, so it never has a queue.
-- While more than 5 videos wait for Whisper, no video is sent to it. If the queue never gets that short, the comparison never begins, and `report` says how many wait.
+- While more than 5 videos of new posts wait for Whisper, no video is sent to it. If that queue never gets so short, the comparison never begins, and `report` says how many wait. Old posts' videos don't count (since 26 Dec): they wait by design, for days when there are many. They can be among the 30.
 - It stops at 30 videos, or 72 hours after the first one. An erased video makes its place free again; its number isn't used twice.
 - `sb_analysis_speech_comparisons_total{outcome}` counts it all: `ok`, `failed`, `timeout`, and why the others were left out (`busy`, `behind`, `account_full`, `kind_full`, `not_suitable`, `over`, `unreachable`).
 - To run it again with more videos: raise `config.analysis.media.video.compare.videos` (at most 100) and `stop_after`, which counts from the first video.

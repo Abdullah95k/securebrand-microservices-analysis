@@ -64,11 +64,12 @@ type SpeechState struct {
 	OfAccount int
 }
 
-// WaitingVideos counts the videos due for the speech model within soon and
-// not taken yet.
+// WaitingVideos counts the new posts' videos due for the speech model within
+// soon and not taken yet. Old posts' videos (history) wait by design, and
+// don't mean that the model has fallen behind.
 func (s *Store) WaitingVideos(ctx context.Context, soon time.Duration) (n int, err error) {
 	err = s.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.media_jobs WHERE state = 'pending' AND kind IN ('video', 'reel', 'comment_video')
-		AND not_before <= now() + make_interval(secs => $1) AND (lease_until IS NULL OR lease_until < now())`, soon.Seconds()).Scan(&n)
+		AND NOT history AND not_before <= now() + make_interval(secs => $1) AND (lease_until IS NULL OR lease_until < now())`, soon.Seconds()).Scan(&n)
 	return n, err
 }
 
