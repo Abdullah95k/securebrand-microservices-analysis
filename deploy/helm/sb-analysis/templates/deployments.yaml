@@ -28,7 +28,9 @@ spec:
     metadata:
       labels: {{- include "sba.selector" (dict "root" $root "name" $name) | nindent 8 }}
       annotations:
-        checksum/config: {{ toYaml (list $root.Values.config $root.Values.whisper.enabled $root.Values.whisper.model $root.Values.whisper.replicas $root.Values.embed.enabled $root.Values.embed.model $root.Values.keywords) | sha256sum }}
+        # The whole config file as rendered: a setting restarts the workers,
+        # whichever value it comes from.
+        checksum/config: {{ include (print $root.Template.BasePath "/configmap.yaml") $root | sha256sum }}
         prometheus.io/scrape: "true"
         prometheus.io/port: "9090"
     spec:

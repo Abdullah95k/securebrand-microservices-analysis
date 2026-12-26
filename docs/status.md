@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 26 December 2026, 13:46 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 26 December 2026, 14:28 (Iraq time).*
 
 ## Where it stands
 
@@ -1381,3 +1381,9 @@
   - **It fills today or tonight** (the master's estimate): at most 5 videos waited 56% of the last six hours, and about 62 an hour are transcribed.
   - **Off again** with the change that starts the comparison of face models (27 Dec, about 23:45), if the 30 are done. If not, both run together.
 - **26 Dec, 13:44 Iraq time: old posts' videos no longer hold that check back** (#193, in review). It waits while more than 5 videos wait for Whisper, and it counted old posts' videos too, which wait by design. With many of them it might never have begun. Now only new posts' videos count. The master puts it in on 27 December at about 23:45, in place of `eaa415e`, or earlier if the 30 aren't full by the morning.
+- **26 Dec, 13:53 Iraq time: #193 is merged** (`0cb9843`): only new posts' videos hold the speech check back.
+- **26 Dec, 14:14 Iraq time: a fault in our chart, found by the master.** It turned the speech check on at 13:59 and the Cohere server was ready at about 14:02, but no worker restarted, so none had read the setting. The master restarted the media worker by hand at about 14:15.
+  - **The cause:** the workers restart when a checksum over their settings changes, and it was made from a list of settings. `speechServer`, `speechCompare`, `modelServers` and `faces.enabled` weren't on it.
+  - **What it could have done:** at the later switch of the speech model, Whisper would have gone on writing every transcript, and nothing would have said so. The faces weren't hit: they worked as soon as they were turned on (25 Dec).
+  - **The fix** (#194, in review): the checksum covers the whole config file, so no setting can be forgotten. CI makes nine changes one by one and expects a new checksum for each; with the old chart five of them gave none.
+  - **CI failed once on it, in a test of the face suggestions** that this change doesn't touch: it found 49 pairs and wanted at least 50 of 60. The search index is approximate, and the test's made-up people are all equally unlike each other, which gives it nothing to follow. The test searches exactly now and wants all 60. **The live service isn't affected:** with 2,000 made-up faces spread like real ones, the index found all 1,000 pairs, four times out of four.

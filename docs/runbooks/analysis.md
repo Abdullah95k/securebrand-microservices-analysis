@@ -424,6 +424,15 @@ Built 22 December 2026 (the master's request), **off by default: Whisper writes 
 **To switch:**
 1. Start the server: `modelServers.cohere.enabled: true`. It downloads the model once (about half a gigabyte; the large one 2.3 GB) and becomes Ready. Whisper still does the work.
 2. When it is Ready, name it: `speechServer: cohere` (`cohere-large` for the large one). The chart then sets the address, the model, one video at a time and a call of up to 20 minutes, as for Whisper.
+3. The workers restart by themselves. Then check that the new model really writes: `sb_analysis_transcriptions_total{provider="cohere"}` rises, and `provider="whisper"` stands still.
+
+**A changed setting restarts the workers** (since 26 December 2026): the checksum on their pods covers the whole config file. Up to `0cb9843` it left out `speechServer`, `speechCompare`, `modelServers` and `faces.enabled`: the setting was in the file, but no worker had read it, and nothing said so. With such a version, restart both by hand after each of these changes, also on the way back:
+
+```bash
+kubectl -n analysis rollout restart deploy/<release>-analysis deploy/<release>-analysis-media
+```
+
+Turning a server on in `modelServers` also restarts them, because it becomes a provider in that file.
 
 **The sound goes there in pieces** (`splitSeconds: 34` in the server's entry, which sets `analysis.media.video.stt_split_seconds`). These models hear 35 seconds at a time, and llama.cpp refuses more. Whisper gets the whole sound, as always.
 - **How it is cut** (rule `pause-1`): at most 34 seconds, in the middle of the longest pause of the last 10. Silent pieces (nothing louder than −55 dBFS), and a rest under a fifth of a second, aren't sent. A trace of noise, too quiet to hear, is added, because nano writes nonsense on complete silence.
@@ -456,7 +465,7 @@ It needs 2 processors (up to 4), 2 GiB of memory (up to 5) and 5 GB of disk for 
 kubectl -n analysis rollout status deploy/<release>-model-cohere --timeout=30m
 ```
 
-**2. Start the comparison:** `speechCompare: cohere`. The chart refuses a server that is off.
+**2. Start the comparison:** `speechCompare: cohere`. The chart refuses a server that is off. The workers restart by themselves (up to `0cb9843` not: see above).
 
 **3. See how far it is:** counts and speeds only, both models on the same videos.
 
