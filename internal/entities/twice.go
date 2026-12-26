@@ -44,8 +44,8 @@ type Compared struct {
 
 const (
 	twicePasses = 3
-	// A name seen this often in an entity's place, and hardly ever in
-	// another's, is one of its sure names; from twiceHint it can be a hint.
+	// A name seen this often in an entity's place can be a hint. A sure one
+	// needs what every spelling does (pastSureSeen, pastSureShare).
 	twiceHint = 2
 	// Two readings of a text differ in what they name at all, so a name may
 	// stand where the past named nothing; but not mostly.
