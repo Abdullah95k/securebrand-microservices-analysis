@@ -17,6 +17,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/archive"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/dialecttrain"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
 	plog "github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/log"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
@@ -24,7 +25,8 @@ import (
 
 const pastReadingsUsage = `usage: sb-analysis past-readings copy --from 2026-11-01 --until 2026-12-01 [--step 30000] [--rows-per-hour 9000000] [--pause 1s]
                            [--leave-out careem,baly] [--dry-run]
-       sb-analysis past-readings report`
+       sb-analysis past-readings report
+       sb-analysis past-readings names [--apply]`
 
 // pastReadingsCmd brings the readings the AI made before this database began
 // from the platform's ClickHouse into analysis.past_readings, or counts those
@@ -43,8 +45,101 @@ func pastReadingsCmd(args []string) error {
 		}
 		defer done()
 		return printPastHeld(context.Background(), os.Stdout, st)
+	case "names":
+		fs := flag.NewFlagSet("past-readings names", flag.ExitOnError)
+		apply := fs.Bool("apply", false, "bring the names back; without it they are only counted")
+		st, done, err := openStore(fs, args[1:])()
+		if err != nil {
+			return err
+		}
+		defer done()
+		return pastNames(context.Background(), os.Stdout, st, *apply)
 	}
 	return errors.New(pastReadingsUsage)
+}
+
+// pastNames works out the entities the past readings carry the IDs of, and
+// what becomes of each on today's list; with apply it brings them back.
+func pastNames(ctx context.Context, w io.Writer, st *store.Store, apply bool) error {
+	past, err := st.PastEntities(ctx)
+	if err != nil {
+		return err
+	}
+	reg, err := st.LoadRegistry(ctx)
+	if err != nil {
+		return err
+	}
+	twice, err := st.ReadTwice(ctx)
+	if err != nil {
+		return err
+	}
+	past, cmpd := entities.LearnPast(reg, past, twice)
+	since, err := st.PastSince(ctx)
+	if err != nil {
+		return err
+	}
+	steps := entities.PlanPast(reg, past, since)
+	named, err := st.NamedSince(ctx, since, steps)
+	if err != nil {
+		return err
+	}
+	type sum struct{ ids, past, since int }
+	add := func(s *sum, i int) {
+		s.ids, s.past, s.since = s.ids+1, s.past+steps[i].Past.Mentions, s.since+named[i]
+	}
+	fates := map[entities.PastFate]*sum{}
+	var all, hinted sum
+	sure, hints, taken := 0, 0, 0
+	for i, s := range steps {
+		if fates[s.Fate] == nil {
+			fates[s.Fate] = &sum{}
+		}
+		add(fates[s.Fate], i)
+		add(&all, i)
+		if len(s.Hints) > 0 {
+			add(&hinted, i)
+		}
+		sure, hints, taken = sure+len(s.Sure), hints+len(s.Hints), taken+s.Taken
+	}
+	o := &ew{w: w}
+	o.printf("entities the past readings carry the ID of, and how often each group is named: in those readings, and in this database's own since\n")
+	o.printf("  %6d entities, %9d and %9d times: all (today's list has %d)\n", all.ids, all.past, all.since, reg.Len())
+	for _, f := range []struct {
+		fate entities.PastFate
+		says string
+	}{
+		{entities.PastSame, "known today by the same ID"},
+		{entities.PastNew, "not known today: they come back with their ID"},
+		{entities.PastBack, "known today by another ID that fewer readings carry: the past one stays, today's becomes a former ID"},
+		{entities.PastFormer, "known today by another ID that a person decided, a client follows, the past had too or more readings carry: that one stays, the past one becomes a former ID"},
+		{entities.PastRefused, "left out: the name was refused since"},
+		{entities.PastPrivate, "left out: a private person"},
+	} {
+		n := cmp.Or(fates[f.fate], &sum{})
+		o.printf("  %6d entities, %9d and %9d times: %s\n", n.ids, n.past, n.since, f.says)
+	}
+	o.printf("texts read twice, then and since: %d, naming %d IDs then\n", cmpd.Texts, cmpd.IDs)
+	o.printf("  %6d named by the same ID since, %d by another ID of the same, %d without an ID, by a name that is theirs\n", cmpd.Same, cmpd.OtherID, cmpd.Spelling)
+	o.printf("  %6d perhaps: something else of the sort stands there; %d not named since\n", cmpd.Perhaps, cmpd.NotNamed)
+	o.printf("  of %d names since: %d where nothing of the sort was named then (%d with an ID), %d where something else was\n", cmpd.Now, cmpd.NowNew, cmpd.NowNewID, cmpd.NowPerhaps)
+	o.printf("  %6d of today's entities stand where one of those did, under an unlike name: left apart\n", cmpd.Unlike)
+	o.printf("  spellings learned from them: %d sure ones, from 3 texts or more each, and %d hints, from 2 or more; %d found in one text only are left out\n", cmpd.Sure, cmpd.Hints, cmpd.Once)
+	o.printf("  %d everyday words among them, that mostly aren't the name where they stand: a hint at most\n", cmpd.Everyday)
+	o.printf("spellings to add: %d sure ones, and %d as a hint only (of %d entities, named %d and %d times); %d not, as another entity has them today\n",
+		sure, hints, hinted.ids, hinted.past, hinted.since, taken)
+	if o.err != nil || !apply {
+		o.printf("nothing changed: --apply brings them back\n")
+		return o.err
+	}
+	linked, err := st.RestoreEntities(ctx, steps)
+	if err != nil {
+		return err
+	}
+	if reg, err = st.LoadRegistry(ctx); err != nil {
+		return err
+	}
+	o.printf("done: today's list has %d; %d names in this database's own readings got an ID\n", reg.Len(), linked)
+	return o.err
 }
 
 func pastCopyCmd(args []string) error {
