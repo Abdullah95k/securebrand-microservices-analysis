@@ -137,9 +137,16 @@ func TestAccountPictureWaitsForItsFirstPost(t *testing.T) {
 // TestNewFilesBeforeOldOnes: with media.recent_first, an old post's picture
 // is marked at its first look and goes after the new posts' pictures, also
 // one that has waited longer than recent_first; and it is analysed, once
-// nothing new is due.
+// nothing new is due. With media.deadline_old, an old post's picture near its
+// deadline has its part of deadline_share's claims.
 func TestNewFilesBeforeOldOnes(t *testing.T) {
+	t.Run("new first", func(t *testing.T) { newFilesBeforeOldOnes(t, false, "new", "old-due", "old-now") })
+	t.Run("old ones near their deadline too", func(t *testing.T) { newFilesBeforeOldOnes(t, true, "old-due", "new", "old-now") })
+}
+
+func newFilesBeforeOldOnes(t *testing.T, deadlineOld bool, want ...string) {
 	st, w, _, objs := setupWith(t, func(c *config.Analysis) {
+		c.Media.DeadlineOld = deadlineOld
 		c.Budget.DailyUSD = 10
 		c.Media.RecentFirst, c.Media.DeadlineShare, c.Media.DeadlineWithin = 6*time.Hour, 0.5, 12*time.Hour
 		c.History.After, c.History.BudgetShare = 72*time.Hour, 0.5
@@ -182,7 +189,7 @@ func TestNewFilesBeforeOldOnes(t *testing.T) {
 			}
 		}
 	}
-	if want := []string{"new", "old-due", "old-now"}; !slices.Equal(order, want) {
+	if !slices.Equal(order, want) {
 		t.Fatalf("analysed in the order %v, want %v", order, want)
 	}
 	var marked int

@@ -596,6 +596,10 @@ analysis:
     recent_first: 0
     deadline_share: 0.25
     deadline_within: 12h
+    # true: those claims take old posts' and comments' files too (history),
+    # which otherwise come after all new ones, also in their last hours. For
+    # days with money for more than what is new.
+    deadline_old: false
     # QR codes in images and videos (the owner's D-109), read here by a
     # library: no AI, no cost, and no link is opened. Published in
     # MediaAnalysis.qr_codes (contracts v1.14.0). A Wi-Fi password, a login

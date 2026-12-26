@@ -907,7 +907,11 @@ type AnalysisMedia struct {
 	// first to the files due within DeadlineWithin, nearest deadline first,
 	// so a file in its last hours isn't starved while new files arrive
 	// faster than the workers take them.
-	RecentFirst    time.Duration `koanf:"recent_first"`
+	RecentFirst time.Duration `koanf:"recent_first"`
+	// DeadlineOld: deadline_share's claims take old posts' files too
+	// (history), not only new ones: while there is money for more than what
+	// is new, theirs aren't left to expire.
+	DeadlineOld    bool          `koanf:"deadline_old"`
 	DeadlineShare  float64       `koanf:"deadline_share"`
 	DeadlineWithin time.Duration `koanf:"deadline_within"`
 	Video          VideoConfig   `koanf:"video"`
