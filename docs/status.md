@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 26 December 2026, 21:20 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 27 December 2026, 01:15 (Iraq time).*
 
 ## Where it stands
 
@@ -1478,4 +1478,10 @@
     - `none` is out: topics differ by 16 points more than between two equal readings (margin 11), and 9 topics came back that aren't on the list.
     - `topics` stays within the noise, but topics (+5.7) and names (+5.3) both lean the same way. A larger second run follows once November's topics are back, as the list is longer then. It would save about 2 to 3% of the day's money.
   - **How steady one reading is** (two readings of the same comment, same setting): all topics the same in 59 of 100, the areas in 72, the mood in 89. One topic more or less counts as different. The totals hardly move: 534 and 519 topics. This isn't accuracy, which hasn't been measured. The next run also counts how often two readings share no topic at all.
-  - **Topics that rest** (`analysis.topics.rest`, off by default; in review; migration 00073, one column added; [runbook](runbooks/analysis.md)): a topic that fewer than 1 in 10,000 of the texts read in three weeks carried leaves the list that goes along with every request, and comes back by itself when new texts propose it. Its name, ID and readings stay, and nothing is published. Topics of the file, topics a person decided on, and those with a sub-topic on the list never rest. `sb-analysis topics rest` counts first. It can't act before about mid-January, as a topic must have been on the list for three weeks.
+  - **Topics that rest** (`analysis.topics.rest`, off by default; #207, merged 21:27 as `895766a`; migration 00073, one column added; [runbook](runbooks/analysis.md)): a topic that fewer than 1 in 10,000 of the texts read in three weeks carried leaves the list that goes along with every request, and comes back by itself when new texts propose it. Its name, ID and readings stay, and nothing is published. Topics of the file, topics a person decided on, and those with a sub-topic on the list never rest. `sb-analysis topics rest` counts first. It can't act before about mid-January, as a topic must have been on the list for three weeks.
+- **27 Dec, 00:05 to 01:15 Iraq time: all of November's topics are back, and a post that waited twice.**
+  - **The owner decided (D-146): all 324 topics come back**, against our advice of 110, with both costs seen. Done at 00:56: 300 came back, 24 came back with today's topic of that name as their former ID, 5 stay as decided since. The list has 477 topics; each request is 19,682 tokens longer, about $4.09 of the $18 a day.
+  - **The longer list works.** A full batch of 1,000 requests would grow from 31 to 80 MB, so `analysis.batch.max_requests` is 500 now. No request was refused in the first batches.
+  - **Fixed: a post that waits twice stopped the search for November's readings** (in review). A post edited before its first reading can wait both as a short and as a long text. The search took its old reading twice, the database refused the second, and up to 500 texts of that step got none. It would have stopped there every half hour, and the AI would have read, for money, texts that have a reading. No reading was lost or stored wrongly. Now such a post takes its reading once and leaves both queues.
+  - **Two names the hourly check couldn't store at 00:56** (one deadlock, one entity no longer active): nothing to do. They stay waiting, and the next hourly check decides them again.
+  - **Regular commenters come first in the face check** since the evening of the 26th: 7% of about 98,000 commenters write often, about 70,000 pictures a day of the 400,000 allowed. The limits stay.

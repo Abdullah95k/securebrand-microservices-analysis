@@ -48,7 +48,7 @@ func takePast(t *testing.T, s *Store, ids ...string) WriteStats {
 	for _, it := range items {
 		r := it.Reading
 		rs = append(rs, ItemResult{Item: it.Item, Route: r.Route, InputHash: r.InputHash, Result: r.Result, Prov: r.Prov,
-			Taken: &Taken{From: PastArchive, QueueRoute: it.QueueRoute}})
+			Taken: &Taken{From: PastArchive, QueueRoutes: it.QueueRoutes}})
 	}
 	st, err := s.WriteResults(ctx, rs, RequestOutcome{})
 	if err != nil {
@@ -209,7 +209,7 @@ func TestTakePast(t *testing.T) {
 	if ws := func() WriteStats {
 		it := items["same"]
 		ws, err := s.WriteResults(ctx, []ItemResult{{Item: *it, Route: core.RouteComment, InputHash: it.InputHash(), Result: core.Result{Sentiment: "mixed"},
-			Prov: core.Provenance{Model: "haiku"}, Taken: &Taken{From: PastArchive, QueueRoute: core.RouteComment}}}, RequestOutcome{})
+			Prov: core.Provenance{Model: "haiku"}, Taken: &Taken{From: PastArchive, QueueRoutes: []string{core.RouteComment}}}}, RequestOutcome{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -270,7 +270,7 @@ func TestTakePastEditedMeanwhile(t *testing.T) {
 	var rs []ItemResult
 	for _, it := range items {
 		rs = append(rs, ItemResult{Item: it.Item, Route: it.Reading.Route, InputHash: it.Reading.InputHash, Result: it.Reading.Result, Prov: it.Reading.Prov,
-			Taken: &Taken{From: PastArchive, QueueRoute: it.QueueRoute}})
+			Taken: &Taken{From: PastArchive, QueueRoutes: it.QueueRoutes}})
 	}
 	st, err := s.WriteResults(ctx, rs, RequestOutcome{})
 	if err != nil || st.Written != 0 || st.Stale != 1 || st.Duplicate != 1 {

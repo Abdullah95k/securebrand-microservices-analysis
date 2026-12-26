@@ -37,16 +37,25 @@ type ItemResult struct {
 	Taken *Taken
 }
 
-// Taken says where a reading was taken over from, and the route its item's
-// queue entry waited on (Route is the one it was read on then).
-type Taken struct{ From, QueueRoute string }
+// Taken says where a reading was taken over from, and the routes its item's
+// queue entries waited on (Route is the one it was read on then).
+type Taken struct {
+	From        string
+	QueueRoutes []string
+}
 
-// queueRoute is the route of the queue entry a result settles.
-func (r *ItemResult) queueRoute() string {
+// settle takes the queue entries a result settles off the queue.
+func (r *ItemResult) settle(w *pendingWrites, req uuid.UUID) error {
+	routes := []string{r.Route}
 	if r.Taken != nil {
-		return r.Taken.QueueRoute
+		routes = r.Taken.QueueRoutes
 	}
-	return r.Route
+	for _, route := range routes {
+		if err := dequeue(w, r.Item.ContentID, route, req); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RequestOutcome closes a provider request.
@@ -169,7 +178,7 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 	err = tx.QueryRow(ctx, `SELECT text_hash, analyzed_hash, analyzed_route, analysis.next_version(analysis_version) FROM analysis.content_index
 		WHERE content_id = $1 FOR UPDATE`, it.ContentID).Scan(&textHash, &analyzedHash, &analyzedRoute, &version)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, false, dequeue(w, it.ContentID, r.queueRoute(), req)
+		return false, false, r.settle(w, req)
 	}
 	if err != nil {
 		return false, false, err
@@ -191,7 +200,7 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 			return false, false, err
 		}
 		if exists {
-			return false, true, dequeue(w, it.ContentID, r.queueRoute(), req)
+			return false, true, r.settle(w, req)
 		}
 	} else if bytes.Equal(analyzedHash, r.InputHash) && analyzedRoute != nil {
 		dup, err := s.duplicate(ctx, tx, r, *analyzedRoute)
@@ -199,7 +208,7 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 			return false, false, err
 		}
 		if dup {
-			return false, true, dequeue(w, it.ContentID, r.queueRoute(), req)
+			return false, true, r.settle(w, req)
 		}
 	}
 	if it.ReadReason == core.ReadSample {
@@ -249,7 +258,7 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 	if r.Audit {
 		w.queue(it.ContentID, `UPDATE analysis.content_index SET analysis_version = $2, updated_at = now() WHERE content_id = $1`,
 			it.ContentID, version)
-		return true, false, dequeue(w, it.ContentID, r.queueRoute(), req)
+		return true, false, r.settle(w, req)
 	}
 	w.queue(it.ContentID, `DELETE FROM analysis.entity_mentions WHERE created_at = $1 AND content_id = $2`, it.CreatedAt, it.ContentID)
 	day := s.Day(it.CreatedAt)
@@ -295,7 +304,7 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 			VALUES ($1,$2,$3,NULLIF($4,''),$7,'batch',$5,$6) ON CONFLICT (content_id, route) DO NOTHING`,
 			it.ContentID, fu, it.CreatedAt, it.ThreadID, core.PriorityBackground, fu, QueueSource(*it, fu))
 	}
-	return true, false, dequeue(w, it.ContentID, r.queueRoute(), req)
+	return true, false, r.settle(w, req)
 }
 
 // embedOld is the SQL that says whether an item analysed now ($1 its ID, $2
