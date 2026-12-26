@@ -7,6 +7,7 @@
 package dialecttrain
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -107,6 +108,8 @@ type spend struct {
 // the login's quota (rows read per hour) by waiting before a read that
 // would go over it.
 type Budget struct {
+	// Name is the job's, in the log ("dialect-train" when empty).
+	Name           string
 	Total, PerHour uint64
 	Log            *slog.Logger
 	Now            func() time.Time
@@ -173,7 +176,7 @@ func (b *Budget) Reserve(ctx context.Context, est uint64) (uint64, error) {
 			}
 			wait := b.spent[0].at.Add(time.Hour).Sub(now) + time.Second
 			if b.Log != nil {
-				b.Log.Info("dialect-train: waiting for the hourly read allowance", "wait", wait.Round(time.Second),
+				b.Log.Info(cmp.Or(b.Name, "dialect-train")+": waiting for the hourly read allowance", "wait", wait.Round(time.Second),
 					"read_last_hour", n, "next_read_estimate", est)
 			}
 			if err := b.sleep(ctx, wait); err != nil {

@@ -31,6 +31,22 @@ type ItemResult struct {
 	CostUSD float64
 	// FollowUps are routes to queue the item on next (escalation, audit).
 	FollowUps []string
+	// Taken is set for a past reading an item takes instead of being read
+	// again (analysis.past_readings). It is stored as it was read then and
+	// marked, but not published: the platform has it already.
+	Taken *Taken
+}
+
+// Taken says where a reading was taken over from, and the route its item's
+// queue entry waited on (Route is the one it was read on then).
+type Taken struct{ From, QueueRoute string }
+
+// queueRoute is the route of the queue entry a result settles.
+func (r *ItemResult) queueRoute() string {
+	if r.Taken != nil {
+		return r.Taken.QueueRoute
+	}
+	return r.Route
 }
 
 // RequestOutcome closes a provider request.
@@ -153,10 +169,16 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 	err = tx.QueryRow(ctx, `SELECT text_hash, analyzed_hash, analyzed_route, analysis.next_version(analysis_version) FROM analysis.content_index
 		WHERE content_id = $1 FOR UPDATE`, it.ContentID).Scan(&textHash, &analyzedHash, &analyzedRoute, &version)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, false, dequeue(w, it.ContentID, r.Route, req)
+		return false, false, dequeue(w, it.ContentID, r.queueRoute(), req)
 	}
 	if err != nil {
 		return false, false, err
+	}
+	if r.Taken != nil && (analyzedHash != nil || !bytes.Equal(textHash, r.InputHash)) {
+		// Read by the AI or edited meanwhile: a past reading never replaces
+		// an AI's, and the queue entry, which no request marks as its own, may
+		// be a new one. It stays: the AI reads what is waiting.
+		return false, analyzedHash != nil, nil
 	}
 	if !bytes.Equal(textHash, r.InputHash) {
 		// Edited meanwhile: the queue entry was reset by the edit, keep it.
@@ -169,7 +191,7 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 			return false, false, err
 		}
 		if exists {
-			return false, true, dequeue(w, it.ContentID, r.Route, req)
+			return false, true, dequeue(w, it.ContentID, r.queueRoute(), req)
 		}
 	} else if bytes.Equal(analyzedHash, r.InputHash) && analyzedRoute != nil {
 		dup, err := s.duplicate(ctx, tx, r, *analyzedRoute)
@@ -177,7 +199,7 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 			return false, false, err
 		}
 		if dup {
-			return false, true, dequeue(w, it.ContentID, r.Route, req)
+			return false, true, dequeue(w, it.ContentID, r.queueRoute(), req)
 		}
 	}
 	if it.ReadReason == core.ReadSample {
@@ -205,30 +227,42 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 		reqID = &req
 	}
 	x := r.Result
+	var takenFrom *string
+	if r.Taken != nil {
+		takenFrom = &r.Taken.From
+	}
 	w.queue(it.ContentID, `INSERT INTO analysis.analyses (created_at, content_id, version, is_current, purpose, platform, source_id, kind,
 		route, lane, provider, model, prompt_version, taxonomy_version, schema_version, input_hash, fallback, analyzed_at, request_id,
 		lang, dialect, script, code_switch, sentiment, sentiment_score, confidence, calibrated_confidence, intent, emotion, toxicity,
-		spam, sarcasm, urgent, topics, keywords, private_person_mentions, refused, result, cost_usd, ad_type, legal, author_key)
+		spam, sarcasm, urgent, topics, keywords, private_person_mentions, refused, result, cost_usd, ad_type, legal, author_key,
+		taken_from, taken_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,
-		        $31,$32,$33,$34,$35,$36,$37,$38,$39,NULLIF($40,''),$41,$42)`,
+		        $31,$32,$33,$34,$35,$36,$37,$38,$39,NULLIF($40,''),$41,$42,$43::text,CASE WHEN $43::text IS NOT NULL THEN now() END)`,
 		it.CreatedAt, it.ContentID, version, !r.Audit, purpose, it.Platform, it.SourceID, it.Kind,
 		r.Route, p.Lane, p.Provider, p.Model, p.PromptVersion, p.TaxonomyVersion, p.SchemaVersion, r.InputHash, p.Fallback, p.AnalyzedAt, reqID,
 		x.Lang, x.Dialect, x.Script, x.CodeSwitch, x.Sentiment, x.Score, x.Confidence, x.CalibratedConfidence, x.Intent, x.Emotion, x.Toxicity,
 		x.Spam, x.Sarcasm, x.Urgent, x.Topics, x.Keywords, x.PrivatePersonMentions, x.Refused, res, r.CostUSD,
-		x.AdType, nilIfNone(x.Legal), nilIfEmptyBytes(it.AuthorKey))
+		x.AdType, nilIfNone(x.Legal), nilIfEmptyBytes(it.AuthorKey), takenFrom)
+	if r.Taken != nil {
+		w.queue(it.ContentID, `UPDATE analysis.past_readings SET taken_at = now() WHERE content_id = $1`, it.ContentID)
+	}
 	if r.Audit {
 		w.queue(it.ContentID, `UPDATE analysis.content_index SET analysis_version = $2, updated_at = now() WHERE content_id = $1`,
 			it.ContentID, version)
-		return true, false, dequeue(w, it.ContentID, r.Route, req)
+		return true, false, dequeue(w, it.ContentID, r.queueRoute(), req)
 	}
 	w.queue(it.ContentID, `DELETE FROM analysis.entity_mentions WHERE created_at = $1 AND content_id = $2`, it.CreatedAt, it.ContentID)
 	day := s.Day(it.CreatedAt)
 	for ord, e := range x.Entities {
+		confidence := &e.Confidence
+		if r.Taken != nil && e.Confidence == 0 {
+			confidence = nil // not published before contracts v1.4.0
+		}
 		w.queue(it.ContentID, `INSERT INTO analysis.entity_mentions (created_at, content_id, version, ord, day, platform, source_id, kind,
 			author_key, entity_id, name, entity_type, sentiment, score, confidence, aspect, origin, topics, lang, intent)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
 			it.CreatedAt, it.ContentID, version, ord, day, it.Platform, it.SourceID, it.Kind, nilIfEmptyBytes(it.AuthorKey),
-			e.ID, e.Name, e.Type, e.Sentiment, e.Score, e.Confidence, e.Aspect, orDefault(e.Origin, "text"), x.Topics, x.Lang, x.Intent)
+			e.ID, e.Name, e.Type, e.Sentiment, e.Score, confidence, e.Aspect, orDefault(e.Origin, "text"), x.Topics, x.Lang, x.Intent)
 	}
 	w.queue(it.ContentID, `UPDATE analysis.content_index SET analysis_version = $2, analyzed_hash = $3, analyzed_route = $4,
 		state = 'analyzed', updated_at = now() WHERE content_id = $1`, it.ContentID, version, r.InputHash, r.Route)
@@ -244,8 +278,9 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 	}
 	// Only items read through the platform's contract are published: their
 	// results carry contract IDs and the analysed envelope.version. Results
-	// of items from fbs's own topics stay in Postgres.
-	if it.FromContract() {
+	// of items from fbs's own topics stay in Postgres. A past reading was
+	// published when it was made.
+	if it.FromContract() && r.Taken == nil {
 		ev := ItemEvent(it, &x, &p, r.Route, r.InputHash, version)
 		itemNames(ev, it, w.names)
 		if ev.AuthorBot, err = authorBot(ctx, tx, it.Platform, it.AuthorKey); err != nil {
@@ -260,7 +295,7 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 			VALUES ($1,$2,$3,NULLIF($4,''),$7,'batch',$5,$6) ON CONFLICT (content_id, route) DO NOTHING`,
 			it.ContentID, fu, it.CreatedAt, it.ThreadID, core.PriorityBackground, fu, QueueSource(*it, fu))
 	}
-	return true, false, dequeue(w, it.ContentID, r.Route, req)
+	return true, false, dequeue(w, it.ContentID, r.queueRoute(), req)
 }
 
 // embedOld is the SQL that says whether an item analysed now ($1 its ID, $2
@@ -285,24 +320,24 @@ func (s *Store) embedOld(before, now []byte) (string, []any) {
 // nothing: the current analysis came from the same route, model, prompt and
 // taxonomy (a re-polled batch), or it is an escalation that a late
 // comment/post result must not replace. A re-analysis with another model,
-// prompt or taxonomy is not a duplicate.
+// prompt or taxonomy is not a duplicate, nor is one of a past reading the item
+// took: that is how taking it is undone.
 func (s *Store) duplicate(ctx context.Context, tx pgx.Tx, r *ItemResult, curRoute string) (bool, error) {
-	if curRoute == core.RouteEscalation && (r.Route == core.RouteComment || r.Route == core.RoutePost) {
-		return true, nil
-	}
-	if curRoute != r.Route {
+	late := curRoute == core.RouteEscalation && (r.Route == core.RouteComment || r.Route == core.RoutePost)
+	if curRoute != r.Route && !late {
 		return false, nil
 	}
 	var model, promptV, taxV string
-	err := tx.QueryRow(ctx, `SELECT model, prompt_version, taxonomy_version FROM analysis.analyses
-		WHERE created_at = $1 AND content_id = $2 AND is_current`, r.Item.CreatedAt, r.Item.ContentID).Scan(&model, &promptV, &taxV)
+	var taken bool
+	err := tx.QueryRow(ctx, `SELECT model, prompt_version, taxonomy_version, taken_at IS NOT NULL FROM analysis.analyses
+		WHERE created_at = $1 AND content_id = $2 AND is_current`, r.Item.CreatedAt, r.Item.ContentID).Scan(&model, &promptV, &taxV, &taken)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return late, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return model == r.Prov.Model && promptV == r.Prov.PromptVersion && taxV == r.Prov.TaxonomyVersion, nil
+	return !taken && (late || model == r.Prov.Model && promptV == r.Prov.PromptVersion && taxV == r.Prov.TaxonomyVersion), nil
 }
 
 // dequeue queues the removal of the item's queue entry of this request. An

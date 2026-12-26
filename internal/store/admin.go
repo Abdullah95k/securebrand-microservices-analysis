@@ -114,6 +114,7 @@ type ReanalyzeFilter struct {
 	EntityID     string // items mentioning it
 	Model        string // items whose current analysis used it
 	TaxonomyNot  string // items analysed with another taxonomy version
+	Taken        bool   // items whose current analysis is a past reading they took
 	Sample       float64
 	Limit        int
 }
@@ -144,6 +145,9 @@ func (s *Store) SelectForReanalysis(ctx context.Context, f ReanalyzeFilter) ([]c
 	}
 	if f.TaxonomyNot != "" {
 		add("a.taxonomy_version <> ?", f.TaxonomyNot)
+	}
+	if f.Taken {
+		where = append(where, "a.taken_at IS NOT NULL")
 	}
 	if f.EntityID != "" {
 		add("EXISTS (SELECT 1 FROM analysis.entity_mentions m WHERE m.created_at = a.created_at AND m.content_id = a.content_id AND m.entity_id = ?)", f.EntityID)

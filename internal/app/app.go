@@ -296,9 +296,13 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 				}
 				lists = l
 			}
+			var past func(context.Context, []string) error
+			if cfg.Past.Apply {
+				past = a.Pipeline.TakePast
+			}
 			c, err := ingest.New(ingest.Config{Kafka: a.Kafka, Group: cfg.ConsumerGroup, Decoder: dec,
 				Store: a.Store, Plan: a.Pipeline.Plan, Media: cfg.Media.Enabled, Consumer: cfg.Media.Consumer, Gate: gate, PostGate: postGate, HoldComments: bp.HoldComments,
-				Location: lists})
+				Location: lists, Past: past})
 			if err != nil {
 				return nil, err
 			}
@@ -539,6 +543,11 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 					return err
 				})
 			})
+			if cfg.Past.Enabled {
+				fns = append(fns, func(ctx context.Context) error {
+					return Every(ctx, "past-readings", cfg.Past.SweepEvery, a.Pipeline.SweepPast)
+				})
+			}
 			if fb := cfg.Media.FacebookResults; fb.Publish {
 				fns = append(fns, func(ctx context.Context) error {
 					return Every(ctx, "facebook-results", time.Minute, a.facebookResults(fb, cfg.Faces.Enabled))

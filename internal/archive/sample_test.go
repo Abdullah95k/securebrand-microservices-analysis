@@ -20,7 +20,14 @@ var schema = []string{
 	`CREATE TABLE %[1]s.item_analysis (event_id String, platform LowCardinality(String), kind LowCardinality(String), id String,
 		observed_at DateTime64(6, 'UTC'), version Int64, content_kind LowCardinality(String), account_id String, account_name String,
 		post_id String, entity_ids Array(String), entity_types Array(LowCardinality(String)), entities String, refused Bool,
-		purpose LowCardinality(String))
+		purpose LowCardinality(String), lang LowCardinality(String), dialect LowCardinality(String), script LowCardinality(String), code_switch Bool,
+		sentiment_label LowCardinality(String), sentiment_score Nullable(Float32), sentiment_confidence Nullable(Float32),
+		sentiment_calibrated_confidence Nullable(Float32), topics Array(String), keywords Array(String), intent LowCardinality(String),
+		emotion LowCardinality(String), toxicity_level LowCardinality(String), toxicity_hate Nullable(Bool), toxicity_threat Nullable(Bool),
+		toxicity_harassment Nullable(Bool), spam Bool, sarcasm Bool, urgent Bool, private_person_mentions Int32, ad_type LowCardinality(String),
+		legal Array(LowCardinality(String)), matched_entity_ids Array(String), provider LowCardinality(String), model LowCardinality(String),
+		prompt_version LowCardinality(String), taxonomy_version LowCardinality(String), schema_version LowCardinality(String),
+		route LowCardinality(String), lane LowCardinality(String), analyzed_at Nullable(DateTime64(6, 'UTC')), input_hash String, fallback Bool)
 	ENGINE = ReplacingMergeTree PARTITION BY toYYYYMM(observed_at) ORDER BY (platform, id, version, event_id)`,
 	`CREATE TABLE %[1]s.comments (event_id String, platform LowCardinality(String), kind LowCardinality(String), id String,
 		observed_at DateTime64(6, 'UTC'), version Int64, post_id String, text String)

@@ -1425,7 +1425,7 @@ Personal data is erased from **`lifecycle.erasure.v1`** requests (contracts v1.8
 
 ## Reports over the platform's archive
 
-The platform's ClickHouse holds what our own database doesn't, such as November 2026. Two reports can count over an even sample of it, with the read-only login of the Secret `clickhouse-ro`. Read-only, counts only: no name and no text is printed.
+The platform's ClickHouse holds what our own database doesn't, such as November 2026 (its readings can be taken over: [Past readings](#past-readings)). Two reports can count over an even sample of it, with the read-only login of the Secret `clickhouse-ro`. Read-only, counts only: no name and no text is printed.
 
 | Report | The same over our own database | Takes |
 |---|---|---|
@@ -1445,6 +1445,39 @@ archiveReport.report: entity-names   # or tracked-names
 - **`too many rows to read`:** it stopped before that read. Raise `--sample` to take fewer, or `--rows`.
 - **How sure the figures are:** the sample takes whole blocks spread evenly over the table, and neighbours are often comments under the same post. A share of a few percent is good to about a tenth of itself; a name in fewer than about 100 comments of the sample is only a rough figure.
 - **`tracked-names` reads the names from our Postgres,** so the portal must have sent them.
+
+## Past readings
+
+Our database began empty on 23 December 2026. The AI had read about 3.2 million posts and comments in November, and the platform's ClickHouse has every one of those readings. When such an item is collected again it would be read, and paid for, a second time. With `analysis.past_readings` it takes its old reading instead (since 26 Dec; migration 00072; off by default).
+
+- **Which:** the item has the same ID and the same input hash (its text and its pictures' IDs), the reading was made with today's questions (`prompt_version` and `schema_version`) and by a model that one of the text routes uses today, and the item waits to be read for the first time. Any other is read as before.
+- **What it costs:** nothing at the AI. The reading isn't published again, as ClickHouse has it. Its text gets a vector like any other's, behind the new ones.
+
+**1. Copy them, once.** The Job of [the archive's reports](#reports-over-the-platforms-archive), outside the busy hours and not in the same hour as another job on ClickHouse:
+
+```yaml
+archiveReport.enabled: "true"
+archiveReport.run: "2"                       # a new value for each run
+archiveReport.report: past-readings
+archiveReport.activeDeadlineSeconds: "14400"
+```
+
+- It reads November in steps of about 30,000 rows with a second between them, and at most 9 million rows in any hour (`--rows-per-hour`), half of the login's 18 million: it waits rather than go over. `--dry-run` counts and keeps nothing.
+- **It leaves out:** readings with older questions or by a model not in use today; refused ones; and those that name or matched `careem` or `baly` (`--leave-out`), as until 22 December the everyday words "كريم" and "بلي" were taken for the two delivery apps.
+- **Its log ends with the counts:** kept, left out by reason, and how many topics our list never had. A reading keeps such a topic.
+- **Disk:** about 1 GB for a million readings, so about 3 GB for all, in `analysis.past_readings`. They stay after they are taken.
+- **Stopped half way:** run it again. It goes over all of them and changes nothing about those already kept.
+
+**2. `analysis.past_readings.enabled: true`** only counts: every `sweep_every` (30 minutes) it goes through all that waits, and `sb_analysis_past_readings_waiting{kind,reading}` says for how many there is a reading to take (`same`), one of another text (`changed`), one with other questions or another model (`other`), or none.
+
+**3. `analysis.past_readings.apply: true`** takes them: right after an item comes in, and on each sweep for those that waited already. `sb_analysis_past_readings_total{kind,outcome}` counts them (`taken`; `stale`: changed or read meanwhile).
+
+- **What the reading is then:** November's, on today's lists. An entity that was merged or is known by its name gets today's ID, a merged topic the one it went into. No second opinion follows (escalation, audit).
+- **How to recognise one:** `analysis.analyses.taken_from` is `archive` and `taken_at` says when it was taken; `analyzed_at` is when the AI read it. Both are empty for every other reading.
+- **To stop:** `apply: false`. What was taken stays.
+- **To undo:** `sb-analysis reanalyze --taken --dry-run` says what reading them again would cost, and without `--dry-run` queues them (`--max-usd` caps it). The new reading replaces the old one as the current one; both are kept.
+- **How many so far:** `sb-analysis past-readings report`.
+- **Measured here:** a sweep over 300,000 waiting items takes 11 seconds and its pauses, a reading taken about 2 ms.
 
 ## Topics: the growing list
 
@@ -1524,7 +1557,7 @@ Then queue with a cap:
 ```bash
 sb-analysis reanalyze --model claude-haiku-5-5 --since 2026-10-01 --max-usd 50
 ```
-Filters: `--platform`, `--source`, `--entity`, `--taxonomy-not tax-v1`, `--sample 0.1`, `--limit`. Re-analysis runs on the batch lane at background priority and stops at the budget.
+Filters: `--platform`, `--source`, `--entity`, `--taxonomy-not tax-v1`, `--taken` ([past readings](#past-readings)), `--sample 0.1`, `--limit`. Re-analysis runs on the batch lane at background priority and stops at the budget.
 
 ## Changing a model, prompt or taxonomy
 
@@ -1573,6 +1606,7 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 | `sb_analysis_comments_left_out_total{platform}`, `sb_analysis_comments_holding` | comments of the sample held unread because the queue was full, and 1 while that happens ([Queue backlog](#queue-backlog)) |
 | `sb_analysis_comment_counts_total` | comment counts received without their text (partial comment records, `content.metrics.v1`) |
 | `sb_analysis_items_analyzed_total{route,model,outcome}` | written, stale (edited meanwhile), duplicate |
+| `sb_analysis_past_readings_waiting{kind,reading}`, `sb_analysis_past_readings_total{kind,outcome}` | what waits, by the reading from before this database held for it, and those taken instead of asking the AI ([Past readings](#past-readings)) |
 | `sb_analysis_items_failed_total{route,reason}` | missing, invalid, truncated, refused, error |
 | `sb_analysis_items_deduplicated_total{route}` | items that shared the answer of an identical item of the same thread and parent (not sent to the model) |
 | `sb_analysis_cost_usd_total{route="curation"}` | the daily topic curation calls |

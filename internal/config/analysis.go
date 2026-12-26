@@ -51,6 +51,7 @@ type Analysis struct {
 	Backpressure AnalysisBackpressure `koanf:"backpressure"`
 	Comments     AnalysisComments     `koanf:"comments"`
 	History      AnalysisHistory      `koanf:"history"`
+	Past         AnalysisPast         `koanf:"past_readings"`
 	Media        AnalysisMedia        `koanf:"media"`
 	Embed        AnalysisEmbed        `koanf:"embed"`
 	Faces        AnalysisFaces        `koanf:"faces"`
@@ -1101,6 +1102,21 @@ type SpeechCompareConfig struct {
 	Timeout time.Duration `koanf:"timeout"`
 }
 
+// AnalysisPast lets a post or comment that waits to be read for the first
+// time take the reading the AI made of it before this database began
+// (November 2026), when nothing about it has changed: the same ID, the same
+// input hash, today's version of the questions and a model in use today. It
+// costs nothing, and it isn't published again: the platform has it. "sb-analysis
+// past-readings copy" brings those readings here first.
+type AnalysisPast struct {
+	// Enabled counts what the readings held would save, every SweepEvery,
+	// over all that waits (sb_analysis_past_readings_waiting).
+	Enabled bool `koanf:"enabled"`
+	// Apply takes them: right after an item comes in, and on each sweep.
+	Apply      bool          `koanf:"apply"`
+	SweepEvery time.Duration `koanf:"sweep_every"`
+}
+
 // AnalysisPrivacy controls what leaves the service and what is stored.
 type AnalysisPrivacy struct {
 	// MaskPII replaces phone numbers and e-mail addresses before text is
@@ -1271,6 +1287,9 @@ func (a *Analysis) Validate() error {
 		errs = append(errs, fmt.Errorf("analysis.history.line: daily_usd %v and total_usd %v must be >= 0", l.DailyUSD, l.TotalUSD))
 	} else if l.On() && !a.History.NewestFirst {
 		errs = append(errs, errors.New("analysis.history.line needs analysis.history.newest_first: it pays old text in that order"))
+	}
+	if p := a.Past; p.Apply && !p.Enabled || p.Enabled && p.SweepEvery <= 0 {
+		errs = append(errs, errors.New("analysis.past_readings needs enabled for apply, and a sweep_every above 0 when enabled"))
 	}
 	if a.Media.MonitoredWait < 0 {
 		errs = append(errs, errors.New("analysis.media.monitored_wait must be >= 0"))

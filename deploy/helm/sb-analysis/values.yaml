@@ -343,6 +343,10 @@ dialectTrain:
 # most --rows rows: 12 million for entity-names, 5 million for tracked-names,
 # of the login's 18 million an hour, so one report an hour, and none beside
 # the dialect training.
+# past-readings is no report: it copies the AI's readings from before our
+# database began into analysis.past_readings (the runbook's "Past readings"),
+# all of them, at most 9 million rows an hour. Give it
+# activeDeadlineSeconds: 14400.
 archiveReport:
   enabled: false
   run: "1"

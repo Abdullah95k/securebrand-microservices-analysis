@@ -47,22 +47,25 @@ func dialectCmd(args []string) error {
 func openStore(fs *flag.FlagSet, args []string) func() (*store.Store, func(), error) {
 	cfg := config.MustLoadFromFlags(fs, args)
 	plog.Setup("sb-analysis", cfg.Log.Level, cfg.Log.Format)
-	return func() (*store.Store, func(), error) {
-		db, err := pg.Open(context.Background(), analysisDSN(cfg), 2)
-		if err != nil {
-			return nil, nil, err
-		}
-		loc, err := time.LoadLocation(cfg.Analysis.Timezone)
-		if err != nil {
-			loc = time.UTC
-		}
-		st := store.New(db, loc)
-		st.CommentShare = cfg.Analysis.Comments.SampleShare
-		if n := cfg.Analysis.Names; n.Apply {
-			st.NamesLimit, st.NamesHeldDays = n.DailyLimit, n.HeldDays
-		}
-		return st, db.Close, nil
+	return func() (*store.Store, func(), error) { return storeOf(cfg) }
+}
+
+// storeOf opens the analysis database of a config.
+func storeOf(cfg *config.Config) (*store.Store, func(), error) {
+	db, err := pg.Open(context.Background(), analysisDSN(cfg), 2)
+	if err != nil {
+		return nil, nil, err
 	}
+	loc, err := time.LoadLocation(cfg.Analysis.Timezone)
+	if err != nil {
+		loc = time.UTC
+	}
+	st := store.New(db, loc)
+	st.CommentShare = cfg.Analysis.Comments.SampleShare
+	if n := cfg.Analysis.Names; n.Apply {
+		st.NamesLimit, st.NamesHeldDays = n.DailyLimit, n.HeldDays
+	}
+	return st, db.Close, nil
 }
 
 // dialectTrainCmd reads the labels and texts (ClickHouse, the Secret

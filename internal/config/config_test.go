@@ -121,6 +121,25 @@ func TestMediaRecentFirst(t *testing.T) {
 	}
 }
 
+// TestPastReadingsConfig: past readings are off by default; they are taken
+// only while they are counted too, and a sweep needs its pace.
+func TestPastReadingsConfig(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Analysis.Past != (AnalysisPast{SweepEvery: 30 * time.Minute}) {
+		t.Errorf("defaults %+v", c.Analysis.Past)
+	}
+	for p, ok := range map[AnalysisPast]bool{{Enabled: true, SweepEvery: time.Minute}: true, {Enabled: true, Apply: true, SweepEvery: time.Minute}: true,
+		{Apply: true, SweepEvery: time.Minute}: false, {Enabled: true}: false} {
+		c.Analysis.Past = p
+		if err := c.Validate(); (err == nil) != ok {
+			t.Errorf("%+v: %v", p, err)
+		}
+	}
+}
+
 // TestMediaBatchConfig: batches of old pictures are off by default with
 // values that hold once they are on, and a batch must be filled and sent
 // before its requests would be closed as not sent.

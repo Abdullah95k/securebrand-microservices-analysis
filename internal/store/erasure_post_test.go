@@ -118,6 +118,9 @@ func TestErasePersonalAccountPost(t *testing.T) {
 			VALUES (gen_random_uuid(), 'post', 'batch', 'p', 'm', 2, ARRAY[$1, $2], 'done')`, []any{realPost, filed}},
 		{`INSERT INTO analysis.entity_candidates (norm, type, surface, examples) VALUES ('x', 'brand', 'X', ARRAY[$1, $2])`, []any{filed, realPost}},
 		{`INSERT INTO analysis.embed_queue (content_id, created_at) VALUES ($1, now()) ON CONFLICT DO NOTHING`, []any{filed}},
+		{`INSERT INTO analysis.past_readings (content_id, input_hash, source, source_version, route, lane, provider, model, prompt_version,
+			taxonomy_version, schema_version, fallback, analyzed_at, result) VALUES ($1, 'h', 'archive', 1, 'post', 'batch', 'p', 'm', 'p5', 't', 's5',
+			false, now(), '{}')`, []any{filed}},
 	} {
 		if _, err := s.DB.Exec(ctx, q.sql, q.args...); err != nil {
 			t.Fatal(err)

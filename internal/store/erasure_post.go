@@ -65,6 +65,7 @@ func eraseAccountPost(ctx context.Context, tx pgx.Tx, post, rep string, stats ma
 			`DELETE FROM analysis.analysis_queue WHERE content_id = $1`,
 			`DELETE FROM analysis.dead_letters WHERE content_id = $1`,
 			`DELETE FROM analysis.embed_queue WHERE content_id = $1`,
+			`DELETE FROM analysis.past_readings WHERE content_id = $1`,
 			`UPDATE analysis.entity_candidates SET examples = array_remove(examples, $1) WHERE $1 = ANY(examples)`,
 		} {
 			if err := exec("", q, post); err != nil {
