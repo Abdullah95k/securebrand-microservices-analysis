@@ -70,7 +70,7 @@ func TestSpeechReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := b.String()
-	for _, want := range []string{"3 of 30 videos have both texts, from 1 accounts; 0 failed, 1 timed out", "goes on until 17 November 22:13 (UTC)", "longer than a minute: 1 (at least 8",
+	for _, want := range []string{"3 of 30 videos have both texts, from 1 accounts (at most 3 from one); 0 failed, 1 timed out", "goes on until 17 November 22:13 (UTC)", "longer than a minute: 1 (at least 8",
 		"model now: 7 ", "on the same 3 minutes of sound", "heard 6 pieces"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)

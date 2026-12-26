@@ -495,13 +495,14 @@ ssh root@SERVER "k3s kubectl -n analysis exec deploy/<release>-analysis -- sb-an
 ssh root@SERVER "k3s kubectl -n analysis exec deploy/<release>-analysis -- sb-analysis speech-compare score '1A 2= 3B 4x'"
 ```
 
-It says how often each model won, and in words whether that decides it. With 30 videos only a clear difference shows: if one text is better in all 30, one model needs 21 of them. With 20 such videos it needs 15.
+It says how often each model won, and in words whether that decides it. With 30 videos only a clear difference shows: if one text is better in all 30, one model needs 21 of them. With 20 such videos it needs 15. So the page can be read before all 30 are there: later videos get new numbers, and marks already given stay valid.
 
 **7. Turn it off:** `speechCompare: ""`, and `modelServers.cohere.enabled: false` unless the switch comes next.
 
 **Which videos** (the master, 22 December):
 - Whisper found speech in it. Platform captions, and videos that are probably Kurdish, aren't compared.
-- At most 2 per account.
+- At most 2 per account (`config.analysis.media.video.compare.per_account`). Where a few accounts bring most of the videos, `account_full` rises and the 30 come slowly: a higher value fills them sooner. It also counts for a comparison that has already begun. **More of one account say less:** its videos often sound alike. So `report` prints the most from one account, and `score` says how the accounts went and whether the decision still holds without the one that counts most for it.
+- Only videos on their way through the worker: once a video's result is stored we acknowledge its file, and its collector deletes it (within 10 minutes at the latest). Videos read before can't be compared any more.
 - At least 8 of the 30 longer than a minute, and at least 8 with music or noise behind the speech. The last places are kept for these. **Music can't be told from a crowd or traffic:** the check looks at whether something fills the pauses between words. On public recordings with their own music and noise mixed in, it found 7 in 10 at 10 dB under the voice, and was wrong about 1 in 20 without them.
 - At most 3 minutes long, because a person listens to all of them, and with a post that can be linked.
 
@@ -732,7 +733,7 @@ The owner's D-095: every face is checked, linked to a known person or grouped as
     
     Keep the images off the repository.
 - **Faces kept (F2a, F2b).** With faces on, the media worker sends every image it analyses to the server: post images, comment images, covers, monitored accounts' profile pictures and banners, YouTube thumbnails (at full size). Videos' frames go too (below). Commenters' profile pictures get the face check only (D-097): no vision call, and they are acknowledged `SKIPPED` (`policy:not_monitored`) as before. GIFs and stickers are still skipped.
-  - **Commenters' pictures, a daily cap:** at most `analysis.faces.avatar_daily_cap` (200,000) are sent a day (Iraq time), all media pods together (`analysis.face_avatar_days`). A picture looked at before (a default avatar, say) uses none of it. Over the cap, a picture waits for the next day without losing a try; near its deadline it is acknowledged without its faces. 0 stops commenters' pictures being checked. The first backlog (about a million, the master says) takes about five days at the cap.
+  - **Commenters' pictures, a daily cap:** at most `analysis.faces.avatar_daily_cap` (200,000) are sent a day (Iraq time), all media pods together (`analysis.face_avatar_days`). A picture looked at before (a default avatar, say) uses none of it. Over the cap, a picture waits for the next day without losing a try; near its deadline it is acknowledged without its faces (`sb_analysis_face_avatars_total{outcome="dropped"}`), and its collector deletes the file. **So the cap only delays them while fewer come than it lets through in the 72 hours a file has:** with 400,000 a day, more than about 1.2 million in three days are lost for the faces (nothing else is). 0 stops commenters' pictures being checked. The first backlog (about a million, the master says) takes about five days at the cap.
   - **The bucket:** `analysis.faces.bucket`, which the chart reads from `S3_BUCKET_FACES` in `platform-credentials` (the master: `securebrand-prod-faces`, no expiry, in the nightly copy to B2). analysis's S3 key must read and write it. The key is optional in the chart: without it, or with the bucket missing, the pods start and the media role logs `analysis: faces off, ...` and analyses as before. A restart picks the bucket up. **Commenters' pictures wait meanwhile** (since 25 Dec; `sb_analysis_face_avatars_total{outcome="held"}`), until near their deadline: acknowledged, their collector deletes them, unchecked.
   - **Postgres:** the media role makes `analysis.faces` at start. Its vectors need pgvector, already there for the embeddings. Without it the role logs `faces off` and goes on without faces.
   - **What is stored**, per file (its SHA-256):

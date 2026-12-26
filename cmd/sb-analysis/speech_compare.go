@@ -79,7 +79,7 @@ func speechCompareCmd(args []string) error {
 		for _, c := range cs {
 			if c.Outcome == store.SpeechOK {
 				first = c.ReferenceModel
-				pairs = append(pairs, eval.TextPair{Place: c.Place, SecondFirst: c.SecondFirst, Long: c.Seconds > store.SpeechLong.Seconds(), Loud: c.LoudBackground})
+				pairs = append(pairs, eval.TextPair{Place: c.Place, SecondFirst: c.SecondFirst, Long: c.Seconds > store.SpeechLong.Seconds(), Loud: c.LoudBackground, Account: c.Account})
 			}
 		}
 		return eval.WriteMarks(os.Stdout, run.Model, first, pairs, run.LastPlace, marks)
@@ -142,7 +142,7 @@ func printSpeechReport(w io.Writer, run store.SpeechRun, cs []store.SpeechCompar
 	var sound float64
 	var took, before []float64 // the time a minute of sound took, in seconds
 	var tookAll, beforeAll int64
-	first, accounts := "", map[string]bool{}
+	first, accounts, mostOne := "", map[string]int{}, 0
 	for _, c := range cs {
 		switch c.Outcome {
 		case store.SpeechFailed:
@@ -154,7 +154,8 @@ func printSpeechReport(w io.Writer, run store.SpeechRun, cs []store.SpeechCompar
 		}
 		done++
 		first = c.ReferenceModel
-		accounts[c.Account] = true
+		accounts[c.Account]++
+		mostOne = max(mostOne, accounts[c.Account])
 		if c.Seconds > store.SpeechLong.Seconds() {
 			long++
 		}
@@ -185,7 +186,7 @@ func printSpeechReport(w io.Writer, run store.SpeechRun, cs []store.SpeechCompar
 	} else if !now.Before(run.StopAt) {
 		state = "ended, its time is up"
 	}
-	fmt.Fprintf(&b, "%s: %d of %d videos have both texts, from %d accounts; %d failed, %d timed out\n", run.Model, done, run.Videos, len(accounts), failed, timeouts)
+	fmt.Fprintf(&b, "%s: %d of %d videos have both texts, from %d accounts (at most %d from one); %d failed, %d timed out\n", run.Model, done, run.Videos, len(accounts), mostOne, failed, timeouts)
 	fmt.Fprintf(&b, "began %s; %s\n", at(run.StartedAt), state)
 	want := media.SpeechWanted(run.Videos)
 	fmt.Fprintf(&b, "longer than a minute: %d (at least %d wanted); music or noise behind the speech: %d (at least %d wanted; told from the sound, right about 7 times in 10)\n", long, want, loud, want)
