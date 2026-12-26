@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 26 December 2026, 14:20 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 26 December 2026, 14:17 (Iraq time).*
 
 ## Where it stands
 
@@ -1385,4 +1385,4 @@
 - **26 Dec, 14:14 Iraq time: a fault in our chart, found by the master.** It turned the speech check on at 13:59 and the Cohere server was ready at about 14:02, but no worker restarted, so none had read the setting. The master restarted the media worker by hand at about 14:15.
   - **The cause:** the workers restart when a checksum over their settings changes, and it was made from a list of settings. `speechServer`, `speechCompare`, `modelServers` and `faces.enabled` weren't on it.
   - **What it could have done:** at the later switch of the speech model, Whisper would have gone on writing every transcript, and nothing would have said so. The faces weren't hit: they worked as soon as they were turned on (25 Dec).
-  - **The fix** (in review): the checksum covers the whole config file, so no setting can be forgotten. CI changes ten settings one by one and expects a different checksum for each.
+  - **The fix** (#194, in review): the checksum covers the whole config file, so no setting can be forgotten. CI makes nine changes one by one and expects a new checksum for each; with the old chart five of them gave none.
