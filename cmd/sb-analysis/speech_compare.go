@@ -58,7 +58,7 @@ func speechCompareCmd(args []string) error {
 		return err
 	}
 	if len(runs) == 0 {
-		return fmt.Errorf("no video compared yet (%d videos wait for today's model; the comparison waits while more than %d do)", waiting, media.SpeechWaiting)
+		return fmt.Errorf("no video compared yet (%d videos of new posts wait for today's model; the comparison waits while more than %d do)", waiting, media.SpeechWaiting)
 	}
 	run := runs[0]
 	cs, err := st.SpeechComparisons(ctx, run.Model)
@@ -189,7 +189,7 @@ func printSpeechReport(w io.Writer, run store.SpeechRun, cs []store.SpeechCompar
 	fmt.Fprintf(&b, "began %s; %s\n", at(run.StartedAt), state)
 	want := media.SpeechWanted(run.Videos)
 	fmt.Fprintf(&b, "longer than a minute: %d (at least %d wanted); music or noise behind the speech: %d (at least %d wanted; told from the sound, right about 7 times in 10)\n", long, want, loud, want)
-	fmt.Fprintf(&b, "videos waiting for today's model now: %d (the comparison waits while more than %d do)\n", waiting, media.SpeechWaiting)
+	fmt.Fprintf(&b, "new posts' videos waiting for today's model now: %d (the comparison waits while more than %d do)\n", waiting, media.SpeechWaiting)
 	if done == 0 || sound == 0 {
 		_, err := io.WriteString(w, b.String())
 		return err
