@@ -49,9 +49,10 @@ func allowed(ctx context.Context, allow func(context.Context, string, float64) (
 
 // Run checks the candidates used by at least approve_min_items items and
 // applies the decisions. One approved before this database began (source
-// "archive") joins the list once that many items proposed it since. Without a curation provider, candidates are
-// approved on the count alone (their names were already deduplicated). A
-// configured provider that is down defers the check to the next run.
+// "archive") joins the list once that many items proposed it since, unasked.
+// Without a curation provider, candidates are approved on the count alone
+// (their names were already deduplicated). A configured provider that is down
+// defers the check to the next run.
 // It returns the new taxonomy version ("" when the list is unchanged).
 func (c *Curator) Run(ctx context.Context) (string, error) {
 	rows, err := c.Store.Topics(ctx, store.TopicCandidate, c.Cfg.ApproveMinItems)

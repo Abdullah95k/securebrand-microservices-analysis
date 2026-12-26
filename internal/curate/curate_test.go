@@ -30,7 +30,10 @@ func TestApprovedBefore(t *testing.T) {
 	if _, err := st.ImportTaxonomy(ctx, tax, "seed"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := st.RestoreTopics(ctx, []taxonomy.Decided{{ID: "economy.rare", Parent: "economy", EN: "Rare coins", Status: taxonomy.Active}}, nil, 20, 5); err != nil {
+	if _, _, err := st.RestoreTopics(ctx, []taxonomy.Decided{
+		{ID: "economy.rare", Parent: "economy", EN: "Rare coins", Status: taxonomy.Active},
+		{ID: "economy.farms", Parent: "economy", EN: "Farms", Status: taxonomy.Active},
+		{ID: "economy.farms.dates", Parent: "economy.farms", EN: "Date palms", Status: taxonomy.Active}}, nil, 20, 5); err != nil {
 		t.Fatal(err)
 	}
 	c := &Curator{Store: st, Providers: &registry.Registry{}, Taxonomy: func() *taxonomy.Taxonomy { return tax },
@@ -58,5 +61,13 @@ func TestApprovedBefore(t *testing.T) {
 	propose("rare coins", 1)
 	if v, err := c.Run(ctx); err != nil || v == "" || status("economy.rare") != taxonomy.Active || status("economy.new_shops") != taxonomy.Candidate {
 		t.Errorf("after 5 proposals: version %q, %s and %s, %v", v, status("economy.rare"), status("economy.new_shops"), err)
+	}
+	// A sub-topic brings the topic above it along: alone it has no place.
+	propose("date palms", 5)
+	if _, err := c.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := st.LoadTaxonomy(ctx); err != nil || !list.Valid("economy.farms.dates") || !list.Valid("economy.farms") {
+		t.Errorf("the sub-topic isn't on the list: %v", err)
 	}
 }

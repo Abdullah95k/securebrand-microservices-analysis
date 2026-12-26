@@ -484,6 +484,20 @@ func (s *Store) applyTopic(ctx context.Context, tx pgx.Tx, d TopicDecision) ([]*
 			}
 			return append([]*analysisv1.TopicUpdate{topicEvent(id, d.Parent, en, ar, TopicActive, "")}, evs...), true, nil
 		}
+		var evs []*analysisv1.TopicUpdate
+		if d.Action == "approve" && t.Parent != "" {
+			// A sub-topic has its place under a topic on the list. Only one
+			// brought back from an earlier list can have a parent that waits.
+			var waits bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.topics WHERE topic_id = $1 AND status = 'candidate')`, t.Parent).Scan(&waits); err != nil {
+				return nil, false, err
+			}
+			if waits {
+				if evs, _, err = s.applyTopic(ctx, tx, TopicDecision{ID: t.Parent, Action: "approve"}); err != nil {
+					return nil, false, err
+				}
+			}
+		}
 		if _, err := tx.Exec(ctx, `UPDATE analysis.topics SET status = 'active', name_en = $2, name_ar = NULLIF($3,''),
 			approved_at = coalesce(approved_at, now()), updated_at = now() WHERE topic_id = $1`, t.ID, en, ar); err != nil {
 			return nil, false, err
@@ -491,7 +505,7 @@ func (s *Store) applyTopic(ctx context.Context, tx pgx.Tx, d TopicDecision) ([]*
 		if err := addAliases(ctx, tx, t.ID, en, ar); err != nil {
 			return nil, false, err
 		}
-		return []*analysisv1.TopicUpdate{topicEvent(t.ID, t.Parent, en, ar, TopicActive, "")}, true, nil
+		return append(evs, topicEvent(t.ID, t.Parent, en, ar, TopicActive, "")), true, nil
 	case "merge", "reject":
 		var hasKids bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.topics WHERE parent_id = $1 AND status IN ('active', 'candidate'))`,
