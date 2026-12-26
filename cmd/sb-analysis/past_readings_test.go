@@ -1,0 +1,87 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/archive"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/testenv"
+)
+
+// TestPastCopy: of each item the newest reading is kept, or left out for a
+// reason that is counted; topics this database never had are counted too.
+func TestPastCopy(t *testing.T) {
+	db := testenv.Postgres(t)
+	ctx := context.Background()
+	if err := store.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	st := store.New(db, time.UTC)
+	reading := func(id string, version int64, edit func(*archive.Reading)) archive.Reading {
+		r := archive.Reading{ContentID: id, Version: version, InputHash: bytes.Repeat([]byte{7}, 32), Route: core.RouteComment,
+			Prov:   core.Provenance{Model: "haiku", PromptVersion: "p5", SchemaVersion: "s5", AnalyzedAt: time.Now()},
+			Result: core.Result{Sentiment: "neutral", Topics: []string{"services.internet"}}}
+		if edit != nil {
+			edit(&r)
+		}
+		return r
+	}
+	rs := []archive.Reading{
+		reading("fb:comment:1", 1, nil),
+		reading("fb:comment:1", 3, func(r *archive.Reading) { r.Audit = true }),
+		reading("fb:comment:1", 2, func(r *archive.Reading) { r.Result.Topics = []string{"november.a", "november.b", "@asiacell"} }),
+		reading("fb:post:1", 1, func(r *archive.Reading) { r.Result.Topics = []string{"november.a"} }),
+		reading("yt:comment:1", 1, nil),
+		// Its newest reading can't be used, so none is.
+		reading("fb:comment:2", 1, nil),
+		reading("fb:comment:2", 2, func(r *archive.Reading) { r.EntityIDs = []string{"zain", "careem"} }),
+		reading("fb:comment:3", 1, func(r *archive.Reading) { r.Prov.PromptVersion = "p4" }),
+		reading("fb:comment:4", 1, func(r *archive.Reading) { r.Prov.SchemaVersion = "s4" }),
+		reading("fb:comment:5", 1, func(r *archive.Reading) { r.Prov.Model = "of then" }),
+		reading("fb:comment:6", 1, func(r *archive.Reading) { r.Result.Refused = true }),
+		reading("fb:comment:7", 1, func(r *archive.Reading) { r.InputHash = nil }),
+		reading("fb:comment:8", 1, func(r *archive.Reading) { r.Audit = true }),
+	}
+	run := func(dry bool) string {
+		t.Helper()
+		c := &pastCopy{store: st, today: store.PastToday{Prompt: "p5", Schema: "s5", Models: []string{"haiku"}}, leaveOut: []string{"careem", "baly"},
+			topics: map[string]bool{"services.internet": true}, dryRun: dry}
+		if err := c.add(ctx, rs); err != nil {
+			t.Fatal(err)
+		}
+		var b strings.Builder
+		if err := c.print(&b, "2026-11-01", "2026-12-01", 99); err != nil {
+			t.Fatal(err)
+		}
+		if err := printPastHeld(ctx, &b, st); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	has := func(out string, want ...string) {
+		t.Helper()
+		for _, w := range want {
+			if !strings.Contains(out, w) {
+				t.Errorf("no %q in:\n%s", w, out)
+			}
+		}
+	}
+	has(run(true), "would be kept (--dry-run): 1 posts, 2 comments", "  none\n")
+	out := run(false)
+	has(out, "13 read (99 rows read there)", "kept: 1 posts, 2 comments", "left out: 2 items, "+pastOlder, "left out: 1 items, "+pastModel,
+		"left out: 1 items, "+pastRefused, "left out: 1 items, "+pastNoHash, "left out: 1 items, "+pastLeaveOut,
+		"topics this database never had: 2, named by 2 of the readings kept", "fb comment: 1, taken 0", "fb post: 1, taken 0", "yt comment: 1, taken 0")
+	if strings.Contains(out, "november") {
+		t.Errorf("a topic is named:\n%s", out)
+	}
+	var version int
+	if err := db.QueryRow(ctx, `SELECT source_version FROM analysis.past_readings WHERE content_id = 'fb:comment:1'`).Scan(&version); err != nil || version != 2 {
+		t.Errorf("version %d kept, want 2: %v", version, err)
+	}
+	has(run(false), "fb comment: 1, taken 0") // once more changes nothing
+}

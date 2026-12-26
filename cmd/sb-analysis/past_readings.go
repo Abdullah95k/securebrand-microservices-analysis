@@ -1,0 +1,235 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/archive"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/dialecttrain"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
+	plog "github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/log"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
+)
+
+const pastReadingsUsage = `usage: sb-analysis past-readings copy --from 2026-11-01 --until 2026-12-01 [--step 30000] [--rows-per-hour 9000000] [--pause 1s]
+                           [--leave-out careem,baly] [--dry-run]
+       sb-analysis past-readings report`
+
+// pastReadingsCmd brings the readings the AI made before this database began
+// from the platform's ClickHouse into analysis.past_readings, or counts those
+// held. Counts only are printed.
+func pastReadingsCmd(args []string) error {
+	if len(args) == 0 {
+		return errors.New(pastReadingsUsage)
+	}
+	switch args[0] {
+	case "copy":
+		return pastCopyCmd(args[1:])
+	case "report":
+		st, done, err := openStore(flag.NewFlagSet("past-readings report", flag.ExitOnError), args[1:])()
+		if err != nil {
+			return err
+		}
+		defer done()
+		return printPastHeld(context.Background(), os.Stdout, st)
+	}
+	return errors.New(pastReadingsUsage)
+}
+
+func pastCopyCmd(args []string) error {
+	fs := flag.NewFlagSet("past-readings copy", flag.ExitOnError)
+	from := fs.String("from", "", "the readings made from this day on (UTC, 2026-11-01)")
+	until := fs.String("until", "", "until this day, not included; before 2026-12-23, when this database began")
+	step := fs.Uint64("step", 30_000, "read about this many rows at a time")
+	pause := fs.Duration("pause", time.Second, "wait this long between two steps")
+	perHour := fs.Uint64("rows-per-hour", 9_000_000, "read at most this many rows in any hour: the run waits rather than go over it (the login has 18 million)")
+	leaveOut := fs.String("leave-out", "careem,baly", "leave out the readings that name one of these entities or matched one, so that their items are read again: until 22 December the everyday words \"كريم\" and \"بلي\" were taken for the two delivery apps")
+	dryRun := fs.Bool("dry-run", false, "count, but keep nothing")
+	cfg := config.MustLoadFromFlags(fs, args)
+	plog.Setup("sb-analysis", cfg.Log.Level, cfg.Log.Format)
+	w, err := (&archiveRun{from: *from, until: *until, sample: 1, rows: 1}).window()
+	if err != nil {
+		return errors.New("past-readings copy needs --from and --until as 2026-11-01 and 2026-12-01")
+	}
+	if *step < 1 || *perHour < 1 {
+		return errors.New("--step and --rows-per-hour need at least 1")
+	}
+	ctx := context.Background()
+	st, done, err := storeOf(cfg)
+	if err != nil {
+		return err
+	}
+	defer done()
+	c, err := archive.ConfigFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	db, err := archive.Open(ctx, c, "sb-analysis-past-readings")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	pc := &pastCopy{store: st, today: pipeline.PastToday(cfg.Analysis.Routes), leaveOut: strings.Split(*leaveOut, ","), dryRun: *dryRun}
+	if pc.topics, err = st.TopicIDs(ctx); err != nil {
+		return err
+	}
+	b := &dialecttrain.Budget{Name: "past-readings", PerHour: *perHour, Log: slog.Default()}
+	steps := 0
+	err = db.Readings(ctx, w, *step, b, func(rs []archive.Reading) error {
+		if err := pc.add(ctx, rs); err != nil {
+			return err
+		}
+		if steps++; steps%10 == 0 {
+			slog.Info("past-readings: copying", "readings", pc.found, "kept", pc.kept(), "rows_read", b.Used())
+		}
+		time.Sleep(*pause)
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("stopped after %d readings (%d kept; a new run goes over all of them again, and changes nothing about those kept): %w",
+			pc.found, pc.kept(), err)
+	}
+	if err := pc.print(os.Stdout, *from, *until, b.Used()); err != nil || *dryRun {
+		return err
+	}
+	return printPastHeld(ctx, os.Stdout, st)
+}
+
+// pastCopy keeps the readings that can serve today, and counts.
+type pastCopy struct {
+	store    *store.Store
+	today    store.PastToday
+	leaveOut []string
+	topics   map[string]bool
+	dryRun   bool
+
+	found   int // readings read
+	posts   int // kept
+	comment int
+	left    map[string]int // items left out, by reason
+	// Topics the kept readings name that this database never had, with the
+	// number of readings each; missing: the readings with at least one.
+	gone    map[string]int
+	missing int
+}
+
+func (c *pastCopy) kept() int { return c.posts + c.comment }
+
+// Why an item's reading is left out: it is read again when it comes in.
+const (
+	pastRefused  = "refused by the AI, or empty"
+	pastNoHash   = "without a usable input hash"
+	pastOlder    = "read with older questions"
+	pastModel    = "read by a model not in use today"
+	pastLeaveOut = "linked to an entity of --leave-out"
+)
+
+// why says why a reading isn't kept, "" when it is.
+func (c *pastCopy) why(r *archive.Reading) string {
+	switch {
+	case r.Result.Refused || r.Result.Sentiment == "":
+		return pastRefused
+	case len(r.InputHash) != 32:
+		return pastNoHash
+	case r.Prov.PromptVersion != c.today.Prompt || r.Prov.SchemaVersion != c.today.Schema:
+		return pastOlder
+	case !slices.Contains(c.today.Models, r.Prov.Model):
+		return pastModel
+	case slices.ContainsFunc(r.EntityIDs, func(id string) bool { return slices.Contains(c.leaveOut, id) }):
+		return pastLeaveOut
+	}
+	return ""
+}
+
+// add takes a step's readings: of an item's the newest is its reading, an
+// audit's never. It is kept or left out; an older one never takes its place.
+func (c *pastCopy) add(ctx context.Context, rs []archive.Reading) error {
+	if c.left == nil {
+		c.left, c.gone = map[string]int{}, map[string]int{}
+	}
+	c.found += len(rs)
+	newest := map[string]*archive.Reading{}
+	for i := range rs {
+		r := &rs[i]
+		if o := newest[r.ContentID]; !r.Audit && (o == nil || r.Version > o.Version) {
+			newest[r.ContentID] = r
+		}
+	}
+	var keep []store.PastReading
+	for _, id := range slices.Sorted(maps.Keys(newest)) {
+		r := newest[id]
+		if why := c.why(r); why != "" {
+			c.left[why]++
+			continue
+		}
+		if strings.Contains(id, ":comment:") {
+			c.comment++
+		} else {
+			c.posts++
+		}
+		missing := false
+		for _, t := range r.Result.Topics {
+			if !strings.HasPrefix(t, "@") && !c.topics[t] {
+				c.gone[t]++
+				missing = true
+			}
+		}
+		if missing {
+			c.missing++
+		}
+		keep = append(keep, store.PastReading{ContentID: id, InputHash: r.InputHash, Version: r.Version, Route: r.Route, Prov: r.Prov, Result: r.Result})
+	}
+	if c.dryRun {
+		return nil
+	}
+	for part := range slices.Chunk(keep, 1000) {
+		if _, err := c.store.SavePast(ctx, part); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *pastCopy) print(w io.Writer, from, until string, rows uint64) error {
+	o := &ew{w: w}
+	did := "kept"
+	if c.dryRun {
+		did = "would be kept (--dry-run)"
+	}
+	o.printf("the platform's readings from %s until %s: %d read (%d rows read there)\n", from, until, c.found, rows)
+	o.printf("%s: %d posts, %d comments\n", did, c.posts, c.comment)
+	for _, why := range slices.SortedFunc(maps.Keys(c.left), func(a, b string) int { return cmp.Or(cmp.Compare(c.left[b], c.left[a]), cmp.Compare(a, b)) }) {
+		o.printf("left out: %d items, %s\n", c.left[why], why)
+	}
+	o.printf("topics this database never had: %d, named by %d of the readings kept (they keep them)\n", len(c.gone), c.missing)
+	return o.err
+}
+
+// printPastHeld prints how many past readings are held, how many of them
+// were taken, and their size on disk.
+func printPastHeld(ctx context.Context, w io.Writer, st *store.Store) error {
+	ts, bytes, err := st.PastReport(ctx)
+	if err != nil {
+		return err
+	}
+	o := &ew{w: w}
+	o.printf("held in analysis.past_readings (%d MB on disk):\n", bytes/1e6)
+	for _, t := range ts {
+		o.printf("  %s %s: %d, taken %d\n", t.Platform, t.Kind, t.Readings, t.Taken)
+	}
+	if len(ts) == 0 {
+		o.printf("  none\n")
+	}
+	return o.err
+}

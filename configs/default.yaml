@@ -252,6 +252,16 @@ analysis:
     line:
       daily_usd: 0
       total_usd: 0
+  # Readings the AI made before this database began (November 2026), which
+  # "sb-analysis past-readings copy" brings here from the platform's
+  # ClickHouse: a post or comment that waits to be read for the first time
+  # takes its own, unless its text, the questions or the model have changed
+  # since. It isn't paid again and isn't published again. enabled counts what
+  # that would save (sb_analysis_past_readings_waiting), apply does it.
+  past_readings:
+    enabled: false
+    apply: false
+    sweep_every: 30m
   backpressure:
     max_queue: 200000
     resume_queue: 150000

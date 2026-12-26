@@ -51,6 +51,9 @@ type Consumer struct {
 	// location, when set (analysis.location.enabled), reads every item's
 	// author's display name for where they are from (D-101).
 	location *location.Lists
+	// past, when set (analysis.past_readings.apply), gives the items that
+	// came in the readings held from before this database began.
+	past func(ctx context.Context, ids []string) error
 }
 
 // Config configures the consumer.
@@ -76,6 +79,9 @@ type Config struct {
 	// Location, when set, reads every item's author's display name for
 	// where they are from (analysis.location, D-101), before the sample.
 	Location *location.Lists
+	// Past, when set, is called with the IDs of the items stored, once they
+	// are queued: those with a past reading take it (analysis.past_readings).
+	Past func(ctx context.Context, ids []string) error
 }
 
 // New creates the consumer over the decoder's topics.
@@ -127,7 +133,7 @@ func New(cfg Config) (*Consumer, error) {
 	}
 	return &Consumer{cl: cl, prefix: cfg.Kafka.TopicPrefix, dec: cfg.Decoder, store: cfg.Store, plan: cfg.Plan,
 		consumer: cfg.Consumer, media: cfg.Media, maxBatch: cfg.MaxBatch, linger: cfg.Linger,
-		gate: cfg.Gate, content: content, postGate: cfg.PostGate, posts: posts, hold: cfg.HoldComments, location: cfg.Location}, nil
+		gate: cfg.Gate, content: content, postGate: cfg.PostGate, posts: posts, hold: cfg.HoldComments, location: cfg.Location, past: cfg.Past}, nil
 }
 
 // Run consumes until ctx ends.
@@ -363,6 +369,13 @@ func (c *Consumer) Flush(ctx context.Context, recs []*kgo.Record) error {
 		ids := make([]string, 0, len(items))
 		for _, it := range items {
 			ids = append(ids, it.ContentID)
+		}
+		if c.past != nil {
+			// A failure costs nothing but money: they stay queued, and the
+			// next sweep finds them.
+			if err := c.past(ctx, ids); err != nil {
+				slog.Warn("ingest: past readings not taken", "err", err)
+			}
 		}
 		if _, err := c.store.WakeMediaOf(ctx, ids); err != nil {
 			slog.Warn("ingest: media waiting for their posts not woken", "err", err)

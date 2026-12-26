@@ -2,15 +2,18 @@
 {{- /* A report over an even sample of what the platform's ClickHouse holds, for
 a time analysis's own Postgres doesn't (November 2026), read with analysis's
 own login (the Secret's CLICKHOUSE_* keys). archiveReport.report names it:
-entity-names ("sb-analysis entities names --archive") or tracked-names
+entity-names ("sb-analysis entities names --archive"), tracked-names
 ("sb-analysis tracked-names report --archive"; it reads the portal's list of
-names from Postgres). Read-only, counts only, never a name or a text. Each
-run is a reviewed change that sets archiveReport.run to a new value: the
-Job's name, so a finished Job is never changed. Old Jobs are kept, not
-pruned (their logs hold the counts, also in Loki). */}}
-{{- $commands := dict "entity-names" (list "entities" "names" "--archive") "tracked-names" (list "tracked-names" "report" "--archive") }}
+names from Postgres) or past-readings ("sb-analysis past-readings copy": the
+AI's readings from before this database began, all of them, into analysis's own
+table analysis.past_readings; the only one that writes). Read-only in
+ClickHouse, counts only, never a name or a text. Each run is a reviewed change
+that sets archiveReport.run to a new value: the Job's name, so a finished Job
+is never changed. Old Jobs are kept, not pruned (their logs hold the counts,
+also in Loki). */}}
+{{- $commands := dict "entity-names" (list "entities" "names" "--archive") "tracked-names" (list "tracked-names" "report" "--archive") "past-readings" (list "past-readings" "copy") }}
 {{- $command := get $commands .Values.archiveReport.report }}
-{{- if not $command }}{{ fail "archiveReport.report is entity-names or tracked-names" }}{{ end }}
+{{- if not $command }}{{ fail "archiveReport.report is entity-names, tracked-names or past-readings" }}{{ end }}
 apiVersion: batch/v1
 kind: Job
 metadata:

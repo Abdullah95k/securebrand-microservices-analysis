@@ -91,6 +91,8 @@ func main() {
 		err = clientSourcesCmd(args)
 	case "tracked-names":
 		err = trackedNamesCmd(args)
+	case "past-readings":
+		err = pastReadingsCmd(args)
 	case "help", "-h", "--help":
 		fmt.Println(usage)
 		return
@@ -103,7 +105,7 @@ func main() {
 	}
 }
 
-const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|tracked-names|media-compare|speech-compare] [flags]
+const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|tracked-names|past-readings|media-compare|speech-compare] [flags]
   run            run the service (--roles ingest,pipeline,media,relay,rollup; default all)
   migrate        apply the analysis migrations
   entities       import [--file f] | review [--min-seen n] | resolve --norm n --type t --action accept|merge|reject [--entity-id id] [--name n]
@@ -113,7 +115,7 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
                  | brands [--state s] [--show]: the brands the portal follows; their names only to a terminal (read-only)
                  | brand --ref r --entity-id id | --new | --refuse: our team's decision about one
   sources        monitor --client c --source fb:page:123
-  reanalyze      --since 2026-10-01 --until ... --platform --source --entity --model --taxonomy-not --sample 0.1 --limit n --route r [--dry-run] [--max-usd n]
+  reanalyze      --since 2026-10-01 --until ... --platform --source --entity --model --taxonomy-not --sample 0.1 --limit n --route r [--taken] [--dry-run] [--max-usd n]
   replay-failed  [--route r] [--limit n]
   agent-role     --client id --name "Name" --role sb_agent_x --password-file /run/secrets/f
   rollups        recompute --day YYYY-MM-DD
@@ -152,6 +154,10 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
                  a name the portal's organisations follow would add and cost (D-112), in total and by a name's place in
                  the list (read-only; counts only, never a name); --texts counts over comment texts, one a line;
                  --archive --from 2026-11-01 --until 2026-12-01 [--sample 100] [--rows N] over the platform's ClickHouse
+  past-readings  copy --from 2026-11-01 --until 2026-12-01 [--step N] [--rows-per-hour N] [--dry-run]: the readings the AI made
+                 before this database began, from the platform's ClickHouse into analysis.past_readings, for the items that
+                 come in again unchanged (analysis.past_readings); counts only
+                 | report: how many are held and how many were taken (read-only)
   media-compare  report [--model m]: how far a second model agrees with today's on the same images (D-108,
                  analysis.media.compare; read-only; counts and scores only)
   speech-compare report | sheet | score "1A 2= 3B 4x" [--model m]: a second speech model beside today's on the same videos
@@ -384,6 +390,7 @@ func reanalyzeCmd(args []string) error {
 	fs.StringVar(&f.EntityID, "entity", "", "items mentioning this entity")
 	fs.StringVar(&f.Model, "model", "", "items whose current analysis used this model")
 	fs.StringVar(&f.TaxonomyNot, "taxonomy-not", "", "items analysed with another taxonomy version")
+	fs.BoolVar(&f.Taken, "taken", false, "items whose current analysis is a past reading they took (past-readings)")
 	fs.Float64Var(&f.Sample, "sample", 0, "share of matching items (0..1)")
 	fs.IntVar(&f.Limit, "limit", 100000, "at most this many items")
 	route := fs.String("route", "", "route to analyse them on (default: their kind's route)")
