@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 26 December 2026, 14:17 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 26 December 2026, 14:28 (Iraq time).*
 
 ## Where it stands
 
@@ -1386,3 +1386,4 @@
   - **The cause:** the workers restart when a checksum over their settings changes, and it was made from a list of settings. `speechServer`, `speechCompare`, `modelServers` and `faces.enabled` weren't on it.
   - **What it could have done:** at the later switch of the speech model, Whisper would have gone on writing every transcript, and nothing would have said so. The faces weren't hit: they worked as soon as they were turned on (25 Dec).
   - **The fix** (#194, in review): the checksum covers the whole config file, so no setting can be forgotten. CI makes nine changes one by one and expects a new checksum for each; with the old chart five of them gave none.
+  - **CI failed once on it, in a test of the face suggestions** that this change doesn't touch: it found 49 pairs and wanted at least 50 of 60. The search index is approximate, and the test's made-up people are all equally unlike each other, which gives it nothing to follow. The test searches exactly now and wants all 60. **The live service isn't affected:** with 2,000 made-up faces spread like real ones, the index found all 1,000 pairs, four times out of four.

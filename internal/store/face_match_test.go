@@ -558,6 +558,12 @@ func TestProposeFacesInSteps(t *testing.T) {
 	if st, err := s.MatchFaces(ctx, strict, 1000); err != nil || st.New != len(files) {
 		t.Fatalf("%+v %v", st, err)
 	}
+	// These people are all equally unlike each other, which gives the
+	// approximate index nothing to follow: it missed up to 11 of the 60
+	// pairs. Real faces aren't like that. Without it the search is exact.
+	if _, err := s.DB.Exec(ctx, `DROP INDEX analysis.face_groups_centre`); err != nil {
+		t.Fatal(err)
+	}
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -568,8 +574,8 @@ func TestProposeFacesInSteps(t *testing.T) {
 	}
 	wait, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if st, err := s.ProposeFaces(wait, testMatch); err != nil || st.Groups != len(files) || st.Merge < 50 {
-		t.Fatalf("%+v %v: want %d groups and about 60 merges (the search index is approximate)", st, err, len(files))
+	if st, err := s.ProposeFaces(wait, testMatch); err != nil || st.Groups != len(files) || st.Merge != 60 {
+		t.Fatalf("%+v %v: want %d groups and 60 merges", st, err, len(files))
 	}
 	if err := tx.Rollback(ctx); err != nil {
 		t.Fatal(err)
