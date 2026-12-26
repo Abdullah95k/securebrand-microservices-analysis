@@ -25,7 +25,7 @@ func registered(t *testing.T) map[string]bool {
 	for _, c := range []prometheus.Collector{AnalysisIngested, AnalysisUndecodable, AnalysisIngestPaused, AnalysisIngestPostsPaused, AnalysisAnalyzed, AnalysisItemsFailed,
 		AnalysisRequests, AnalysisRequestSecs, AnalysisTokens, AnalysisCostUSD, AnalysisFallbacks, AnalysisRepairs,
 		AnalysisRefusals, AnalysisFollowUps, AnalysisDeduplicated, AnalysisDeadLetters, AnalysisQueueDepth, AnalysisQueueAge,
-		AnalysisSpentToday, AnalysisBudgetUSD, AnalysisBudgetPaused, AnalysisOpenBatches, AnalysisBatchLastPoll, AnalysisBatchLastCollect,
+		AnalysisSpentToday, AnalysisBudgetUSD, AnalysisBudgetPaused, AnalysisOpenBatches, AnalysisBatchLastPoll, AnalysisBatchLastCollect, AnalysisBatchUnanswered,
 		AnalysisMedia, AnalysisMediaAtRisk, AnalysisMediaAtRiskNew,
 		AnalysisMediaPending, AnalysisMediaBatches, AnalysisMediaInBatch, AnalysisTranscriptions, AnalysisSTTDeferred, AnalysisTranscriptsCut, AnalysisSpeechPieces, AnalysisKurdishVideos,
 		AnalysisOutboxBacklog, AnalysisPublished, AnalysisPublishFailed, AnalysisOutboxHeld, AnalysisErasures, AnalysisRollupDays, AnalysisRateFallback,

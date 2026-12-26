@@ -216,6 +216,9 @@ func (p *Pipeline) oldLineRound(ctx context.Context, route string, step int, usd
 	if _, ok := p.Providers.Batcher(rc.Provider); !ok || !p.Providers.Available(rc.Provider) {
 		return 0, false, nil // batch prices only; it waits
 	}
+	if p.batchesPaused(route) {
+		return 0, true, nil // the other route's old items go on
+	}
 	size := p.itemsFor(ctx, route, usd)
 	ctx, cs, err := p.Store.ClaimOldStep(ctx, route, step, min(size, p.Cfg.Batch.MaxItems), p.submitLease())
 	if err != nil || len(cs) == 0 {
@@ -377,6 +380,10 @@ func (p *Pipeline) itemsFor(ctx context.Context, route string, usd float64) int 
 func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) error {
 	if err := p.keepForUrgent(ctx, route); err != nil {
 		return err
+	}
+	if p.batchesPaused(route) {
+		slog.Warn("analysis: batch round skipped: the route's last batch came back without an answer", "route", route)
+		return nil
 	}
 	// A route whose day (or the day's total) is already spent claims
 	// nothing: building and releasing a round's requests would cost the
@@ -670,6 +677,9 @@ type BatchKind struct {
 	Missing func(ctx context.Context, request uuid.UUID) error
 	// Collected, when set, runs after each batch collected.
 	Collected func()
+	// Unanswered, when set, takes a batch whose requests all failed for one
+	// reason (at least unansweredMin of them), in place of Result.
+	Unanswered func(ctx context.Context, b store.OpenBatch, results []provider.BatchResult, reason string) error
 	// WaitForAPI: a batch whose provider has no batch API configured now
 	// waits until it has one again, rather than being closed as failed.
 	WaitForAPI bool
@@ -681,7 +691,7 @@ func (p *Pipeline) PollBatches(ctx context.Context) error {
 	if n, err := p.Store.OpenBatchCount(ctx); err == nil {
 		ametrics.OpenBatches.Set(float64(n))
 	}
-	return p.CollectBatches(ctx, BatchKind{Claim: p.Store.ClaimOpenBatches, Result: p.collectOne,
+	return p.CollectBatches(ctx, BatchKind{Claim: p.Store.ClaimOpenBatches, Result: p.collectOne, Unanswered: p.unanswered,
 		Missing: func(ctx context.Context, id uuid.UUID) error {
 			return p.Store.FailRequest(ctx, id, "no result in batch", p.Cfg.Limits.MaxAttempts)
 		},
@@ -770,6 +780,23 @@ func (p *Pipeline) collect(ctx context.Context, kind BatchKind, b store.OpenBatc
 	}
 	slog.Info("analysis: batch collecting", "batch", b.ID, "route", b.Route, "results", len(results),
 		"download_seconds", int(p.now().Sub(start).Seconds()))
+	reasons, answered := failures(results)
+	total := len(results)
+	for _, f := range reasons[:min(len(reasons), reasonsLogged)] {
+		slog.Warn("analysis: batch requests failed", "batch", b.ID, "route", b.Route, "model", b.Model, "requests", f.requests,
+			"of", total, "reason", f.reason)
+	}
+	if kind.Unanswered != nil {
+		switch {
+		case answered > 0:
+			ametrics.BatchUnanswered.WithLabelValues(b.Route).Set(0)
+		case len(reasons) == 1 && total >= unansweredMin:
+			if err := kind.Unanswered(ctx, b, results, reasons[0].reason); err != nil {
+				return true, fmt.Errorf("without an answer: %w", err)
+			}
+			results = nil
+		}
+	}
 	// batch.collect_workers results are stored at once, each in its own
 	// transaction (results are independent: one request each).
 	var (
@@ -832,7 +859,7 @@ func (p *Pipeline) collect(ctx context.Context, kind BatchKind, b store.OpenBatc
 			return true, fmt.Errorf("request %s without a result: %w", id, err)
 		}
 	}
-	slog.Info("analysis: batch collected", "batch", b.ID, "route", b.Route, "results", len(results),
+	slog.Info("analysis: batch collected", "batch", b.ID, "route", b.Route, "results", total,
 		"seconds", int(p.now().Sub(start).Seconds()))
 	return true, p.Store.EndBatch(ctx, b.ID, "ended", "")
 }

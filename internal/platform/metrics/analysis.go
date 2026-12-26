@@ -59,6 +59,7 @@ var (
 	// batch was last collected (Unix seconds).
 	AnalysisBatchLastPoll    = analysisGauge("batch_last_poll_timestamp_seconds", "When the batch collector last polled (Unix seconds).")
 	AnalysisBatchLastCollect = analysisGauge("batch_last_collect_timestamp_seconds", "When a finished provider batch was last collected (Unix seconds).")
+	AnalysisBatchUnanswered  = analysisGaugeVec("batch_unanswered", "1 while the route's text batches come back without a single answer, all requests failing for one reason: its batches pause, and no text loses a try. 0 once a batch is answered again.", "route")
 
 	// Readings from before this database began (analysis.past_readings).
 	AnalysisPastTaken         = analysisCounter("past_readings_total", "Posts and comments that waited for the AI and had a past reading of the same input, by kind (post, comment) and outcome (taken: stored without a request; stale: changed or read meanwhile).", "kind", "outcome")
