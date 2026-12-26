@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -17,11 +18,25 @@ import (
 //
 // Different people come from two places:
 //   - accounts: two accounts' profile pictures. Nearly always two people,
-//     and enough pairs for the rarest mistakes. Two accounts can show the
-//     same public figure, so the true mistakes are a little fewer.
+//     and enough pairs for the rarest mistakes.
 //   - pictures: two faces of one picture. The harder pairs, but collages
 //     and posters of one person are among them (0.14% of the pairs were
 //     0.62 alike on 26 Dec), so they can't carry the rarest mistakes.
+//
+// Among both are pairs of one person: many accounts show the same public
+// figure (on 26 Dec one group held 247 faces of 248 accounts), enough to be
+// most of the "mistakes" at 1 in 100,000. A pair that every model takes for
+// one person, each above its own line for 1 in 10,000, is left out for all
+// of them alike. A mistake they all make goes with it, so the shares are
+// good for comparing the models, and a little too kind to each.
+//
+// One person comes from three places, each with its own figures:
+//   - by eye: people picked by a person looking at pictures.
+//   - pages: a page's profile picture and pictures of its posts of different
+//     days, each with one face. No model chose them, but a page shows other
+//     people too: they say which model finds more, not how much it finds.
+//   - names: the people our team named. Today's model put most of their
+//     faces together, so another one can hardly do better on them.
 //
 // Copies of one photo (0.9 alike by the live vectors) count nowhere: any
 // model finds those.
@@ -43,6 +58,9 @@ const (
 	comparePeople = 5
 	compareDraws  = 2000
 	compareCopies = 0.9 // as faceCopies
+	// compareAgreed: a pair above every model's line for this share of
+	// mistakes is one person.
+	compareAgreed = 1e-4
 	likeBins      = 40_000
 )
 
@@ -53,9 +71,24 @@ type FaceComparison struct {
 	// Pairs, without copies. SetOn and CheckedOn: the two halves.
 	Accounts, Pictures struct{ SetOn, CheckedOn int64 }
 	Copies             int // pairs left out as copies of one photo
-	People, SamePerson int // people given by eye, and the pairs of their faces
-	BySide             [3]int
-	Models             []FaceModelResult
+	// Agreed: pairs left out as every model takes them for one person, of
+	// accounts and of one picture.
+	Agreed [2]int
+	Same   [3]FaceSamePerson // by SameByEye, SameByPage, SameByName
+	Models []FaceModelResult
+}
+
+// Where the pairs of one person come from.
+const (
+	SameByEye = iota
+	SameByPage
+	SameByName
+)
+
+// FaceSamePerson counts the pairs of one person from one place.
+type FaceSamePerson struct {
+	People, Pairs int // people (or pages) with a pair, and their pairs
+	BySide        [3]int
 }
 
 // FaceModelResult is one model's.
@@ -80,10 +113,14 @@ type FaceModelLine struct {
 	Checked float64 // the share of mistakes on the other half
 	// InPicture: the share of all the pairs in one picture above the line.
 	InPicture float64
-	// Found: the share of one person's pairs above the line, each person
-	// counting the same; Low and High its range (95 in 100) if other people
-	// had been picked. More: how much more than today's model, with its
-	// range.
+	Same      [3]FaceModelFound // by SameByEye, SameByPage, SameByName
+}
+
+// FaceModelFound is what a model finds of one person's pairs above a line.
+type FaceModelFound struct {
+	// Found: the share of the pairs, each person counting the same; Low and
+	// High its range (95 in 100) if other people had been picked. More: how
+	// much more than today's model, with its range.
 	Found, Low, High        float64
 	More, MoreLow, MoreHigh float64
 	Ranged                  bool // enough people for the ranges
@@ -108,12 +145,17 @@ type FaceModelGroups struct {
 
 type compareFace struct {
 	id      int64
-	person  int
+	who     [3]int // a number for its person or page, by SameBy…; 0: none
 	account bool
 	half    int
 	side    float32
 	picture string // its file and frame
 	live    []float32
+}
+
+// known says whether two faces are one person's by eye or by name.
+func (f compareFace) known(o compareFace) bool {
+	return f.who[SameByEye] != 0 && f.who[SameByEye] == o.who[SameByEye] || f.who[SameByName] != 0 && f.who[SameByName] == o.who[SameByName]
 }
 
 type facePair struct {
@@ -124,86 +166,94 @@ type faceMeasure struct {
 	faces   []compareFace
 	p       FaceMatchParams
 	halves  [2][]int // the accounts' faces
-	copies  [2][]facePair
 	picture [2][]facePair
-	same    []facePair
-	people  []int
-	left    int
-	bySide  [3]int
-	shares  [][2][3][]float64 // by model, kind of line, share of mistakes, person
-	models  []FaceModelResult
-	live    [3]float64 // today's share of mistakes at join, join_one, join_mean
+	// out: the accounts' pairs left out: copies, and then those every model
+	// agrees on.
+	out    [2][]facePair
+	same   [3][]facePair
+	count  [3]FaceSamePerson
+	copies int
+	models []*faceModel
+}
+
+type faceModel struct {
+	r                 FaceModelResult
+	vec               [][]float32
+	accounts, picture [2]likeHist
+	shares            [2][3][3][]float64 // by kind of line, share of mistakes, SameBy…, person
 }
 
 func newFaceMeasure(faces []compareFace, p FaceMatchParams) *faceMeasure {
 	m := &faceMeasure{faces: faces, p: p}
-	pictures, persons := map[string][]int{}, map[int][]int{}
+	pictures := map[string][]int{}
 	for i, f := range faces {
-		if f.account && f.person == 0 {
+		// A known person can be on several accounts' pictures.
+		if f.account && f.who[SameByEye] == 0 && f.who[SameByName] == 0 {
 			m.halves[f.half] = append(m.halves[f.half], i)
 		}
 		pictures[f.picture] = append(pictures[f.picture], i)
-		if f.person != 0 {
-			persons[f.person] = append(persons[f.person], i)
-		}
 	}
 	isCopy := func(a, b int) bool { return likeness(faces[a].live, faces[b].live) >= compareCopies }
 	for h, idx := range m.halves {
 		for n, a := range idx {
 			for _, b := range idx[n+1:] {
 				if isCopy(a, b) {
-					m.copies[h] = append(m.copies[h], facePair{a: a, b: b})
+					m.out[h] = append(m.out[h], facePair{a: a, b: b})
 				}
 			}
 		}
-		m.left += len(m.copies[h])
+		m.copies += len(m.out[h])
 	}
 	for _, idx := range pictures {
 		for n, a := range idx {
 			for _, b := range idx[n+1:] {
 				switch {
-				case faces[a].person != 0 && faces[a].person == faces[b].person:
+				case faces[a].known(faces[b]):
 				case isCopy(a, b):
-					m.left++
+					m.copies++
 				default:
 					m.picture[faces[a].half] = append(m.picture[faces[a].half], facePair{a: a, b: b})
 				}
 			}
 		}
 	}
-	for person := range persons {
-		m.people = append(m.people, person)
-	}
-	sort.Ints(m.people)
-	kept := m.people[:0]
-	for _, person := range m.people {
-		before := len(m.same)
-		idx := persons[person]
-		for n, a := range idx {
-			for _, b := range idx[n+1:] {
-				if faces[a].picture == faces[b].picture {
-					continue
-				}
-				if isCopy(a, b) {
-					m.left++
-					continue
-				}
-				side := slices.IndexFunc(FaceCompareSides[:], func(s float32) bool { return min(faces[a].side, faces[b].side) < s })
-				m.same = append(m.same, facePair{a: a, b: b, person: len(kept), side: side})
-				m.bySide[side]++
+	for by := range m.same {
+		people := map[int][]int{}
+		for i, f := range faces {
+			if f.who[by] != 0 {
+				people[f.who[by]] = append(people[f.who[by]], i)
 			}
 		}
-		if len(m.same) > before {
-			kept = append(kept, person)
+		c := &m.count[by]
+		for _, person := range slices.Sorted(maps.Keys(people)) {
+			before, idx := len(m.same[by]), people[person]
+			for n, a := range idx {
+				for _, b := range idx[n+1:] {
+					if faces[a].picture == faces[b].picture {
+						continue
+					}
+					if isCopy(a, b) {
+						m.copies++
+						continue
+					}
+					side := slices.IndexFunc(FaceCompareSides[:], func(s float32) bool { return min(faces[a].side, faces[b].side) < s })
+					m.same[by] = append(m.same[by], facePair{a: a, b: b, person: c.People, side: side})
+					c.BySide[side]++
+				}
+			}
+			if len(m.same[by]) > before {
+				c.People++
+			}
 		}
+		c.Pairs = len(m.same[by])
 	}
-	m.people = kept
 	return m
 }
 
-// add measures a model; the first is today's.
+// add takes a model's vectors; the first is today's.
 func (m *faceMeasure) add(model string, vec [][]float32, ms []float32) error {
-	r := FaceModelResult{Model: model, Millis: float64(median(ms))}
+	f := &faceModel{vec: vec, r: FaceModelResult{Model: model, Millis: float64(median(ms))}}
+	r := &f.r
 	for i, v := range vec {
 		if r.Dims == 0 {
 			r.Dims = len(v)
@@ -219,29 +269,84 @@ func (m *faceMeasure) add(model string, vec [][]float32, ms []float32) error {
 		}
 		r.AsLive = float64(median(as))
 	}
-	var accounts, picture [2]likeHist
 	for h, idx := range m.halves {
 		for n, a := range idx {
 			for _, b := range idx[n+1:] {
-				accounts[h].add(likeness(vec[a], vec[b]), 1)
+				f.accounts[h].add(likeness(vec[a], vec[b]), 1)
 			}
 		}
-		for _, c := range m.copies[h] {
-			accounts[h].add(likeness(vec[c.a], vec[c.b]), -1)
+		for _, c := range m.out[h] {
+			f.accounts[h].add(likeness(vec[c.a], vec[c.b]), -1)
 		}
 		for _, c := range m.picture[h] {
-			picture[h].add(likeness(vec[c.a], vec[c.b]), 1)
+			f.picture[h].add(likeness(vec[c.a], vec[c.b]), 1)
 		}
 	}
-	same := make([]float32, len(m.same))
-	for i, c := range m.same {
-		same[i] = likeness(vec[c.a], vec[c.b])
+	m.models = append(m.models, f)
+	return nil
+}
+
+// agree leaves out the pairs that every model takes for one person, each
+// above its own line for compareAgreed of the accounts' pairs.
+func (m *faceMeasure) agree() (out [2]int) {
+	lines := make([]float32, len(m.models))
+	for i, f := range m.models {
+		if float64(f.accounts[0].pairs)*compareAgreed < comparePairsOver-1e-9 {
+			return out
+		}
+		lines[i] = f.accounts[0].line(compareAgreed)
 	}
-	var shares [2][3][]float64
+	all := func(a, b int) bool {
+		for i, f := range m.models {
+			if likeness(f.vec[a], f.vec[b]) < lines[i] {
+				return false
+			}
+		}
+		return true
+	}
+	for h, idx := range m.halves {
+		gone := map[[2]int]bool{}
+		for _, c := range m.out[h] {
+			gone[[2]int{c.a, c.b}] = true
+		}
+		for n, a := range idx {
+			for _, b := range idx[n+1:] {
+				if all(a, b) && !gone[[2]int{a, b}] {
+					m.out[h] = append(m.out[h], facePair{a: a, b: b})
+					out[0]++
+					for _, f := range m.models {
+						f.accounts[h].add(likeness(f.vec[a], f.vec[b]), -1)
+					}
+				}
+			}
+		}
+		m.picture[h] = slices.DeleteFunc(m.picture[h], func(c facePair) bool {
+			if !all(c.a, c.b) {
+				return false
+			}
+			out[1]++
+			for _, f := range m.models {
+				f.picture[h].add(likeness(f.vec[c.a], f.vec[c.b]), -1)
+			}
+			return true
+		})
+	}
+	return out
+}
+
+// measure sets a model's lines, and what it finds above them.
+func (m *faceMeasure) measure(f *faceModel) {
+	var same [3][]float32
+	for by, pairs := range m.same {
+		same[by] = make([]float32, len(pairs))
+		for i, c := range pairs {
+			same[by][i] = likeness(f.vec[c.a], f.vec[c.b])
+		}
+	}
 	for kind, set := range []struct {
 		h   *[2]likeHist
 		out *[3]FaceModelLine
-	}{{&accounts, &r.ByAccounts}, {&picture, &r.ByPictures}} {
+	}{{&f.accounts, &f.r.ByAccounts}, {&f.picture, &f.r.ByPictures}} {
 		for i, rate := range FaceCompareRates {
 			l := &set.out[i]
 			l.Enough = min(float64(set.h[0].pairs), float64(set.h[1].pairs))*rate >= comparePairsOver-1e-9
@@ -250,36 +355,34 @@ func (m *faceMeasure) add(model string, vec [][]float32, ms []float32) error {
 			}
 			l.Line = set.h[0].line(rate)
 			l.Checked = set.h[1].share(l.Line)
-			l.InPicture = share(picture[0].over(l.Line)+picture[1].over(l.Line), picture[0].pairs+picture[1].pairs)
-			shares[kind][i] = m.found(same, l.Line, -1)
-			l.Found = mean(shares[kind][i])
-			for side := range l.BySide {
-				l.BySide[side] = mean(m.found(same, l.Line, side))
+			l.InPicture = share(f.picture[0].over(l.Line)+f.picture[1].over(l.Line), f.picture[0].pairs+f.picture[1].pairs)
+			for by := range same {
+				if m.count[by].People == 0 {
+					continue
+				}
+				f.shares[kind][i][by] = m.found(by, same[by], l.Line, -1)
+				l.Same[by].Found = mean(f.shares[kind][i][by])
+				for side := range l.Same[by].BySide {
+					l.Same[by].BySide[side] = mean(m.found(by, same[by], l.Line, side))
+				}
 			}
 		}
 	}
-	m.shares = append(m.shares, shares)
-
 	// The groups, at lines that let as many strangers through as today's.
-	p := m.p
-	lines := []*float32{&p.Join, &p.JoinOne, &p.JoinMean}
-	for i, l := range lines {
-		if len(m.models) == 0 {
-			m.live[i] = accounts[0].share(*l)
-			continue
+	p, today := m.p, m.models[0]
+	for _, l := range []*float32{&p.Join, &p.JoinOne, &p.JoinMean} {
+		if f != today {
+			*l = f.accounts[0].line(today.accounts[0].share(*l))
 		}
-		*l = accounts[0].line(m.live[i])
 	}
-	r.Groups = m.groups(vec, p)
-	m.models = append(m.models, r)
-	return nil
+	f.r.Groups = m.groups(f.vec, p)
 }
 
 // found is the share of each person's pairs at the line or above, those of
 // one size class (-1: all). A person with no such pair is NaN.
-func (m *faceMeasure) found(same []float32, line float32, side int) []float64 {
-	n, over := make([]float64, len(m.people)), make([]float64, len(m.people))
-	for i, c := range m.same {
+func (m *faceMeasure) found(by int, same []float32, line float32, side int) []float64 {
+	n, over := make([]float64, m.count[by].People), make([]float64, m.count[by].People)
+	for i, c := range m.same[by] {
 		if side >= 0 && c.side != side {
 			continue
 		}
@@ -294,51 +397,57 @@ func (m *faceMeasure) found(same []float32, line float32, side int) []float64 {
 	return over
 }
 
-// finish adds the ranges: the same people drawn again and again, with the
-// models beside each other.
+// finish measures the models beside each other, and adds the ranges: the
+// same people drawn again and again.
 func (m *faceMeasure) finish(out *FaceComparison) {
-	out.Faces, out.Copies, out.People, out.SamePerson, out.BySide = len(m.faces), m.left, len(m.people), len(m.same), m.bySide
+	out.Faces, out.Copies, out.Same = len(m.faces), m.copies, m.count
+	out.Agreed = m.agree()
 	for h, idx := range m.halves {
 		n := int64(len(idx))
-		n = n*(n-1)/2 - int64(len(m.copies[h]))
+		n = n*(n-1)/2 - int64(len(m.out[h]))
 		if h == 0 {
 			out.Accounts.SetOn, out.Pictures.SetOn = n, int64(len(m.picture[h]))
 		} else {
 			out.Accounts.CheckedOn, out.Pictures.CheckedOn = n, int64(len(m.picture[h]))
 		}
 	}
-	for i := range m.models {
-		for kind, lines := range []*[3]FaceModelLine{&m.models[i].ByAccounts, &m.models[i].ByPictures} {
+	for _, f := range m.models {
+		m.measure(f)
+		for kind, lines := range []*[3]FaceModelLine{&f.r.ByAccounts, &f.r.ByPictures} {
 			for r := range lines {
-				l := &lines[r]
-				if !l.Enough || len(m.people) == 0 {
-					continue
-				}
-				own, today := m.shares[i][kind][r], m.shares[0][kind][r]
-				l.More = l.Found - mean(today)
-				if len(m.people) < comparePeople {
-					continue
-				}
-				l.Ranged = true
-				rnd := rand.New(rand.NewPCG(1, 2)) // #nosec G404 -- a repeatable draw, no secret
-				got, more := make([]float64, compareDraws), make([]float64, compareDraws)
-				for d := range got {
-					for range own {
-						x := rnd.IntN(len(own))
-						got[d] += own[x]
-						more[d] += own[x] - today[x]
+				for by := range lines[r].Same {
+					if lines[r].Enough && m.count[by].People > 0 {
+						lines[r].Same[by].rangeOf(f.shares[kind][r][by], m.models[0].shares[kind][r][by])
 					}
-					got[d] /= float64(len(own))
-					more[d] /= float64(len(own))
 				}
-				sort.Float64s(got)
-				sort.Float64s(more)
-				lo, hi := compareDraws*25/1000, compareDraws*975/1000-1
-				l.Low, l.High, l.MoreLow, l.MoreHigh = got[lo], got[hi], more[lo], more[hi]
 			}
 		}
+		out.Models = append(out.Models, f.r)
 	}
-	out.Models = m.models
+}
+
+// rangeOf adds how much more is found than today, and the ranges.
+func (l *FaceModelFound) rangeOf(own, today []float64) {
+	l.More = l.Found - mean(today)
+	if len(own) < comparePeople {
+		return
+	}
+	l.Ranged = true
+	rnd := rand.New(rand.NewPCG(1, 2)) // #nosec G404 -- a repeatable draw, no secret
+	got, more := make([]float64, compareDraws), make([]float64, compareDraws)
+	for d := range got {
+		for range own {
+			x := rnd.IntN(len(own))
+			got[d] += own[x]
+			more[d] += own[x] - today[x]
+		}
+		got[d] /= float64(len(own))
+		more[d] /= float64(len(own))
+	}
+	sort.Float64s(got)
+	sort.Float64s(more)
+	lo, hi := compareDraws*25/1000, compareDraws*975/1000-1
+	l.Low, l.High, l.MoreLow, l.MoreHigh = got[lo], got[hi], more[lo], more[hi]
 }
 
 // groups puts the faces into groups one after another, as the matcher does
@@ -396,16 +505,16 @@ func (m *faceMeasure) groups(vec [][]float32, p FaceMatchParams) FaceModelGroups
 	}
 	spread, holds := map[int]map[int64]bool{}, map[int64]map[int]bool{}
 	for i, f := range m.faces {
-		if f.person == 0 {
+		if f.who[SameByEye] == 0 {
 			continue
 		}
-		if spread[f.person] == nil {
-			spread[f.person] = map[int64]bool{}
+		if spread[f.who[SameByEye]] == nil {
+			spread[f.who[SameByEye]] = map[int64]bool{}
 		}
 		if holds[in[i]] == nil {
 			holds[in[i]] = map[int]bool{}
 		}
-		spread[f.person][in[i]], holds[in[i]][f.person] = true, true
+		spread[f.who[SameByEye]][in[i]], holds[in[i]][f.who[SameByEye]] = true, true
 	}
 	for _, g := range spread {
 		out.Spread += float64(len(g)) / float64(len(spread))
