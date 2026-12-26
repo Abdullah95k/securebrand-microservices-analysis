@@ -438,11 +438,19 @@ func (w *Worker) Once(ctx context.Context) (int, error) {
 // ones while the budget has room). Files marked as history (an old post's or
 // comment's) come after all of these, nearest deadline first: a new post's
 // file that has waited for the budget goes before them. With deadline_old
-// they have their part of deadline_share's claims.
+// they have their part of deadline_share's claims. With pages_first a page's
+// own picture goes before all of these: a commenter's looks the same until its
+// account is looked up, and there can be a hundred thousand of them an hour.
 func (w *Worker) claim(ctx context.Context) ([]core.MediaJob, error) {
 	imagesOnly, framesDue := w.sttFull(), w.Cfg.Video.FramesOnlyWithin
 	get := func(o store.MediaOrder) ([]core.MediaJob, error) {
 		return w.P.Store.ClaimMediaJobs(ctx, 1, w.Cfg.Lease, imagesOnly, framesDue, o)
+	}
+	if w.Cfg.PagesFirst {
+		if jobs, err := get(store.MediaOrder{Pages: true}); err != nil || len(jobs) > 0 {
+			ametrics.MediaPagePictures.WithLabelValues("taken").Add(float64(len(jobs)))
+			return jobs, err
+		}
 	}
 	if w.Cfg.RecentFirst <= 0 {
 		return get(store.MediaOrder{})
@@ -515,7 +523,7 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 		}
 		if wait := w.accountWait(j); !ok && wait > 0 {
 			ametrics.Media.WithLabelValues(j.Kind, "waiting_for_account").Inc()
-			if rerr := w.P.Store.ReleaseMedia(context.WithoutCancel(ctx), j.MediaID, wait); rerr != nil {
+			if rerr := w.P.Store.HoldMediaForAccount(context.WithoutCancel(ctx), j.MediaID, j.SourceID, wait); rerr != nil {
 				slog.Error("analysis: media job not released", "media", j.MediaID, "err", rerr)
 			}
 			return
@@ -535,7 +543,7 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 				var wait *avatarWait
 				switch err := w.avatarFaces(ctx, j); {
 				case errors.As(err, &wait):
-					if rerr := w.P.Store.ReleaseMedia(context.WithoutCancel(ctx), j.MediaID, wait.For); rerr != nil {
+					if rerr := w.P.Store.HoldMediaForAccount(context.WithoutCancel(ctx), j.MediaID, j.SourceID, wait.For); rerr != nil {
 						slog.Error("analysis: media job not released", "media", j.MediaID, "err", rerr)
 					}
 					return

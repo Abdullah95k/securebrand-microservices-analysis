@@ -270,6 +270,10 @@ type MediaGone struct {
 	Reason  string
 }
 
+// OwnPicture reports an account's own profile picture or banner, a page's or
+// a commenter's (store.mediaOwn is the same in SQL).
+func (m *MediaJob) OwnPicture() bool { return m.Role == "profile_picture" || m.Role == "banner" }
+
 // IsVideo reports whether the job is a video.
 func (m *MediaJob) IsVideo() bool {
 	switch m.Kind {

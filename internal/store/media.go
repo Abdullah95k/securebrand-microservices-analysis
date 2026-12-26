@@ -68,16 +68,18 @@ func (s *Store) InsertMediaJobs(ctx context.Context, jobs []*core.MediaJob, cons
 				continue
 			}
 			tag, err := tx.Exec(ctx, `INSERT INTO analysis.media_jobs (media_id, owner_content_id, platform, source_id, kind, bucket, key,
-				size_bytes, content_type, duration_ms, alt_text, delete_after, ack_format, state, role, sha256, attempt, owner_kind)
+				size_bytes, content_type, duration_ms, alt_text, delete_after, ack_format, state, role, sha256, attempt, owner_kind, page)
 				VALUES ($1, NULLIF($2,''), $3, NULLIF($4,''), $5, $6, $7, $8, NULLIF($9,''), $10, NULLIF($11,''), $12, $13, 'pending',
-					NULLIF($14,''), NULLIF($15,''), $16, NULLIF($17,''))
+					NULLIF($14,''), NULLIF($15,''), $16, NULLIF($17,''),
+					$18 AND EXISTS (SELECT 1 FROM analysis.content_items WHERE source_id = ANY($19)))
 				ON CONFLICT (media_id) DO UPDATE SET bucket = EXCLUDED.bucket, key = EXCLUDED.key, delete_after = EXCLUDED.delete_after,
 					sha256 = EXCLUDED.sha256, attempt = EXCLUDED.attempt,
-					owner_kind = coalesce(EXCLUDED.owner_kind, analysis.media_jobs.owner_kind),
+					owner_kind = coalesce(EXCLUDED.owner_kind, analysis.media_jobs.owner_kind), page = EXCLUDED.page,
 					state = 'pending', tries = 0, not_before = now(), lease_until = NULL
 				WHERE analysis.media_jobs.state = 'failed'`,
 				j.MediaID, j.OwnerContentID, j.Platform, j.SourceID, j.Kind, j.Bucket, j.Key, j.Size, j.ContentType, j.DurationMS,
-				j.AltText, nullTime(j.DeleteAfter), j.AckFormat, j.Role, j.Sha256, j.Attempt, j.OwnerKind)
+				j.AltText, nullTime(j.DeleteAfter), j.AckFormat, j.Role, j.Sha256, j.Attempt, j.OwnerKind,
+				s.PagesFirst && j.OwnPicture(), core.AccountForms(j.SourceID))
 			if err != nil {
 				return err
 			}
@@ -147,6 +149,9 @@ type MediaOrder struct {
 	// DueWithin > 0 (and no Newest): only the files due within it, nearest
 	// deadline first (analysis.media.deadline_within).
 	DueWithin time.Duration
+	// Pages: only the pages' own pictures (media_jobs.page), the longest
+	// due first; the rest of the order doesn't matter then.
+	Pages bool
 	// Files leaves out the files marked as history (NewFiles), or all
 	// others (OldFiles).
 	Files MediaFiles
@@ -237,6 +242,8 @@ func (s *Store) ClaimMediaJobs(ctx context.Context, limit int, lease time.Durati
 	const newest = "AND received_at >= now() - make_interval(secs => $5)"
 	turns := false
 	switch {
+	case o.Pages:
+		order, window = "not_before", "AND page" // media_jobs_page_idx
 	case o.Newest > 0 && len(o.Turns) > 0:
 		// The newest of each group in turn, the first group first.
 		turns = true
@@ -870,6 +877,36 @@ func (s *Store) HoldMediaForOwner(ctx context.Context, mediaID, ownerID string, 
 		not_before = CASE WHEN EXISTS (SELECT 1 FROM analysis.content_index WHERE content_id = $2) THEN now() ELSE $3 END
 		WHERE media_id = $1`, mediaID, ownerID, until)
 	return err
+}
+
+// HoldMediaForAccount puts an account's own picture back until then, without
+// counting a try. If the account's first item was stored since the worker
+// looked, the picture is due at once, as a page's.
+func (s *Store) HoldMediaForAccount(ctx context.Context, mediaID, accountID string, wait time.Duration) error {
+	_, err := s.DB.Exec(ctx, `
+		WITH a AS (SELECT EXISTS (SELECT 1 FROM analysis.content_items WHERE source_id = ANY($2)) AS source)
+		UPDATE analysis.media_jobs SET lease_until = NULL, tries = greatest(tries - 1, 0), page = page OR ($4 AND a.source),
+			not_before = CASE WHEN a.source THEN now() ELSE now() + make_interval(secs => $3) END
+		FROM a WHERE media_id = $1`, mediaID, core.AccountForms(accountID), wait.Seconds(), s.PagesFirst)
+	return err
+}
+
+// WakePageMedia marks the waiting profile pictures and banners of these
+// accounts as a page's (media_jobs.page) and makes them due now: called once
+// an item of the accounts is stored, with PagesFirst. A picture marked before
+// is left as it is, so one that waits for the budget isn't woken by each new
+// post. It returns how many it marked.
+func (s *Store) WakePageMedia(ctx context.Context, accountIDs []string) (int64, error) {
+	if !s.PagesFirst || len(accountIDs) == 0 {
+		return 0, nil
+	}
+	var ids []string
+	for _, id := range accountIDs {
+		ids = append(ids, core.AccountForms(id)...)
+	}
+	tag, err := s.DB.Exec(ctx, `UPDATE analysis.media_jobs SET page = true, not_before = least(not_before, now())
+		WHERE owner_content_id = ANY($1) AND state = 'pending' AND NOT page AND `+mediaOwn+` = 1`, ids)
+	return tag.RowsAffected(), err
 }
 
 // IsSource reports whether an account (page, channel) is the source of any

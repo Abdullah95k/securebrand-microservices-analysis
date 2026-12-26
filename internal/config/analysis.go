@@ -945,6 +945,10 @@ type AnalysisMedia struct {
 	// so a file in its last hours isn't starved while new files arrive
 	// faster than the workers take them.
 	RecentFirst time.Duration `koanf:"recent_first"`
+	// PagesFirst: the profile pictures and banners of pages (accounts with a
+	// stored item) are claimed before every other file. Otherwise they stand
+	// in one line with all commenters' pictures.
+	PagesFirst bool `koanf:"pages_first"`
 	// DeadlineOld: deadline_share's claims take old posts' files too
 	// (history), not only new ones: while there is money for more than what
 	// is new, theirs aren't left to expire.

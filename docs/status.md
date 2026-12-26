@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 26 December 2026, 17:12 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 26 December 2026, 17:28 (Iraq time).*
 
 ## Where it stands
 
@@ -1399,6 +1399,11 @@
   - **The counts behind it** (the master, 16:57 and 17:01): TikTok commenters' pictures came at 142,065 an hour, after 38,838 and 12,234 in the two hours before. New accounts go on at 40 an hour until about 22:15; about 2,800 more follow over the days after. Of 278,233 files of all kinds checked in 17 hours, 51,245 faces were kept: at most 18 for every 100 files.
   - **Nothing was stuck.** A picture of an account we have no post from waits 2 hours on purpose (`analysis.media.monitored_wait`), so the checks run 2 to 3 hours behind what arrives.
   - **A picture that is lost doesn't come back:** TikTok's collector fetches each one once, and again only when the person changes it.
-  - **The change** (#196, in review): `analysis.faces.avatar_first`, off by default. First, even over the cap: people our team named, and accounts a client follows. Then, within the cap: accounts with no comment here (they may be new pages), and commenters with at least 3 comments or on at least 2 pages. The others fill the cap evenly over the day with what is left; those there is no room for are counted as `left_out`, apart from `dropped`. `enabled` only counts, `apply` acts.
+  - **The change** (#196, merged 17:21 as `c173ac0`, sent to the master): `analysis.faces.avatar_first`, off by default. First, even over the cap: people our team named, and accounts a client follows. Then, within the cap: accounts with no comment here (they may be new pages), and commenters with at least 3 comments or on at least 2 pages. The others fill the cap evenly over the day with what is left; those there is no room for are counted as `left_out`, apart from `dropped`. `enabled` only counts, `apply` acts.
   - **Measured here:** looking a commenter up takes 1.5 ms among 3.6 million comments (5 ms at most).
-  - **Next:** pages' own pictures in front of all commenters' pictures, with a switch of its own.
+- **26 Dec, 17:15 Iraq time: the platform agrees to the choice as described** (3 comments or 2 pages to start; `enabled` for a few hours, then `apply`), also to reading the portal's lists for it: counts only in logs and metrics. `a2fdff2` with `per_account: 5` goes in alone and should be live at about 17:35.
+- **26 Dec, 17:10 Iraq time: about 150,000 TikTok posts with a text have no reading and are in no queue** (the master's count: 979,084 with a text, 787,532 read, 41,480 waiting; the other three platforms add up). Most likely they are November's: unread when the old server stopped, and not sent again since, so our new database doesn't know them.
+  - Those of accounts that are loaded again come by themselves, if TikTok's own database also started empty. Those of accounts not on the list don't, and a text of only mentions, links or punctuation is never read. The master can confirm it with a count.
+  - Nothing is started. Reading all of them would cost about $16 (estimated from the measured $0.107 per 1,000 long posts in batches). It goes to the owner with the other old text after 27 December.
+- **26 Dec, evening: pages' own pictures first** (#197, in review; `analysis.media.pages_first`, off by default; migration 00071; the platform's wish of 17:01). A page's picture goes before every other file, also when it came before the page's first post. Before, it stood in one line with all commenters' pictures.
+- **26 Dec, 17:25 Iraq time: what November had read is read and paid for again** (the master's count: about 63,500 posts since 23 December, one in four of those read, and 4,000 comments; about $7). TikTok's other 2,823 accounts would bring many more: 781,000 of its posts have a reading from November. The master asks whether November's readings are as good as today's, and how to skip them. TikTok's database also started empty, so its accounts' posts of the last year do come by themselves. The answer is being worked out.

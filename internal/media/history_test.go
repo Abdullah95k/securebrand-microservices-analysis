@@ -2,6 +2,7 @@ package media_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -131,6 +132,53 @@ func TestAccountPictureWaitsForItsFirstPost(t *testing.T) {
 		if state, _, _ := due(t, st, id); state != want {
 			t.Errorf("%s: %s, want %s", id, state, want)
 		}
+	}
+}
+
+// TestPagesPicturesFirst: with media.pages_first a page's own picture, which
+// came before its first post and has waited its two hours, goes before the
+// commenters' newer ones once that post is stored. Without it, it stays
+// behind them.
+func TestPagesPicturesFirst(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		t.Run(fmt.Sprintf("on=%v", on), func(t *testing.T) {
+			st, w, _, objs := setupWith(t, func(c *config.Analysis) {
+				c.Media.MonitoredWait, c.Media.RecentFirst, c.Media.PagesFirst = 2*time.Hour, 6*time.Hour, on
+			})
+			st.PagesFirst = on
+			ctx := context.Background()
+			ids := []string{"page", "c1", "c2", "c3"}
+			for i, id := range ids {
+				j := contractJob(id, "profile_picture", "", 72*time.Hour)
+				account := fmt.Sprintf("tt:account:%d", i+1)
+				j.OwnerContentID, j.SourceID = account, account
+				objs["b/"+id] = pngBytes(t, 200+i, 200)
+				if _, err := st.InsertMediaJobs(ctx, []*core.MediaJob{j}, "analysis"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range ids { // each is looked at once, and waits for its account
+				if _, err := w.Once(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The page's picture is the oldest; the commenters' two hours are over.
+			if _, err := st.DB.Exec(ctx, `UPDATE analysis.media_jobs SET received_at = now() - interval '121 minutes',
+				not_before = now() WHERE media_id <> 'page'`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.DB.Exec(ctx, `UPDATE analysis.media_jobs SET received_at = now() - interval '5 hours' WHERE media_id = 'page'`); err != nil {
+				t.Fatal(err)
+			}
+			ingestPost(t, st, w.P.Plan, "tt:post:first", "") // tt:account:1's first post
+			if _, err := w.Once(ctx); err != nil {
+				t.Fatal(err)
+			}
+			want := map[bool]string{true: "done", false: "pending"}[on]
+			if state, _, _ := due(t, st, "page"); state != want {
+				t.Fatalf("after one claim the page's picture is %s, want %s", state, want)
+			}
+		})
 	}
 }
 

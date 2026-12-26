@@ -117,7 +117,7 @@ func (m *MediaJob) Describes(id string) bool {
 	if id == "" {
 		return false
 	}
-	return (m.Role == "profile_picture" || m.Role == "banner") && m.OwnerContentID == id || m.SourceID == id && m.SoundCover()
+	return m.OwnPicture() && m.OwnerContentID == id || m.SourceID == id && m.SoundCover()
 }
 
 // SoundCover reports whether the file is a picture that belongs to a sound

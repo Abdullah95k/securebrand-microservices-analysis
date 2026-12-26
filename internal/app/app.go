@@ -82,6 +82,7 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	st.Replaced = func(kind string, n int) { ametrics.ErasureReplaced.WithLabelValues(kind).Add(float64(n)) }
 	st.FBResults = cfg.Analysis.Media.FacebookResults.Publish
 	st.FBResult = func(outcome string, n int) { ametrics.FBResults.WithLabelValues(outcome).Add(float64(n)) }
+	st.PagesFirst = cfg.Analysis.Media.PagesFirst
 	st.CommentShare = cfg.Analysis.Comments.SampleShare
 	st.CommentTop = cfg.Analysis.Comments.AlwaysTop
 	if n := cfg.Analysis.Names; n.Apply {
