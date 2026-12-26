@@ -41,6 +41,7 @@ var (
 	MediaPagePictures = metrics.AnalysisMediaPagePictures
 	PastTaken         = metrics.AnalysisPastTaken
 	PastWaiting       = metrics.AnalysisPastWaiting
+	CandidatesWaiting = metrics.AnalysisCandidatesWaiting
 	Screenshots       = metrics.AnalysisScreenshots
 	NewsCards         = metrics.AnalysisNewsCards
 	MediaAtRisk       = metrics.AnalysisMediaAtRisk

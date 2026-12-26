@@ -48,7 +48,8 @@ func allowed(ctx context.Context, allow func(context.Context, string, float64) (
 }
 
 // Run checks the candidates used by at least approve_min_items items and
-// applies the decisions. Without a curation provider, candidates are
+// applies the decisions. One approved before this database began (source
+// "archive") joins the list once that many items proposed it since. Without a curation provider, candidates are
 // approved on the count alone (their names were already deduplicated). A
 // configured provider that is down defers the check to the next run.
 // It returns the new taxonomy version ("" when the list is unchanged).
@@ -60,19 +61,27 @@ func (c *Curator) Run(ctx context.Context) (string, error) {
 	if len(rows) > maxPerRun {
 		rows = rows[:maxPerRun]
 	}
+	// A topic approved before this database began only waited to be needed
+	// again: nobody is asked twice.
 	var ds []store.TopicDecision
-	if c.Cfg.Curation.Provider == "" {
-		for _, r := range rows {
+	var ask []store.TopicRow
+	for _, r := range rows {
+		if c.Cfg.Curation.Provider == "" || r.Source == store.PastArchive {
 			ds = append(ds, store.TopicDecision{ID: r.ID, Action: "approve"})
+		} else {
+			ask = append(ask, r)
 		}
-	} else {
-		if !c.Providers.Available(c.Cfg.Curation.Provider) {
-			slog.Warn("analysis: topic curation deferred, provider unavailable", "provider", c.Cfg.Curation.Provider)
-			return "", nil
-		}
-		if ds, err = c.decide(ctx, rows); err != nil {
+	}
+	switch {
+	case len(ask) == 0:
+	case !c.Providers.Available(c.Cfg.Curation.Provider):
+		slog.Warn("analysis: topic curation deferred, provider unavailable", "provider", c.Cfg.Curation.Provider)
+	default:
+		more, err := c.decide(ctx, ask)
+		if err != nil {
 			return "", err
 		}
+		ds = append(ds, more...)
 	}
 	if len(ds) == 0 {
 		return "", nil

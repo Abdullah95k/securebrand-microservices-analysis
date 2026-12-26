@@ -346,7 +346,9 @@ dialectTrain:
 # past-readings is no report: it copies the AI's readings from before our
 # database began into analysis.past_readings (the runbook's "Past readings"),
 # all of them, at most 9 million rows an hour. Give it
-# activeDeadlineSeconds: 14400.
+# activeDeadlineSeconds: 14400. past-topics counts the topics decided before
+# then, and brings them back with --apply; its args are
+# ["--from", "2026-11-01", "--until", "2026-12-20"].
 archiveReport:
   enabled: false
   run: "1"

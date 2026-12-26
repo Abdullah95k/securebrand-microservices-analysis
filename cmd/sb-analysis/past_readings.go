@@ -26,7 +26,8 @@ import (
 const pastReadingsUsage = `usage: sb-analysis past-readings copy --from 2026-11-01 --until 2026-12-01 [--step 30000] [--rows-per-hour 9000000] [--pause 1s]
                            [--leave-out careem,baly] [--dry-run]
        sb-analysis past-readings report
-       sb-analysis past-readings names [--apply]`
+       sb-analysis past-readings names [--apply]
+       sb-analysis past-readings topics [--from 2026-11-01] [--until 2026-12-20] [--min-readings 20] [--daily-usd 18] [--apply]`
 
 // pastReadingsCmd brings the readings the AI made before this database began
 // from the platform's ClickHouse into analysis.past_readings, or counts those
@@ -54,6 +55,8 @@ func pastReadingsCmd(args []string) error {
 		}
 		defer done()
 		return pastNames(context.Background(), os.Stdout, st, *apply)
+	case "topics":
+		return pastTopicsCmd(args[1:])
 	}
 	return errors.New(pastReadingsUsage)
 }
