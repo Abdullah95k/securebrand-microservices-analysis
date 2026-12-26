@@ -790,6 +790,12 @@ analysis:
     dynamic: true
     approve_min_items: 5
     curate_every: 6h
+    # The list goes along with every text request, and its IDs stand in the
+    # answer's schema once or twice more: "all" (as the topics allowed, and
+    # as the parents allowed for a proposal), "topics" (the first only) or
+    # "none". Our code checks both either way, and each copy costs about a
+    # sixth of what the list costs. Compare first: sb-analysis topics compare.
+    schema_ids: all
     curation: {provider: anthropic, model: claude-sonnet-5-5, thinking: "off", effort: low, max_tokens: 8000}
   # New entities without a person: names the model found at least min_seen
   # times (brands, organisations, public figures, positions, places...) go

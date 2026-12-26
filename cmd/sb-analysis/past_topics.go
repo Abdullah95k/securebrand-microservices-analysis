@@ -297,8 +297,8 @@ func (c *pastTopics) sizes(list []taxonomy.Decided) (map[string]int, error) {
 		b, _ := json.Marshal(schema)
 		return len(system) + len(b)
 	}
-	text := size(prompt.TextSystem(tax), prompt.TextSchema(tax, false))
+	text := size(prompt.TextSystem(tax), prompt.TextSchema(tax, false, prompt.TopicIDs(c.cfg.Topics.SchemaIDs)))
 	media := size(prompt.MediaSystem(tax, parts), prompt.MediaSchema(tax, parts))
-	return map[string]int{core.RouteComment: text, core.RoutePost: size(prompt.TextSystem(tax), prompt.TextSchema(tax, true)),
+	return map[string]int{core.RouteComment: text, core.RoutePost: size(prompt.TextSystem(tax), prompt.TextSchema(tax, true, prompt.TopicIDs(c.cfg.Topics.SchemaIDs))),
 		core.RouteEscalation: text, core.RouteAudit: text, core.RouteImage: media, core.RouteVideo: media}, nil
 }

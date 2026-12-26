@@ -66,6 +66,7 @@ type newTopic struct {
 // Problems counts what validation had to repair or drop, for metrics.
 type Problems struct {
 	InvalidTopics   int
+	InvalidParents  int
 	PrivatePersons  int
 	FixedValues     int
 	DuplicateItems  int
@@ -176,7 +177,7 @@ func toResult(o itemOut, tax *taxonomy.Taxonomy, reg *entities.Registry, p *Prob
 	if r.Threat {
 		r.Legal = append(r.Legal, "threat")
 	}
-	r.NewTopics = NewTopics(o.New, tax)
+	r.NewTopics = NewTopics(o.New, tax, p)
 	r.CalibratedConfidence = r.Confidence
 	r.PrivatePersonMentions = max(o.PPL, 0)
 	r.Topics = Topics(o.Topics, tax, p)
@@ -214,7 +215,7 @@ func legalOrAd(f string, legal *[]string, ad *string) bool {
 
 // NewTopics keeps well-formed proposals (a name, a top-level parent), at
 // most MaxNewTopics, names trimmed.
-func NewTopics(in []newTopic, tax *taxonomy.Taxonomy) []core.TopicProposal {
+func NewTopics(in []newTopic, tax *taxonomy.Taxonomy, p *Problems) []core.TopicProposal {
 	var out []core.TopicProposal
 	for _, n := range in {
 		en, ar := cut(strings.TrimSpace(n.EN), maxTopicRunes), cut(strings.TrimSpace(n.AR), maxTopicRunes)
@@ -223,6 +224,7 @@ func NewTopics(in []newTopic, tax *taxonomy.Taxonomy) []core.TopicProposal {
 		}
 		parent := n.Parent
 		if !oneOf(parent, tax.ParentIDs()) {
+			p.InvalidParents++
 			// A sub-topic named as parent: place it next to it instead.
 			if i := strings.LastIndexByte(parent, '.'); i > 0 && oneOf(parent[:i], tax.ParentIDs()) {
 				parent = parent[:i]

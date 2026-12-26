@@ -1550,6 +1550,31 @@ The model proposes topics missing from the list. They are deduplicated at once (
 - **Import a new taxonomy file** (topics added or renamed; nothing is deleted): `sb-analysis topics import --file taxonomy.v2.yaml`.
 - **Turn the growth off:** `analysis.topics.dynamic: false` (the file becomes a fixed list again).
 
+### A shorter request
+
+The whole topic list goes along with every text request, so each topic costs money every day. Each topic's ID stands in a request up to three times: in the list, in the answer's schema as a topic allowed, and there again as a parent allowed for a proposal. `analysis.topics.schema_ids` says how much of the schema's part stays:
+- **`all`** (default): both copies, as always.
+- **`topics`**: without the parents. Saves about a sixth of what the list costs.
+- **`none`**: without both. Saves about a third.
+
+The model reads the list in every case, and our code checks every answer: a topic that isn't on the list is dropped, and a proposal with an unknown parent goes to the parent's own area or to `other`. `sb_analysis_output_repairs_total` counts both, as `invalid_topic` and `invalid_parent`.
+
+**Compare before switching.** A Job reads a few hundred recent texts four times: twice as today, then each shorter way.
+
+```yaml
+archiveReport.enabled: "true"
+archiveReport.run: "5"
+archiveReport.report: topic-ids
+archiveReport.args: ["--comments", "400", "--posts", "100", "--max-usd", "1"]
+```
+
+- **Cost:** it prints the expected cost first, and doesn't start above `--max-usd` or when the day's budget doesn't have it. The calls count in the day's spend as `topics_compare`.
+- **It changes nothing:** no reading is stored or published. It prints counts only, never a text, a topic or a name.
+- **The first table:** what each way gave (topics, proposals), what our code had to drop, and what it cost. `fixed part` is the measured size of what goes along with every request: the smaller it is, the more a way saves.
+- **The other tables:** how often the readings differ, by topics, mood, names and so on. `the two` is how often two readings the same way differ (the noise), `this way` how often the shorter way differs from those two. **`ABOVE THE NOISE`** means that the difference is larger than chance explains.
+- **One line above the noise out of 36 can be chance** (about one in 40 is, for equal ways). Run it again with `"--seed", "2"`, which draws other texts: a real difference shows again.
+- **Then set** `analysis.topics.schema_ids`. The first requests after the change write the prompt's cache once more (a few cents). To go back: `all`.
+
 ## Bots: flagged authors
 
 Once a day every author with 5+ items in 30 days is scored from behaviour (bursts, volume, the same text in many threads, the same text as many other authors on the same day, replies within a minute, round-the-clock activity, spam share). Smaller accounts (2+ items) are scored when they took part in coordination, so networks of accounts that each post a little are caught. Score ≥45 is `suspected`, ≥70 `likely`.

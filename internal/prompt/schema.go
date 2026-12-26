@@ -76,9 +76,37 @@ func entitySchema() map[string]any {
 // New-topic proposals ("new_topics") follow the topics and are usually [].
 var ItemFields = []string{"i", "lng", "sent", "score", "conf", "ents", "topics", "new_topics", "intent", "emotion", "tox", "flags", "ppl"}
 
+// TopicIDs says where the schema of the text routes lists the topic IDs once
+// more. The model reads them in the list of the system prompt anyway, and
+// ParseText checks every answer against the list; but the schema goes along
+// with each request, so each copy costs money.
+type TopicIDs string
+
+const (
+	// TopicIDsAll: as the topics allowed, and as the parents allowed for a
+	// proposal.
+	TopicIDsAll TopicIDs = "all"
+	// TopicIDsTopics: as the topics allowed. An unknown parent is repaired
+	// (NewTopics).
+	TopicIDsTopics TopicIDs = "topics"
+	// TopicIDsNone: not at all. A topic that isn't on the list is dropped.
+	TopicIDsNone TopicIDs = "none"
+)
+
+// TopicIDsWays are the values of analysis.topics.schema_ids.
+var TopicIDsWays = []TopicIDs{TopicIDsAll, TopicIDsTopics, TopicIDsNone}
+
 // TextSchema is the output schema of the text routes: {"items": [...]}.
-// keywords adds "kw" after "topics" (the post route).
-func TextSchema(tax *taxonomy.Taxonomy, keywords bool) map[string]any {
+// keywords adds "kw" after "topics" (the post route); listed says which
+// fields list the topic IDs.
+func TextSchema(tax *taxonomy.Taxonomy, keywords bool, listed TopicIDs) map[string]any {
+	topic, parent := str(), str()
+	if listed != TopicIDsNone {
+		topic = enum(tax.IDs())
+	}
+	if listed != TopicIDsNone && listed != TopicIDsTopics {
+		parent = enum(tax.ParentIDs())
+	}
 	props := map[string]any{
 		"i":      integer(),
 		"lng":    enum(LangCodes),
@@ -86,8 +114,8 @@ func TextSchema(tax *taxonomy.Taxonomy, keywords bool) map[string]any {
 		"score":  integer(),
 		"conf":   integer(),
 		"ents":   array(entitySchema()),
-		"topics": array(enum(tax.IDs())),
-		"new_topics": array(object(map[string]any{"en": str(), "ar": str(), "parent": enum(tax.ParentIDs())},
+		"topics": array(topic),
+		"new_topics": array(object(map[string]any{"en": str(), "ar": str(), "parent": parent},
 			[]string{"en", "ar", "parent"})),
 		"intent":  enum(Intents),
 		"emotion": enum(Emotions),

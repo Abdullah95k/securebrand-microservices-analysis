@@ -100,7 +100,7 @@ func (r *Runner) groups(items []Item, cfg RunConfig) []group {
 		byCtx[k] = append(byCtx[k], it)
 	}
 	sys := prompt.TextSystem(r.Tax)
-	commentSchema, postSchema := prompt.TextSchema(r.Tax, false), prompt.TextSchema(r.Tax, true)
+	commentSchema, postSchema := prompt.TextSchema(r.Tax, false, prompt.TopicIDsAll), prompt.TextSchema(r.Tax, true, prompt.TopicIDsAll)
 	mask := func(s string) string {
 		if cfg.MaskPII {
 			return textnorm.MaskPII(s)
