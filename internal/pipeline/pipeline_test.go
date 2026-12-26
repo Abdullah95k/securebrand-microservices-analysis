@@ -414,6 +414,55 @@ func TestEntityCuration(t *testing.T) {
 	}
 }
 
+// An Arabic word never looks like an English name: when what the model would
+// add as new looks like an entity it wasn't shown, it is asked once more.
+func TestEntityCurationLooksTwice(t *testing.T) {
+	e := setup(t, func(c *config.Analysis) {
+		c.Topics.Curation = config.Route{Provider: "primary", Model: "curation-model", MaxTokens: 2000}
+	})
+	ctx := context.Background()
+	if _, err := e.s.ImportSeed(ctx, &entities.Seed{Entities: []entities.SeedEntity{{ID: "ministry-of-oil", Name: "Ministry of Oil", Type: "organization"}}}, "seed"); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := e.s.LoadRegistry(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(names ...string) {
+		t.Helper()
+		for _, name := range names {
+			if err := e.s.AddCandidates(ctx, []store.Candidate{{Surface: name, Type: "organization", ContentID: "x"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	add("وزارة النفط", "Toyota Iraq")
+	asked := 0
+	cur := &curate.EntityCurator{Store: e.s, Providers: e.p.Providers, Pricing: e.p.Pricing, Route: e.p.Cfg.Topics.Curation, MinSeen: 1,
+		Registry: func() *entities.Registry { return reg },
+		// The day's money ends after the first question.
+		Allow: func(context.Context, string, float64) (bool, error) { asked++; return asked == 1, nil }}
+	if n, err := cur.Run(ctx); err != nil || n != 1 || asked != 2 {
+		t.Fatalf("decided %d %v, asked %d times", n, err, asked)
+	}
+	if c := e.count(t, `SELECT count(*) FROM analysis.entity_candidates WHERE surface = 'وزارة النفط' AND status = 'pending'`); c != 1 {
+		t.Fatal("a name that needs a second look was decided without it")
+	}
+	cur.Allow = nil
+	if n, err := cur.Run(ctx); err != nil || n != 1 {
+		t.Fatalf("decided %d %v", n, err)
+	}
+	if c := e.count(t, `SELECT count(*) FROM analysis.entities WHERE entity_id = 'ministry-of-oil' AND name_ar = 'وزارة النفط'`); c != 1 {
+		t.Error("the ministry didn't get its Arabic name")
+	}
+	if c := e.count(t, `SELECT count(*) FROM analysis.entities WHERE entity_id LIKE '%ministry-of-oil%'`); c != 1 {
+		t.Errorf("%d ministries of oil", c)
+	}
+	if c := e.count(t, `SELECT count(*) FROM analysis.provider_requests WHERE route = 'curation'`); c != 3 {
+		t.Errorf("%d requests kept, want 3", c)
+	}
+}
+
 // A leader the model leaves out fails with its followers; they are retried
 // together and analysed.
 func TestDuplicatesFailWithTheirLeader(t *testing.T) {

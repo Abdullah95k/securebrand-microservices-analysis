@@ -112,7 +112,7 @@ func ParseEntityCuration(raw string, cands []EntityCandidate, exists func(id str
 			}
 			if exists(d.ID) {
 				// The id names a known entity: the same one, a spelling.
-				d = EntityDecision{Key: d.Key, Action: "merge", Into: d.ID}
+				d = EntityDecision{Key: d.Key, Action: "merge", Into: d.ID, NameAR: d.NameAR}
 			}
 		case "reject":
 		default:

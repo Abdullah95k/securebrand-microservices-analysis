@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 26 December 2026, 19:03 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 26 December 2026, 19:30 (Iraq time).*
 
 ## Where it stands
 
@@ -1422,7 +1422,7 @@
   - **The order from here** (agreed 18:36): the platform runs `past-readings names`, which only counts, and sends us the whole output. We say yes or no to `--apply`. Then a copy of the database, `--apply`, `past_readings.apply`, and `entities.curate_every: 1h`.
 - **26 Dec, 18:46 Iraq time: November's topics come back too** (the platform's yes). Our topic list also began again on 23 December. The platform's counts: November approved 334 topics, merged 261 and rejected 192; since 23 December it is 45, 45 and 32. 10,024 of 63,897 posts read twice carried one of November's approved topics, today 10. The broad topics hold; the fine ones broke off.
   - Of the 10,910 topics that our list doesn't know, about 10,100 were only ever proposed. They stay on their readings, and nothing is decided about them.
-  - **The change** (in review; no migration): the Job `past-topics` (`sb-analysis past-readings topics`) counts what would come back, what stands in its place today, and what the longer list costs a day, by how often a topic must have been used. `--apply` brings the decisions back. Rarely used ones wait off the list and return by themselves once new items propose them. How it works: [the runbook](runbooks/analysis.md#past-readings), step 4.
+  - **The change** (#200, merged 19:16 as `686eb7b`, sent to the master; no migration): the Job `past-topics` (`sb-analysis past-readings topics`) counts what would come back, what stands in its place today, and what the longer list costs a day, by how often a topic must have been used. `--apply` brings the decisions back. Rarely used ones wait off the list and return by themselves once new items propose them. How it works: [the runbook](runbooks/analysis.md#past-readings), step 4.
   - **The old ID stays** where a topic has two (the portal's wish, 18:59): today's is published as merged into it, so no topic stands twice under one name. Exceptions: today's is in our file, a person decided on it, or it has sub-topics.
   - **Measured here:** counting takes 3 seconds, bringing back 787 decisions 15.
   - **New metric:** `sb_analysis_candidates_waiting{list}` says how many names and topics wait for the curation (the platform asked how to see it, 18:46).
@@ -1430,3 +1430,12 @@
   - **The owner reads the page next.** The empty text is on it as "(لم يكتب شيئًا)", and the owner's mark counts for it as for any other.
   - **One server is enough for a switch:** at that speed it hears about 160 hours of sound a day (a rough figure, from 25 minutes). The video money of 23 December paid for about 45.
 - **26 Dec, 19:09 Iraq time: CI failed once on #200, not from the change.** The chart's check downloads the public descriptions of Kubernetes' objects from GitHub, and one download failed three times in a row, as on 25 December. They are kept from run to run now.
+- **26 Dec, 19:19 Iraq time: the names report is here** (the platform; `45a6e73` is live). November's readings carry the IDs of 2,791 names, 2,257,397 times.
+  - **Known today:** 939 by the same ID; they carry 76% of all mentions. 88 more under another ID: for 40 the old ID stays, for 48 today's.
+  - **To come back:** 1,731, with 361,907 mentions then and 11,240 since. Only 147 names get words of the texts from this (80 sure ones, 188 hints); the rest come back with their English name.
+  - **Left out:** 33 that were refused since (50,200 mentions), and no private person.
+  - **Our answer** (19:22): **yes, bring them back,** as a reading taken over needs only the ID. The curation adds the Arabic words as new texts bring them. Until then new Arabic texts get no ID from this alone.
+  - **Not named since: 32% of November's IDs** in the 69,392 texts read twice. The other way round it is 19%, which is about what two readings of one text differ by. So roughly 12 points are the shorter list.
+  - **The curation of names pauses meanwhile** (`analysis.entities.auto: false`). It could give a ministry known only by its English name a second ID, as the model never saw the first one; after that the name links to neither.
+  - **The change** (in review; no migration): the curation compares the English names too and never makes two entities of one name. The report gives the refused ones by kind, counts only. A refused person stays refused under the name of then. How it works: [the runbook](runbooks/analysis.md#past-readings), step 3, and [the review of names](runbooks/analysis.md#entities-brand-list-and-review).
+  - **After it is live:** `names --apply` once more (it prints the kinds and puts the refused people's names on the list), then `entities.auto: true` with `curate_every: 1h`.

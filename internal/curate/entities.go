@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,7 +23,8 @@ import (
 // figures, positions, places...) go to the curation model with example
 // texts and the most similar registry entities; it merges spellings into
 // known entities, approves new ones and rejects private persons and
-// generic words. The owner can still decide any candidate by hand.
+// generic words. The owner can still decide any candidate by hand. New ones
+// that look like a known entity by their English name are asked about twice.
 type EntityCurator struct {
 	Store     *store.Store
 	Providers *registry.Registry
@@ -91,28 +93,25 @@ func (c *EntityCurator) Run(ctx context.Context) (int, error) {
 		}
 		cands[i] = cand
 	}
-	req := provider.Request{ID: uuid.NewString(), Model: c.Route.Model, System: prompt.EntityCurationSystem,
-		User: prompt.EntityCurationUser(cands), Schema: prompt.EntityCurationSchema(), SchemaName: "entity_decisions",
-		MaxTokens: c.Route.MaxTokens, Effort: c.Route.Effort, Thinking: c.Route.Thinking}
-	if ok, err := allowed(ctx, c.Allow, c.Pricing.Estimate(c.Route.Model, len(req.System), len(req.User), 0, 1000, false).HitUSD); err != nil || !ok {
-		if err == nil {
-			slog.Info("analysis: entity curation deferred, daily budget reached")
+	known := func(id string) bool { _, ok := reg.Get(id); return ok }
+	ds, err := c.ask(ctx, cands, known)
+	if err != nil {
+		return 0, err
+	}
+	// What the model would add as new can be known by a name unlike the
+	// candidate's: an Arabic word never looks like an English name. Those are
+	// asked once more, with the entities its English name looks like.
+	again := lookAgain(cands, ds, func(name string) []string { return reg.Alike(name, 3, unnamed) })
+	if len(again) > 0 {
+		ds = slices.DeleteFunc(ds, func(d prompt.EntityDecision) bool {
+			return slices.ContainsFunc(again, func(c prompt.EntityCandidate) bool { return c.Key == d.Key })
+		})
+		second, err := c.ask(ctx, again, known)
+		if err != nil {
+			// They wait for the next run; the others are decided.
+			slog.Warn("analysis: entity curation, second look failed", "candidates", len(again), "err", err)
 		}
-		return 0, err
-	}
-	start := time.Now()
-	resp, err := c.Providers.Complete(ctx, c.Route.Provider, req)
-	if err != nil {
-		return 0, fmt.Errorf("entity curation: %w", err)
-	}
-	cost := c.Pricing.Cost(c.Route.Model, resp.Usage, false)
-	(&Curator{Store: c.Store}).record(ctx, req.ID, c.Route, resp, cost, time.Since(start))
-	if resp.Refused {
-		return 0, fmt.Errorf("entity curation: refused by %s", c.Route.Model)
-	}
-	ds, err := prompt.ParseEntityCuration(resp.Text, cands, func(id string) bool { _, ok := reg.Get(id); return ok })
-	if err != nil {
-		return 0, err
+		ds = append(ds, second...)
 	}
 	n := 0
 	for _, d := range ds {
@@ -129,6 +128,50 @@ func (c *EntityCurator) Run(ctx context.Context) (int, error) {
 		slog.Info("analysis: entity registry updated", "decisions", n)
 	}
 	return n, nil
+}
+
+// ask has the model decide the candidates. None are decided when the day's
+// money is used up.
+func (c *EntityCurator) ask(ctx context.Context, cands []prompt.EntityCandidate, known func(id string) bool) ([]prompt.EntityDecision, error) {
+	req := provider.Request{ID: uuid.NewString(), Model: c.Route.Model, System: prompt.EntityCurationSystem,
+		User: prompt.EntityCurationUser(cands), Schema: prompt.EntityCurationSchema(), SchemaName: "entity_decisions",
+		MaxTokens: c.Route.MaxTokens, Effort: c.Route.Effort, Thinking: c.Route.Thinking}
+	if ok, err := allowed(ctx, c.Allow, c.Pricing.Estimate(c.Route.Model, len(req.System), len(req.User), 0, 1000, false).HitUSD); err != nil || !ok {
+		if err == nil {
+			slog.Info("analysis: entity curation deferred, daily budget reached")
+		}
+		return nil, err
+	}
+	start := time.Now()
+	resp, err := c.Providers.Complete(ctx, c.Route.Provider, req)
+	if err != nil {
+		return nil, fmt.Errorf("entity curation: %w", err)
+	}
+	cost := c.Pricing.Cost(c.Route.Model, resp.Usage, false)
+	(&Curator{Store: c.Store}).record(ctx, req.ID, c.Route, resp, cost, time.Since(start))
+	if resp.Refused {
+		return nil, fmt.Errorf("entity curation: refused by %s", c.Route.Model)
+	}
+	return prompt.ParseEntityCuration(resp.Text, cands, known)
+}
+
+// lookAgain are the candidates the model would add as new although entities
+// it wasn't shown have a name like the one it gives, with those shown first.
+func lookAgain(cands []prompt.EntityCandidate, ds []prompt.EntityDecision, alike func(name string) []string) []prompt.EntityCandidate {
+	var out []prompt.EntityCandidate
+	for _, d := range ds {
+		i := slices.IndexFunc(cands, func(c prompt.EntityCandidate) bool { return c.Key == d.Key })
+		if d.Action != "approve" || i < 0 {
+			continue
+		}
+		c := cands[i]
+		more := slices.DeleteFunc(alike(d.Name), func(e string) bool { return slices.Contains(c.Similar, e) })
+		if len(more) > 0 {
+			c.Similar = append(more, c.Similar...)
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func firstN(xs []string, n int) []string {

@@ -91,6 +91,9 @@ type PastStep struct {
 	// as another entity has them.
 	Sure, Hints []string
 	Taken       int
+	// ByWord: of a refused one, only a word of the texts was refused since
+	// ("رئيس الوزراء" alone), not the name the registry had for it.
+	ByWord bool
 }
 
 // PastSince is what was decided since: names refused as an entity of a type,
@@ -131,8 +134,8 @@ func PlanPast(reg *Registry, past []PastEntity, since PastSince) []PastStep {
 			st.Fate, st.Into = PastSame, now(e.ID)
 		} else if p.Type == "person_private" {
 			st.Fate = PastPrivate
-		} else if slices.ContainsFunc(p.Spellings, func(s PastSpelling) bool { return s.sure() && since.Refused(textnorm.Normalize(s.Text), p.Type) }) {
-			st.Fate = PastRefused
+		} else if own, word := p.refused(since); own || word {
+			st.Fate, st.ByWord = PastRefused, !own
 		} else if self := reg.pastSelf(p, name); self != "" {
 			if both[self] || moved[self] != "" || since.Keep(self) || since.Named(self) > p.Mentions {
 				st.Fate, st.Into = PastFormer, now(self)
@@ -191,6 +194,29 @@ func PlanPast(reg *Registry, past []PastEntity, since PastSince) []PastStep {
 	return steps
 }
 
+// refused reports whether the registry's own name for it was refused since,
+// or a sure word of the texts.
+func (p PastEntity) refused(since PastSince) (own, word bool) {
+	for _, s := range p.Spellings {
+		if s.sure() && since.Refused(textnorm.Normalize(s.Text), p.Type) {
+			own, word = own || !s.learned, word || s.learned
+		}
+	}
+	return own, word
+}
+
+// Names are the names the registry had for it: what a reading taken over
+// calls it.
+func (p PastEntity) Names() []string {
+	var out []string
+	for _, s := range p.Spellings {
+		if !s.learned {
+			out = append(out, s.Text)
+		}
+	}
+	return out
+}
+
 func free(owners map[string][]string, name, id string) bool {
 	norm := textnorm.Normalize(name)
 	return norm != "" && !slices.ContainsFunc(owners[norm], func(o string) bool { return o != id })
@@ -215,7 +241,7 @@ func (r *Registry) pastSelf(p PastEntity, name string) string {
 		if !s.sure() {
 			continue
 		}
-		if e, ok := r.Get(r.Link("", s.Text)); ok && sameSort(e.Type, p.Type) {
+		if e, ok := r.Get(r.Link("", s.Text)); ok && SameSort(e.Type, p.Type) {
 			votes[e.ID] += s.Linked
 			total += s.Linked
 		}
@@ -228,10 +254,10 @@ func (r *Registry) pastSelf(p PastEntity, name string) string {
 	return ""
 }
 
-// sameSort reports whether two types can be the same entity: the model calls
+// SameSort reports whether two types can be the same entity: the model calls
 // a company a brand once and an organisation the next time, but a town is
 // never the club of its name.
-func sameSort(a, b string) bool {
+func SameSort(a, b string) bool {
 	company := func(t string) bool {
 		return t == "brand" || t == "product" || t == "organization" || t == "media_outlet"
 	}

@@ -91,6 +91,8 @@ func pastNames(ctx context.Context, w io.Writer, st *store.Store, apply bool) er
 		s.ids, s.past, s.since = s.ids+1, s.past+steps[i].Past.Mentions, s.since+named[i]
 	}
 	fates := map[entities.PastFate]*sum{}
+	type refusal struct{ ids, past, byWord, byWordPast int }
+	refused := map[string]*refusal{}
 	var all, hinted sum
 	sure, hints, taken := 0, 0, 0
 	for i, s := range steps {
@@ -99,6 +101,14 @@ func pastNames(ctx context.Context, w io.Writer, st *store.Store, apply bool) er
 		}
 		add(fates[s.Fate], i)
 		add(&all, i)
+		if s.Fate == entities.PastRefused {
+			r := cmp.Or(refused[s.Past.Type], &refusal{})
+			refused[s.Past.Type] = r
+			r.ids, r.past = r.ids+1, r.past+s.Past.Mentions
+			if s.ByWord {
+				r.byWord, r.byWordPast = r.byWord+1, r.byWordPast+s.Past.Mentions
+			}
+		}
 		if len(s.Hints) > 0 {
 			add(&hinted, i)
 		}
@@ -120,6 +130,13 @@ func pastNames(ctx context.Context, w io.Writer, st *store.Store, apply bool) er
 	} {
 		n := cmp.Or(fates[f.fate], &sum{})
 		o.printf("  %6d entities, %9d and %9d times: %s\n", n.ids, n.past, n.since, f.says)
+		if f.fate != entities.PastRefused {
+			continue
+		}
+		for _, typ := range slices.Sorted(maps.Keys(refused)) {
+			r := refused[typ]
+			o.printf("    %6d %s, %d times; of these only by a word of the texts, not by the list's own name: %d, %d times\n", r.ids, typ, r.past, r.byWord, r.byWordPast)
+		}
 	}
 	o.printf("texts read twice, then and since: %d, naming %d IDs then\n", cmpd.Texts, cmpd.IDs)
 	o.printf("  %6d named by the same ID since, %d by another ID of the same, %d without an ID, by a name that is theirs\n", cmpd.Same, cmpd.OtherID, cmpd.Spelling)
