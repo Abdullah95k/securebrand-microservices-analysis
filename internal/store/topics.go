@@ -23,10 +23,10 @@ import (
 
 // Topic statuses.
 const (
-	TopicActive    = "active"
-	TopicCandidate = "candidate"
-	TopicMerged    = "merged"
-	TopicRejected  = "rejected"
+	TopicActive    = taxonomy.Active
+	TopicCandidate = taxonomy.Candidate
+	TopicMerged    = taxonomy.Merged
+	TopicRejected  = taxonomy.Rejected
 )
 
 // lockTopics serialises changes of the topic list across replicas.
@@ -63,7 +63,7 @@ func (s *Store) ImportTaxonomy(ctx context.Context, tax *taxonomy.Taxonomy, sour
 			}
 		}
 		// Topics the model added keep their place after the file's.
-		if _, err := tx.Exec(ctx, `UPDATE analysis.topics SET ord = $1 + ord WHERE source = 'model'`, ord); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE analysis.topics SET ord = $1 + ord WHERE source IN ('model', $2)`, ord, PastArchive); err != nil {
 			return err
 		}
 		var err error
@@ -143,52 +143,42 @@ func addAliases(ctx context.Context, tx pgx.Tx, id string, names ...string) erro
 
 // LoadTaxonomy builds the active topic list of the latest version.
 func (s *Store) LoadTaxonomy(ctx context.Context) (*taxonomy.Taxonomy, error) {
-	var version string
-	if err := s.DB.QueryRow(ctx, `SELECT version FROM analysis.taxonomy_versions ORDER BY seq DESC LIMIT 1`).Scan(&version); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, errors.New("topics: the topic list is empty (seed it first)")
-		}
-		return nil, err
-	}
-	rows, err := s.DB.Query(ctx, `SELECT topic_id, coalesce(parent_id, ''), name_en, coalesce(name_ar, '')
-		FROM analysis.topics WHERE status = 'active' ORDER BY ord, topic_id`)
+	return loadTaxonomy(ctx, s.DB)
+}
+
+func loadTaxonomy(ctx context.Context, q querier) (*taxonomy.Taxonomy, error) {
+	rows, err := q.Query(ctx, `SELECT version FROM analysis.taxonomy_versions ORDER BY seq DESC LIMIT 1`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	type row struct {
-		t      taxonomy.Topic
-		parent string
+	version, err := pgx.CollectOneRow(rows, pgx.RowTo[string])
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errors.New("topics: the topic list is empty (seed it first)")
 	}
-	var all []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.t.ID, &r.parent, &r.t.EN, &r.t.AR); err != nil {
-			return nil, err
-		}
-		all = append(all, r)
-	}
-	if err := rows.Err(); err != nil {
+	if err != nil {
 		return nil, err
 	}
-	// Build the tree (areas, topics, sub-topics) in display order.
-	kids := map[string][]taxonomy.Topic{}
-	for _, r := range all {
-		kids[r.parent] = append(kids[r.parent], r.t)
+	all, err := decidedTopics(ctx, q, TopicActive)
+	if err != nil {
+		return nil, err
 	}
-	var build func(parent string, depth int) []taxonomy.Topic
-	build = func(parent string, depth int) []taxonomy.Topic {
-		if depth > taxonomy.MaxDepth {
-			return nil
-		}
-		ts := kids[parent]
-		for i := range ts {
-			ts[i].Children = build(ts[i].ID, depth+1)
-		}
-		return ts
+	return taxonomy.Build(version, all)
+}
+
+// decidedTopics gives the topics with a status ("" for all) in their order.
+func decidedTopics(ctx context.Context, q querier, status string) ([]taxonomy.Decided, error) {
+	rows, err := q.Query(ctx, `SELECT topic_id, coalesce(parent_id, ''), name_en, coalesce(name_ar, ''), status, coalesce(merged_into, ''),
+			source NOT IN ('model', $2),
+			-- A decision and the version it made have the same time.
+			EXISTS (SELECT 1 FROM analysis.taxonomy_versions v WHERE v.note LIKE 'owner %' AND v.created_at IN (t.approved_at, t.updated_at)), seen
+		FROM analysis.topics t WHERE $1 = '' OR status = $1 ORDER BY ord, topic_id`, status, PastArchive)
+	if err != nil {
+		return nil, err
 	}
-	tops := build("", 1)
-	return taxonomy.New(version, tops)
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (d taxonomy.Decided, err error) {
+		err = r.Scan(&d.ID, &d.Parent, &d.EN, &d.AR, &d.Status, &d.Into, &d.File, &d.ByHand, &d.Seen)
+		return d, err
+	})
 }
 
 // ResolveTopics turns the model's proposals of missing topics into topic
@@ -362,14 +352,16 @@ type TopicRow struct {
 // candidates first.
 func (s *Store) Topics(ctx context.Context, status string, minSeen int) ([]TopicRow, error) {
 	// A candidate's use is counted from the current analyses that carry it
-	// (the seen counter can over-count when a write is retried).
+	// (the seen counter can over-count when a write is retried). One that was
+	// approved before this database began has the readings of then: only the
+	// proposals since say whether it is needed again.
 	rows, err := s.DB.Query(ctx, `SELECT topic_id, parent_id, name_en, name_ar, status, merged_into, source, used, first_seen, last_seen FROM (
 		SELECT t.topic_id, coalesce(t.parent_id, '') AS parent_id, t.name_en, coalesce(t.name_ar, '') AS name_ar, t.status,
 			coalesce(t.merged_into, '') AS merged_into, t.source, t.ord, t.first_seen, t.last_seen,
-			CASE WHEN t.status = 'candidate' THEN (SELECT count(*) FROM analysis.analyses a WHERE a.is_current AND a.topics @> ARRAY[t.topic_id])
+			CASE WHEN t.status = 'candidate' AND t.source <> $3 THEN (SELECT count(*) FROM analysis.analyses a WHERE a.is_current AND a.topics @> ARRAY[t.topic_id])
 			     ELSE t.seen END AS used
 		FROM analysis.topics t WHERE ($1 = '' OR t.status = $1)) x
-		WHERE used >= $2 ORDER BY (status = 'candidate') DESC, used DESC, ord`, status, minSeen)
+		WHERE used >= $2 ORDER BY (status = 'candidate') DESC, used DESC, ord`, status, minSeen, PastArchive)
 	if err != nil {
 		return nil, err
 	}
@@ -429,19 +421,27 @@ func (s *Store) ApplyTopicDecisions(ctx context.Context, ds []TopicDecision, not
 			return nil
 		}
 		var err error
-		if version, err = newVersion(ctx, tx, "", note); err != nil {
-			return err
-		}
-		for _, ev := range events {
-			ev.TaxonomyVersion = version
-			ev.EventId = ev.TopicId + ":" + version
-			if err := outbox(ctx, tx, topics.AnalysisTopic, ev.TopicId, ev); err != nil {
-				return err
-			}
-		}
-		return nil
+		version, err = publishTopics(ctx, tx, events, note)
+		return err
 	})
 	return version, err
+}
+
+// publishTopics records a new version of the list and publishes the changes
+// that made it.
+func publishTopics(ctx context.Context, tx pgx.Tx, events []*analysisv1.TopicUpdate, note string) (string, error) {
+	version, err := newVersion(ctx, tx, "", note)
+	if err != nil {
+		return "", err
+	}
+	for _, ev := range events {
+		ev.TaxonomyVersion = version
+		ev.EventId = ev.TopicId + ":" + version
+		if err := outbox(ctx, tx, topics.AnalysisTopic, ev.TopicId, ev); err != nil {
+			return "", err
+		}
+	}
+	return version, nil
 }
 
 func (s *Store) applyTopic(ctx context.Context, tx pgx.Tx, d TopicDecision) ([]*analysisv1.TopicUpdate, bool, error) {
@@ -484,6 +484,20 @@ func (s *Store) applyTopic(ctx context.Context, tx pgx.Tx, d TopicDecision) ([]*
 			}
 			return append([]*analysisv1.TopicUpdate{topicEvent(id, d.Parent, en, ar, TopicActive, "")}, evs...), true, nil
 		}
+		var evs []*analysisv1.TopicUpdate
+		if d.Action == "approve" && t.Parent != "" {
+			// A sub-topic has its place under a topic on the list. Only one
+			// brought back from an earlier list can have a parent that waits.
+			var waits bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.topics WHERE topic_id = $1 AND status = 'candidate')`, t.Parent).Scan(&waits); err != nil {
+				return nil, false, err
+			}
+			if waits {
+				if evs, _, err = s.applyTopic(ctx, tx, TopicDecision{ID: t.Parent, Action: "approve"}); err != nil {
+					return nil, false, err
+				}
+			}
+		}
 		if _, err := tx.Exec(ctx, `UPDATE analysis.topics SET status = 'active', name_en = $2, name_ar = NULLIF($3,''),
 			approved_at = coalesce(approved_at, now()), updated_at = now() WHERE topic_id = $1`, t.ID, en, ar); err != nil {
 			return nil, false, err
@@ -491,7 +505,7 @@ func (s *Store) applyTopic(ctx context.Context, tx pgx.Tx, d TopicDecision) ([]*
 		if err := addAliases(ctx, tx, t.ID, en, ar); err != nil {
 			return nil, false, err
 		}
-		return []*analysisv1.TopicUpdate{topicEvent(t.ID, t.Parent, en, ar, TopicActive, "")}, true, nil
+		return append(evs, topicEvent(t.ID, t.Parent, en, ar, TopicActive, "")), true, nil
 	case "merge", "reject":
 		var hasKids bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.topics WHERE parent_id = $1 AND status IN ('active', 'candidate'))`,

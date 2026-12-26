@@ -159,6 +159,9 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
                  come in again unchanged (analysis.past_readings); counts only
                  | names [--apply]: the entities those readings carry the IDs of, against today's list; --apply brings
                  them back, before the readings are taken; counts only
+                 | topics [--from 2026-11-01] [--until 2026-12-20] [--min-readings 20] [--daily-usd 18] [--apply]: the topics
+                 decided before then, from ClickHouse, against today's list, and what the longer list costs; --apply
+                 brings them back; counts only
                  | report: how many are held and how many were taken (read-only)
   media-compare  report [--model m]: how far a second model agrees with today's on the same images (D-108,
                  analysis.media.compare; read-only; counts and scores only)

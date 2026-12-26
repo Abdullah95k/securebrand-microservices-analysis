@@ -571,6 +571,9 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 					})
 				})
 			}
+			fns = append(fns, func(ctx context.Context) error {
+				return Every(ctx, "candidates-waiting", 10*time.Minute, a.candidatesWaiting)
+			})
 			if cfg.Keywords.File != "" {
 				kj := a.KeywordJob()
 				fns = append(fns, func(ctx context.Context) error {
@@ -631,6 +634,18 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 		})
 	})
 	return fns, nil
+}
+
+// candidatesWaiting shows how many names and topics wait for the curation.
+func (a *App) candidatesWaiting(ctx context.Context) error {
+	c := a.Cfg.Analysis
+	names, topics, err := a.Store.WaitingCandidates(ctx, c.Entities.MinSeen, c.Topics.ApproveMinItems)
+	if err != nil {
+		return err
+	}
+	ametrics.CandidatesWaiting.WithLabelValues("entities").Set(float64(names))
+	ametrics.CandidatesWaiting.WithLabelValues("topics").Set(float64(topics))
+	return nil
 }
 
 // facebookResults sends out a batch of the stored results of fbs's own files

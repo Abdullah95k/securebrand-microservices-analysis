@@ -1492,7 +1492,31 @@ It changes nothing and prints counts only, never a name: per group how many enti
 - **Again:** a second run finds them known, and adds what more texts read twice have taught since.
 - **Measured here** (1.5 million readings, 8,000 entities, 67,000 texts read twice): reading takes 5 s, learning and planning 2 s, bringing 8,000 entities back 40 s (278,000 names linked), with 156 MB of memory. It works in steps of 50 entities, so a stopped run can simply be started again.
 
-**4. `analysis.past_readings.apply: true`** takes them: right after an item comes in, and on each sweep for those that waited already. `sb_analysis_past_readings_total{kind,outcome}` counts them (`taken`; `stale`: changed or read meanwhile).
+**4. The topics that were decided then** (since 26 Dec). Our topic list began again too. A reading keeps the topics it was given, known today or not, so this can come before or after step 5. The decisions are in ClickHouse, so it is a Job again, with a new value of `archiveReport.run`:
+
+```yaml
+archiveReport.enabled: "true"
+archiveReport.run: "3"
+archiveReport.report: past-topics
+archiveReport.args: ["--from", "2026-11-01", "--until", "2026-12-20"]
+```
+
+It changes nothing and prints counts only, never a topic: what was approved, merged or rejected then and what would become of it; what the texts read twice carry today where an approved topic stood; and **what the longer list costs.** The whole list goes along with every request, so each topic more makes every request dearer. The table shows it for several limits of `--min-readings`, from the requests of the last 24 hours, as a share of `--daily-usd` (18). A `?` means that no request was made in that time.
+
+Copy the analysis database, then run it with `"--apply"` added to `args` (and `"--min-readings", "20"`, the default, to choose the limit). All in one transaction, about 15 seconds as measured here (787 decisions, 600,000 of our own readings, 1.5 million past ones); proposals of new topics wait that long.
+
+- **Approved then, unknown or only proposed since:** it comes back under its ID.
+  - Carried by at least `--min-readings` readings, then and since: on the list at once.
+  - By fewer: it waits as a candidate, off the list, and costs nothing. Once `analysis.topics.approve_min_items` new items propose it, the next curation puts it back without asking the model. Until then ClickHouse and the portal still have it as active, with its name, because nothing is published about it.
+- **Approved both times, under two IDs:** the old ID stays (the portal's wish) and today's is merged into it, also when today's was only proposed. Today's stays instead when it is in our topic file, when a person decided on it (`topics approve` and the like), or when it has sub-topics: then the old one is merged into today's. The same topic means the same name in English or Arabic, or a name the list knows for it. One that means the same in other words is only counted.
+- **Merged or rejected then:** that decision comes back too, so nobody pays for it again.
+- **Decided since:** that stays.
+- **Only proposed then:** left alone.
+- **How to recognise them:** `analysis.topics.source` is `archive`. Each change is published on `analysis.topic.v1` like any other, with `merged_into`, and stored readings follow as after every curation.
+- **Again:** a second run changes nothing.
+- **To undo:** the copy from before. A single topic: `sb-analysis topics merge` or `reject`.
+
+**5. `analysis.past_readings.apply: true`** takes them: right after an item comes in, and on each sweep for those that waited already. `sb_analysis_past_readings_total{kind,outcome}` counts them (`taken`; `stale`: changed or read meanwhile).
 
 - **What the reading is then:** November's, on today's lists. An entity that was merged or is known by its name gets today's ID, a merged topic the one it went into. No second opinion follows (escalation, audit).
 - **How to recognise one:** `analysis.analyses.taken_from` is `archive` and `taken_at` says when it was taken; `analyzed_at` is when the AI read it. Both are empty for every other reading.
@@ -1511,7 +1535,9 @@ The model proposes topics missing from the list. They are deduplicated at once (
   - `sb-analysis topics merge --from services.power_cuts --into services.electricity`;
   - `sb-analysis topics reject --id other.some_gossip`;
   - `sb-analysis topics rename --id … --en … --ar …`.
-  Merges and rejections re-point stored analyses and rebuild their rollups.
+  Merges and rejections re-point stored analyses and rebuild their rollups. A person's decision isn't undone when November's topics come back ([Past readings](#past-readings), step 4).
+- **Approved before 23 December, and waiting since** (source `archive`): put back by the curation without the model, once `approve_min_items` new items propose them.
+- **How many wait for the curation:** `sb_analysis_candidates_waiting{list}`, `topics` and `entities` (names), seen often enough to be decided. It is counted every 10 minutes and names nothing. When it stays near 0, `curate_every` can be longer again.
 - **Run the curation now:** `sb-analysis topics curate`.
 - **Import a new taxonomy file** (topics added or renamed; nothing is deleted): `sb-analysis topics import --file taxonomy.v2.yaml`.
 - **Turn the growth off:** `analysis.topics.dynamic: false` (the file becomes a fixed list again).
@@ -1628,6 +1654,7 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 | `sb_analysis_comments_left_out_total{platform}`, `sb_analysis_comments_holding` | comments of the sample held unread because the queue was full, and 1 while that happens ([Queue backlog](#queue-backlog)) |
 | `sb_analysis_comment_counts_total` | comment counts received without their text (partial comment records, `content.metrics.v1`) |
 | `sb_analysis_items_analyzed_total{route,model,outcome}` | written, stale (edited meanwhile), duplicate |
+| `sb_analysis_candidates_waiting{list}` | names (`entities`) and topics (`topics`) seen often enough that wait for the curation ([Topics](#topics-the-growing-list)) |
 | `sb_analysis_past_readings_waiting{kind,reading}`, `sb_analysis_past_readings_total{kind,outcome}` | what waits, by the reading from before this database held for it, and those taken instead of asking the AI ([Past readings](#past-readings)) |
 | `sb_analysis_items_failed_total{route,reason}` | missing, invalid, truncated, refused, error |
 | `sb_analysis_items_deduplicated_total{route}` | items that shared the answer of an identical item of the same thread and parent (not sent to the model) |

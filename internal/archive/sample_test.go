@@ -29,6 +29,10 @@ var schema = []string{
 		prompt_version LowCardinality(String), taxonomy_version LowCardinality(String), schema_version LowCardinality(String),
 		route LowCardinality(String), lane LowCardinality(String), analyzed_at Nullable(DateTime64(6, 'UTC')), input_hash String, fallback Bool)
 	ENGINE = ReplacingMergeTree PARTITION BY toYYYYMM(observed_at) ORDER BY (platform, id, version, event_id)`,
+	`CREATE TABLE %[1]s.topic_updates (event_id String, platform LowCardinality(String), kind LowCardinality(String), id String,
+		observed_at DateTime64(6, 'UTC'), version Int64, parent_id String, name_en String, name_ar String, topic_status LowCardinality(String),
+		merged_into String, taxonomy_version LowCardinality(String), updated_at Nullable(DateTime64(6, 'UTC')))
+	ENGINE = ReplacingMergeTree PARTITION BY toYYYYMM(observed_at) ORDER BY (platform, id, version, event_id)`,
 	`CREATE TABLE %[1]s.comments (event_id String, platform LowCardinality(String), kind LowCardinality(String), id String,
 		observed_at DateTime64(6, 'UTC'), version Int64, post_id String, text String)
 	ENGINE = ReplacingMergeTree PARTITION BY toYYYYMM(observed_at) ORDER BY (platform, id, version, event_id)`,

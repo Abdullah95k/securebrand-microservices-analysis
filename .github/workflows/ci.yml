@@ -219,12 +219,18 @@ jobs:
           docker logs faces
           docker rm -f faces
       - uses: azure/setup-helm@v4
+      # Kept from run to run: a run that has them all asks nobody for them.
+      - uses: actions/cache@v4
+        with:
+          path: /tmp/schemas
+          key: k8s-schemas-${{ hashFiles('deploy/helm/sb-analysis/templates/**') }}
+          restore-keys: k8s-schemas-
       - name: Helm chart (lint, render, Kubernetes schemas)
         run: |
           go install github.com/yannh/kubeconform/cmd/kubeconform@v0.6.7
-          # Each Kubernetes schema is downloaded once a job, not once a
-          # check: a dozen checks asked GitHub for the same files, and one
-          # download that failed three times failed the job (25 Dec 2026).
+          # Each Kubernetes schema is downloaded once, not once a check: a
+          # dozen checks asked GitHub for the same files, and one download
+          # that failed three times failed the job (25 and 26 Dec 2026).
           mkdir -p /tmp/schemas
           c=deploy/helm/sb-analysis
           helm lint $c
@@ -288,7 +294,7 @@ jobs:
           grep -A1 -- '- secretRef:' /tmp/dialect.yaml | grep -q 'name: clickhouse-ro'
           grep -q '\["dialect","train","--days","90","--estimate"\]' /tmp/dialect.yaml
           # The reports over the platform's ClickHouse: off by default; on,
-          # named by the run, kept, never retried, only these three commands.
+          # named by the run, kept, never retried, only these four commands.
           ! grep -q "archive-report" /tmp/production.yaml || exit 1
           helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.run=2 > /tmp/archive.yaml
           ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/archive.yaml
@@ -298,6 +304,7 @@ jobs:
           grep -q '\["entities","names","--archive","--from","2026-11-01","--until","2026-12-01"\]' /tmp/archive.yaml
           helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.report=tracked-names | grep -q '\["tracked-names","report","--archive",'
           helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.report=past-readings | grep -q '\["past-readings","copy","--from","2026-11-01","--until","2026-12-01"\]'
+          helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.report=past-topics | grep -q '\["past-readings","topics","--from","2026-11-01","--until","2026-12-01"\]'
           ! helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.report=other 2> /dev/null || exit 1
           # The client sources report Job (D-102): off by default; on, named
           # by its run, kept, never retried, analysis's own Postgres alone.
