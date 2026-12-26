@@ -244,6 +244,14 @@ analysis:
     # the longest waiting first. Nothing is dropped either way.
     newest_first: false
     first_within: 720h     # 30 days
+    # Money of its own for old posts and comments (text only), beside the
+    # day's budget: at most daily_usd a day and total_usd in all. While it
+    # has money, old text is paid from it alone. Once the total is spent it
+    # stops by itself and old text goes on within budget_share. Off unless
+    # both are above 0; needs newest_first.
+    line:
+      daily_usd: 0
+      total_usd: 0
   backpressure:
     max_queue: 200000
     resume_queue: 150000

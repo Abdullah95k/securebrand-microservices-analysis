@@ -35,6 +35,9 @@ type Budget struct {
 	HistoryShare float64
 	// Spread (analysis.budget.spread) opens the caps hour by hour.
 	Spread config.BudgetSpread
+	// Line (analysis.history.line) is the old text's own money, beside all
+	// of the above.
+	Line config.HistoryLine
 	// urgent is KeepForUrgent's, by route.
 	urgent map[string]float64
 
@@ -44,6 +47,10 @@ type Budget struct {
 	spent     float64
 	route     map[string]float64
 	now       func() time.Time
+
+	// lineToday and lineTotal are what the line has paid (refreshLine).
+	lineDay, lineRefreshed time.Time
+	lineToday, lineTotal   float64
 
 	measuredAt time.Time
 	measures   map[string]store.RouteMeasure
@@ -382,5 +389,84 @@ func (b *Budget) refresh(ctx context.Context) error {
 	b.mu.Unlock()
 	ametrics.SpentToday.Set(total)
 	ametrics.BudgetUSD.Set(b.DailyUSD)
+	return nil
+}
+
+// lineEnd is how little of the line's total counts as spent: less than a
+// request may cost, so old text never waits for money that pays for none.
+const lineEnd = 0.05
+
+// LineState says in words that a line with left of its total is done ("" while
+// it pays).
+func LineState(left float64) string {
+	if left >= lineEnd {
+		return ""
+	}
+	return ": all of it is spent, so old text is paid from the day's budget again, within history.budget_share"
+}
+
+// LinePays reports whether old text is paid from its own line now: it is on
+// and its total isn't spent. Then it waits for the line, also once the
+// line's amount for today is spent.
+func (b *Budget) LinePays(ctx context.Context) (bool, error) {
+	if b == nil || !b.Line.On() {
+		return false, nil
+	}
+	if err := b.refreshLine(ctx); err != nil {
+		return false, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.Line.TotalUSD-b.lineTotal >= lineEnd, nil
+}
+
+// LineLeft is what the line may pay now: what is left of its amount for
+// today, opened hour by hour with Spread as the caps are, so old text never
+// fills the batches at once, and of its total. 0 when it doesn't pay.
+func (b *Budget) LineLeft(ctx context.Context) (float64, error) {
+	if pays, err := b.LinePays(ctx); err != nil || !pays {
+		return 0, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	open := b.Line.DailyUSD
+	if b.Spread.Enabled {
+		open *= min(max(math.Floor(b.clock().Sub(b.lineDay).Hours())+1, 1), 24) / 24
+	}
+	return max(min(open-b.lineToday, b.Line.TotalUSD-b.lineTotal), 0), nil
+}
+
+// AddLine is Add for the line.
+func (b *Budget) AddLine(usd float64) {
+	b.mu.Lock()
+	b.lineToday += usd
+	b.lineTotal += usd
+	b.lineMetrics()
+	b.mu.Unlock()
+}
+
+// lineMetrics sets the line's gauges (the caller holds mu).
+func (b *Budget) lineMetrics() {
+	ametrics.OldLineToday.Set(b.lineToday)
+	ametrics.OldLineLeft.Set(max(b.Line.TotalUSD-b.lineTotal, 0))
+}
+
+func (b *Budget) refreshLine(ctx context.Context) error {
+	now := b.clock()
+	start := b.Store.DayStart(now)
+	b.mu.Lock()
+	fresh := start.Equal(b.lineDay) && now.Sub(b.lineRefreshed) < 30*time.Second
+	b.mu.Unlock()
+	if fresh {
+		return nil
+	}
+	today, total, err := b.Store.OldLineSpend(ctx, start)
+	if err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.lineDay, b.lineRefreshed, b.lineToday, b.lineTotal = start, now, today, total
+	b.lineMetrics()
 	return nil
 }

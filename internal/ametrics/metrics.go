@@ -30,6 +30,8 @@ var (
 	QueueAge          = metrics.AnalysisQueueAge
 	SpentToday        = metrics.AnalysisSpentToday
 	BudgetUSD         = metrics.AnalysisBudgetUSD
+	OldLineToday      = metrics.AnalysisOldLineToday
+	OldLineLeft       = metrics.AnalysisOldLineLeft
 	BudgetPaused      = metrics.AnalysisBudgetPaused
 	BudgetHeld        = metrics.AnalysisBudgetHeld
 	OpenBatches       = metrics.AnalysisOpenBatches

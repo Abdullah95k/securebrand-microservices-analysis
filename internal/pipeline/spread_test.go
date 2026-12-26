@@ -274,7 +274,7 @@ func TestSpreadRounds(t *testing.T) {
 	if n, err := e.p.RealtimeOnce(ctx); err != nil || n == 0 {
 		t.Fatalf("urgent comments sent: %d, %v", n, err)
 	}
-	if by, err := e.s.SpendByPlatform(ctx, core.RouteComment, e.s.DayStart(time.Now())); err != nil || by["fb"]+by["tt"] <= before {
+	if by, err := e.s.SpendByPlatform(ctx, core.RouteComment, e.s.DayStart(time.Now()), false); err != nil || by["fb"]+by["tt"] <= before {
 		t.Fatalf("urgent comments spent nothing: %v, %v", by, err)
 	}
 }

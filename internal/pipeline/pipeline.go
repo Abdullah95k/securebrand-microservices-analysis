@@ -83,7 +83,7 @@ func New(st *store.Store, providers *registry.Registry, tax *taxonomy.Taxonomy, 
 		routeCaps[core.RouteEmbed] = cfg.Embed.DailyUSD
 	}
 	p.Budget = &Budget{Store: st, DailyUSD: cfg.Budget.DailyUSD, RouteUSD: routeCaps, UrgentExempt: cfg.Budget.UrgentExempt,
-		HistoryShare: cfg.History.BudgetShare, Spread: cfg.Budget.Spread}
+		HistoryShare: cfg.History.BudgetShare, Spread: cfg.Budget.Spread, Line: cfg.History.Line}
 	if cfg.Comments.SampleShare < 1 {
 		// The sample waits behind the comments always read (owner D-093).
 		p.Budget.SampleShare = cfg.Comments.SampleBudgetShare

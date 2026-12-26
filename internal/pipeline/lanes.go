@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -163,7 +165,64 @@ func (p *Pipeline) SubmitBatches(ctx context.Context) error {
 			errs = append(errs, err)
 		}
 	}
+	// After every route's own round: new items never wait for old ones.
+	if err := p.submitOldLine(ctx); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
+}
+
+// oldLineRoutes are the routes whose old items the line for old text pays,
+// in the order they take turns within a step: long posts, then short posts
+// and comments.
+var oldLineRoutes = []string{core.RoutePost, core.RouteComment}
+
+// submitOldLine sends old posts and comments paid from their own line
+// (analysis.history.line), as far as it is open now: step by step in the
+// order of history.newest_first across both routes, so no old comment of a
+// step goes before the posts of the steps before it. In a step the routes
+// share the money, and what one leaves goes to the other.
+func (p *Pipeline) submitOldLine(ctx context.Context) error {
+	var routes []string
+	for _, route := range oldLineRoutes {
+		if rc, ok := p.Cfg.Routes[route]; ok && rc.On() {
+			routes = append(routes, route)
+		}
+	}
+	for step := 1; step <= store.OldSteps; step++ {
+		for again := true; again; {
+			again = false
+			for i, route := range routes {
+				left, err := p.Budget.LineLeft(ctx)
+				if err != nil || left <= 0 {
+					return err
+				}
+				claimed, more, err := p.oldLineRound(ctx, route, step, left/float64(len(routes)-i))
+				if err != nil || !more {
+					return err
+				}
+				again = again || claimed > 0
+			}
+		}
+	}
+	return nil
+}
+
+// oldLineRound sends one round of a route's old items of a step, for about
+// usd. more is false once the line has no money left for a request, or the
+// provider takes none now.
+func (p *Pipeline) oldLineRound(ctx context.Context, route string, step int, usd float64) (claimed int, more bool, err error) {
+	rc := p.Cfg.Routes[route]
+	if _, ok := p.Providers.Batcher(rc.Provider); !ok || !p.Providers.Available(rc.Provider) {
+		return 0, false, nil // batch prices only; it waits
+	}
+	size := p.itemsFor(ctx, route, usd)
+	ctx, cs, err := p.Store.ClaimOldStep(ctx, route, step, min(size, p.Cfg.Batch.MaxItems), p.submitLease())
+	if err != nil || len(cs) == 0 {
+		return 0, true, err
+	}
+	held, err := p.sendRound(ctx, route, rc.Provider, rc.Model, cs, size, true)
+	return len(cs), !held, err
 }
 
 // topUp adds to a round's claim each claimed thread's other waiting
@@ -293,20 +352,29 @@ const minRound = 200
 // quarter more: claiming 20,000 to send 1,500 and give the rest back, six
 // times an hour, would be work for nothing.
 func (p *Pipeline) roundSize(ctx context.Context, route string) (int, error) {
-	most := max(p.Cfg.Batch.MaxItems, p.Cfg.Batch.TopUpItems)
-	per := p.Budget.Measure(ctx, route).BatchUSD
-	if !p.Budget.spreads(route) || per <= 0 {
-		return most, nil
+	if !p.Budget.spreads(route) {
+		return p.itemsFor(ctx, route, math.Inf(1)), nil
 	}
 	left, err := p.Budget.Left(ctx, route)
 	if err != nil {
 		return 0, err
 	}
-	return int(min(max(1.25*left/per, minRound), float64(most))), nil
+	return p.itemsFor(ctx, route, left), nil
+}
+
+// itemsFor is how many items a round claims for usd: what it pays for at the
+// route's measured cost of an item and a quarter more, at least minRound and
+// at most the round's limits.
+func (p *Pipeline) itemsFor(ctx context.Context, route string, usd float64) int {
+	most := max(p.Cfg.Batch.MaxItems, p.Cfg.Batch.TopUpItems)
+	per := p.Budget.Measure(ctx, route).BatchUSD
+	if per <= 0 {
+		return most
+	}
+	return int(min(max(1.25*usd/per, minRound), float64(most)))
 }
 
 func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) error {
-	batcher, hasBatch := p.Providers.Batcher(prov)
 	if err := p.keepForUrgent(ctx, route); err != nil {
 		return err
 	}
@@ -323,6 +391,14 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 	if err != nil {
 		return err
 	}
+	// Old text has money of its own while the line for it pays.
+	if slices.Contains(oldLineRoutes, route) {
+		if pays, err := p.Budget.LinePays(ctx); err != nil {
+			return err
+		} else if pays {
+			ctx = store.NoHistory(ctx)
+		}
+	}
 	// Shared across the platforms waiting, so a new collector's items
 	// aren't held behind an older backlog, and the recently published first
 	// (store.ClaimShared).
@@ -338,17 +414,27 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 		slog.Info("analysis: batch round: nothing to claim", "route", route)
 		return nil
 	}
+	_, err = p.sendRound(ctx, route, prov, model, claimed, size, false)
+	return err
+}
+
+// sendRound tops up a round's claim to about size items and sends it. With
+// oldLine the line for old text pays it, at batch prices only: it never
+// falls back to real time. held reports that the money ended before the
+// round, or that the provider took none of it.
+func (p *Pipeline) sendRound(ctx context.Context, route, prov, model string, claimed []store.Claimed, size int, oldLine bool) (held bool, err error) {
+	batcher, hasBatch := p.Providers.Batcher(prov)
 	// One line a round says what it did, so a round that sends nothing is
 	// seen.
 	start, first := p.now(), len(claimed)
 	var sentRequests, batches int
 	defer func() {
 		slog.Info("analysis: batch round", "route", route, "claimed", first, "items", len(claimed),
-			"requests_sent", sentRequests, "batches", batches, "seconds", int(p.now().Sub(start).Seconds()))
+			"requests_sent", sentRequests, "batches", batches, "old_line", oldLine, "seconds", int(p.now().Sub(start).Seconds()))
 	}()
 	if claimed, err = p.topUp(ctx, route, claimed, min(size, p.Cfg.Batch.TopUpItems)); err != nil {
 		// What was claimed goes back now rather than waiting for its lease.
-		return errors.Join(err, p.Store.ReleaseUnsent(context.WithoutCancel(ctx), ids(claimedItems(claimed)), route, 0))
+		return false, errors.Join(err, p.Store.ReleaseUnsent(context.WithoutCancel(ctx), ids(claimedItems(claimed)), route, 0))
 	}
 	groups := p.Groups(ctx, route, claimed)
 	realtime := func() error {
@@ -362,23 +448,23 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 	}
 	if !hasBatch {
 		// No batch API configured: analyse in real time.
-		return realtime()
+		return false, realtime()
 	}
 	// While the primary's batch API keeps failing, submissions are still
 	// retried (each round) unless its circuit is open. Mixing models in bulk
 	// data hurts comparability, so only after batch.fallback_after does the
 	// backlog go to the route's fallback in real time.
 	since, down := p.downSince(prov)
-	useFallback := down && p.now().Sub(since) >= p.Cfg.Batch.FallbackAfter && p.Cfg.Routes[route].FallbackProvider != ""
+	useFallback := down && p.now().Sub(since) >= p.Cfg.Batch.FallbackAfter && !oldLine && p.Cfg.Routes[route].FallbackProvider != ""
 	if !p.Providers.Available(prov) {
 		if useFallback {
 			slog.Warn("analysis: batch provider down; using the fallback", "route", route, "provider", prov, "since", since)
-			return realtime()
+			return false, realtime()
 		}
 		p.markDown(prov)
 		slog.Warn("analysis: batch provider unavailable (circuit open); the round's items wait 5 minutes",
 			"route", route, "provider", prov, "items", len(claimed))
-		return p.Store.ReleaseUnsent(ctx, ids(flatten(groups)), route, 5*time.Minute)
+		return true, p.Store.ReleaseUnsent(ctx, ids(flatten(groups)), route, 5*time.Minute)
 	}
 
 	type pending struct {
@@ -484,9 +570,9 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 	}
 	// The platforms take turns by what each has had of the route's money
 	// today, so wherever the day's money ends, it was shared equally.
-	spent, err := p.Store.SpendByPlatform(ctx, route, p.Store.DayStart(p.now()))
+	spent, err := p.Store.SpendByPlatform(ctx, route, p.Store.DayStart(p.now()), oldLine)
 	if err != nil {
-		return giveBack(err)
+		return false, giveBack(err)
 	}
 	queue := newTurns(groups, spent)
 	for {
@@ -496,14 +582,21 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 		}
 		b, err := p.build(ctx, g, model)
 		if err != nil {
-			return giveBack(err)
+			return false, giveBack(err)
 		}
 		id := uuid.New()
 		b.req.ID = id.String()
 		est, worst := p.estimate(ctx, route, b, true)
-		allowed, err := p.Budget.AllowAt(ctx, route, est, g.priority)
+		var allowed bool
+		if oldLine {
+			var left float64
+			left, err = p.Budget.LineLeft(ctx)
+			allowed = est <= left
+		} else {
+			allowed, err = p.Budget.AllowAt(ctx, route, est, g.priority)
+		}
 		if err != nil {
-			return giveBack(err)
+			return false, giveBack(err)
 		}
 		if !allowed {
 			// Over the route's or the day's cap: this group and the ones
@@ -514,21 +607,26 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 				rest = append(rest, ids(r.items)...)
 			}
 			if err := p.Store.ReleaseUnsent(ctx, rest, route, p.Budget.Wait(route, 10*time.Minute)); err != nil {
-				return giveBack(err)
+				return false, giveBack(err)
 			}
 			for _, cid := range rest {
 				handled[cid] = true
 			}
 			ametrics.BudgetHeld.WithLabelValues(route).Add(float64(len(rest)))
-			slog.Info("analysis: batch round held by the budget", "route", route, "requests_built", len(reqs), "items_held", len(rest))
+			slog.Info("analysis: batch round held by the budget", "route", route, "requests_built", len(reqs), "items_held", len(rest), "old_line", oldLine)
+			held = true
 			break
 		}
-		p.Budget.Add(route, est)
+		if oldLine {
+			p.Budget.AddLine(est)
+		} else {
+			p.Budget.Add(route, est)
+		}
 		queue.paid(g, est)
 		row := store.RequestRow{ID: id, Route: route, Lane: core.LaneBatch, Provider: prov, Model: model,
-			ContentIDs: ids(b.items), InputHashes: b.hashes, EstCostUSD: est, EstMaxUSD: worst}
+			ContentIDs: ids(b.items), InputHashes: b.hashes, EstCostUSD: est, EstMaxUSD: worst, OldLine: oldLine}
 		if err := p.Store.StartRequest(ctx, row); err != nil {
-			return giveBack(err)
+			return false, giveBack(err)
 		}
 		for _, cid := range row.ContentIDs {
 			handled[cid] = true
@@ -536,12 +634,12 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 		reqs = append(reqs, pending{row: row, req: b.req, g: g})
 		if len(reqs) >= perBatch {
 			if done, err := send(queue.rest()); done || err != nil {
-				return err
+				return true, err
 			}
 		}
 	}
 	_, err = send(nil)
-	return err
+	return held, err
 }
 
 // pollMax is the most open batches one poll checks.

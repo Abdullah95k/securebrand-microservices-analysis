@@ -60,7 +60,7 @@ func statsCmd(args []string) error {
 		}
 		r.Shares = map[string]map[string]float64{}
 		for _, route := range []string{core.RouteComment, core.RoutePost} {
-			if r.Shares[route], err = a.Store.SpendByPlatform(ctx, route, a.Store.DayStart(time.Now())); err != nil {
+			if r.Shares[route], err = a.Store.SpendByPlatform(ctx, route, a.Store.DayStart(time.Now()), false); err != nil {
 				return err
 			}
 		}
@@ -78,6 +78,10 @@ func statsCmd(args []string) error {
 		}
 		r.NewestFirst, r.OldFirst = a.Cfg.Analysis.History.NewestFirst, a.Cfg.Analysis.History.FirstWithin
 		if r.OldWaiting, err = a.Store.OldWaiting(ctx, adapter.PlatformName); err != nil {
+			return err
+		}
+		r.OldLine = store.OldLine{DailyUSD: a.Cfg.Analysis.History.Line.DailyUSD, TotalUSD: a.Cfg.Analysis.History.Line.TotalUSD}
+		if r.OldLine.Today, r.OldLine.Spent, err = a.Store.OldLineSpend(ctx, a.Store.DayStart(time.Now())); err != nil {
 			return err
 		}
 		if e := a.Cfg.Analysis.Embed; e.Enabled {
@@ -219,6 +223,13 @@ func printOld(b *strings.Builder, r store.PlatformReport) {
 		if r.NewestFirst {
 			fmt.Fprintf(b, "  places in line of the entries queued before 00067: %s\n", backfillState(r.Backfills, store.BackfillOldOrder, "their place"))
 		}
+	}
+	switch l := r.OldLine; {
+	case l.DailyUSD > 0 && l.TotalUSD > 0:
+		fmt.Fprintf(b, "line for old text (history.line, beside the day's budget): $%.2f of $%.2f today, $%.2f of $%.2f in all, $%.2f left%s\n",
+			l.Today, l.DailyUSD, l.Spent, l.TotalUSD, max(l.TotalUSD-l.Spent, 0), pipeline.LineState(l.TotalUSD-l.Spent))
+	case l.Spent > 0:
+		fmt.Fprintf(b, "line for old text (history.line): off; it paid $%.2f in all, $%.2f of it today\n", l.Spent, l.Today)
 	}
 	if e := r.Embeds; e != nil {
 		old := "behind the new ones"

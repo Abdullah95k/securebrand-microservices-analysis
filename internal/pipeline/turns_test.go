@@ -50,7 +50,7 @@ func round(t *testing.T, e *env) map[string]float64 {
 	if err := e.p.SubmitBatches(ctx); err != nil {
 		t.Fatal(err)
 	}
-	by, err := e.s.SpendByPlatform(ctx, core.RouteComment, e.s.DayStart(time.Now()))
+	by, err := e.s.SpendByPlatform(ctx, core.RouteComment, e.s.DayStart(time.Now()), false)
 	if err != nil {
 		t.Fatal(err)
 	}

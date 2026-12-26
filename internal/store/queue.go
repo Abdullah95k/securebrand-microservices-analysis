@@ -64,6 +64,22 @@ func NoHistory(ctx context.Context) context.Context {
 	return context.WithValue(ctx, maxPriorityKey{}, core.PriorityBackground)
 }
 
+type oldOnlyKey struct{}
+
+// oldOnly marks a claim's context so it takes history alone: what the line
+// for old text pays (analysis.history.line).
+func oldOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, oldOnlyKey{}, true)
+}
+
+// minPriority is the highest priority (lowest number) a claim takes.
+func minPriority(ctx context.Context) int {
+	if only, _ := ctx.Value(oldOnlyKey{}).(bool); only {
+		return core.PriorityHistory
+	}
+	return core.PriorityUrgent
+}
+
 // maxPriority is the lowest priority (highest number) a claim takes.
 func maxPriority(ctx context.Context) int {
 	if p, ok := ctx.Value(maxPriorityKey{}).(int); ok {
@@ -368,7 +384,7 @@ func (s *Store) claimBy(ctx context.Context, col, lane, route string, keys []str
 			CROSS JOIN LATERAL (
 				SELECT content_id, route FROM analysis.analysis_queue
 				WHERE `+col+` = t.key AND route = $2 AND lane = $1 AND NOT `+itemFaultSQL+`
-				  AND not_before <= now() AND (lease_until IS NULL OR lease_until < now()) AND priority <= $7
+				  AND not_before <= now() AND (lease_until IS NULL OR lease_until < now()) AND priority BETWEEN $10 AND $7
 				  AND (priority < 3 OR $8::int >= 7 OR old_order > 0 AND `+place+` <= $8::int)
 				ORDER BY `+order+`
 				LIMIT t.room FOR UPDATE SKIP LOCKED) x
@@ -379,7 +395,7 @@ func (s *Store) claimBy(ctx context.Context, col, lane, route string, keys []str
 			RETURNING q.content_id, q.created_at, q.route, q.lane, q.priority, q.reason, q.attempts, q.enqueued_at, q.last_error)
 		SELECT content_id, created_at, route, lane, priority, reason, attempts, coalesce(last_error, '') FROM u
 		ORDER BY priority, enqueued_at, content_id`,
-		lane, route, keys, room, limit, lease.Seconds(), maxPriority(ctx), old, s.oldFrom())
+		lane, route, keys, room, limit, lease.Seconds(), maxPriority(ctx), old, s.oldFrom(), minPriority(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -523,16 +539,18 @@ type RequestRow struct {
 	// EstCostUSD is the expected cost; EstMaxUSD the worst case (the
 	// prefix missing the cache), at least EstCostUSD (0: EstCostUSD).
 	EstCostUSD, EstMaxUSD float64
+	// OldLine: paid from the line for old text, not from the day's budget.
+	OldLine bool
 }
 
 // StartRequest records a provider request and ties its queue entries to it.
 func (s *Store) StartRequest(ctx context.Context, r RequestRow) error {
 	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO analysis.provider_requests (request_id, batch_id, route, lane, provider, model,
-			items, content_ids, input_hashes, status, fallback, est_cost_usd, est_max_usd)
-			VALUES ($1, NULLIF($2,''), $3, $4, $5, $6, $7, $8, $9, 'submitted', $10, $11, $12)`,
+			items, content_ids, input_hashes, status, fallback, est_cost_usd, est_max_usd, old_line)
+			VALUES ($1, NULLIF($2,''), $3, $4, $5, $6, $7, $8, $9, 'submitted', $10, $11, $12, $13)`,
 			r.ID, r.BatchID, r.Route, r.Lane, r.Provider, r.Model, len(r.ContentIDs), r.ContentIDs, r.InputHashes, r.Fallback,
-			r.EstCostUSD, max(r.EstMaxUSD, r.EstCostUSD)); err != nil {
+			r.EstCostUSD, max(r.EstMaxUSD, r.EstCostUSD), r.OldLine); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `UPDATE analysis.analysis_queue SET request_id = $1 WHERE content_id = ANY($2) AND route = $3`,
@@ -747,14 +765,15 @@ type RouteSpend struct {
 
 // SpendByRoute is the spend since t by route: actual cost where known,
 // and requests still in flight at their expected cost (their worst case
-// alongside). Failed requests (no answer) cost nothing.
+// alongside). Failed requests (no answer) cost nothing. What the line for
+// old text paid isn't in it: that has its own amounts (OldLineSpend).
 func (s *Store) SpendByRoute(ctx context.Context, t time.Time) ([]RouteSpend, error) {
 	rows, err := s.DB.Query(ctx, `SELECT route, coalesce(sum(cost_usd), 0)::float8,
 			coalesce(sum(est_cost_usd) FILTER (WHERE cost_usd IS NULL), 0)::float8,
 			coalesce(sum(coalesce(est_max_usd, est_cost_usd)) FILTER (WHERE cost_usd IS NULL), 0)::float8,
 			count(*) FILTER (WHERE cost_usd IS NULL)
 		FROM analysis.provider_requests
-		WHERE created_at >= $1 AND status <> 'failed'
+		WHERE created_at >= $1 AND status <> 'failed' AND NOT old_line
 		GROUP BY route ORDER BY 1`, t)
 	if err != nil {
 		return nil, err
@@ -774,12 +793,13 @@ func (s *Store) SpendByRoute(ctx context.Context, t time.Time) ([]RouteSpend, er
 
 // SpendByPlatform is a route's spend since t by platform code, counted as
 // SpendByRoute counts it, for the routes whose requests carry items of one
-// platform each (comments and posts).
-func (s *Store) SpendByPlatform(ctx context.Context, route string, t time.Time) (map[string]float64, error) {
+// platform each (comments and posts). With oldLine it is what the line for
+// old text paid instead.
+func (s *Store) SpendByPlatform(ctx context.Context, route string, t time.Time, oldLine bool) (map[string]float64, error) {
 	rows, err := s.DB.Query(ctx, `SELECT split_part(content_ids[1], ':', 1), coalesce(sum(coalesce(cost_usd, est_cost_usd)), 0)::float8
 		FROM analysis.provider_requests
-		WHERE created_at >= $1 AND route = $2 AND status <> 'failed' AND cardinality(content_ids) > 0
-		GROUP BY 1`, t, route)
+		WHERE created_at >= $1 AND route = $2 AND status <> 'failed' AND old_line = $3 AND cardinality(content_ids) > 0
+		GROUP BY 1`, t, route, oldLine)
 	if err != nil {
 		return nil, err
 	}

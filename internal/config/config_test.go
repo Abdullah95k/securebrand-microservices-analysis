@@ -823,3 +823,35 @@ func TestTrackedBrands(t *testing.T) {
 		t.Error("on without a consumer group accepted")
 	}
 }
+
+// TestHistoryLine: the line for old text is off by default, takes its amounts
+// from the environment, and is refused without the order it pays in.
+func TestHistoryLine(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Analysis.History.Line.On() {
+		t.Fatalf("on by default: %+v", c.Analysis.History.Line)
+	}
+	t.Setenv("SB_ANALYSIS_ANALYSIS__HISTORY__LINE__DAILY_USD", "5")
+	t.Setenv("SB_ANALYSIS_ANALYSIS__HISTORY__LINE__TOTAL_USD", "60")
+	t.Setenv("SB_ANALYSIS_ANALYSIS__HISTORY__NEWEST_FIRST", "true")
+	if c, err = Load(""); err != nil {
+		t.Fatal(err)
+	}
+	if l := c.Analysis.History.Line; l != (HistoryLine{DailyUSD: 5, TotalUSD: 60}) || !l.On() {
+		t.Fatalf("line %+v", l)
+	}
+	if err := c.Analysis.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	c.Analysis.History.NewestFirst = false
+	if err := c.Analysis.Validate(); err == nil || !strings.Contains(err.Error(), "newest_first") {
+		t.Fatalf("a line without the order: %v", err)
+	}
+	c.Analysis.History.Line = HistoryLine{DailyUSD: -1}
+	if err := c.Analysis.Validate(); err == nil {
+		t.Fatal("a negative amount was accepted")
+	}
+}
