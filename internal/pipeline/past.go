@@ -70,7 +70,7 @@ func (p *Pipeline) takePast(ctx context.Context, ids []string) error {
 			kind = core.KindPost
 		}
 		byKind[kind] = append(byKind[kind], store.ItemResult{Item: it.Item, Route: r.Route, InputHash: r.InputHash,
-			Result: r.Result, Prov: r.Prov, Taken: &store.Taken{From: store.PastArchive, QueueRoute: it.QueueRoute}})
+			Result: r.Result, Prov: r.Prov, Taken: &store.Taken{From: store.PastArchive, QueueRoutes: it.QueueRoutes}})
 	}
 	for kind, rs := range byKind {
 		st, err := p.Store.WriteResults(ctx, rs, store.RequestOutcome{})

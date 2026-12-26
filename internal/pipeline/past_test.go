@@ -113,3 +113,33 @@ func TestPastToday(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+// TestPastWaitingTwice: a post edited before it was read, so that it waits on
+// both routes, takes its past reading once and waits on neither; the others of
+// the same step aren't held up by it.
+func TestPastWaitingTwice(t *testing.T) {
+	e := setup(t, func(c *config.Analysis) {
+		c.Past = config.AnalysisPast{Enabled: true, Apply: true, SweepEvery: time.Minute}
+	})
+	ctx := context.Background()
+	model := e.p.Cfg.Routes[core.RouteComment].Model
+	one, two := comment(1, "شبكة اسياسيل خايسة"), comment(2, "شكرا الكم")
+	e.ingest(t, one, two)
+	if _, err := e.s.DB.Exec(ctx, `INSERT INTO analysis.analysis_queue (content_id, route, created_at, thread_id, source_id, lane, priority, reason)
+		SELECT content_id, $2, created_at, thread_id, source_id, lane, priority, 'edit' FROM analysis.analysis_queue WHERE content_id = $1`,
+		one.ContentID, core.RoutePost); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.SavePast(ctx, []store.PastReading{pastReading(e, one, model, core.Result{}), pastReading(e, two, model, core.Result{})}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.p.SweepPast(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(t, `SELECT count(*) FROM analysis.analyses WHERE taken_from = 'archive' AND is_current`); n != 2 {
+		t.Errorf("%d taken, want 2", n)
+	}
+	if n := e.count(t, `SELECT count(*) FROM analysis.analysis_queue`); n != 0 {
+		t.Errorf("%d still waiting", n)
+	}
+}

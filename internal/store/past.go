@@ -147,9 +147,10 @@ func (s *Store) CountPast(ctx context.Context, ids []string, today PastToday) (p
 // entry is leased.
 type PastItem struct {
 	Item core.Item
-	// QueueRoute is the route its queue entry waits on.
-	QueueRoute string
-	Reading    PastReading
+	// QueueRoutes are the routes it waits on: both, for an item whose edit
+	// before its first reading moved it to the other one.
+	QueueRoutes []string
+	Reading     PastReading
 }
 
 // ClaimPast leases the queue entries of those of the items ids that have a
@@ -203,9 +204,13 @@ func (s *Store) ClaimPast(ctx context.Context, ids []string, today PastToday, le
 	if cs, err = s.loadClaimed(ctx, cs); err != nil {
 		return nil, err
 	}
-	out := make([]PastItem, len(cs))
-	for i, c := range cs {
-		out[i] = PastItem{Item: c.Item, QueueRoute: c.Route, Reading: past[c.Item.ContentID]}
+	var out []PastItem
+	for _, c := range cs { // in ID order
+		if n := len(out); n > 0 && out[n-1].Item.ContentID == c.Item.ContentID {
+			out[n-1].QueueRoutes = append(out[n-1].QueueRoutes, c.Route)
+			continue
+		}
+		out = append(out, PastItem{Item: c.Item, QueueRoutes: []string{c.Route}, Reading: past[c.Item.ContentID]})
 	}
 	return out, nil
 }
