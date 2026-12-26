@@ -122,6 +122,8 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
   topics         find <words, any language> | list [--status candidate|active|merged|rejected|all] [--min-seen n]
                  | approve --id t [--en --ar --parent p]
                  | rename --id t --en .. --ar .. | merge --from t --into t | reject --id t | curate | import --file f.yaml
+                 | compare [--comments 400] [--posts 100] [--days 3] [--seed 1] [--max-usd 1]: how far readings differ when the
+                 request lists the topic IDs less often (analysis.topics.schema_ids); paid calls, nothing stored; counts only
   authors        list [--all] [--limit n] | mark --key hex --as bot|human|none --by name [--note why] [--platform facebook]
                  | log [--key hex] | score
   kafka-topics   create the analysis's own Kafka topics (content.*, analysis.*), never fbs's [--partitions-cap n] [--replicas n]

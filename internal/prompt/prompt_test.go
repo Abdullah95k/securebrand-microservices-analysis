@@ -40,7 +40,7 @@ func decode(t *testing.T, s map[string]any) (map[string]any, string) {
 
 func TestSchemaIsStrict(t *testing.T) {
 	for _, kw := range []bool{false, true} {
-		s, raw := decode(t, TextSchema(tax(t), kw))
+		s, raw := decode(t, TextSchema(tax(t), kw, TopicIDsAll))
 		item := s["properties"].(map[string]any)["items"].(map[string]any)["items"].(map[string]any)
 		props := item["properties"].(map[string]any)
 		req := item["required"].([]any)
@@ -191,13 +191,44 @@ func TestParseText(t *testing.T) {
 }
 
 func TestNewTopicParents(t *testing.T) {
+	var p Problems
 	got := NewTopics([]newTopic{
 		{EN: "Electricity cuts", Parent: "services.electricity"}, // a topic: a sub-topic under it
 		{EN: "Night cuts", Parent: "services.electricity.cuts"},  // below a sub-topic: moved up
 		{EN: "Something", Parent: "nowhere.at.all"},              // unknown: other
-	}, tax(t))
+	}, tax(t), &p)
 	if len(got) != 3 || got[0].Parent != "services.electricity" || got[1].Parent != "services.electricity" || got[2].Parent != "other" {
 		t.Fatalf("parents %+v", got)
+	}
+	if p.InvalidParents != 2 {
+		t.Errorf("%d unknown parents, want 2", p.InvalidParents)
+	}
+}
+
+// TestSchemaTopicIDs: the topic IDs stand in the schema twice, once or not at
+// all; what the fields are called and need is the same.
+func TestSchemaTopicIDs(t *testing.T) {
+	enums := func(way TopicIDs) (topics, parents int) {
+		t.Helper()
+		s, _ := decode(t, TextSchema(tax(t), false, way))
+		props := s["properties"].(map[string]any)["items"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
+		topic := props["topics"].(map[string]any)["items"].(map[string]any)
+		parent := props["new_topics"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)["parent"].(map[string]any)
+		if topic["type"] != "string" || parent["type"] != "string" {
+			t.Fatalf("%s: topic %v, parent %v: want strings", way, topic, parent)
+		}
+		a, _ := topic["enum"].([]any)
+		b, _ := parent["enum"].([]any)
+		return len(a), len(b)
+	}
+	all, parents := tax(t).Len(), len(tax(t).ParentIDs())
+	for _, c := range []struct {
+		way             TopicIDs
+		topics, parents int
+	}{{TopicIDsAll, all, parents}, {TopicIDsTopics, all, 0}, {TopicIDsNone, 0, 0}} {
+		if a, b := enums(c.way); a != c.topics || b != c.parents {
+			t.Errorf("%s lists %d topics and %d parents, want %d and %d", c.way, a, b, c.topics, c.parents)
+		}
 	}
 }
 

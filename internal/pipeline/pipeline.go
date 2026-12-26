@@ -119,8 +119,9 @@ func (p *Pipeline) SetTaxonomy(t *taxonomy.Taxonomy) {
 	if cur := p.tax.Load(); cur != nil && cur.tax.Version == t.Version {
 		return
 	}
-	ts := &taxState{tax: t, textSystem: prompt.TextSystem(t), textSchema: prompt.TextSchema(t, false),
-		postSchema: prompt.TextSchema(t, true), mediaSystem: prompt.MediaSystem(t, p.MediaParts()), mediaSchema: prompt.MediaSchema(t, p.MediaParts())}
+	ids := prompt.TopicIDs(p.Cfg.Topics.SchemaIDs)
+	ts := &taxState{tax: t, textSystem: prompt.TextSystem(t), textSchema: prompt.TextSchema(t, false, ids),
+		postSchema: prompt.TextSchema(t, true, ids), mediaSystem: prompt.MediaSystem(t, p.MediaParts()), mediaSchema: prompt.MediaSchema(t, p.MediaParts())}
 	ts.textSchemaLen, ts.postSchemaLen = schemaLen(ts.textSchema), schemaLen(ts.postSchema)
 	p.tax.Store(ts)
 }
@@ -706,7 +707,7 @@ func (p *Pipeline) account(s sent, resp *provider.Response, cost float64) {
 }
 
 func (p *Pipeline) repairs(route string, pr prompt.Problems) {
-	for k, v := range map[string]int{"invalid_topic": pr.InvalidTopics, "private_person": pr.PrivatePersons,
+	for k, v := range map[string]int{"invalid_topic": pr.InvalidTopics, "invalid_parent": pr.InvalidParents, "private_person": pr.PrivatePersons,
 		"fixed_value": pr.FixedValues, "duplicate_item": pr.DuplicateItems, "unexpected_item": pr.UnexpectedItems} {
 		if v > 0 {
 			ametrics.Repairs.WithLabelValues(route, k).Add(float64(v))

@@ -349,6 +349,10 @@ dialectTrain:
 # activeDeadlineSeconds: 14400. past-topics counts the topics decided before
 # then, and brings them back with --apply; its args are
 # ["--from", "2026-11-01", "--until", "2026-12-20"].
+# topic-ids reads no ClickHouse either: it reads a few hundred recent texts in
+# several ways and counts how far the readings differ (the runbook's "A
+# shorter request"). Paid calls, at most --max-usd of the day's budget; its
+# args are ["--comments", "400", "--posts", "100", "--max-usd", "1"].
 archiveReport:
   enabled: false
   run: "1"

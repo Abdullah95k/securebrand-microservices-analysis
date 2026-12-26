@@ -569,6 +569,9 @@ type AnalysisTopics struct {
 	Dynamic         bool          `koanf:"dynamic"`
 	ApproveMinItems int           `koanf:"approve_min_items"`
 	CurateEvery     time.Duration `koanf:"curate_every"`
+	// SchemaIDs: where a text request's schema lists the topic IDs again,
+	// besides the list itself: all, topics or none (prompt.TopicIDs).
+	SchemaIDs string `koanf:"schema_ids"`
 	// Curation: provider and model of the daily check ("" provider =
 	// approve candidates on the count alone).
 	Curation Route `koanf:"curation"`
@@ -1482,6 +1485,11 @@ func (a *Analysis) Validate() error {
 	}
 	if a.Limits.MaxAttempts <= 0 {
 		errs = append(errs, errors.New("analysis.limits.max_attempts must be > 0"))
+	}
+	switch a.Topics.SchemaIDs {
+	case "all", "topics", "none":
+	default:
+		errs = append(errs, fmt.Errorf("analysis.topics.schema_ids %q is not all, topics or none", a.Topics.SchemaIDs))
 	}
 	if a.Topics.Dynamic {
 		if a.Topics.ApproveMinItems <= 0 {
