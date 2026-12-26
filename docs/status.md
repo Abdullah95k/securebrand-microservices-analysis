@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 26 December 2026, 20:38 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 26 December 2026, 21:10 (Iraq time).*
 
 ## Where it stands
 
@@ -1454,12 +1454,20 @@
   - **Why:** each topic's ID stands in every text request three times: in the list, as a topic allowed and as a parent allowed. Our code checks the answers either way.
   - **`analysis.topics.schema_ids`:** `all` (as today), `topics` (without the parents, saves about a sixth of what the list costs) or `none` (without both, about a third).
   - **First the check the platform asked for:** a Job (`archiveReport.report: topic-ids`) reads the same few hundred texts four times, twice as today and once each shorter way. It counts how far topics, moods, names and proposals differ, beside the difference between two equal readings. It costs under a dollar of the day's money, stores no reading and prints counts only. How it works: [the runbook](runbooks/analysis.md#a-shorter-request).
-  - **A topic that a client's page is built on needn't wait for enough texts:** `sb-analysis topics approve` puts it on the list at any number, and the curation leaves a person's decision alone. The platform asks the portal which topics its pages use.
+  - **A topic that a client's page is built on needn't wait for enough texts:** `sb-analysis topics approve` puts it on the list at any number, and the curation leaves a person's decision alone. The platform asked the portal (20:45): no page depends on a topic's ID, so nothing needs approving by hand, and no record of former IDs is needed for now.
 - **26 Dec, 20:23 Iraq time: our mistake: some refused names came back at 20:05.** A name refused since stayed out only if November had named it at least 3 times and nearly always as that entity. One named once or twice, or only sometimes meant, came back. That breaks the rule that refused names don't come back as accepted; how many they are, the next report counts.
   - **What it does meanwhile:** the refused word is only a hint to the AI, it links nothing by itself. Taking over November's readings publishes nothing.
   - **The change** (#204, merged 20:38 as `9ed3bb0`, sent to the master; no migration): the list's own name counts however seldom it was named. `past-readings names` counts those that came back by the mistake, and `--apply` takes them off again: off the list (the row stays, as `rejected`), and the ID away from our own readings. One that a person decided, or the portal or a client follows, stays. How it works: [the runbook](runbooks/analysis.md#past-readings), step 3.
   - **Agreed with the platform** (20:28): it keeps the copy of the databases from before 20:05 for 30 days, runs the report with the new version, and `--apply` after our word on the output. The hourly curation goes on: it can't make such a name stay (tested).
   - **Live meanwhile** (the platform's change, merged 20:22): `past_readings.apply`, `entities.auto` and `curate_every: 1h`.
 - **26 Dec, 20:28 Iraq time: the team's list holds every refused name, not only the 33** (the platform's wish: people apart from the rest, the most often named first).
-  - **The change** (in review; no migration): `sb-analysis past-readings refused --show-names` lists each one's names, its kind, how often it was named then and since, and who refused it when. It prints to a terminal only and refuses to run in a Job, so no log holds a name. `--accept <entity ID>` brings one back with its old ID; that is a person's decision, and the curation leaves it alone from then on. How it works: [the runbook](runbooks/analysis.md#past-readings), step 3.
+  - **The change** (#205, merged 20:49 as `6615579`, sent to the master; no migration): `sb-analysis past-readings refused --show-names` lists each one's names, its kind, how often it was named then and since, and who refused it when. It prints to a terminal only and refuses to run in a Job, so no log holds a name. `--accept <entity ID>` brings one back with its old ID; that is a person's decision, and the curation leaves it alone from then on. How it works: [the runbook](runbooks/analysis.md#past-readings), step 3.
   - **Not in it: why a name was refused.** The curation gives no reason, so none is stored.
+- **26 Dec, 20:58 Iraq time: the second topics count, and a gap of ours in it.** Nothing is brought back yet.
+  - **The gap:** a November reading that was taken over counted as a new use of a proposed topic. So since 20:27 the curation has been deciding on November's topics by itself. Between the two counts it approved 4 of them and merged or refused 3, which then stay as decided now. The names aren't affected in this way.
+  - **Until the fix is live** we asked the platform (21:03) to pause the topics' curation (`topics.approve_min_items: 1000000`). Proposals are still collected.
+  - **The change** (in review; no migration): only this database's own readings count as use.
+  - **Taken over so far** (20:45): 116,013 posts and 124,978 comments, none stale. 6,171 names wait for the curation.
+  - **Our advice for the owner's decision: `--min-readings 500` and `approve_min_items: 20`.** 110 of November's topics come back at once, for about $1.56 of $18 a day; the other 214 wait and come back when new texts need them. Those between 200 and 500 readings carry 1.2% of all and would cost $0.53 a day. The platform waits for the fix and one more count before it asks the owner.
+  - **Our table was easy to misread:** "approved since" shows the texts a topic has *after* it joined the list, not how often it was proposed before. Its heading says so now.
+  - **Asked by the platform: does an unused topic ever leave the list?** No, and at about 13 new topics a day that would cost about $5 a day more after a month. Next, off by default: a topic that few new texts carried for weeks rests, off the AI's list only, and comes back by itself when new texts propose it.

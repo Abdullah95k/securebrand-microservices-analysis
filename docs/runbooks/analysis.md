@@ -1524,7 +1524,7 @@ archiveReport.args: ["--from", "2026-11-01", "--until", "2026-12-20"]
 It changes nothing and prints counts only, never a topic: what was approved, merged or rejected then and what would become of it; what the texts read twice carry today where an approved topic stood; how fast the list grows; and **what the longer list costs.**
 
 - **A broad topic of another area:** split by all that stood in the text then, approved or not. `stood there then too`: only the finer topic is missing. `neither`: the two readings differ. The line `to compare` gives the same for texts without an approved topic, which is how much two readings of one text differ anyway.
-- **New topics of this database:** how many proposals, and how many topics approved since, reach 5 to 200 texts. A topic stays on the list for good, so this helps to choose `analysis.topics.approve_min_items`.
+- **New topics of this database:** how many proposals, and how many topics approved since, reach 5 to 200 texts. For a proposal those are the texts that proposed it; for an approved one most came after it joined the list, so the table doesn't say how often it was proposed before. A topic stays on the list for good, so this helps to choose `analysis.topics.approve_min_items`.
 - **What the list costs:** the whole list goes along with every request, so each topic more makes every request dearer. The table shows it for several limits of `--min-readings`, with the share of the readings that the topics back on the list carry. It uses the requests of the last 24 hours and gives the cost as a share of `--daily-usd` (18). A `?` means that no request was made in that time.
 
 Copy the analysis database, then run it with `"--apply"` added to `args` (and `"--min-readings", "20"`, the default, to choose the limit). All in one transaction, about 15 seconds as measured here (787 decisions, 600,000 of our own readings, 1.5 million past ones); proposals of new topics wait that long.
@@ -1551,7 +1551,7 @@ Copy the analysis database, then run it with `"--apply"` added to `args` (and `"
 
 ## Topics: the growing list
 
-The model proposes topics missing from the list. They are deduplicated at once (same words in English or Arabic, or a brand or person name, which becomes an `@entity` topic) and kept as candidates on the items. Once a day, candidates used by `analysis.topics.approve_min_items` items go to the curation model: synonyms are merged, names rejected, the rest approved, and a new taxonomy version is recorded.
+The model proposes topics missing from the list. They are deduplicated at once (same words in English or Arabic, or a brand or person name, which becomes an `@entity` topic) and kept as candidates on the items. Once a day, candidates used by `analysis.topics.approve_min_items` items (read by this database itself; November's readings don't count) go to the curation model: synonyms are merged, names rejected, the rest approved, and a new taxonomy version is recorded.
 - **Find a topic from words** (English or Arabic): `sb-analysis topics find "electrical cuts"`. It prints the topics, their sub-topics, the number of items and the SQL condition.
 - **Look:** `sb-analysis topics list` (candidates, most used first); `--status active|merged|rejected|all`.
 - **Decide yourself:**
