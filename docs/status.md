@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 26 December 2026, 18:10 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 26 December 2026, 18:35 (Iraq time).*
 
 ## Where it stands
 
@@ -1414,4 +1414,7 @@
 - **26 Dec, 17:40 Iraq time: the texts are the same, the names are not** (the master's count over what was read in November and again since). Of the posts read twice, 98 to 99% have the same input hash, and all comments. The mood is the same for 72 to 80% of the posts and 83 to 85% of the comments. The same entity IDs: 21 to 37% of the posts, 66 to 84% of the comments.
   - **The mood** (answer of 17:50): that is how far two readings of one text differ. A share of 100 posts can move by about 6 points from that alone, of 30 posts by 11, of 1,000 by 2. So shares from fewer than 100 posts should be shown as rough. The paid test of a second reading isn't needed any more.
   - **The names:** our list began again from the file on 23 December (57 names), and the old database's list is gone (the platform, 17:55: no copy exists). The IDs of new names are made up by the curation, so the same name can have another one now.
-  - **The change** (in review; no migration): `sb-analysis past-readings names` works the old list out from November's readings and says what would come back; `--apply` brings it back. Where a name has two IDs, the one that more readings carry stays (the platform's wish), except names a person decided, in our file, or followed by a client. The readings are taken only after that. How it works: [the runbook](runbooks/analysis.md#past-readings), step 3.
+  - **How much is missing** (the platform's second count, 18:05, over 62,695 posts read twice): 93,125 names with an ID in November, 52,069 now. By name, 30,020 have the same ID and 817 another one; that is the lower limit, as a name with an ID is stored under the list's own form and one without as it stands in the text. The mood: positive against negative directly in only 1 of 285 posts, and the totals hardly move (neutral 53.2% then, 51.3% now).
+  - **The change** (in review; no migration): `sb-analysis past-readings names` works the old list out from November's readings and says what would come back; `--apply` brings it back. The words the texts use for each name are learned from the texts read twice, without the AI. Where a name has two IDs, the one that more readings carry stays (the platform's wish), except names a person decided, in our file, or followed by a client. The readings are taken only after that. How it works: [the runbook](runbooks/analysis.md#past-readings), step 3.
+  - **How sure the learned words are** (simulated: 8,000 names, 67,000 texts read twice, one name in ten to three in ten left out by either reading): of 1,900 to 4,800 sure words none was wrong; they cover 83 to 50% of the names that have no ID now, the hints another 9 to 31%.
+  - **After the names are back** the platform sets `analysis.entities.curate_every: 1h` (its yes of 18:12; at most about $2.50 a day, estimated), and back to 6 hours once no names wait.

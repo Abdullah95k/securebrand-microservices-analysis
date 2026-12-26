@@ -11,20 +11,30 @@ import (
 )
 
 // PastEntity is an entity as readings from before this database began named
-// it: its ID then, and the names it was linked by.
+// it: its ID then, and its names: the registry's then, and the words of the
+// texts for it (LearnPast).
 type PastEntity struct {
 	ID, Type string
 	Mentions int
 	// First is when a reading first carried the ID.
 	First     time.Time
 	Spellings []PastSpelling
+	// Today is today's entity found in its place in texts read twice, with a
+	// name like its own. Unlike are those with another name: too little to
+	// say they are the same.
+	Today  string
+	Unlike []string
 }
 
-// PastSpelling is a name an entity was linked by. Of all the times it was
-// named since the first of them, All, Linked were this entity.
+// PastSpelling is a name of an entity. Of the times it was named, All,
+// Linked were this entity.
 type PastSpelling struct {
 	Text        string
 	Linked, All int
+	// learned from the texts read twice. Of those the word stands in, texts,
+	// so many name the entity: meant.
+	learned      bool
+	texts, meant int
 }
 
 // A name that was the entity nearly every time was one of its sure names
@@ -35,13 +45,19 @@ const (
 	pastSureSeen  = 3
 	pastSureShare = 0.9
 	pastHintShare = 0.2
+	// An everyday word ("كريم", "زين") mostly isn't the name where it stands:
+	// a hint at most, and not even that when it hardly ever is.
+	pastSureMeant = 0.5
+	pastHintMeant = 0.05
 )
 
 func (s PastSpelling) sure() bool {
-	return s.Linked >= pastSureSeen && float64(s.Linked) >= pastSureShare*float64(s.All)
+	return s.Linked >= pastSureSeen && float64(s.Linked) >= pastSureShare*float64(s.All) && float64(s.meant) >= pastSureMeant*float64(s.texts)
 }
 
-func (s PastSpelling) hint() bool { return float64(s.Linked) >= pastHintShare*float64(s.All) }
+func (s PastSpelling) hint() bool {
+	return float64(s.Linked) >= pastHintShare*float64(s.All) && float64(s.meant) >= pastHintMeant*float64(s.texts)
+}
 
 // PastFate is what a past entity becomes.
 type PastFate string
@@ -186,10 +202,14 @@ func claim(owners map[string][]string, name, id string) {
 	}
 }
 
-// pastSelf is today's entity that a past one unknown by its ID is, by its
-// sure names: most of the times it was named by one that today's list has,
-// that is the entity's. "" when it isn't there, or that can't be told.
+// pastSelf is today's entity that a past one unknown by its ID is: the one
+// found in its place, or by its sure names: most of the times it was named by
+// one that today's list has, that is the entity's. "" when it isn't there, or
+// that can't be told.
 func (r *Registry) pastSelf(p PastEntity, name string) string {
+	if e, ok := r.Get(p.Today); ok {
+		return e.ID
+	}
 	votes, total := map[string]int{}, 0
 	for _, s := range append(slices.Clone(p.Spellings), PastSpelling{Text: name, Linked: pastSureSeen, All: pastSureSeen}) {
 		if !s.sure() {

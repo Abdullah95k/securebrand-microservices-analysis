@@ -12,6 +12,77 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
 )
 
+// TestReadTwice: the words of the texts for November's names come from the
+// same texts' readings since; a text changed since, or one that took its
+// past reading, says nothing.
+func TestReadTwice(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	write := func(it *core.Item, es ...core.Entity) {
+		t.Helper()
+		if _, err := s.Ingest(ctx, []*core.Item{it}, plan); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.WriteResults(ctx, []ItemResult{{Item: *it, Route: core.RouteComment, InputHash: it.InputHash(), Prov: core.Provenance{Model: "haiku", AnalyzedAt: time.Now()},
+			Result: core.Result{Sentiment: "neutral", Entities: es}}}, RequestOutcome{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	then := core.Entity{ID: "korek-telecom", Name: "Korek Telecom", Type: "brand"}
+	november := func(r *PastReading) { r.Result.Entities, r.Prov.AnalyzedAt = []core.Entity{then}, at.AddDate(0, -1, 0) }
+	for i := range 4 {
+		it := comment(fmt.Sprintf("fb:comment:twice%d", i), "كورك", at, "a")
+		savePast(t, s, pastOf(it, 1, november))
+		write(it, core.Entity{Name: "كورك", Type: "brand"})
+	}
+	changed, taken, once := comment("fb:comment:changed", "قديم", at, "a"), comment("fb:comment:taken", "كورك", at, "a"), comment("fb:comment:once", "كورك", at, "a")
+	savePast(t, s, pastOf(changed, 1, november), pastOf(taken, 1, november), pastOf(once, 1, november))
+	write(comment("fb:comment:changed", "جديد", at, "a"), core.Entity{Name: "زين", Type: "brand"})
+	write(taken, then)
+	if _, err := s.DB.Exec(ctx, `UPDATE analysis.analyses SET taken_from = 'archive', taken_at = now() WHERE content_id = $1`, taken.ContentID); err != nil {
+		t.Fatal(err)
+	}
+
+	twice, err := s.ReadTwice(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(twice) != 4 || len(twice[0].Past) != 1 || twice[0].Past[0] != (entities.Named{ID: "korek-telecom", Name: "Korek Telecom", Type: "brand"}) ||
+		len(twice[0].Now) != 1 || twice[0].Text != "كورك" || twice[0].Now[0] != (entities.Named{Name: "كورك", Type: "brand"}) || !twice[0].At.Equal(at.AddDate(0, -1, 0)) {
+		t.Fatalf("%+v", twice)
+	}
+	past, err := s.PastEntities(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := s.LoadRegistry(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	since, err := s.PastSince(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	past, c := entities.LearnPast(reg, past, twice)
+	if c.Texts != 4 || c.IDs != 4 || c.Spelling != 4 {
+		t.Errorf("%+v", c)
+	}
+	if linked, err := s.RestoreEntities(ctx, entities.PlanPast(reg, past, since)); err != nil || linked != 4 {
+		t.Errorf("%d linked, %v", linked, err)
+	}
+	if reg, err = s.LoadRegistry(ctx); err != nil || reg.Link("", "كورك") != "korek-telecom" || len(reg.Find("شبكة كورك ضعيفة")) != 1 {
+		t.Errorf("the word of the texts doesn't find it: %v", err)
+	}
+	// Linked, the readings compare as the same.
+	if twice, err = s.ReadTwice(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, c = entities.LearnPast(reg, past, twice); c.Same != 4 {
+		t.Errorf("%+v", c)
+	}
+}
+
 // TestRestoreEntities: the entities of November come back from the past
 // readings: with their IDs, or as former IDs of what today's list has. What
 // was named without an ID since is linked, and a client's brand is answered
@@ -105,7 +176,7 @@ func TestRestoreEntities(t *testing.T) {
 		Result: core.Result{Sentiment: "negative", Topics: []string{"@oil-ministry"}, Entities: []core.Entity{ent("oil-ministry", "وزارة النفط", "organization")}}}}, RequestOutcome{}); err != nil {
 		t.Fatal(err)
 	}
-	restore := func() int64 {
+	restore := func() int {
 		t.Helper()
 		reg, err := s.LoadRegistry(ctx)
 		if err != nil {

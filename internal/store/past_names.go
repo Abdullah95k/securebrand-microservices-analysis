@@ -18,7 +18,8 @@ const pastMentions = `(SELECT p.analyzed_at, e->>'id' AS id, e->>'name' AS name,
 		THEN p.result->'entities' ELSE '[]' END) e)`
 
 // PastEntities are the entities the past readings carry the IDs of, with the
-// names they were linked by and how surely each name meant them.
+// registry's names for them then (a reading keeps no other name of what it
+// linked: see ReadTwice) and how surely each name meant them.
 func (s *Store) PastEntities(ctx context.Context) ([]entities.PastEntity, error) {
 	type key struct{ id, norm string }
 	type spelling struct {
@@ -107,6 +108,31 @@ func (s *Store) PastEntities(ctx context.Context) ([]entities.PastEntity, error)
 			e.Type = most(types[id])
 			out = append(out, *e)
 		}
+		return nil
+	})
+	return out, err
+}
+
+// ReadTwice are the texts that have a past reading and one of this database's
+// own, unchanged between the two, and what each of them names.
+func (s *Store) ReadTwice(ctx context.Context) ([]entities.Twice, error) {
+	rows, err := s.DB.Query(ctx, `SELECT p.analyzed_at, coalesce(c.text, ''), coalesce(p.result->'entities', '[]'), coalesce((
+			SELECT jsonb_agg(jsonb_build_object('id', coalesce(m.entity_id, ''), 'name', m.name, 'type', m.entity_type))
+			FROM analysis.entity_mentions m WHERE m.created_at = a.created_at AND m.content_id = a.content_id AND m.version = a.version), '[]')
+		FROM analysis.past_readings p
+		JOIN analysis.content_index i ON i.content_id = p.content_id AND i.analyzed_hash = p.input_hash
+		JOIN analysis.analyses a ON a.created_at = i.created_at AND a.content_id = i.content_id AND a.is_current AND a.taken_from IS NULL AND NOT a.refused
+		JOIN analysis.content_items c ON c.created_at = i.created_at AND c.content_id = i.content_id`)
+	if err != nil {
+		return nil, err
+	}
+	var out []entities.Twice
+	var at time.Time
+	var text string
+	var past, now []entities.Named
+	_, err = pgx.ForEachRow(rows, []any{&at, &text, &past, &now}, func() error {
+		out = append(out, entities.Twice{At: at, Text: text, Past: past, Now: now})
+		past, now = nil, nil
 		return nil
 	})
 	return out, err
@@ -216,28 +242,32 @@ func (s *Store) NamedSince(ctx context.Context, since entities.PastSince, steps 
 // database's readings named without an ID until now is linked to them, as
 // when a candidate is decided. A step done already changes nothing. It
 // returns how many mentions were linked.
-func (s *Store) RestoreEntities(ctx context.Context, steps []entities.PastStep) (int64, error) {
-	var linked int64
+func (s *Store) RestoreEntities(ctx context.Context, steps []entities.PastStep) (int, error) {
+	linked := 0
 	for part := range slices.Chunk(steps, 50) {
-		var n int64
+		var l pastLinks
 		err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-			n = 0
+			l = pastLinks{}
 			if err := lockRegistry(ctx, tx); err != nil {
 				return err
 			}
 			for _, st := range part {
-				m, err := restoreEntity(ctx, tx, st)
-				if err != nil {
+				if err := restoreEntity(ctx, tx, st, &l); err != nil {
 					return fmt.Errorf("an entity of the past: %w", err)
 				}
-				n += m
 			}
-			return nil
+			// The items' topics once for all of them: by one entity at a time
+			// the whole table of readings would be read for each.
+			_, err := tx.Exec(ctx, `UPDATE analysis.analyses a SET topics = analysis.topics_replace(coalesce(a.topics, '{}') || m.tags, NULL, NULL)
+				FROM (SELECT at, id, array_agg(DISTINCT '@' || entity) AS tags FROM unnest($1::timestamptz[], $2::text[], $3::text[]) AS v(at, id, entity)
+					WHERE id NOT LIKE 'media:%' GROUP BY 1, 2) m
+				WHERE a.created_at = m.at AND a.content_id = m.id AND a.is_current AND NOT coalesce(a.topics, '{}') @> m.tags`, l.at, l.items, l.ids)
+			return err
 		})
 		if err != nil {
 			return linked, err
 		}
-		linked += n
+		linked += len(l.items)
 	}
 	return linked, pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		if err := lockRegistry(ctx, tx); err != nil {
@@ -247,21 +277,27 @@ func (s *Store) RestoreEntities(ctx context.Context, steps []entities.PastStep) 
 	})
 }
 
-func restoreEntity(ctx context.Context, tx pgx.Tx, st entities.PastStep) (int64, error) {
+// pastLinks are the mentions linked: of which item, to which entity.
+type pastLinks struct {
+	at         []time.Time
+	items, ids []string
+}
+
+func restoreEntity(ctx context.Context, tx pgx.Tx, st entities.PastStep, l *pastLinks) error {
 	p := st.Past
 	sure := st.Sure
 	switch st.Fate {
 	case entities.PastPrivate, entities.PastRefused:
-		return 0, nil
+		return nil
 	case entities.PastNew:
 		tag, err := tx.Exec(ctx, `INSERT INTO analysis.entities (entity_id, name, name_ar, type, public_figure, created_at)
 			VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6) ON CONFLICT DO NOTHING`, p.ID, st.Name, st.NameAR, p.Type, p.Type == "person_public", p.First)
 		if err != nil {
-			return 0, err
+			return err
 		}
 		if tag.RowsAffected() == 0 {
 			// Made meanwhile, or put aside by hand: that stands.
-			return 0, nil
+			return nil
 		}
 		sure = append(slices.Clone(sure), st.Name)
 		if st.NameAR != "" {
@@ -272,23 +308,23 @@ func restoreEntity(ctx context.Context, tx pgx.Tx, st entities.PastStep) (int64,
 			SELECT $1, name, name_ar, type, public_figure, 'merged', entity_id, $3 FROM analysis.entities WHERE entity_id = $2 AND status = 'active'
 			ON CONFLICT DO NOTHING`, p.ID, st.Into, p.First)
 		if err != nil {
-			return 0, err
+			return err
 		}
 		if tag.RowsAffected() == 0 {
-			return 0, nil
+			return nil
 		}
 	case entities.PastBack:
 		tag, err := tx.Exec(ctx, `INSERT INTO analysis.entities (entity_id, name, name_ar, type, public_figure, created_at)
 			SELECT $1, name, name_ar, type, public_figure, $3 FROM analysis.entities WHERE entity_id = $2 AND status = 'active'
 			ON CONFLICT DO NOTHING`, p.ID, st.From, p.First)
 		if err != nil {
-			return 0, err
+			return err
 		}
 		if tag.RowsAffected() == 0 {
-			return 0, nil
+			return nil
 		}
 		if err := mergeEntity(ctx, tx, st.From, p.ID); err != nil {
-			return 0, err
+			return err
 		}
 	}
 	for i, names := range [][]string{sure, st.Hints} {
@@ -300,18 +336,18 @@ func restoreEntity(ctx context.Context, tx pgx.Tx, st entities.PastStep) (int64,
 				SELECT $1, $2, $3, 'archive', $4 WHERE EXISTS (SELECT 1 FROM analysis.entities WHERE entity_id = $2 AND status = 'active')
 					AND NOT EXISTS (SELECT 1 FROM analysis.entity_aliases WHERE alias_norm = $1 AND entity_id <> $2)
 				ON CONFLICT DO NOTHING`, norm, st.Into, name, i == 1); err != nil {
-				return 0, err
+				return err
 			}
 		}
 	}
 	if st.Fate == entities.PastFormer {
 		// One more former ID: the portal's brands of it are answered again.
 		if err := answerBrandsOf(ctx, tx, st.Into); err != nil {
-			return 0, err
+			return err
 		}
 	}
 	if len(sure) == 0 {
-		return 0, nil
+		return nil
 	}
 	// Candidates of its names are decided by this, and earlier mentions of
 	// them linked.
@@ -323,19 +359,23 @@ func restoreEntity(ctx context.Context, tx pgx.Tx, st entities.PastStep) (int64,
 			resolved_by = 'archive', resolved_at = now()
 		FROM analysis.entity_aliases a WHERE c.norm = ANY($1) AND c.status = 'pending' AND a.alias_norm = c.norm AND a.entity_id = $2 AND NOT a.ambiguous`,
 		norms, st.Into, st.Fate == entities.PastNew); err != nil {
-		return 0, err
+		return err
 	}
-	var n int64
-	err := tx.QueryRow(ctx, `WITH linked AS (
+	rows, err := tx.Query(ctx, `WITH linked AS (
 			UPDATE analysis.entity_mentions SET entity_id = $1 WHERE entity_id IS NULL AND analysis.ar_normalize(lower(name)) = ANY(ARRAY(
 				SELECT analysis.ar_normalize(lower(a.alias)) FROM analysis.entity_aliases a WHERE a.alias_norm = ANY($2) AND a.entity_id = $1 AND NOT a.ambiguous))
 			RETURNING created_at, content_id, day),
-		topics AS (
-			UPDATE analysis.analyses a SET topics = analysis.topics_replace(coalesce(a.topics, '{}') || ('@' || $1), NULL, NULL)
-			FROM (SELECT DISTINCT created_at, content_id FROM linked WHERE content_id NOT LIKE 'media:%') m
-			WHERE a.created_at = m.created_at AND a.content_id = m.content_id AND a.is_current AND NOT coalesce(a.topics, '{}') @> ARRAY['@' || $1]),
 		dirty AS (
 			INSERT INTO analysis.rollup_dirty (day) SELECT DISTINCT day FROM linked ON CONFLICT (day) DO UPDATE SET marked_at = now())
-		SELECT count(*) FROM linked`, st.Into, norms).Scan(&n)
-	return n, err
+		SELECT created_at, content_id FROM linked`, st.Into, norms)
+	if err != nil {
+		return err
+	}
+	var at time.Time
+	var item string
+	_, err = pgx.ForEachRow(rows, []any{&at, &item}, func() error {
+		l.at, l.items, l.ids = append(l.at, at), append(l.items, item), append(l.ids, st.Into)
+		return nil
+	})
+	return err
 }

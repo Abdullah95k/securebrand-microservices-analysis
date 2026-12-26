@@ -69,6 +69,11 @@ func pastNames(ctx context.Context, w io.Writer, st *store.Store, apply bool) er
 	if err != nil {
 		return err
 	}
+	twice, err := st.ReadTwice(ctx)
+	if err != nil {
+		return err
+	}
+	past, cmpd := entities.LearnPast(reg, past, twice)
 	since, err := st.PastSince(ctx)
 	if err != nil {
 		return err
@@ -113,6 +118,13 @@ func pastNames(ctx context.Context, w io.Writer, st *store.Store, apply bool) er
 		n := cmp.Or(fates[f.fate], &sum{})
 		o.printf("  %6d entities, %9d and %9d times: %s\n", n.ids, n.past, n.since, f.says)
 	}
+	o.printf("texts read twice, then and since: %d, naming %d IDs then\n", cmpd.Texts, cmpd.IDs)
+	o.printf("  %6d named by the same ID since, %d by another ID of the same, %d without an ID, by a name that is theirs\n", cmpd.Same, cmpd.OtherID, cmpd.Spelling)
+	o.printf("  %6d perhaps: something else of the sort stands there; %d not named since\n", cmpd.Perhaps, cmpd.NotNamed)
+	o.printf("  of %d names since: %d where nothing of the sort was named then (%d with an ID), %d where something else was\n", cmpd.Now, cmpd.NowNew, cmpd.NowNewID, cmpd.NowPerhaps)
+	o.printf("  %6d of today's entities stand where one of those did, under an unlike name: left apart\n", cmpd.Unlike)
+	o.printf("  spellings learned from them: %d sure ones, from 3 texts or more each, and %d hints, from 2 or more; %d found in one text only are left out\n", cmpd.Sure, cmpd.Hints, cmpd.Once)
+	o.printf("  %d everyday words among them, that mostly aren't the name where they stand: a hint at most\n", cmpd.Everyday)
 	o.printf("spellings to add: %d sure ones, and %d as a hint only (of %d entities, named %d and %d times); %d not, as another entity has them today\n",
 		sure, hints, hinted.ids, hinted.past, hinted.since, taken)
 	if o.err != nil || !apply {

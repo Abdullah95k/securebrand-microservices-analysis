@@ -1470,7 +1470,7 @@ archiveReport.activeDeadlineSeconds: "14400"
 
 **2. `analysis.past_readings.enabled: true`** only counts: every `sweep_every` (30 minutes) it goes through all that waits, and `sb_analysis_past_readings_waiting{kind,reading}` says for how many there is a reading to take (`same`), one of another text (`changed`), one with other questions or another model (`other`), or none.
 
-**3. Bring the names back, before anything is taken.** Our list of brands, people and places began again from the file on 23 December, and the curation gives an ID to at most 100 new names a run. So most names of November's readings aren't on it, or have another ID (the platform's count of 26 Dec: only 21 to 37% of the posts read twice name the same IDs). The readings themselves say which names November knew:
+**3. Bring the names back, before anything is taken.** Our list of brands, people and places began again from the file on 23 December, and the curation gives an ID to at most 100 new names a run. So most names of November's readings aren't on it: on the same posts the readings since then carry 44% fewer names with an ID (the platform's count of 26 Dec). The readings themselves say which entities November knew:
 
 ```bash
 kubectl exec deploy/<release>-analysis -- sb-analysis past-readings names
@@ -1481,10 +1481,16 @@ It changes nothing and prints counts only, never a name: per group how many enti
 - **Not known today:** it comes back with its ID and its names. `created_at` is when November first had it, and its names' source is `archive`.
 - **Known today by another ID:** the ID that more readings carry stays, the other becomes a former ID (`status` `merged`). Our own readings since get the ID that stays; the platform's stored ones keep what they had. Today's ID always stays when a person decided it, it is in our file, the portal or a client follows it, or a person of the team page is it.
 - **Left out:** private people, and names refused since. November's own refusals aren't known any more: such a name goes through the curation again.
-- **Which spellings:** one that was this entity at least 9 of 10 times (and 3 times or more) links by itself again; one that was it at least 1 in 5 times is only a hint to the AI. One that another entity has today isn't added.
+- **The words of the texts.** A reading keeps only the list's own name of what it linked ("Korek Telecom"), never the word that stood there. So the words are learned from the texts read twice, without the AI: where November's reading has one entity and the reading since has one name in its place, that name is its spelling.
+  - From 3 texts or more, and at least 9 of 10 times that entity: a sure name, which links by itself again.
+  - From 2 texts or more, and at least 1 of 5 times: only a hint to the AI, which decides from the text. From one text only: left out.
+  - An everyday word (`زين` is a company and also "good") is a hint at most: it is the name in fewer than half of the texts it stands in. Under 1 in 20 it is left out.
+  - One that another entity has today isn't added.
+- **What has no spelling yet** comes back with its English name. The curation adds the words as the texts bring them.
 - **Our own readings since** that name one of them without an ID get it, and the names' open candidates are closed.
-- **Again:** a second run finds them known and changes nothing.
-- **Measured here:** with 1.5 million readings and 8,000 entities the counts take 5 seconds and 60 MB, bringing them back 45 seconds, in steps of 50 entities.
+- **The report also compares** the two readings of the texts read twice: how many of November's IDs are named by the same ID since, by another one, by a word without an ID, or not at all. `Left apart`: an entity of today that stands where one of November's did under quite another name. That isn't enough to merge them.
+- **Again:** a second run finds them known, and adds what more texts read twice have taught since.
+- **Measured here** (1.5 million readings, 8,000 entities, 67,000 texts read twice): reading takes 5 s, learning and planning 2 s, bringing 8,000 entities back 40 s (278,000 names linked), with 156 MB of memory. It works in steps of 50 entities, so a stopped run can simply be started again.
 
 **4. `analysis.past_readings.apply: true`** takes them: right after an item comes in, and on each sweep for those that waited already. `sb_analysis_past_readings_total{kind,outcome}` counts them (`taken`; `stale`: changed or read meanwhile).
 
