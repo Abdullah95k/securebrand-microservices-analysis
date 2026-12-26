@@ -50,6 +50,8 @@ var (
 	AnalysisQueueAge     = analysisGaugeVec("queue_oldest_seconds", "Age of the oldest queued item by lane and route.", "lane", "route")
 	AnalysisSpentToday   = analysisGauge("spent_today_usd", "Spend today (analysis.timezone), actual where known, estimated in flight.")
 	AnalysisBudgetUSD    = analysisGauge("budget_daily_usd", "Daily budget (0 = none).")
+	AnalysisOldLineToday = analysisGauge("old_line_today_usd", "Spend today of the line for old text (analysis.history.line), which isn't in spent_today_usd.")
+	AnalysisOldLineLeft  = analysisGauge("old_line_left_usd", "What is left of the total of the line for old text (0: spent, or off).")
 	AnalysisBudgetPaused = analysisGauge("budget_paused", "1 while the daily budget holds paid work back (urgent items too unless analysis.budget.urgent_exempt).")
 	AnalysisBudgetHeld   = analysisCounter("budget_held_items_total", "Batch items a round claimed and gave back because the route's or the day's cap was reached.", "route")
 	AnalysisOpenBatches  = analysisGauge("open_batches", "Provider batches in progress.")

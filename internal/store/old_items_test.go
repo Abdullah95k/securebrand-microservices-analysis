@@ -392,3 +392,44 @@ func TestOldItemsMigration(t *testing.T) {
 		t.Errorf("%d invalid indexes", n)
 	}
 }
+
+// TestClaimOldStep: a round of the line for old text takes one step of the
+// order alone, and its top-ups nothing but old items, though a new post of the
+// same page waits too.
+func TestClaimOldStep(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	s.NewestFirst, s.OldFirst = true, 30*24*time.Hour
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, days := range []int{10, 20, 90} {
+		if _, err := s.Ingest(ctx, []*core.Item{oldPost(fmt.Sprintf("fb:post:%d", days), now.Add(-time.Duration(days)*24*time.Hour))}, historyPlan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Ingest(ctx, []*core.Item{oldPost("fb:post:new", now)}, historyPlan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(ctx, `UPDATE analysis.analysis_queue SET priority = $1 WHERE content_id = 'fb:post:new'`, core.PriorityNormal); err != nil {
+		t.Fatal(err)
+	}
+	for step, want := range map[int][]string{1: {"fb:post:10", "fb:post:20"}, 2: nil, 4: {"fb:post:90"}, OldSteps: nil} {
+		_, cs, err := s.ClaimOldStep(ctx, core.RouteComment, step, 10, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := claimedIDs(cs)
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("step %d: %v, want %v", step, got, want)
+		}
+		freeAll(t, s)
+	}
+	only, _, err := s.ClaimOldStep(ctx, core.RouteComment, 1, 1, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, err := s.ClaimPages(only, core.LaneBatch, core.RouteComment, []string{"fb:page:1"}, []int{10}, 10, time.Minute, core.OldPost)
+	if got := claimedIDs(cs); err != nil || !slices.Equal(got, []string{"fb:post:20"}) {
+		t.Fatalf("topped up with %v (%v), want the other old post of the month alone", got, err)
+	}
+}

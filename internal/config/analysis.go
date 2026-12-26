@@ -743,7 +743,25 @@ type AnalysisHistory struct {
 	// Either way it stays behind everything else and within BudgetShare.
 	NewestFirst bool          `koanf:"newest_first"`
 	FirstWithin time.Duration `koanf:"first_within"`
+	// Line is money of its own for old text, beside the day's budget.
+	Line HistoryLine `koanf:"line"`
 }
+
+// HistoryLine pays old posts and comments (text only) from money of their
+// own, which counts against no cap of the budget: at most DailyUSD a day
+// and TotalUSD in all, since the line was first used. While it is on, old
+// text is paid from it alone and the day's budget is left to everything
+// else. Once the total is spent it stops by itself, and old text goes on
+// within history.budget_share as before; a higher total goes on where it
+// stopped. On when both are above 0; needs newest_first, whose order it
+// follows.
+type HistoryLine struct {
+	DailyUSD float64 `koanf:"daily_usd"`
+	TotalUSD float64 `koanf:"total_usd"`
+}
+
+// On reports whether the line has money at all.
+func (l HistoryLine) On() bool { return l.DailyUSD > 0 && l.TotalUSD > 0 }
 
 // AnalysisComments: which comments are analysed.
 type AnalysisComments struct {
@@ -1199,6 +1217,11 @@ func (a *Analysis) Validate() error {
 	if h := a.History; h.After < 0 || h.FirstWithin < 0 || h.BudgetShare <= 0 || h.BudgetShare > 1 {
 		errs = append(errs, fmt.Errorf("analysis.history: after %v and first_within %v must be >= 0 and budget_share %v above 0 and at most 1",
 			h.After, h.FirstWithin, h.BudgetShare))
+	}
+	if l := a.History.Line; l.DailyUSD < 0 || l.TotalUSD < 0 {
+		errs = append(errs, fmt.Errorf("analysis.history.line: daily_usd %v and total_usd %v must be >= 0", l.DailyUSD, l.TotalUSD))
+	} else if l.On() && !a.History.NewestFirst {
+		errs = append(errs, errors.New("analysis.history.line needs analysis.history.newest_first: it pays old text in that order"))
 	}
 	if a.Media.MonitoredWait < 0 {
 		errs = append(errs, errors.New("analysis.media.monitored_wait must be >= 0"))

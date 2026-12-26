@@ -150,6 +150,7 @@ func TestStatsRequestsAndUrgentSetup(t *testing.T) {
 	r.LeftOut = map[string]int64{"tiktok": 12, "facebook": 340}
 	r.NewestFirst, r.OldFirst = true, 720*time.Hour
 	r.OldWaiting = map[string]store.OldWaiting{"tiktok": {Posts: 3, Sample: 40, Comments: 80, First: 21}, "facebook": {Posts: 1, Unknown: 7}}
+	r.OldLine = store.OldLine{DailyUSD: 5, TotalUSD: 60, Today: 1.25, Spent: 21.5}
 	r.Embeds = &store.EmbedsWaiting{New: 5, Old: 900, SkipOld: true}
 	// The queue by tries: two fresh, one back after an error, one after an
 	// invalid answer, one on its third try.
@@ -200,6 +201,7 @@ func TestStatsRequestsAndUrgentSetup(t *testing.T) {
 			"  facebook: 1 posts, 0 comments of the sample, 0 other comments, 7 without a place in line yet; 0 of all these published in the last 30 days\n" +
 			"  tiktok: 3 posts, 40 comments of the sample, 80 other comments; 21 of all these published in the last 30 days\n" +
 			"  places in line of the entries queued before 00067: not started yet\n",
+		"line for old text (history.line, beside the day's budget): $1.25 of $5.00 today, $21.50 of $60.00 in all, $38.50 left\n",
 		"waiting for an embedding: 5 new, 900 old (left out for now (embed.skip_old), kept in the queue)",
 		"queue now, comment route, by tries counted: 2 none, 2 one, 0 two, 1 three or more; 1 last failed on their own answer (sent alone)",
 		"  came back because: batch request errored: Overloaded (#) 1, invalid: not JSON 1, no result in batch 1",
@@ -244,6 +246,22 @@ func TestWaited(t *testing.T) {
 	for d, want := range map[time.Duration]string{0: "0 min", 59 * time.Minute: "59 min", 90 * time.Minute: "1.5 h", 30 * time.Hour: "30.0 h"} {
 		if got := waited(d); got != want {
 			t.Errorf("waited(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+// TestStatsOldLine: the line for old text says when its total is spent, and
+// what it paid once it is off; never used, nothing.
+func TestStatsOldLine(t *testing.T) {
+	for want, l := range map[string]store.OldLine{
+		"$0.00 left: all of it is spent, so old text is paid from the day's budget again": {DailyUSD: 5, TotalUSD: 60, Spent: 60.01},
+		"line for old text (history.line): off; it paid $12.00 in all, $3.00 of it today": {Spent: 12, Today: 3},
+		"": {DailyUSD: 5},
+	} {
+		var b strings.Builder
+		printOld(&b, store.PlatformReport{OldLine: l})
+		if out := b.String(); !strings.Contains(out, want) || want == "" && out != "" {
+			t.Errorf("%+v: %q, want %q", l, out, want)
 		}
 	}
 }

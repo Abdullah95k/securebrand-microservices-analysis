@@ -54,15 +54,43 @@ func (s *Store) commentShare() float64 {
 // part to the others. A step is claimed only once the ones before it have too
 // few left to fill the limit.
 func (s *Store) claimOld(ctx context.Context, lane, route string, codes []string, limit int, lease time.Duration) ([]Claimed, error) {
+	return s.claimSteps(ctx, s.oldSteps(), lane, route, codes, limit, lease)
+}
+
+// OldSteps is how many steps the order of the old items has (claimOld).
+const OldSteps = anyOld
+
+// ClaimOldStep leases up to limit of the route's batch-lane history of one
+// step of that order, 1 (first) to OldSteps, and nothing else. The context it
+// returns narrows the round's top-ups to history as well.
+func (s *Store) ClaimOldStep(ctx context.Context, route string, step, limit int, lease time.Duration) (context.Context, []Claimed, error) {
+	ctx = oldOnly(ctx)
+	codes, err := s.queuePlatforms(ctx, core.LaneBatch, route)
+	if err != nil || len(codes) == 0 {
+		return ctx, nil, err
+	}
+	cs, err := s.claimSteps(ctx, s.oldSteps()[step-1:step], core.LaneBatch, route, codes, limit, lease)
+	return ctx, cs, err
+}
+
+// oldStep is a step of the order of old items: a place (core.OldPost to
+// core.OldComment, core.OldUnknown) and when its items were published.
+type oldStep struct {
+	order       int
+	since, till time.Time
+}
+
+func (s *Store) oldSteps() []oldStep {
 	from, always := s.oldFrom(), time.Now().AddDate(100, 0, 0)
-	steps := []struct {
-		order       int
-		since, till time.Time
-	}{
+	return []oldStep{
 		{core.OldPost, from, always}, {core.OldSample, from, always}, {core.OldComment, from, always},
 		{core.OldPost, time.Time{}, from}, {core.OldSample, time.Time{}, from}, {core.OldComment, time.Time{}, from},
 		{core.OldUnknown, time.Time{}, always},
 	}
+}
+
+// claimSteps is claimOld for the given steps.
+func (s *Store) claimSteps(ctx context.Context, steps []oldStep, lane, route string, codes []string, limit int, lease time.Duration) ([]Claimed, error) {
 	var out []Claimed
 	for _, step := range steps {
 		rest := limit - len(out)
@@ -104,6 +132,16 @@ func (s *Store) claimOld(ctx context.Context, lane, route string, codes []string
 		return nil, nil
 	}
 	return s.loadClaimed(ctx, out)
+}
+
+// OldLineSpend is what the line for old text (analysis.history.line) has
+// paid since day and in all, counted as SpendByRoute counts: from the
+// requests themselves, so a restart or a new day loses nothing.
+func (s *Store) OldLineSpend(ctx context.Context, day time.Time) (today, total float64, err error) {
+	err = s.DB.QueryRow(ctx, `SELECT coalesce(sum(coalesce(cost_usd, est_cost_usd)) FILTER (WHERE created_at >= $1), 0)::float8,
+			coalesce(sum(coalesce(cost_usd, est_cost_usd)), 0)::float8
+		FROM analysis.provider_requests WHERE old_line AND status <> 'failed'`, day).Scan(&today, &total)
+	return today, total, err
 }
 
 // OldWaiting are a platform's old posts and comments not sent yet, by kind;

@@ -145,6 +145,13 @@ Credentials come from the platform's secrets (`platform-credentials`, `ai-provid
   2. then the old comments of the 1-in-10 sample, also those that are read for another reason too: the sample is the fair base for percentages;
   3. then the other old comments (a post's top ones, those of hot accounts, those naming a brand).
   - **The last 30 days come first** (`analysis.history.first_within`, 720h): all three steps for what was published in them, then all three for what is older. `0`: no such first part.
+- **A line of its own for old text** (`analysis.history.line`, off by default; needs `history.newest_first`): money for old posts and comments beside the day's budget. `daily_usd` is the most it pays a day, `total_usd` the most in all; both must be above 0.
+  - **While it has money,** old text is paid from it alone, in the order above, and the day's budget is left to everything else. The line counts against no cap, so a day may cost `budget.daily_usd` and `history.line.daily_usd` together. Once the day's amount is spent, old text waits for the next day.
+  - **It stops by itself** when the total is spent (less than 5 cents left). Old text then goes on within `history.budget_share`, as without the line. A higher `total_usd` goes on where it stopped: it is the total since the line was first used, not of a new round.
+  - **The total is counted from the requests** the line paid (`provider_requests.old_line`, migration 00068), so a restart, a new day or switching it off and on loses nothing.
+  - With `budget.spread` its day opens hour by hour like the caps. It uses batch prices only: while the batch API is down it waits, and never goes to the fallback model.
+  - Text only: old posts' pictures and videos stay within the media routes' caps, and embeddings within theirs.
+  - **To look:** `sb-analysis stats` ("line for old text": today, in all, left), `sb_analysis_old_line_today_usd` and `sb_analysis_old_line_left_usd`. "Spend today" and `sb_analysis_spent_today_usd` don't include it.
   - In each step the newest published go first, and the platforms take turns, one item each. Old items stay behind everything else and within `budget_share`.
   - A request is still filled up with its thread's other comments, or its page's other short posts, but not with old ones whose step hasn't come.
   - **What waited before this** (migration 00067) gets its place in line once the switch is on, 10,000 entries every 2 seconds: about 10 minutes for 2 million. Until then those entries come last. `sb-analysis stats` shows how far it is.
