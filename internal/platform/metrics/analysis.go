@@ -63,6 +63,7 @@ var (
 	// Readings from before this database began (analysis.past_readings).
 	AnalysisPastTaken         = analysisCounter("past_readings_total", "Posts and comments that waited for the AI and had a past reading of the same input, by kind (post, comment) and outcome (taken: stored without a request; stale: changed or read meanwhile).", "kind", "outcome")
 	AnalysisPastWaiting       = analysisGaugeVec("past_readings_waiting", "At the last sweep, the posts and comments that wait to be read for the first time, by kind and by the past reading held for them (same: it can be taken; changed: of another text; other: with other questions or another model; none).", "kind", "reading")
+	AnalysisTopics            = analysisGaugeVec("topics", "Topics by state (listed: on the list that every request carries; resting: off it until enough new texts propose them; little_used: listed ones that few texts carried, which analysis.topics.rest would take off).", "state")
 	AnalysisCandidatesWaiting = analysisGaugeVec("candidates_waiting", "Names (entities) and topics that were seen often enough and wait for the curation to decide them, by list.", "list")
 
 	// Media.

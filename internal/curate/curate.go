@@ -48,8 +48,9 @@ func allowed(ctx context.Context, allow func(context.Context, string, float64) (
 }
 
 // Run checks the candidates used by at least approve_min_items items and
-// applies the decisions. One approved before this database began (source
-// "archive") joins the list once that many items proposed it since, unasked.
+// applies the decisions. One that was on a list before (it rests, or was
+// approved before this database began) joins it once that many items proposed
+// it since, unasked.
 // Without a curation provider, candidates are approved on the count alone
 // (their names were already deduplicated). A configured provider that is down
 // defers the check to the next run.
@@ -62,12 +63,12 @@ func (c *Curator) Run(ctx context.Context) (string, error) {
 	if len(rows) > maxPerRun {
 		rows = rows[:maxPerRun]
 	}
-	// A topic approved before this database began only waited to be needed
-	// again: nobody is asked twice.
+	// A topic that was on a list before only waited to be needed again:
+	// nobody is asked twice.
 	var ds []store.TopicDecision
 	var ask []store.TopicRow
 	for _, r := range rows {
-		if c.Cfg.Curation.Provider == "" || r.Source == store.PastArchive {
+		if c.Cfg.Curation.Provider == "" || r.Known {
 			ds = append(ds, store.TopicDecision{ID: r.ID, Action: "approve"})
 		} else {
 			ask = append(ask, r)

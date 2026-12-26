@@ -50,6 +50,7 @@ func TestPlanPast(t *testing.T) {
 		decided("eco.water", Active),
 		decided("eco.roads", Active),
 		decided("eco.gone", Active),
+		decided("eco.rests", Active),
 		decided("eco.proposed", Active),
 		decided("eco.nameless", Active, named("refused since")),
 		decided("lost.child", Active),
@@ -71,6 +72,7 @@ func TestPlanPast(t *testing.T) {
 		decided("eco.streets", Active, named("roads")),
 		decided("eco.streets.holes", Candidate), // it has a sub-topic: stays
 		decided("eco.gone", Rejected),
+		decided("eco.rests", Candidate, func(d *Decided) { d.Rests = true }), // too few texts carried it: only new ones bring it back
 		decided("eco.proposed", Candidate, func(d *Decided) { d.Seen = 2 }),
 		decided("eco.queue", Candidate, named("queues"), func(d *Decided) { d.Seen = 1 }),
 		decided("eco.no", Rejected, named("refused since")),
@@ -91,7 +93,7 @@ func TestPlanPast(t *testing.T) {
 	}
 	want := map[string]string{
 		"eco.fuel": "active  12", "eco.fuel.queues": "active  32", "eco.same": fmt.Sprint("- ", PastSame), "eco.prices": "active  14",
-		"eco.water": "merged eco.h2o 3", "eco.roads": "merged eco.streets 100", "eco.gone": fmt.Sprint("- ", PastSince), "eco.proposed": "active  3",
+		"eco.water": "merged eco.h2o 3", "eco.roads": "merged eco.streets 100", "eco.gone": fmt.Sprint("- ", PastSince), "eco.rests": fmt.Sprint("- ", PastSince), "eco.proposed": "active  3",
 		"eco.nameless": "rejected  0", "lost.child": fmt.Sprint("- ", PastApart),
 		"eco.petrol": "merged eco.fuel 0", "eco.petrols": "merged eco.fuel 0", "eco.toroads": "merged eco.streets 0", "eco.tofile": "merged eco.jobs 0",
 		"eco.nowhere": fmt.Sprint("- ", PastApart), "eco.togossip": "rejected  0", "eco.gossip": "rejected  0", "eco.liked": fmt.Sprint("- ", PastSince),

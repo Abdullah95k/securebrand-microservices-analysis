@@ -19,11 +19,14 @@ import (
 // topicsCmd reviews and edits the dynamic topic list.
 func topicsCmd(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("topics: want find, list, approve, rename, merge, reject, curate, import or compare")
+		return fmt.Errorf("topics: want find, list, approve, rename, merge, reject, curate, import, compare or rest")
 	}
 	sub, args := args[0], args[1:]
 	if sub == "compare" {
 		return topicsCompareCmd(args)
+	}
+	if sub == "rest" {
+		return topicsRestCmd(args)
 	}
 	fs := flag.NewFlagSet("topics "+sub, flag.ExitOnError)
 	status := fs.String("status", "candidate", "list: candidate, active, merged, rejected or all")

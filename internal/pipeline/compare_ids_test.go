@@ -103,7 +103,7 @@ func TestTopicIDsTrial(t *testing.T) {
 	}
 	for _, d := range pipeline.TrialDiffs(texts, 3) {
 		want := 0.0
-		if strings.HasPrefix(d.Field, "topics") {
+		if strings.HasPrefix(d.Field, "topics") || strings.HasSuffix(d.Field, "in common") {
 			want = 1
 		}
 		if d.Texts != 4 || d.Noise != 0 || d.Way != want || d.Above() != (want > 0) {
@@ -188,5 +188,38 @@ func TestTrialDiffs(t *testing.T) {
 	some := append([]pipeline.TrialText{{Results: []*core.Result{r("neutral"), nil, r("neutral")}}}, other[0])
 	if d := mood(some); d.Texts != 1 || d.Above() {
 		t.Errorf("%+v, want one text and no verdict", d)
+	}
+}
+
+// TestTrialDiffsTopics: one topic more makes the lists differ; "in common"
+// asks whether two readings share any.
+func TestTrialDiffsTopics(t *testing.T) {
+	r := func(topics ...string) *core.Result { return &core.Result{Topics: topics} }
+	usual := r("services.water", "economy")
+	for _, tc := range []struct {
+		name                          string
+		way                           *core.Result
+		topics, none, areas, noneArea float64
+	}{
+		{"the same in another order", r("economy", "services.water"), 0, 0, 0, 0},
+		{"one more", r("services.water", "economy", "politics"), 1, 0, 1, 0},
+		{"others of the same areas", r("services.roads", "economy.jobs"), 1, 1, 0, 0},
+		{"something else", r("politics"), 1, 1, 1, 1},
+		{"none", r(), 1, 1, 1, 1},
+	} {
+		got := map[string]float64{}
+		for _, d := range pipeline.TrialDiffs([]pipeline.TrialText{{Results: []*core.Result{usual, usual, tc.way}}}, 2) {
+			got[d.Field] = d.Way
+		}
+		for field, want := range map[string]float64{"topics": tc.topics, "no topic in common": tc.none, "topics' areas": tc.areas, "no area in common": tc.noneArea} {
+			if g, ok := got[field]; !ok || g != want {
+				t.Errorf("%s, %s: %v, want %v", tc.name, field, g, want)
+			}
+		}
+	}
+	for _, d := range pipeline.TrialDiffs([]pipeline.TrialText{{Results: []*core.Result{r(), r(), r()}}}, 2) {
+		if d.Way != 0 {
+			t.Errorf("no topic in any: %s %v, want 0", d.Field, d.Way)
+		}
 	}
 }

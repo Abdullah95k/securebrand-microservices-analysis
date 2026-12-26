@@ -1566,6 +1566,25 @@ The model proposes topics missing from the list. They are deduplicated at once (
 - **Import a new taxonomy file** (topics added or renamed; nothing is deleted): `sb-analysis topics import --file taxonomy.v2.yaml`.
 - **Turn the growth off:** `analysis.topics.dynamic: false` (the file becomes a fixed list again).
 
+- **How long the list is:** `sb_analysis_topics{state}`: `listed`, `resting` (off it until new texts propose them, November's waiting ones among them) and `little_used` (below).
+
+### Topics that rest
+
+Every topic on the list makes every request dearer, used or not (about 1.4 cents a day each at $18 a day). **`analysis.topics.rest`** (off) takes those that few texts carry off the list until new texts need them:
+
+```yaml
+analysis.topics.rest.apply: false     # only count them
+analysis.topics.rest.after: 504h      # 3 weeks
+analysis.topics.rest.min_share: 0.0001 # 1 in 10,000
+```
+
+- **Which:** once a day, those that stand in fewer than `min_share` of all texts, pictures and videos read within `after`. It is a share, so it stays right when more or less is read, and none rests for a time in which nothing was read. November's readings don't count.
+- **Never:** a topic of the taxonomy file, one that a person decided on, one that joined the list within `after`, or one with a sub-topic on the list. To keep one for good: `sb-analysis topics approve --id …`.
+- **What changes:** only the list that the AI gets. The name, the ID and the stored readings stay, and nothing is published: for ClickHouse and the portal the topic is as active as before. New texts about it get the broad topic above it.
+- **It comes back** by itself, without asking the model, once `approve_min_items` new texts propose it. Those texts carry its ID already. A sub-topic brings the one above it along.
+- **Look first:** `sb-analysis topics rest [--days 21]`, or the Job (`archiveReport.report: topics-rest`, `args: []`). It shows for several limits how many topics would rest and how often they were used; counts only, it changes nothing.
+- **To undo:** `sb-analysis topics approve --id …` for one (it then never rests again). `apply: false` stops it; what rests comes back as described.
+
 ### A shorter request
 
 The whole topic list goes along with every text request, so each topic costs money every day. Each topic's ID stands in a request up to three times: in the list, in the answer's schema as a topic allowed, and there again as a parent allowed for a proposal. `analysis.topics.schema_ids` says how much of the schema's part stays:
@@ -1588,7 +1607,8 @@ archiveReport.args: ["--comments", "400", "--posts", "100", "--max-usd", "1"]
 - **It changes nothing:** no reading is stored or published. It prints counts only, never a text, a topic or a name.
 - **The first table:** what each way gave (topics, proposals), what our code had to drop, and what it cost. `fixed part` is the measured size of what goes along with every request: the smaller it is, the more a way saves.
 - **The other tables:** how often the readings differ, by topics, mood, names and so on. `the two` is how often two readings the same way differ (the noise), `this way` how often the shorter way differs from those two. **`ABOVE THE NOISE`** means that the difference is larger than chance explains.
-- **One line above the noise out of 36 can be chance** (about one in 40 is, for equal ways). Run it again with `"--seed", "2"`, which draws other texts: a real difference shows again.
+- **`topics` counts any difference:** one topic more or less is one. `no topic in common` is the stricter count: the two readings share none. The areas have the same two lines.
+- **One line above the noise out of 44 can be chance** (about one in 40 is, for equal ways). Run it again with `"--seed", "2"`, which draws other texts: a real difference shows again.
 - **Then set** `analysis.topics.schema_ids`. The first requests after the change write the prompt's cache once more (a few cents). To go back: `all`.
 
 ## Bots: flagged authors

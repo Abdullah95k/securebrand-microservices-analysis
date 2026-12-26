@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 26 December 2026, 21:10 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 26 December 2026, 21:20 (Iraq time).*
 
 ## Where it stands
 
@@ -1466,8 +1466,16 @@
 - **26 Dec, 20:58 Iraq time: the second topics count, and a gap of ours in it.** Nothing is brought back yet.
   - **The gap:** a November reading that was taken over counted as a new use of a proposed topic. So since 20:27 the curation has been deciding on November's topics by itself. Between the two counts it approved 4 of them and merged or refused 3, which then stay as decided now. The names aren't affected in this way.
   - **Until the fix is live** we asked the platform (21:03) to pause the topics' curation (`topics.approve_min_items: 1000000`). Proposals are still collected.
-  - **The change** (in review; no migration): only this database's own readings count as use.
+  - **The change** ([pull request #206](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/206), merged 21:14 as `a97bdd7`; no migration): only this database's own readings count as use.
   - **Taken over so far** (20:45): 116,013 posts and 124,978 comments, none stale. 6,171 names wait for the curation.
   - **Our advice for the owner's decision: `--min-readings 500` and `approve_min_items: 20`.** 110 of November's topics come back at once, for about $1.56 of $18 a day; the other 214 wait and come back when new texts need them. Those between 200 and 500 readings carry 1.2% of all and would cost $0.53 a day. The platform waits for the fix and one more count before it asks the owner.
   - **Our table was easy to misread:** "approved since" shows the texts a topic has *after* it joined the list, not how often it was proposed before. Its heading says so now.
   - **Asked by the platform: does an unused topic ever leave the list?** No, and at about 13 new topics a day that would cost about $5 a day more after a month. Next, off by default: a topic that few new texts carried for weeks rests, off the AI's list only, and comes back by itself when new texts propose it.
+- **26 Dec, 21:10 to 21:20 Iraq time: three answers to the platform, and topics that rest.**
+  - **The face models are compared tonight** instead of tomorrow night, as the owner asked how to go faster. It starts about 21:35 and its figures come between 02:00 and 03:00. The live model stays; the owner sees the figures first.
+  - **Names: none came back wrongly.** The count of 21:07 finds 33 names that were refused since (they stay off) and 0 that came back although they were refused. So the names step needs no second run and no fresh database copy.
+  - **A shorter request: not yet.** The Job read 398 comments and 100 long posts four times each, for $0.27.
+    - `none` is out: topics differ by 16 points more than between two equal readings (margin 11), and 9 topics came back that aren't on the list.
+    - `topics` stays within the noise, but topics (+5.7) and names (+5.3) both lean the same way. A larger second run follows once November's topics are back, as the list is longer then. It would save about 2 to 3% of the day's money.
+  - **How steady one reading is** (two readings of the same comment, same setting): all topics the same in 59 of 100, the areas in 72, the mood in 89. One topic more or less counts as different. The totals hardly move: 534 and 519 topics. This isn't accuracy, which hasn't been measured. The next run also counts how often two readings share no topic at all.
+  - **Topics that rest** (`analysis.topics.rest`, off by default; in review; migration 00073, one column added; [runbook](runbooks/analysis.md)): a topic that fewer than 1 in 10,000 of the texts read in three weeks carried leaves the list that goes along with every request, and comes back by itself when new texts propose it. Its name, ID and readings stay, and nothing is published. Topics of the file, topics a person decided on, and those with a sub-topic on the list never rest. `sb-analysis topics rest` counts first. It can't act before about mid-January, as a topic must have been on the list for three weeks.

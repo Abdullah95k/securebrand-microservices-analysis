@@ -42,6 +42,7 @@ var (
 	PastTaken         = metrics.AnalysisPastTaken
 	PastWaiting       = metrics.AnalysisPastWaiting
 	CandidatesWaiting = metrics.AnalysisCandidatesWaiting
+	Topics            = metrics.AnalysisTopics
 	Screenshots       = metrics.AnalysisScreenshots
 	NewsCards         = metrics.AnalysisNewsCards
 	MediaAtRisk       = metrics.AnalysisMediaAtRisk

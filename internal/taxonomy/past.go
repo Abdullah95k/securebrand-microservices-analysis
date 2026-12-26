@@ -26,6 +26,8 @@ type Decided struct {
 	ByHand bool
 	// Seen is how often a candidate was proposed.
 	Seen int
+	// Rests: a candidate that was on the list and too few texts carried.
+	Rests bool
 }
 
 // Build makes a taxonomy of the listed topics, in their order. A topic whose
@@ -164,7 +166,7 @@ func PlanPast(then, now []Decided, owner map[string]string, uses map[string]int,
 	for _, d := range order {
 		p.Past = append(p.Past, PastTopic{Decided: d, To: d.Status, Uses: total[d.ID]})
 		t := &p.Past[len(p.Past)-1]
-		if n := p.now[d.ID]; n != nil && n.Status != Candidate {
+		if n := p.now[d.ID]; n != nil && (n.Status != Candidate || n.Rests) {
 			t.To, t.Why = "", PastSince
 			if n.Status == d.Status {
 				t.Why = PastSame

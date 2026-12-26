@@ -9,7 +9,7 @@
 //	sb-analysis replay-failed [--route r]
 //	sb-analysis agent-role --client c --name "Client" --role sb_agent_c --password-file f
 //	sb-analysis rollups recompute --day 2026-11-01
-//	sb-analysis topics find <words> | list | approve | rename | merge | reject | curate | import
+//	sb-analysis topics find <words> | list | approve | rename | merge | reject | curate | import | rest
 //	sb-analysis authors list | mark --key k --as bot|human|none --by name [--note why] | log | score
 //	sb-analysis kafka-topics [--partitions-cap n] [--replicas n]
 //	sb-analysis erasures list | apply --request id --yes-delete
@@ -124,6 +124,7 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
                  | rename --id t --en .. --ar .. | merge --from t --into t | reject --id t | curate | import --file f.yaml
                  | compare [--comments 400] [--posts 100] [--days 3] [--seed 1] [--max-usd 1]: how far readings differ when the
                  request lists the topic IDs less often (analysis.topics.schema_ids); paid calls, nothing stored; counts only
+                 | rest [--days 21]: how many topics few texts carry (analysis.topics.rest would take them off the list); counts only
   authors        list [--all] [--limit n] | mark --key hex --as bot|human|none --by name [--note why] [--platform facebook]
                  | log [--key hex] | score
   kafka-topics   create the analysis's own Kafka topics (content.*, analysis.*), never fbs's [--partitions-cap n] [--replicas n]

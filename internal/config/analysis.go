@@ -571,10 +571,23 @@ type AnalysisTopics struct {
 	CurateEvery     time.Duration `koanf:"curate_every"`
 	// SchemaIDs: where a text request's schema lists the topic IDs again,
 	// besides the list itself: all, topics or none (prompt.TopicIDs).
-	SchemaIDs string `koanf:"schema_ids"`
+	SchemaIDs string     `koanf:"schema_ids"`
+	Rest      TopicsRest `koanf:"rest"`
 	// Curation: provider and model of the daily check ("" provider =
 	// approve candidates on the count alone).
 	Curation Route `koanf:"curation"`
+}
+
+// TopicsRest takes the topics that few texts carry off the list, which every
+// request pays for, until enough new texts propose them. Counted once a day.
+type TopicsRest struct {
+	// Apply: false only counts them (sb_analysis_topics).
+	Apply bool `koanf:"apply"`
+	// After is how long a topic must have been on the list, and the time
+	// whose readings are counted.
+	After time.Duration `koanf:"after"`
+	// MinShare: a topic in fewer than this share of what was read rests.
+	MinShare float64 `koanf:"min_share"`
 }
 
 // AnalysisEntities configures the automatic growth of the entity
@@ -1494,6 +1507,9 @@ func (a *Analysis) Validate() error {
 	if a.Topics.Dynamic {
 		if a.Topics.ApproveMinItems <= 0 {
 			errs = append(errs, errors.New("analysis.topics.approve_min_items must be > 0"))
+		}
+		if r := a.Topics.Rest; r.After < 24*time.Hour || r.MinShare <= 0 || r.MinShare >= 0.01 {
+			errs = append(errs, errors.New("analysis.topics.rest: after must be at least 24h, min_share above 0 and below 0.01"))
 		}
 		if c := a.Topics.Curation; c.Provider != "" {
 			if _, ok := a.Providers[c.Provider]; !ok {
