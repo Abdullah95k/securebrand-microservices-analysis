@@ -171,7 +171,8 @@ func (s *Store) PlatformCounts(ctx context.Context, since time.Time, recent time
 	}
 	queries := []q{
 		{`SELECT platform, count(*) FROM analysis.content_items WHERE first_seen_at >= $1 GROUP BY 1`, func(p string, n []int64) { get(p).Ingested = n[0] }, false, 1},
-		{`SELECT platform, count(*), count(*) FILTER (WHERE refused) FROM analysis.analyses WHERE analyzed_at >= $1 GROUP BY 1`,
+		{`SELECT platform, count(*), count(*) FILTER (WHERE refused) FROM analysis.analyses
+			WHERE analyzed_at >= $1 AND (is_current OR purpose = 'audit') GROUP BY 1`,
 			func(p string, n []int64) { get(p).Analysed, get(p).Refused = n[0], n[1] }, false, 2},
 		{`SELECT split_part(content_id, ':', 1), count(*),
 				coalesce(greatest(extract(epoch FROM now() - min(enqueued_at) FILTER (WHERE request_id IS NULL)), 0), 0)::bigint,

@@ -180,6 +180,14 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 			return false, true, dequeue(w, it.ContentID, r.Route, req)
 		}
 	}
+	if it.ReadReason == core.ReadSample {
+		// It may have climbed into its post's top since it was claimed. Asked
+		// once its row is locked: RankComments leaves a locked one alone.
+		if err := tx.QueryRow(ctx, `SELECT coalesce(max(read_reason), $3) FROM analysis.content_items WHERE created_at = $1 AND content_id = $2`,
+			it.CreatedAt, it.ContentID, it.ReadReason).Scan(&it.ReadReason); err != nil {
+			return false, false, err
+		}
+	}
 	res, err := json.Marshal(r.Result)
 	if err != nil {
 		return false, false, err
@@ -483,8 +491,8 @@ func orDefault(s, d string) string {
 // publishCurrent publishes an item's current analysis on
 // analysis.result.v1, in the contract's format with the contract's IDs and
 // envelope.version, as if it had just been analysed: no AI call. It serves
-// adopted items, and items republished under an erased account's
-// replacement ID (D-098). It reports false when the item has no current
+// adopted items, items republished under an erased account's replacement ID
+// (D-098), and comments of the sample now among their post's top ones. It reports false when the item has no current
 // analysis.
 func publishCurrent(ctx context.Context, tx pgx.Tx, it *core.Item) (bool, error) {
 	var res []byte

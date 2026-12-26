@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -135,17 +136,20 @@ func (s *Store) UpsertCommentCounts(ctx context.Context, counts []core.CommentCo
 type RankRun struct {
 	// Posts ranked; held comments stored to be read (Read, by platform
 	// and reason: top, or brand or hot when that now applies too); sample
-	// comments still waiting that moved up to top (Raised).
+	// comments still waiting that moved up to top (Raised), and those read
+	// already whose results went out again with that reason (Resent).
 	Posts  int
 	Read   map[string]map[string]int
 	Raised int
+	Resent int
 }
 
 // RankComments ranks the comments of up to posts posts on the work list:
 // each post's top comments by score (at least minScore; ties by content
 // ID). A held comment among them is stored and queued to be read with
 // reason top (through Ingest, with plan); a sample comment among them
-// still waiting in the queue moves up to normal priority and reason top.
+// still waiting in the queue moves up to normal priority and reason top, and
+// one read already is published again with that reason (resendAsTop).
 // The posts' work-list rows go once read; if storing fails they are put
 // back.
 func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts int, plan Planner) (RankRun, error) {
@@ -209,11 +213,13 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 		if len(raise) > 0 {
 			// Sample comments still waiting: read as top, ahead of the
 			// sample (an old one stays history, behind everything).
-			tag, err := tx.Exec(ctx, `WITH c AS (
-					UPDATE analysis.content_items c SET read_reason = 'top'
-					FROM analysis.content_index i
-					WHERE i.content_id = ANY($1) AND i.state = 'queued' AND c.created_at = i.created_at
-					  AND c.content_id = i.content_id AND c.read_reason = 'sample'
+			// One whose result is being written now is left to resendAsTop.
+			tag, err := tx.Exec(ctx, `WITH i AS (
+					SELECT content_id, created_at FROM analysis.content_index
+					WHERE content_id = ANY($1) AND state = 'queued' FOR UPDATE SKIP LOCKED),
+				c AS (
+					UPDATE analysis.content_items c SET read_reason = 'top' FROM i
+					WHERE c.created_at = i.created_at AND c.content_id = i.content_id AND c.read_reason = 'sample'
 					RETURNING c.content_id)
 				UPDATE analysis.analysis_queue q SET priority = $2 FROM c
 				WHERE q.content_id = c.content_id AND q.priority = $3`, raise, core.PriorityNormal, core.PriorityBackground)
@@ -228,19 +234,76 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 		return run, err
 	}
 	run.Posts = len(ids)
+	// again puts the posts back on the work list: ranked on the next pass.
+	again := func(err error) error {
+		if _, perr := s.DB.Exec(ctx, `INSERT INTO analysis.comment_rank_todo (post_id) SELECT unnest($1::text[])
+			ON CONFLICT (post_id) DO NOTHING`, ids); perr != nil {
+			err = errors.Join(err, fmt.Errorf("work list not restored: %w", perr))
+		}
+		return err
+	}
 	for _, group := range groupByPlatform(held) {
 		st, err := s.Ingest(ctx, group, plan)
 		if err != nil {
-			// Ranked again on the next pass.
-			if _, perr := s.DB.Exec(ctx, `INSERT INTO analysis.comment_rank_todo (post_id) SELECT unnest($1::text[])
-				ON CONFLICT (post_id) DO NOTHING`, ids); perr != nil {
-				err = errors.Join(err, fmt.Errorf("work list not restored: %w", perr))
-			}
-			return run, err
+			return run, again(err)
 		}
 		run.Read[group[0].Platform] = st.Reads
 	}
+	for part := range slices.Chunk(raise, resendAtOnce) {
+		n, err := s.resendAsTop(ctx, part)
+		run.Resent += n
+		if err != nil {
+			return run, again(err)
+		}
+	}
 	return run, nil
+}
+
+// resendAtOnce is how many top comments resendAsTop looks at in one
+// transaction, which keeps those it sends again locked meanwhile.
+const resendAtOnce = 500
+
+// resendAsTop gives the comments of the sample among ids, all now among
+// their post's top ones, the reason top although they have been read, and
+// publishes their results once more with it, under a higher version and
+// without an AI call (contracts v1.19.1): whoever scales the sample to all
+// comments would otherwise count one of the most liked for ten. The post of
+// a comment whose result is being written meanwhile is ranked again.
+func (s *Store) resendAsTop(ctx context.Context, ids []string) (int, error) {
+	n := 0
+	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `WITH i AS (
+				SELECT i.content_id, i.created_at FROM analysis.content_index i
+				JOIN analysis.content_items c ON c.created_at = i.created_at AND c.content_id = i.content_id
+				WHERE i.content_id = ANY($1) AND i.state = 'analyzed' AND c.read_reason = 'sample'
+				FOR UPDATE OF i SKIP LOCKED)
+			UPDATE analysis.content_items c SET read_reason = 'top' FROM i
+			WHERE c.created_at = i.created_at AND c.content_id = i.content_id AND c.read_reason = 'sample'
+			RETURNING c.created_at, c.content_id`, ids)
+		if err != nil {
+			return err
+		}
+		keys, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (k itemKey, err error) {
+			return k, row.Scan(&k.createdAt, &k.contentID)
+		})
+		if err != nil {
+			return err
+		}
+		n = len(keys)
+		if _, err := republishItems(ctx, tx, keys); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO analysis.comment_rank_todo (post_id)
+			SELECT DISTINCT r.post_id FROM analysis.content_index i
+			JOIN analysis.content_items c ON c.created_at = i.created_at AND c.content_id = i.content_id AND c.read_reason = 'sample'
+			JOIN analysis.comment_ranks r ON r.content_id = i.content_id
+			WHERE i.content_id = ANY($1) AND i.state IN ('queued', 'analyzed') ON CONFLICT (post_id) DO NOTHING`, ids)
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("sample comments now among the top, sent again: %w", err)
+	}
+	return n, nil
 }
 
 // groupByPlatform splits items by platform, in first-seen order.

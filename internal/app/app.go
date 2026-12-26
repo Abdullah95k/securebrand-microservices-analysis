@@ -225,10 +225,10 @@ func (a *App) RankComments(ctx context.Context) error {
 			return nil
 		}
 	}
-	var posts, read, raised int
+	var posts, read, raised, resent int
 	for range rankPasses {
 		run, err := a.Store.RankComments(ctx, c.AlwaysTop, c.TopMinScore, rankPosts, a.Pipeline.Plan)
-		posts, raised = posts+run.Posts, raised+run.Raised
+		posts, raised, resent = posts+run.Posts, raised+run.Raised, resent+run.Resent
 		for platform, reasons := range run.Read {
 			for reason, n := range reasons {
 				read += n
@@ -244,8 +244,8 @@ func (a *App) RankComments(ctx context.Context) error {
 			break
 		}
 	}
-	if read > 0 || raised > 0 {
-		slog.Info("analysis: comments ranked", "posts", posts, "read", read, "sample_raised", raised)
+	if read > 0 || raised > 0 || resent > 0 {
+		slog.Info("analysis: comments ranked", "posts", posts, "read", read, "sample_raised", raised, "sample_sent_again", resent)
 	}
 	return nil
 }
