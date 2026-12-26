@@ -221,7 +221,7 @@ func TestSpeechCompare(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := c.Analysis.Media.Video.Compare
-	if d.Enabled || d.Videos != 30 || d.StopAfter != 72*time.Hour || d.Timeout != 20*time.Minute || d.SplitSeconds != 0 {
+	if d.Enabled || d.Videos != 30 || d.PerAccount != 2 || d.StopAfter != 72*time.Hour || d.Timeout != 20*time.Minute || d.SplitSeconds != 0 {
 		t.Fatalf("defaults %+v", d)
 	}
 	own := Provider{Kind: "openai_compat", BaseURL: "http://model:8000/v1", TranscribeModel: "own/speech", Timeout: 20 * time.Minute}
@@ -237,6 +237,7 @@ func TestSpeechCompare(t *testing.T) {
 		"with nothing":    func(v *VideoConfig, _ *Provider) { v.STTProvider = "" },
 		"no videos":       func(v *VideoConfig, _ *Provider) { v.Compare.Videos = 0 },
 		"too many":        func(v *VideoConfig, _ *Provider) { v.Compare.Videos = 101 },
+		"no account":      func(v *VideoConfig, _ *Provider) { v.Compare.PerAccount = 0 },
 		"no end":          func(v *VideoConfig, _ *Provider) { v.Compare.StopAfter = 0 },
 		"too long pieces": func(v *VideoConfig, _ *Provider) { v.Compare.SplitSeconds = 36 },
 		"too long a call": func(v *VideoConfig, p *Provider) { v.Compare.Timeout, p.Timeout = time.Hour, time.Hour },

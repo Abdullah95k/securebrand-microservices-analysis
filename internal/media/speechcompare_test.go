@@ -26,7 +26,7 @@ func speechWorker(t *testing.T, edit func(*config.SpeechCompareConfig)) (st *sto
 	st, w, today, objs = setupWith(t, func(a *config.Analysis) {
 		a.Providers["fake"] = config.Provider{TranscribeModel: "today-speech"}
 		a.Providers["new"] = config.Provider{Kind: "openai_compat", BaseURL: "http://new:8000/v1", TranscribeModel: newSpeech}
-		a.Media.Video.Compare = config.SpeechCompareConfig{Enabled: true, Provider: "new", Videos: 30, StopAfter: 72 * time.Hour, Timeout: time.Minute}
+		a.Media.Video.Compare = config.SpeechCompareConfig{Enabled: true, Provider: "new", Videos: 30, PerAccount: 2, StopAfter: 72 * time.Hour, Timeout: time.Minute}
 		if edit != nil {
 			edit(&a.Media.Video.Compare)
 		}
@@ -157,6 +157,25 @@ func TestWhichVideosTheSecondSpeechModelHears(t *testing.T) {
 		watch(t, st, w, objs, fmt.Sprint(i+1), v.account, v.file)
 		if n := len(heardBoth(t, st)); n != v.done {
 			t.Fatalf("after video %d: %d compared, want %d", i+1, n, v.done)
+		}
+	}
+}
+
+// With per_account at 3 a comparison that runs already takes a third video of
+// an account, and no fourth.
+func TestMoreVideosOfAnAccount(t *testing.T) {
+	st, w, _, _, objs := speechWorker(t, nil)
+	for i, want := range []int{1, 2, 2} {
+		watch(t, st, w, objs, fmt.Sprint(i+1), "fb:page:1", clip(t, 4, i+1, false))
+		if n := len(heardBoth(t, st)); n != want {
+			t.Fatalf("after video %d: %d compared, want %d", i+1, n, want)
+		}
+	}
+	w.Cfg.Video.Compare.PerAccount = 3
+	for i, want := range []int{3, 3} {
+		watch(t, st, w, objs, fmt.Sprint(i+4), "fb:page:1", clip(t, 4, i+4, false))
+		if n := len(heardBoth(t, st)); n != want {
+			t.Fatalf("with 3 an account, after video %d: %d compared, want %d", i+4, n, want)
 		}
 	}
 }

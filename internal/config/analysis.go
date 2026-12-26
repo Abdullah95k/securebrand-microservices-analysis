@@ -1070,6 +1070,10 @@ type SpeechCompareConfig struct {
 	// runs from the first video compared.
 	Videos    int           `koanf:"videos"`
 	StopAfter time.Duration `koanf:"stop_after"`
+	// PerAccount: at most this many videos of an account, compared or
+	// failed. More fill the test sooner where few accounts bring most of
+	// the videos, and make it say less about all the others.
+	PerAccount int `koanf:"per_account"`
 	// Timeout is the most one video may take.
 	Timeout time.Duration `koanf:"timeout"`
 }
@@ -1392,9 +1396,9 @@ func (a *Analysis) Validate() error {
 		case p.Timeout < c.Timeout:
 			errs = append(errs, fmt.Errorf("analysis.providers.%s.timeout must be at least analysis.media.video.compare.timeout", c.Provider))
 		}
-		if c.Videos < 1 || c.Videos > 100 || c.StopAfter <= 0 || c.StopAfter > 30*24*time.Hour || c.Timeout <= 0 || c.Timeout > 30*time.Minute ||
+		if c.Videos < 1 || c.Videos > 100 || c.PerAccount < 1 || c.StopAfter <= 0 || c.StopAfter > 30*24*time.Hour || c.Timeout <= 0 || c.Timeout > 30*time.Minute ||
 			c.SplitSeconds != 0 && (c.SplitSeconds < 20 || c.SplitSeconds > 35) {
-			errs = append(errs, errors.New("analysis.media.video.compare needs videos from 1 to 100, stop_after over 0 and at most 720h, timeout over 0 and at most 30m, and split_seconds 0 or from 20 to 35 when enabled"))
+			errs = append(errs, errors.New("analysis.media.video.compare needs videos from 1 to 100, per_account at least 1, stop_after over 0 and at most 720h, timeout over 0 and at most 30m, and split_seconds 0 or from 20 to 35 when enabled"))
 		}
 	}
 	if b := a.Media.Batch; b.Enabled && (b.MaxRequests < 1 || b.MaxRequests > 10000 || b.MaxBytes < 1<<20 || b.MaxBytes > 200<<20 ||

@@ -18,8 +18,6 @@ import (
 // Which videos a second speech model hears too (analysis.media.video.compare;
 // the master, 22 December 2026).
 const (
-	// speechPerAccount: at most this many videos of an account.
-	speechPerAccount = 2
 	// speechLongest: a person listens to every one of them.
 	speechLongest = 3 * time.Minute
 	// SpeechWaiting: with more of the new posts' videos waiting than this,
@@ -101,7 +99,7 @@ func (w *Worker) secondHearing(ctx context.Context, j core.MediaJob, h heard) (o
 		return "over", nil
 	case waiting > SpeechWaiting:
 		return "behind", nil
-	case st.OfAccount >= speechPerAccount:
+	case st.OfAccount >= c.PerAccount:
 		return "account_full", nil
 	}
 	loud, err := speech.LoudBackground(ctx, w.Cfg.Video.FFmpeg, h.sound)

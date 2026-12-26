@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 26 December 2026, 14:28 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 26 December 2026, 16:58 (Iraq time).*
 
 ## Where it stands
 
@@ -1387,3 +1387,11 @@
   - **What it could have done:** at the later switch of the speech model, Whisper would have gone on writing every transcript, and nothing would have said so. The faces weren't hit: they worked as soon as they were turned on (25 Dec).
   - **The fix** (#194, in review): the checksum covers the whole config file, so no setting can be forgotten. CI makes nine changes one by one and expects a new checksum for each; with the old chart five of them gave none.
   - **CI failed once on it, in a test of the face suggestions** that this change doesn't touch: it found 49 pairs and wanted at least 50 of 60. The search index is approximate, and the test's made-up people are all equally unlike each other, which gives it nothing to follow. The test searches exactly now and wants all 60. **The live service isn't affected:** with 2,000 made-up faces spread like real ones, the index found all 1,000 pairs, four times out of four.
+- **26 Dec, 14:39 Iraq time: #194 is merged** (`ca010e9`). From that version on every changed setting restarts the workers. The master puts it in on 27 December at about 23:45, in place of `0cb9843`.
+- **26 Dec, 14:43 Iraq time: the speech check runs** (the master). At 14:40, 25 minutes after the restart: 5 of 30 videos, none failed. A minute of sound took the Cohere model 9 seconds (slowest 17) and Whisper 21 (slowest 35). The Cohere server has used 1.0 GB of its 5 at most.
+- **26 Dec, 16:50 Iraq time: it has slowed down: 6 of 30, one new video in two hours** (the master). Of the videos looked at in 160 minutes, 17 were left out because their account had its two already, and 15 because old posts' videos waited (cured in #193). The 6 are from 4 accounts, so only two accounts were full, and those two brought all 17.
+  - **Videos that Whisper has already read can't be used** (the master's question): once we acknowledge a file, all four collectors delete it, within 10 minutes at the latest. The 72 hours are only for files we haven't acknowledged.
+  - **The change** (#195, in review): `analysis.media.video.compare.per_account`, 2 by default. The master sets 5 tonight. `report` prints the most from one account; `score` says how the accounts went, and whether the decision still holds without the one that counts most for it.
+  - **What to expect:** about 20 to 25 videos by the morning of 27 December, not surely 30. With 20 one model needs 15 for a clear answer. The page can be read then; later videos get new numbers.
+- **26 Dec, 16:54 Iraq time: at 130,000 TikTok commenters' pictures an hour most would never be checked for faces.** They wait for the daily cap only until about an hour before their file's deadline (72 hours); then they are acknowledged unchecked, and the file is deleted. In 72 hours the cap lets through about 1.2 million at most (400,000 a day, 200,000 after 27 December, 23:50), which is 8 to 9 hours at that pace. No post, comment, name or picture of a post is lost. The master has the sum, and was asked for two counts before it changes the cap.
+  - **Measured here:** with a million of them waiting, a worker finds its next file in 0.03 seconds on average, 0.15 at most.

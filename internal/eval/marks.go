@@ -53,6 +53,9 @@ type TextPair struct {
 	Place       int
 	SecondFirst bool
 	Long, Loud  bool
+	// Account is whose video it is, to see whether one account decides. It
+	// is never printed.
+	Account string
 }
 
 // wins counts marks by the model they speak for.
@@ -79,6 +82,7 @@ func (w wins) total() int { return w.second + w.first + w.same + w.bad }
 // one for a number never given is an error.
 func WriteMarks(w io.Writer, second, first string, pairs []TextPair, last int, marks map[int]Mark) error {
 	var all, long, loud wins
+	accounts := map[string]wins{}
 	seen := 0
 	for _, p := range pairs {
 		m, ok := marks[p.Place]
@@ -93,6 +97,9 @@ func WriteMarks(w io.Writer, second, first string, pairs []TextPair, last int, m
 		if p.Loud {
 			loud.add(p, m)
 		}
+		x := accounts[p.Account]
+		x.add(p, m)
+		accounts[p.Account] = x
 	}
 	for n := range marks {
 		if n > last {
@@ -122,6 +129,7 @@ func WriteMarks(w io.Writer, second, first string, pairs []TextPair, last int, m
 	}
 	b.WriteString("(long: over a minute; loud: music or noise behind the speech, told from the sound, right about 7 times in 10)\n\n")
 	b.WriteString(verdict(all))
+	b.WriteString(byAccount(all, accounts))
 	_, err := io.WriteString(w, b.String())
 	return err
 }
@@ -157,6 +165,41 @@ func verdict(x wins) string {
 	}
 	b.WriteString("The groups are too small to decide on by themselves.\n")
 	return b.String()
+}
+
+// byAccount says how the accounts went, and whether the decision still holds
+// without the one account that counts most for it: an account's videos often
+// sound alike, so several of them are less than as many separate answers.
+func byAccount(all wins, accounts map[string]wins) string {
+	if all.total() == 0 {
+		return ""
+	}
+	var second, first int
+	k, n, worst := 0, 0, -1.0
+	for _, x := range accounts {
+		switch {
+		case x.second > x.first:
+			second++
+		case x.first > x.second:
+			first++
+		}
+		lead, pairs := all.second-x.second, all.second+all.first-x.second-x.first
+		if all.first > all.second {
+			lead = all.first - x.first
+		}
+		if p := signTest(lead, pairs); p > worst {
+			k, n, worst = lead, pairs, p
+		}
+	}
+	out := fmt.Sprintf("By account (%d): the new model is ahead in %d, today's in %d, neither in %d.\n", len(accounts), second, first, len(accounts)-second-first)
+	switch {
+	case signTest(max(all.second, all.first), all.second+all.first) >= 0.05:
+	case worst < 0.05:
+		out += "The decision holds without any one of these accounts.\n"
+	default:
+		out += fmt.Sprintf("Mind that one account decides it: without its videos the leading model has %d of %d, which isn't enough.\n", k, n)
+	}
+	return out
 }
 
 // signTest is the chance that of n pairs k or more go to the same one of two
