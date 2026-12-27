@@ -33,6 +33,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/httpserver"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/httpx"
 	plog "github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/log"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/pg"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/run"
@@ -41,6 +42,7 @@ import (
 )
 
 func main() {
+	httpx.CheckShared()
 	args := os.Args[1:]
 	cmd := "run"
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {

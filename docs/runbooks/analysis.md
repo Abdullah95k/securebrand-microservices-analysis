@@ -503,7 +503,7 @@ sb-analysis media-compare report
 
 ## Changing the speech model
 
-Built 22 December 2026 (the master's request), **off by default: Whisper writes the transcripts until the owner says otherwise.** Two other models are ready in `values-production.yaml` under `modelServers`: `cohere` (the small version of Cohere Transcribe 2.0, nano) and `cohere-large` (the large one). **The small one goes first** (the owner, 22 December 2026); the large one stays ready. Why these two: [`evaluation.md`](../analysis/evaluation.md).
+**In production the small Cohere model writes the transcripts since 27 December 2026** (the owner's yes), and Whisper keeps running as the way back. Built 22 December 2026 (the master's request), off by default in the chart. Two other models are ready in `values-production.yaml` under `modelServers`: `cohere` (the small version of Cohere Transcribe 2.0, nano) and `cohere-large` (the large one). **The small one goes first** (the owner, 22 December 2026); the large one stays ready. Why these two: [`evaluation.md`](../analysis/evaluation.md).
 
 **Tested on 22 December 2026 with public clips in a development container** ([`evaluation.md`](../analysis/evaluation.md), "The converted models"): with this engine both are as accurate as the published models. The large one makes about 3 points fewer word errors, but is slow on a processor (1.7 to 1.8 times real time with 4 cores, nano 4.9 to 5.8). When to switch is the owner's last yes, after the checks below.
 
@@ -742,7 +742,7 @@ Results (`analysis.result.v1`, `analysis.media.v1`) and media acks (`fb.media.pr
 
 ## Embeddings
 
-*The older way, from texts the AI has read into PostgreSQL. OpenAI's part of it goes off on 27 Dec 2026; [vectors for every text](#vectors-for-every-text) take its place.*
+*The older way, from texts the AI has read into PostgreSQL. OpenAI's part of it is off since 27 Dec 2026; [vectors for every text](#vectors-for-every-text) take its place.*
 
 Since 20 Dec 2026 (D-086): analysed posts and comments become vectors made by a local model on the cluster's CPUs. The model is BAAI/bge-m3, served by Hugging Face's text-embeddings-inference, the chart's `embed` component. There is no outside vendor and no bill.
 - **On:** `embed.enabled: true` in the chart starts the server (one pod, a 10 GiB volume for the model). It turns on `analysis.embed`, sets its url, and adds the `embed` role to the component that runs the pipeline.
@@ -815,6 +815,7 @@ The role `vectors` (off by default) makes a vector for every text in the platfor
   - An error with a status (401, 402, 429, 5xx) is DeepInfra's: a wrong key, no money on the account, too many requests, or it is down. The job tries again by itself, at first after a minute, at most every 15 minutes. If there are many 429, lower `at_once` (64).
   - An error that names a table or a column: something is missing in ClickHouse, or the login may not read it.
   - "the model refuses too many texts": more than 20 and more than 1 % of a run. Something about the requests is wrong, so it stops rather than leave texts out.
+  - "context deadline exceeded" and many `again`: answers don't come within a minute. Each request has a connection of its own, so one that hangs holds up nothing else. (Up to `a9f07c0` they shared one, and it hung for 15 minutes on 27 Dec.) Then DeepInfra is slow; the job goes on by itself. A request that ran into the limit counts at its estimated price, because it may be on the bill.
   - After a pause it catches up by itself, an hour of new texts at a time, before it goes on with older ones.
 - **More room in ClickHouse:** `rows_per_hour` (1.5 billion) must stay below the login's own limit.
 - **Off:** `components.vectors.enabled: false`. Nothing is lost: it goes on where it stopped.

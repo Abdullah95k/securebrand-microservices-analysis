@@ -27,7 +27,7 @@ topics:
   - {name: analysis.author.v1,         partitions: 12, retention: 720h}
   - {name: analysis.topic.v1,          partitions: 3,  retention: 720h}
   # A vector for every text (contracts v1.20.0), for ClickHouse alone.
-  - {name: analysis.text_vectors.v1,   partitions: 12, retention: 72h}
+  - {name: analysis.text_vectors.v1,   partitions: 6, retention: 72h}
   # Compacted, keyed by keyword ID (contracts v1.3.0): the latest set per
   # keyword is kept; a tombstone when a keyword leaves the list.
   - {name: analysis.keyword_variants.v1, partitions: 3, cleanup: compact}

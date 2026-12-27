@@ -55,8 +55,8 @@ func TestAccountLocationEndToEnd(t *testing.T) {
 	pf.send(ctx, topics.ContentComment, "fb:post:7", &contentv1.Comment{Envelope: envelope("comment", "fb:comment:70", "70", now, v),
 		PostId: "fb:post:7", AccountId: page, Author: &contentv1.Author{Account: &contentv1.AccountRef{Id: person, DisplayName: "حيدر 🇮🇶"}},
 		Text: text("حلو"), PublishedAt: published(now), Status: visible})
-	// Yesterday's comment by the same person: in the mix's window (today's
-	// isn't).
+	// Yesterday's comment by the same person: in the mix's window. The first
+	// one isn't, unless it is from yesterday too (until 01:00 Iraq time).
 	pf.send(ctx, topics.ContentComment, "fb:post:7", &contentv1.Comment{Envelope: envelope("comment", "fb:comment:71", "71", now, v),
 		PostId: "fb:post:7", AccountId: page, Author: &contentv1.Author{Account: &contentv1.AccountRef{Id: person, DisplayName: "حيدر 🇮🇶"}},
 		Text: text("حلو كلش"), PublishedAt: published(now.Add(-26 * time.Hour)), Status: visible})
@@ -113,7 +113,16 @@ func TestAccountLocationEndToEnd(t *testing.T) {
 	if err := conformance.AudienceMix(mix, conformance.Options{Production: true}); err != nil {
 		t.Fatalf("audience mix: conformance: %v", err)
 	}
-	if mix.GetAccountId() != page || mix.GetComments() != 1 || mix.GetCommenters() != 1 || mix.GetCommentersLocated() != 1 ||
+	iraq := time.FixedZone("Asia/Baghdad", 3*3600)
+	y, m, d := mix.GetComputedAt().AsTime().In(iraq).Date()
+	today, comments := time.Date(y, m, d, 0, 0, 0, 0, iraq), int64(1)
+	if now.Before(today) {
+		comments = 2
+	}
+	if !mix.GetWindowEnd().AsTime().Equal(today) {
+		t.Errorf("the window ends %s, not %s", mix.GetWindowEnd().AsTime().In(iraq), today)
+	}
+	if mix.GetAccountId() != page || mix.GetComments() != comments || mix.GetCommenters() != 1 || mix.GetCommentersLocated() != 1 ||
 		len(mix.GetCountries()) != 1 || mix.GetCountries()[0].GetValue() != "other" || mix.GetWindowDays() != 30 {
 		t.Errorf("audience mix %v", mix)
 	}
