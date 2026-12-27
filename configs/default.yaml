@@ -260,6 +260,15 @@ analysis:
     read_leaves:
       check: false
       drop: false
+    # After the share (sample_share) went up: older comments that it takes in
+    # now and that were never read are looked for in ClickHouse, back to the day
+    # since ("2027-01-31", by when they were seen; "" = off), once for each
+    # share, and read as part of the sample. It costs what reading them costs,
+    # within the day's budget, and goes on only while fewer than below comments
+    # wait. It needs pieces.check.
+    read_back:
+      since: ""
+      below: 100000
     # The ranking behind always_top: how many comments of a post keep their
     # counts, its best (0 = every comment; at least always_top, 100 leaves room
     # for deleted ones). The others' go, and one without a like or reply gets no

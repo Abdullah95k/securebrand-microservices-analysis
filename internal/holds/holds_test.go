@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ type clickHouse struct {
 	readings map[string]archive.StoredReadings
 	rows     uint64 // each ID asked for costs so many
 	asked    int
+	pages    int // of SampledComments
 	windows  []archive.Window
 }
 
@@ -63,6 +65,22 @@ func (c *clickHouse) CommentsByID(_ context.Context, ids []string, w archive.Win
 		}
 	}
 	return out, nil
+}
+
+// SampledComments gives the IDs ClickHouse has the records of, all in one month.
+func (c *clickHouse) SampledComments(_ context.Context, month time.Time, w archive.Window, platform, after string, share float64, n int, read *atomic.Uint64) ([]string, error) {
+	read.Add(c.rows)
+	var ids []string
+	for id, it := range c.items {
+		at := it.ObservedAt
+		if core.PlatformCode(id) == platform && id > after && core.InSample(id, share) && at.Year() == month.Year() && at.Month() == month.Month() &&
+			!at.Before(w.From) && at.Before(w.Until) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	c.pages++
+	return ids[:min(n, len(ids))], nil
 }
 
 // bench is a store with its comments held in pieces, and a job whose clock the

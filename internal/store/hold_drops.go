@@ -310,10 +310,11 @@ func (s *Store) DueFetches(ctx context.Context, n int) ([]string, error) {
 	return ids, nil
 }
 
-// ReadFetched stores comments fetched from ClickHouse to be read as top ones
-// (through Ingest, with plan), under the post their counts name, which can
-// have another ID than when ClickHouse got them, and takes them off the list.
-func (s *Store) ReadFetched(ctx context.Context, items []*core.Item, plan Planner) (read map[string]map[string]int, err error) {
+// ReadFetched stores comments fetched from ClickHouse to be read as top ones or
+// as part of the sample (through Ingest, with plan), under the post their counts
+// name, which can have another ID than when ClickHouse got them, and takes them
+// off the list.
+func (s *Store) ReadFetched(ctx context.Context, items []*core.Item, as string, plan Planner) (read map[string]map[string]int, err error) {
 	read = map[string]map[string]int{}
 	ids := make([]string, len(items))
 	for i, it := range items {
@@ -335,7 +336,7 @@ func (s *Store) ReadFetched(ctx context.Context, items []*core.Item, plan Planne
 			}
 			it.ThreadID = p
 		}
-		it.ReadAs = core.ReadTop
+		it.ReadAs = as
 	}
 	for _, group := range groupByPlatform(items) {
 		st, err := s.Ingest(ctx, group, plan)

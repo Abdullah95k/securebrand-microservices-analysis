@@ -1,7 +1,7 @@
 // Package holds lets comments leave the database once the platform's ClickHouse
 // is proven to have them (docs/design/comments-kept.md): those held unread, and
-// those read, with their readings. It fetches the few held ones that are to be
-// read after all.
+// those read, with their readings. It fetches those that are to be read after
+// all.
 package holds
 
 import (
@@ -56,6 +56,7 @@ var dropPauses = []time.Duration{0, 5 * time.Second, 20 * time.Second}
 type Archive interface {
 	CommentTexts(ctx context.Context, ids []string, w archive.Window, rows uint64, read *atomic.Uint64) (map[string]archive.StoredTexts, error)
 	CommentsByID(ctx context.Context, ids []string, w archive.Window, rows uint64, read *atomic.Uint64) (map[string]archive.StoredComment, error)
+	SampledComments(ctx context.Context, month time.Time, w archive.Window, platform, after string, share float64, n int, read *atomic.Uint64) ([]string, error)
 	ReadingsByID(ctx context.Context, ids []string, w archive.Window, rows uint64, read *atomic.Uint64) (map[string]archive.StoredReadings, error)
 }
 
@@ -81,6 +82,11 @@ type Job struct {
 	// Counted: a piece waits until the keyword discovery has counted its day,
 	// and so does a comment that was read.
 	Counted bool
+	// BackSince is the day back to which older comments are read that the
+	// sample takes in (Back); BackBelow: only while fewer comments wait for
+	// their reading.
+	BackSince time.Time
+	BackBelow int
 	// Rows is how many rows may be read in ClickHouse in an hour.
 	Rows uint64
 	// Plan is the pipeline's, for the comments fetched.
@@ -420,10 +426,19 @@ func (j *Job) Fetch(ctx context.Context) error {
 	if err := j.Store.FetchesMissed(ctx, missed); err != nil {
 		return err
 	}
-	counts, err := j.Store.ReadFetched(ctx, items, j.Plan)
+	counts, err := j.Store.ReadFetched(ctx, items, core.ReadTop, j.Plan)
 	if err != nil {
 		return err
 	}
+	countReads(counts)
+	ametrics.HeldFetched.WithLabelValues("found").Add(float64(len(items)))
+	ametrics.HeldFetched.WithLabelValues("missing").Add(float64(len(missed)))
+	slog.Info("analysis: comments fetched from ClickHouse to be read", "found", len(items), "missing", len(missed))
+	return nil
+}
+
+// countReads counts the comments read, by platform and reason.
+func countReads(counts map[string]map[string]int) {
 	for platform, reasons := range counts {
 		for reason, n := range reasons {
 			if n > 0 {
@@ -431,8 +446,4 @@ func (j *Job) Fetch(ctx context.Context) error {
 			}
 		}
 	}
-	ametrics.HeldFetched.WithLabelValues("found").Add(float64(len(items)))
-	ametrics.HeldFetched.WithLabelValues("missing").Add(float64(len(missed)))
-	slog.Info("analysis: comments fetched from ClickHouse to be read", "found", len(items), "missing", len(missed))
-	return nil
 }

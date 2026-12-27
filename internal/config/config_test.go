@@ -981,6 +981,34 @@ func TestCommentRanks(t *testing.T) {
 
 // analysis.comments.pieces: off by default; on, it needs the comments held
 // (always_top) and their short records.
+func TestReadBack(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := c.Analysis.Comments.ReadBack; r != (ReadBack{Below: 100_000}) {
+		t.Fatalf("not off by default: %+v", r)
+	}
+	for _, x := range []struct {
+		r     ReadBack
+		check bool
+		ok    bool
+	}{
+		{ReadBack{Since: "2027-01-31", Below: 1000}, true, true},
+		{ReadBack{Since: "2027-01-31", Below: 1000}, false, false},
+		{ReadBack{Since: "31.1.2027", Below: 1000}, true, false},
+		{ReadBack{Since: "2027-01-31"}, true, false},
+		{ReadBack{Since: "2027-01-31", Below: int(c.Analysis.Backpressure.MaxQueue)}, true, false},
+	} {
+		cc := *c
+		cc.Analysis.Comments.AlwaysTop, cc.Analysis.Comments.ShortHolds, cc.Analysis.Comments.ReadBack = 50, true, x.r
+		cc.Analysis.Comments.Pieces.Enabled, cc.Analysis.Comments.Pieces.Check = true, x.check
+		if err := cc.Validate(); (err == nil) != x.ok {
+			t.Errorf("%+v, check %v: %v", x.r, x.check, err)
+		}
+	}
+}
+
 func TestCommentPieces(t *testing.T) {
 	c, err := Load("")
 	if err != nil {

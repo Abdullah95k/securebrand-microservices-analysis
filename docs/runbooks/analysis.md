@@ -276,6 +276,16 @@ A comment stored before (or by an older version) keeps its stored reason, or non
 - **The first passes** have everything read since December before them. Rows come free for new ones, but the tables don't shrink by themselves: PostgreSQL gives disk back only from their end. `REPACK` would ([A shorter ranking](#a-shorter-ranking)), as a decision of its own.
 - **Alert `AnalysisReadCommentsStay`:** the last whole pass began a day and a half ago, or ClickHouse lacked more than 5% of the last 3 days' comments. The rollup role's log has the error (`loop=comments-read-check`: login, network, a query over its limits). Without one, look at the last passes: many `no_reading` means that results don't reach ClickHouse (the platform's writer of `analysis.result.v1`; the topic keeps 7 days), many `no_comment` the same for `content.comment.v1`. Nothing is lost here; the database grows until it is solved.
 
+## Reading older comments after the share went up
+
+`analysis.comments.read_back.since` ("", off by default; since 27 Dec; [design](../design/comments-kept.md)). When `sample_share` goes up, new comments are read at the higher share by themselves. This reads the older ones it takes in as well, from ClickHouse, since they have left the database. It needs `pieces.check` (the ClickHouse login and its `rows_per_hour`).
+
+- **Before the share changes:** tell the platform. The portal knows by the same rule which comments are in the sample (`InCommentSample` in the contract).
+- **What it reads:** comments with a text seen since the day `since` (such as `"2027-01-31"`), that the sample takes in now and that were never read. Left out are those that are here as read, those that have left as read, those with any reading in ClickHouse (also November's), and deleted ones. They are read as `sample`, behind the comments that are always read.
+- **What it costs:** what reading a comment costs, for each of them, out of the same daily amount as other old text. Going from 10% to 20% adds as many comments as were read of the sample since that day. It goes on only while fewer than `below` (100,000) comments wait for their reading, so live comments don't stand behind a long queue. With a queue that is always longer nothing happens.
+- **How far it is:** one row for each share and day in `analysis.comment_read_back`: the month and platform it is at, how many comments it looked at, and how many of them were `known`, `missing` or `read`. It goes from this month back to the one of `since`, 2,000 comments at a time, and goes on after a restart. With `done_at` set it is finished and doesn't run again. Another share or another day is a new search; what was read by then is left out.
+- **Turning it off:** `since: ""`. What was handed over is still read.
+
 ## A shorter ranking
 
 `analysis.comments.ranks.keep` (0, off by default; since 27 Dec; [design](../design/comments-kept.md)): `analysis.comment_ranks` keeps the counts of each post's best comments only, planned are 100. It must be at least `always_top`. It needs nothing else: no ClickHouse login and none of the switches above.
@@ -1865,6 +1875,7 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 | `sb_analysis_items_ingested_total{outcome}` | new, edited, unchanged, skipped, deleted, redacted, suppressed; refiled (a post that took its real ID) and moved (a comment that changed post) |
 | `sb_analysis_comment_reads_total{platform,reason}` | new comments queued to be read, by reason: brand, hot, top, sample ([Reading the loud comments](#reading-the-loud-comments)) |
 | `sb_analysis_comments_left_out_total{platform}`, `sb_analysis_comments_holding` | comments of the sample held unread because the queue was full, and 1 while that happens ([Queue backlog](#queue-backlog)) |
+| `sb_analysis_comments_read_back_total{outcome}` | older comments the sample takes in since its share went up, looked for in ClickHouse: `known` (read before), `missing`, `read` ([Reading older comments](#reading-older-comments-after-the-share-went-up)) |
 | `sb_analysis_comment_ranks_trimmed_total` | rows below their post's best, or of posts nobody counted for long, taken out of the ranking ([A shorter ranking](#a-shorter-ranking)) |
 | `sb_analysis_comment_counts_total` | comment counts received without their text (partial comment records, `content.metrics.v1`) |
 | `sb_analysis_items_analyzed_total{route,model,outcome}` | written, stale (edited meanwhile), duplicate |

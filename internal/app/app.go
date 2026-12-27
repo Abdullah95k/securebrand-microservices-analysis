@@ -645,6 +645,16 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 						return Every(ctx, "comment-fetches", 15*time.Minute, job.Fetch)
 					})
 				}
+				if rb := cfg.Comments.ReadBack; rb.Since != "" {
+					since, err := rb.Day()
+					if err != nil {
+						return nil, fmt.Errorf("analysis.comments.read_back.since: %w", err)
+					}
+					job.BackSince, job.BackBelow = since, rb.Below
+					fns = append(fns, func(ctx context.Context) error {
+						return Every(ctx, "comments-read-back", time.Minute, job.Back)
+					})
+				}
 				if p.OldList.Check {
 					fns = append(fns, func(ctx context.Context) error {
 						return Every(ctx, "comments-old-list", time.Minute, job.Old)
