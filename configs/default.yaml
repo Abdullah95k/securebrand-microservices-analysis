@@ -231,8 +231,18 @@ analysis:
     # pieces, once: turning it off doesn't undo that, and a version from
     # before this setting can't hold a comment then. Nothing is dropped by it.
     # It needs short_holds.
+    # check: each piece's comments are looked up in the platform's ClickHouse
+    # keep after its end (and after the keyword discovery has counted its day),
+    # and counted by what it has of them; at most rows_per_hour rows are read
+    # there. It needs that login (the chart's clickhouse.secret).
+    # drop: a piece goes once ClickHouse is proven to have its comments; those
+    # it doesn't have stay. It needs check.
     pieces:
       enabled: false
+      check: false
+      drop: false
+      keep: 6h
+      rows_per_hour: 600000000
     always_brand: true
     sample_budget_share: 0.8
     metrics_topic: false

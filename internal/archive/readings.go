@@ -105,7 +105,7 @@ func (d *DB) Readings(ctx context.Context, w Window, step uint64, a Allowance, f
 // nextPlatform is the first platform after one with a reading in the month.
 func (d *DB) nextPlatform(ctx context.Context, month uint32, after string, a Allowance) (string, bool, error) {
 	var used atomic.Uint64
-	rows, err := d.Conn.Query(Query(ctx, 0, &used, clickhouse.Settings{"max_block_size": 8192, "read_in_order_use_buffering": 0}),
+	rows, err := d.Conn.Query(d.Query(ctx, 0, &used, clickhouse.Settings{"max_block_size": 8192, "read_in_order_use_buffering": 0}),
 		`SELECT toString(platform) FROM item_analysis WHERE toYYYYMM(observed_at) = ? AND platform > ? ORDER BY platform LIMIT 1`, month, after)
 	if err != nil {
 		return "", false, fmt.Errorf("clickhouse: readings: %w", err)
@@ -126,7 +126,7 @@ func (d *DB) nextPlatform(ctx context.Context, month uint32, after string, a All
 // step rows, from the primary index alone, and gives the ID each but the last
 // ends with.
 func (d *DB) readingsSteps(ctx context.Context, month uint32, platform string, step uint64) ([]string, error) {
-	rows, err := d.Conn.Query(Query(ctx, 0, nil, nil), `SELECT id, toUInt64(rows_in_granule) FROM mergeTreeIndex(currentDatabase(), 'item_analysis')
+	rows, err := d.Conn.Query(d.Query(ctx, 0, nil, nil), `SELECT id, toUInt64(rows_in_granule) FROM mergeTreeIndex(currentDatabase(), 'item_analysis')
 		WHERE startsWith(part_name, ?) AND platform = ? ORDER BY id`, fmt.Sprintf("%d_", month), platform)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: readings: the index: %w", err)
@@ -166,7 +166,7 @@ func (d *DB) readingsStep(ctx context.Context, w Window, month uint32, platform,
 	}
 	var used atomic.Uint64
 	defer func() { a.Spend(used.Load()) }()
-	rows, err := d.Conn.Query(Query(ctx, limit, &used, nil), `SELECT id, version, toString(purpose), input_hash, toString(route), toString(lane),
+	rows, err := d.Conn.Query(d.Query(ctx, limit, &used, nil), `SELECT id, version, toString(purpose), input_hash, toString(route), toString(lane),
 			toString(provider), toString(model), toString(prompt_version), toString(taxonomy_version), toString(schema_version), fallback,
 			assumeNotNull(coalesce(analyzed_at, observed_at)), toString(lang), toString(dialect), toString(script), code_switch,
 			toString(sentiment_label), toFloat64(coalesce(sentiment_score, 0)), toFloat64(coalesce(sentiment_confidence, 0)),

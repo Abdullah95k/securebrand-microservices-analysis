@@ -45,6 +45,21 @@ func commentKey(id string) int64 {
 	return int64(binary.BigEndian.Uint64(h[:8]))
 }
 
+// cameBefore gives the comments among ids that have a row in the comment
+// network: they came here before, within keep_days.
+func cameBefore(ctx context.Context, tx pgx.Tx, ids []string) ([]string, error) {
+	keys := make([]int64, len(ids))
+	for i, id := range ids {
+		keys[i] = commentKey(id)
+	}
+	rows, err := tx.Query(ctx, `SELECT u.id FROM unnest($1::text[], $2::bigint[]) AS u(id, key)
+		JOIN analysis.audience_comments c ON c.comment_key = u.key`, ids, keys)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // audienceEdgeOf gives a comment's row: a comment or reply whose author and
 // post's account are known, other than the account itself and no erased
 // account's replacement. The day is when it was published, else when it

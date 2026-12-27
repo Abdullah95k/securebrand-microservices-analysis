@@ -233,6 +233,28 @@ A comment stored before (or by an older version) keeps its stored reason, or non
 - **Watch:** `sb_analysis_comment_reads_total{platform,reason}` (new comments queued to be read, by reason), `sb_analysis_comment_counts_total` (comment counts received without their text); the log line `analysis: comments ranked`.
 - **Off:** `always_top: 0` stops holding, ranking and reading `content.metrics.v1`; `always_brand: false` stops the brand reason for keywords (tracked entities named in a comment still make it urgent, as before, while `analysis.urgent.tracked_entities` is on).
 
+## Held comments leave for ClickHouse
+
+`analysis.comments.pieces.check` and `.drop`, both off by default (since 27 Dec; [design](../design/comments-kept.md)). They need `pieces.enabled` and the running service's own ClickHouse login, from the Secret named in the chart's `clickhouse.secret`. Only the rollup role gets that login.
+
+- **`check`:** every 10 minutes the rollup role looks for pieces whose time was over `keep` ago (6h) and, with the keyword discovery on, whose day has been counted. It looks their comments up in ClickHouse by ID and counts them:
+  - `same`: this very text;
+  - `newer`: a later record of the comment;
+  - `other`: only another text;
+  - `missing`: not there.
+
+  Without `drop` each piece is looked up once and stays. The counts are in `analysis.comment_hold_pieces`, in `sb_analysis_held_comments_checked_total` and in the log.
+- **`drop`:** a piece is looked up and then dropped whole. The comments that are `other` or `missing` first move to the newest piece, so they are looked up again with that one. If they are more than 5% of the piece (and more than 1,000), nothing moves and nothing goes: ClickHouse is behind or something is wrong, and it is looked up again 3 hours later.
+  - The first piece, the list from before the pieces, is never touched by this.
+  - Dropping waits at most 3 seconds for the table and tries three times; otherwise the next run does it. If a run stops halfway, the next one finishes it. A piece with more comments in it than were looked up goes back into the table.
+  - Kept from a dropped piece: that a comment was deleted (its rank's score is -1), the time of comments whose picture still waits, and how many were left out, by platform.
+- **One that climbs later:** a comment among its post's top ones that isn't here any more goes on the list `analysis.comment_fetches`. Every 15 minutes it is fetched from ClickHouse by its ID, up to 90 days back, and read as `top`. Not found: tried again after 10 minutes, 1, 6, 24 and 72 hours, then no more.
+- **Rows read:** at most `rows_per_hour` (600 million) an hour, both together. When they are used up, the next hour goes on where it stopped.
+- **Turning it on:** first `check` alone for a day. `other` and `missing` should be close to 0. Then `drop`, only after the platform's daily copy of ClickHouse has been read back.
+- **Turning `drop` off** stops the dropping. What has gone is in ClickHouse alone and doesn't come back by itself.
+- **Tracked names:** their search among the held comments (30 days back) finds only those still here. Before `tracked_names.apply` goes on with `drop`, that search has to read ClickHouse.
+- **Alert `AnalysisHeldPieceStays`:** a piece is still here a day and a half after its time (its end and `keep`; up to about 19 hours are normal, as the nightly count comes first). Look at the rollup role's log: `it stays` gives the counts, `loop=comment-pieces-check` the error (login, network, a query over its limits). If there is neither, the keyword discovery hasn't counted that day (`analysis.keyword_discovery_days`). Nothing is lost; the database grows until it is solved.
+
 ## Media
 
 `sb_analysis_media_ttl_at_risk > 0` means files are within 6h of deletion (`delete_after`). Files deleted before analysis are lost for it: fbs logs `ttl_expired`.

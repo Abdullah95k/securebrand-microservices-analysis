@@ -309,9 +309,10 @@ type nameBatch struct {
 	today  *nameDay
 }
 
-// isHeld: the comment came before and is held unread. A collector sends a
-// comment again each time it reads the post; it was counted when it first
-// came, and waits its turn.
+// isHeld: the comment came before and is held unread, or was until it left
+// for ClickHouse alone (Store.HoldsGo; the comment network has it then). A
+// collector sends a comment again each time it reads the post; it was counted
+// when it first came, and waits its turn.
 func (b *nameBatch) isHeld(ctx context.Context, id string) (bool, error) {
 	if b.held == nil {
 		rows, err := b.tx.Query(ctx, `SELECT content_id FROM analysis.comment_holds WHERE content_id = ANY($1)`, b.ids)
@@ -325,6 +326,15 @@ func (b *nameBatch) isHeld(ctx context.Context, id string) (bool, error) {
 			return nil
 		}); err != nil {
 			return false, err
+		}
+		if b.s.HoldsGo && b.s.AudienceEdges {
+			came, err := cameBefore(ctx, b.tx, b.ids)
+			if err != nil {
+				return false, err
+			}
+			for _, id := range came {
+				b.held[id] = true
+			}
 		}
 	}
 	return b.held[id], nil

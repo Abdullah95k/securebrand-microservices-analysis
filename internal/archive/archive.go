@@ -30,6 +30,8 @@ type Config struct {
 	Database string
 	User     string
 	Password string
+	// Limits are what each query sets; the zero value: ReportLimits.
+	Limits Limits
 }
 
 // ConfigFromEnv reads CLICKHOUSE_HOST, CLICKHOUSE_PORT (9000),
@@ -61,30 +63,43 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 	return c, nil
 }
 
-// Limits each query sets: within the login's settings profile (at most 2
-// threads, 4 GB and 600 s).
-const (
-	chThreads       = 2
-	chMemory        = 4_000_000_000
-	chGroupBySpill  = 1_000_000_000
-	chExecutionTime = 600
+// Limits are those each query sets, within its login's settings profile:
+// asking for more than the profile allows is an error.
+type Limits struct {
+	Memory       uint64 // bytes
+	GroupBySpill uint64 // bytes of a GROUP BY before it goes on on disk
+	Seconds      int
+}
+
+// chThreads is both logins' number of threads.
+const chThreads = 2
+
+var (
+	// ReportLimits are for the reports and copies (the login analysis_ro).
+	ReportLimits = Limits{Memory: 4_000_000_000, GroupBySpill: 1_000_000_000, Seconds: 600}
+	// LiveLimits are for the running service, which has a login of its own.
+	LiveLimits = Limits{Memory: 2_000_000_000, GroupBySpill: 500_000_000, Seconds: 60}
 )
 
 // DB is an open connection.
 type DB struct {
-	Conn driver.Conn
+	Conn   driver.Conn
+	Limits Limits
 }
 
 // Open connects and checks the connection. product names the reader in the
 // server's query log.
 func Open(ctx context.Context, c Config, product string) (*DB, error) {
+	if c.Limits == (Limits{}) {
+		c.Limits = ReportLimits
+	}
 	opts := &clickhouse.Options{
 		Addr:        []string{net.JoinHostPort(c.Host, strconv.Itoa(c.Port))},
 		Auth:        clickhouse.Auth{Database: c.Database, Username: c.User, Password: c.Password},
 		DialTimeout: 30 * time.Second,
 		// A query sends progress while it works; this only ends a
 		// connection that went quiet past the queries' own limit.
-		ReadTimeout: (chExecutionTime + 60) * time.Second,
+		ReadTimeout: time.Duration(c.Limits.Seconds+60) * time.Second,
 		Compression: &clickhouse.Compression{Method: clickhouse.CompressionLZ4},
 		ClientInfo:  clickhouse.ClientInfo{Products: []struct{ Name, Version string }{{Name: product, Version: "1"}}},
 	}
@@ -99,7 +114,7 @@ func Open(ctx context.Context, c Config, product string) (*DB, error) {
 		_ = conn.Close()
 		return nil, fmt.Errorf("clickhouse: %w", err)
 	}
-	return &DB{Conn: conn}, nil
+	return &DB{Conn: conn, Limits: c.Limits}, nil
 }
 
 // Close closes the connection.
@@ -108,12 +123,12 @@ func (d *DB) Close() error { return d.Conn.Close() }
 // Query gives ctx with the queries' limits, the most rows the query may
 // read (0: no limit), a counter of the rows it reads and its external
 // tables.
-func Query(ctx context.Context, limit uint64, read *atomic.Uint64, extra clickhouse.Settings, tabs ...*ext.Table) context.Context {
+func (d *DB) Query(ctx context.Context, limit uint64, read *atomic.Uint64, extra clickhouse.Settings, tabs ...*ext.Table) context.Context {
 	set := clickhouse.Settings{
 		"max_threads":                        chThreads,
-		"max_memory_usage":                   chMemory,
-		"max_bytes_before_external_group_by": chGroupBySpill,
-		"max_execution_time":                 chExecutionTime,
+		"max_memory_usage":                   d.Limits.Memory,
+		"max_bytes_before_external_group_by": d.Limits.GroupBySpill,
+		"max_execution_time":                 d.Limits.Seconds,
 		"read_overflow_mode":                 "throw",
 	}
 	if limit > 0 {
@@ -140,7 +155,7 @@ func (d *DB) Check(ctx context.Context, columns map[string][]string) error {
 	}
 	sort.Strings(tables)
 	for _, t := range tables {
-		rows, err := d.Conn.Query(Query(ctx, 0, nil, nil), "DESCRIBE TABLE "+t)
+		rows, err := d.Conn.Query(d.Query(ctx, 0, nil, nil), "DESCRIBE TABLE "+t)
 		if err != nil {
 			return fmt.Errorf("clickhouse: describe %s: %w", t, err)
 		}
@@ -177,7 +192,7 @@ func (d *DB) Check(ctx context.Context, columns map[string][]string) error {
 
 // Estimate gives the rows a query would read, from the index alone.
 func (d *DB) Estimate(ctx context.Context, q string, args ...any) (uint64, error) {
-	rows, err := d.Conn.Query(Query(ctx, 0, nil, nil), "EXPLAIN ESTIMATE "+q, args...)
+	rows, err := d.Conn.Query(d.Query(ctx, 0, nil, nil), "EXPLAIN ESTIMATE "+q, args...)
 	if err != nil {
 		return 0, fmt.Errorf("clickhouse: estimate: %w", err)
 	}

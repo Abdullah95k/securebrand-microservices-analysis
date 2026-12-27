@@ -74,7 +74,7 @@ WHERE n > 0 AND NOT c.6 AND c.1 IN (?) AND c.2 = 'ar' AND c.3 IN (?)`
 // Labels reads the labelled items.
 func (s *CH) Labels(ctx context.Context, w Window, kinds []string, limit uint64, fn func(Label)) (uint64, error) {
 	var read atomic.Uint64
-	rows, err := s.Conn.Query(archive.Query(ctx, limit, &read, clickhouse.Settings{"optimize_aggregation_in_order": 1}), labelsQuery,
+	rows, err := s.Conn.Query(s.Query(ctx, limit, &read, clickhouse.Settings{"optimize_aggregation_in_order": 1}), labelsQuery,
 		w.From.UTC(), w.Until.UTC(), kinds, AIDialects)
 	if err != nil {
 		return read.Load(), fmt.Errorf("clickhouse: %w", err)
@@ -130,7 +130,7 @@ func (s *CH) Texts(ctx context.Context, p Pass, ids []string, limit uint64, fn f
 	}
 	q, args := textsWhere(p)
 	var read atomic.Uint64
-	rows, err := s.Conn.Query(archive.Query(ctx, limit, &read, nil, tab), "SELECT id, version, text"+q+" AND id IN (SELECT id FROM dialect_ids)", args...)
+	rows, err := s.Conn.Query(s.Query(ctx, limit, &read, nil, tab), "SELECT id, version, text"+q+" AND id IN (SELECT id FROM dialect_ids)", args...)
 	if err != nil {
 		return read.Load(), fmt.Errorf("clickhouse: %w", err)
 	}

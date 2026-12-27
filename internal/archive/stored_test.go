@@ -92,6 +92,18 @@ func TestCommentsByID(t *testing.T) {
 	if read.Load() == 0 {
 		t.Error("the rows read weren't counted")
 	}
+	// The texts alone, with the running service's limits.
+	db.Limits = LiveLimits
+	texts, err := db.CommentTexts(ctx, []string{"tt:comment:1", "tt:comment:2", "tt:comment:3", "tt:comment:4", "fb:comment:1"}, w, 1000, &read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if one := texts["tt:comment:1"]; len(texts) != 2 || one.Version != 2 || !one.Has("@ali قبل التعديل") || !one.Has("@ali بعد التعديل") || one.Has("") {
+		t.Errorf("the texts: %+v", texts)
+	}
+	if got, err := db.CommentTexts(ctx, []string{"tt:comment:1"}, w, 1, &read); !errors.Is(err, ErrTooManyRows) || got != nil {
+		t.Errorf("texts read past the limit: %d, %v", len(got), err)
+	}
 	if got, err := db.CommentsByID(ctx, []string{"tt:comment:1"}, w, 1, &read); !errors.Is(err, ErrTooManyRows) || got != nil {
 		t.Errorf("read past the limit: %d, %v", len(got), err)
 	}

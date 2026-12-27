@@ -24,11 +24,13 @@ import (
 // rankSQL keeps a comment's latest counts and puts its post on the work
 // list when its score or its post changed (or it is new). The old ones are
 // read first: the update's RETURNING sees only the new ones. The same
-// counts sent again under another post move it (refilePosts).
+// counts sent again under another post move it (refilePosts). Counts alone
+// ($6 false) don't bring a deleted comment back (rankDeleted).
 const rankSQL = `WITH o AS (SELECT score, post_id FROM analysis.comment_ranks WHERE content_id = $1),
 	r AS (
 		INSERT INTO analysis.comment_ranks (content_id, post_id, platform, score, counted_at) VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (content_id) DO UPDATE SET post_id = EXCLUDED.post_id, score = EXCLUDED.score,
+		ON CONFLICT (content_id) DO UPDATE SET post_id = EXCLUDED.post_id,
+			score = CASE WHEN $6 OR analysis.comment_ranks.score >= 0 THEN EXCLUDED.score ELSE analysis.comment_ranks.score END,
 			counted_at = EXCLUDED.counted_at, updated_at = now()
 		WHERE EXCLUDED.counted_at > analysis.comment_ranks.counted_at
 			OR EXCLUDED.counted_at = analysis.comment_ranks.counted_at AND EXCLUDED.post_id <> analysis.comment_ranks.post_id
@@ -37,9 +39,9 @@ const rankSQL = `WITH o AS (SELECT score, post_id FROM analysis.comment_ranks WH
 	SELECT r.post_id FROM r WHERE NOT EXISTS (SELECT 1 FROM o WHERE o.score = r.score AND o.post_id = r.post_id)
 	ON CONFLICT (post_id) DO NOTHING`
 
-// queueRank queues a comment's counts.
-func queueRank(b *pgx.Batch, c core.CommentCounts) {
-	b.Queue(rankSQL, c.ContentID, c.PostID, c.Platform, c.Score, c.ObservedAt)
+// queueRank queues a comment's counts; came: with the comment itself.
+func queueRank(b *pgx.Batch, c core.CommentCounts, came bool) {
+	b.Queue(rankSQL, c.ContentID, c.PostID, c.Platform, c.Score, c.ObservedAt, came)
 }
 
 // holdNews says when a held comment that comes again (n, the values sent) is
@@ -104,10 +106,12 @@ func queueHold(b *pgx.Batch, it *core.Item, leftOut, short bool, at holdPlace) e
 }
 
 // CommentsLeftOut counts, by platform, the comments of the sample held
-// unread for want of room in the queue and not read since. Read-only.
+// unread for want of room in the queue and not read since, with those that
+// have left for ClickHouse (DropPiece). Read-only.
 func (s *Store) CommentsLeftOut(ctx context.Context) (map[string]int64, error) {
-	rows, err := s.DB.Query(ctx, `SELECT platform, count(*) FROM analysis.comment_holds
-		WHERE left_out AND read_at IS NULL AND status = 'visible' GROUP BY 1`)
+	rows, err := s.DB.Query(ctx, `SELECT platform, sum(n)::bigint FROM (
+			SELECT platform, count(*) AS n FROM analysis.comment_holds WHERE left_out AND read_at IS NULL AND status = 'visible' GROUP BY 1
+			UNION ALL SELECT l.key, l.value::bigint FROM analysis.comment_hold_pieces, jsonb_each_text(left_out) l) x GROUP BY 1`)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +163,7 @@ func (s *Store) UpsertCommentCounts(ctx context.Context, counts []core.CommentCo
 			if rep, ok := sup[core.PostAccount(c.PostID)]; ok {
 				c.PostID = core.ErasedPost(rep)
 			}
-			queueRank(b, c)
+			queueRank(b, c, false)
 		}
 		return tx.SendBatch(ctx, b).Close()
 	})
@@ -174,11 +178,14 @@ type RankRun struct {
 	// Posts ranked; held comments stored to be read (Read, by platform
 	// and reason: top, or brand or hot when that now applies too); sample
 	// comments still waiting that moved up to top (Raised), and those read
-	// already whose results went out again with that reason (Resent).
+	// already whose results went out again with that reason (Resent);
+	// comments among the top that aren't here, put on the list to be fetched
+	// (Fetch, with Store.HoldsGo).
 	Posts  int
 	Read   map[string]map[string]int
 	Raised int
 	Resent int
+	Fetch  int
 }
 
 // RankComments ranks the comments of up to posts posts on the work list:
@@ -196,9 +203,9 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 	}
 	var ids []string
 	var held []*core.Item
-	var raise []string
+	var raise, away []string
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		ids, held, raise = nil, nil, nil
+		ids, held, raise, away = nil, nil, nil, nil
 		if err := holdsByIndex(ctx, tx); err != nil {
 			return err
 		}
@@ -212,7 +219,7 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 		if err != nil || len(ids) == 0 {
 			return err
 		}
-		rows, err = tx.Query(ctx, `SELECT r.content_id, `+heldItem+`, i.content_id IS NOT NULL
+		rows, err = tx.Query(ctx, `SELECT r.content_id, `+heldItem+`, i.content_id IS NOT NULL, h.content_id IS NOT NULL
 			FROM unnest($1::text[]) AS p(post_id)
 			CROSS JOIN LATERAL (
 				-- A deleted comment, held or stored, takes no place.
@@ -223,7 +230,7 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 				ORDER BY x.score DESC, x.content_id LIMIT $2) r
 			LEFT JOIN analysis.content_index i ON i.content_id = r.content_id
 			LEFT JOIN analysis.comment_holds h ON h.content_id = r.content_id AND h.status = 'visible'
-			WHERE i.content_id IS NOT NULL OR h.content_id IS NOT NULL`, ids, top, minScore)
+			WHERE $4 OR i.content_id IS NOT NULL OR h.content_id IS NOT NULL`, ids, top, minScore, s.HoldsGo)
 		if err != nil {
 			return err
 		}
@@ -231,12 +238,16 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 		for rows.Next() {
 			var id string
 			var rec []byte
-			var stored bool
-			if err := rows.Scan(&id, &rec, &stored); err != nil {
+			var stored, here bool
+			if err := rows.Scan(&id, &rec, &stored, &here); err != nil {
 				return err
 			}
 			if stored {
 				raise = append(raise, id)
+				continue
+			}
+			if !here {
+				away = append(away, id)
 				continue
 			}
 			it, err := readHold(rec)
@@ -250,6 +261,13 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 			return err
 		}
 		rows.Close()
+		if len(away) > 0 {
+			tag, err := tx.Exec(ctx, `INSERT INTO analysis.comment_fetches (content_id) SELECT unnest($1::text[]) ON CONFLICT DO NOTHING`, away)
+			if err != nil {
+				return err
+			}
+			run.Fetch = int(tag.RowsAffected())
+		}
 		if len(raise) > 0 {
 			// Sample comments still waiting: read as top, ahead of the
 			// sample (an old one stays history, behind everything).

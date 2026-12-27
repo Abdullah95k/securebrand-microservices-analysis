@@ -34,14 +34,27 @@ func NewStoredComment(it *core.Item, texts ...string) StoredComment {
 
 // Has says whether one of its records carries the text, so that a copy of it
 // elsewhere isn't the last one.
-func (c StoredComment) Has(text string) bool {
-	for _, t := range c.texts {
-		if strings.TrimSpace(t) == strings.TrimSpace(text) {
-			return true
-		}
-	}
-	return false
+func (c StoredComment) Has(text string) bool { return hasText(c.texts, text) }
+
+func hasText(texts []string, text string) bool {
+	return slices.ContainsFunc(texts, func(t string) bool { return strings.TrimSpace(t) == strings.TrimSpace(text) })
 }
+
+// StoredTexts are the texts the platform's ClickHouse has of one comment, and
+// the version of its newest record.
+type StoredTexts struct {
+	Version int64
+	texts   []string
+}
+
+// NewStoredTexts is a comment whose newest record has the version and whose
+// records carry the texts.
+func NewStoredTexts(version int64, texts ...string) StoredTexts {
+	return StoredTexts{Version: version, texts: texts}
+}
+
+// Has says whether one of its records carries the text.
+func (c StoredTexts) Has(text string) bool { return hasText(c.texts, text) }
 
 // commentColumns are those CommentsByID reads.
 var commentColumns = map[string][]string{"comments": {"platform", "id", "observed_at", "version", "event_id", "partial", "text", "event", "event_proto"}}
@@ -54,20 +67,11 @@ var commentColumns = map[string][]string{"comments": {"platform", "id", "observe
 // reads at most rows (else ErrTooManyRows, and nothing is given) and adds
 // what it read to read.
 func (d *DB) CommentsByID(ctx context.Context, ids []string, w Window, rows uint64, read *atomic.Uint64) (map[string]StoredComment, error) {
-	tab, err := ext.NewTable("wanted_ids", ext.Column("id", "String"))
+	tab, codes, err := wantedIDs(ids)
 	if err != nil {
 		return nil, err
 	}
-	var codes []string // the table has the platforms by the IDs' own code
-	for _, id := range ids {
-		if err := tab.Append(id); err != nil {
-			return nil, err
-		}
-		if c := core.PlatformCode(id); !slices.Contains(codes, c) {
-			codes = append(codes, c)
-		}
-	}
-	res, err := d.Conn.Query(Query(ctx, max(rows, 1), read, nil, tab), `SELECT id, argMax(event, (version, event_id)), argMax(event_proto, (version, event_id)), groupUniqArray(text)
+	res, err := d.Conn.Query(d.Query(ctx, max(rows, 1), read, nil, tab), `SELECT id, argMax(event, (version, event_id)), argMax(event_proto, (version, event_id)), groupUniqArray(text)
 		FROM comments WHERE platform IN (?) AND id IN (SELECT id FROM wanted_ids) AND observed_at >= ? AND observed_at < ? AND NOT partial
 		GROUP BY id`, codes, w.From, w.Until)
 	if err != nil {
@@ -90,6 +94,52 @@ func (d *DB) CommentsByID(ctx context.Context, ids []string, w Window, rows uint
 		return nil, tooMany("comments", err)
 	}
 	return out, nil
+}
+
+// CommentTexts is CommentsByID without the records themselves: it reads and
+// carries far less, for many comments of which only the texts are compared.
+func (d *DB) CommentTexts(ctx context.Context, ids []string, w Window, rows uint64, read *atomic.Uint64) (map[string]StoredTexts, error) {
+	tab, codes, err := wantedIDs(ids)
+	if err != nil {
+		return nil, err
+	}
+	res, err := d.Conn.Query(d.Query(ctx, max(rows, 1), read, nil, tab), `SELECT id, toInt64(max(version)), groupUniqArray(text)
+		FROM comments WHERE platform IN (?) AND id IN (SELECT id FROM wanted_ids) AND observed_at >= ? AND observed_at < ? AND NOT partial
+		GROUP BY id`, codes, w.From, w.Until)
+	if err != nil {
+		return nil, tooMany("comments", err)
+	}
+	defer func() { _ = res.Close() }()
+	out := make(map[string]StoredTexts, len(ids))
+	for res.Next() {
+		var id string
+		var c StoredTexts
+		if err := res.Scan(&id, &c.Version, &c.texts); err != nil {
+			return nil, fmt.Errorf("clickhouse: comments: %w", err)
+		}
+		out[id] = c
+	}
+	if err := res.Err(); err != nil {
+		return nil, tooMany("comments", err)
+	}
+	return out, nil
+}
+
+// wantedIDs is the table of the IDs a query asks for, and their platforms by
+// the IDs' own code, as ClickHouse has them.
+func wantedIDs(ids []string) (tab *ext.Table, codes []string, err error) {
+	if tab, err = ext.NewTable("wanted_ids", ext.Column("id", "String")); err != nil {
+		return nil, nil, err
+	}
+	for _, id := range ids {
+		if err := tab.Append(id); err != nil {
+			return nil, nil, err
+		}
+		if c := core.PlatformCode(id); !slices.Contains(codes, c) {
+			codes = append(codes, c)
+		}
+	}
+	return tab, codes, nil
 }
 
 // CheckComments makes sure the table has the columns CommentsByID reads.

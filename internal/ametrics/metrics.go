@@ -108,6 +108,10 @@ var (
 	DialectModelBytes = metrics.AnalysisDialectModelBytes
 	CommentReads      = metrics.AnalysisCommentReads
 	CommentCounts     = metrics.AnalysisCommentCounts
+	HeldChecked       = metrics.AnalysisHeldChecked
+	HeldDropped       = metrics.AnalysisHeldDropped
+	HeldPieceLate     = metrics.AnalysisHeldPieceLate
+	HeldFetched       = metrics.AnalysisHeldFetched
 	Transcribed       = metrics.AnalysisTranscriptions
 	STTDeferred       = metrics.AnalysisSTTDeferred
 	TranscriptsCut    = metrics.AnalysisTranscriptsCut

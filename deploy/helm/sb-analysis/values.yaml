@@ -314,6 +314,14 @@ keywords:
   enabled: false
   secret: keyword-list
   key: keywords.tsv
+# The running service's own read-only login to the platform's ClickHouse, for
+# config.analysis.comments.pieces.check (docs/runbooks/analysis.md "Held
+# comments leave for ClickHouse"): a Secret with CLICKHOUSE_HOST, _PORT, _SECURE,
+# _DATABASE, _USER and _PASSWORD, not the reports' clickhouse-ro. Its profile
+# must allow 2 threads, 2 GB and 60 seconds a query. "" = none.
+clickhouse:
+  secret: ""
+
 # The local dialect detector's training (D-101 L2;
 # docs/runbooks/analysis.md "Dialect detector"): a Job running
 # "sb-analysis dialect train", which reads the AI's labels and the items'

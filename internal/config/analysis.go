@@ -853,6 +853,19 @@ type CommentPieces struct {
 	// this off, and a version from before it can't hold a comment then. Off,
 	// a table in pieces stays so, and each piece is made when it is needed.
 	Enabled bool `koanf:"enabled"`
+	// Check looks each piece's comments up in the platform's ClickHouse once
+	// its time is over, and counts what it has of them. It needs the login
+	// (CLICKHOUSE_HOST, ... in the environment).
+	Check bool `koanf:"check"`
+	// Drop: a piece goes once ClickHouse is proven to have its comments,
+	// looked up right before; those it doesn't have move to the newest piece.
+	// One among its post's top ones later is fetched from there.
+	Drop bool `koanf:"drop"`
+	// Keep is how long after its end a piece stays; with the keyword
+	// discovery on, also until its day has been counted.
+	Keep time.Duration `koanf:"keep"`
+	// RowsPerHour is the most rows this may read in ClickHouse in an hour.
+	RowsPerHour uint64 `koanf:"rows_per_hour"`
 }
 
 // AnalysisBackpressure caps the analysis queue's depth.
@@ -1332,6 +1345,9 @@ func (a *Analysis) Validate() error {
 	if a.Comments.Pieces.Enabled && (a.Comments.AlwaysTop <= 0 || !a.Comments.ShortHolds) {
 		errs = append(errs, errors.New("analysis.comments.pieces needs analysis.comments.always_top above 0 (without it no comment is held) "+
 			"and short_holds (without it a comment sent again with nothing new moves to the newest piece)"))
+	}
+	if p := a.Comments.Pieces; p.Check && !p.Enabled || p.Drop && !p.Check || p.Check && (p.Keep < time.Hour || p.RowsPerHour < 1_000_000) {
+		errs = append(errs, errors.New("analysis.comments.pieces: check needs enabled, a keep of at least 1h and rows_per_hour of at least 1000000; drop needs check"))
 	}
 	if a.Grouping.MaxItems <= 0 || a.Grouping.MaxChars <= 0 {
 		errs = append(errs, errors.New("analysis.grouping.max_items and max_chars must be > 0"))
