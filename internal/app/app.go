@@ -90,6 +90,7 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	st.CommentTop = cfg.Analysis.Comments.AlwaysTop
 	st.ShortHolds = cfg.Analysis.Comments.ShortHolds
 	st.HoldsGo = cfg.Analysis.Comments.Pieces.Drop
+	st.RankKeep, st.RankMin = cfg.Analysis.Comments.Ranks.Keep, cfg.Analysis.Comments.TopMinScore
 	st.ReadGoes = cfg.Analysis.Comments.ReadLeaves.Check
 	if n := cfg.Analysis.Names; n.Apply {
 		st.NamesLimit, st.NamesHeldDays = n.DailyLimit, n.HeldDays
@@ -236,6 +237,7 @@ func (a *App) RankComments(ctx context.Context) error {
 	for range rankPasses {
 		run, err := a.Store.RankComments(ctx, c.AlwaysTop, c.TopMinScore, rankPosts, a.Pipeline.Plan)
 		posts, raised, resent, fetch = posts+run.Posts, raised+run.Raised, resent+run.Resent, fetch+run.Fetch
+		ametrics.RanksTrimmed.WithLabelValues().Add(float64(run.Trimmed))
 		for platform, reasons := range run.Read {
 			for reason, n := range reasons {
 				read += n
@@ -255,6 +257,54 @@ func (a *App) RankComments(ctx context.Context) error {
 		slog.Info("analysis: comments ranked", "posts", posts, "read", read, "sample_raised", raised, "sample_sent_again", resent, "to_fetch", fetch)
 	}
 	return nil
+}
+
+// trimPosts is how many posts one step of the ranking's trimming takes.
+const trimPosts = 1000
+
+// trimRanks gives the job that takes everything but each post's best comments
+// out of the ranking (analysis.comments.ranks), in passes over all posts, one a
+// day. The ranking itself does it for the posts whose counts change; the first
+// pass has every comment counted before the setting before it. A step waits as
+// long as it took, so half of the time belongs to the others. A failed pass goes
+// on where it stopped; a restart begins a new one.
+func (a *App) trimRanks() func(context.Context) error {
+	var began time.Time
+	var after string
+	var gone int64
+	return func(ctx context.Context) error {
+		if after == "" {
+			if time.Since(began) < 24*time.Hour {
+				return nil
+			}
+			began, gone = time.Now(), 0
+		}
+		var since time.Time
+		if days := a.Cfg.Analysis.Comments.Ranks.Days; days > 0 {
+			since = began.AddDate(0, 0, -days)
+		}
+		for {
+			step := time.Now()
+			last, n, err := a.Store.TrimRanks(ctx, after, trimPosts, since)
+			gone += n
+			ametrics.RanksTrimmed.WithLabelValues().Add(float64(n))
+			if err != nil {
+				if after == "" {
+					began = time.Time{}
+				}
+				return err
+			}
+			if after = last; after == "" {
+				slog.Info("analysis: ranking trimmed to each post's best comments", "rows_removed", gone, "took", time.Since(began).Round(time.Second))
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(time.Since(step)):
+			}
+		}
+	}
 }
 
 // openArchive connects to the platform's ClickHouse with the running
@@ -576,6 +626,12 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 						}
 						return err
 					})
+				})
+			}
+			if cfg.Comments.Ranks.Keep > 0 {
+				trim := a.trimRanks()
+				fns = append(fns, func(ctx context.Context) error {
+					return Every(ctx, "comment-ranks-trim", 10*time.Minute, trim)
 				})
 			}
 			if p := cfg.Comments.Pieces; p.Check {
