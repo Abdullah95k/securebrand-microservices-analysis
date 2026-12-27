@@ -20,7 +20,7 @@
 8. **PostgreSQL keeps nothing of it but how far the job is and what a day has cost** (migration 00079). A vector is published as soon as it is made; after a crash the last pages are looked up again in ClickHouse, and what isn't there yet is made again, with the same key. The vectors in `analysis.embeddings` are another model's: they are made again, not moved.
 9. **It stops at the day's limit in dollars** (`daily_usd`, its own, beside the AI's budget) and goes on the next day. What a request may cost is set aside before it is sent.
 
-**Measured** (27 December, this session's container, made-up texts, a stand-in for the model that answers in 2 to 6 seconds and one time in 50 in 25): about 1,800 texts a second, with about 120 MB of memory. How fast DeepInfra itself answers so many decides on the real server.
+**Measured** (27 December, this session's container, made-up texts, a stand-in for the model that answers in 2 to 6 seconds and one time in 50 in 25): about 1,800 texts a second, with about 120 MB of memory. How fast DeepInfra itself answers so many decides on the real server. **There** (28 December, 00:50): 2.1 million posts in about 9 minutes, about 3,900 a second.
 
 ## Our own server (built, not used)
 
@@ -164,7 +164,7 @@ The same check as [below](#the-checks-result), 27 December, 8 bits a value; how 
 | | 256 | 54.9 / 78.3 | 50.4 / 74.2 | −4.5 |
 
 - 0 requests refused, 0 failed. With 32 side by side an answer took 2.7 to 15.7 seconds in the middle, by kind of text, and at most 24.1: the job is built for that.
-- Whether searches keep the instruction is checked the same night. It doesn't change the stored vectors.
+- Whether searches keep the instruction: [below](#the-wording-of-a-search). It doesn't change the stored vectors.
 
 **Our own models** (19:58, no cost), the first in %, at full length / 512 / 256 values:
 
@@ -176,6 +176,49 @@ The same check as [below](#the-checks-result), 27 December, 8 bits a value; how 
 | EmbeddingGemma 2 | 59.7 / 59.7 / 58.0 | 8.7 / 8.1 / 7.3 | 53.1 / 52.7 / 51.1 |
 
 - Arctic with 256 values finds about as well as BGE-M3 with 1,024: the one to take if DeepInfra ever drops out. Harrier is about twice as fast.
+
+### The wording of a search
+
+**A search that somebody types gets the instruction in front, a stored text never does:**
+
+```
+Instruct: Given a web search query, retrieve relevant passages that answer the query
+Query:<what was typed>
+```
+
+- **Two lines, in English, whatever language the search is in,** as the model's page has it.
+- **1,024 values are asked for once.** They search posts, pictures and videos as they are. For comments the first 512 are taken, and nothing else is needed: cosine similarity has no scale.
+- **"More like this" and groups** compare the stored vectors with each other. Nothing is asked, so nothing gets an instruction.
+- **What is typed goes to DeepInfra,** and it can name a person. A name is better found by its letters than by its meaning.
+- **It can be changed any day** without making a stored vector again, so it belongs in a setting, not in the code.
+
+**Our own texts, with and without** (27 December 20:36, and 28 December about 00:45, $0.011). The two runs drew their texts at different times, so each is measured against BGE-M3 on its own texts; the last column is how much further ahead Qwen is with the instruction. Right one first, in %:
+
+| Set | Values | With it: Qwen, ahead by | Without: Qwen, ahead by | The instruction adds |
+|---|---|---|---|---|
+| A picture's text, its post | 1,024 | 61.9, 3.1 | 60.1, 1.5 | +1.6 |
+| | 512 | 60.4, 2.3 | 58.9, 0.3 | +2.0 |
+| | 256 | 59.8, 2.5 | 58.1, 0.7 | +1.8 |
+| A comment, its post | 1,024 | 10.0, 2.9 | 9.7, 3.1 | −0.2 |
+| | 512 | 8.6, 2.5 | 9.1, 3.1 | −0.6 |
+| | 256 | 8.0, 2.4 | 7.6, 1.6 | +0.8 |
+| First half of a post, its second | 1,024 | 56.9, 2.9 | 57.6, 2.1 | +0.8 |
+| | 512 | 57.0, 3.5 | 55.8, 2.6 | +0.9 |
+| | 256 | 54.9, 4.5 | 55.4, 5.4 | −0.9 |
+
+- **None of these is proven:** two such runs can differ by 2 to 3 points by chance. And all three sets look for a text with a text, not with a few typed words.
+- **The public questions are nearest to a typed search,** and there it is ahead at every length. The sets are small, so that is a hint, not a proof (the platform, 27 December, right one first in %, `halves` / `questions` / short):
+
+  | Values | With it | Without |
+  |---|---|---|
+  | 1,024 | 85.2 / 93.9 / 97.3 | 83.1 / 91.8 / 98.0 |
+  | 512 | 84.0 / 93.2 / 96.7 | 82.7 / 91.9 / 97.8 |
+  | 256 | 81.7 / 93.0 / 96.3 | 79.6 / 89.0 / 97.1 |
+
+  The short set compares a question in Iraqi with the same one in formal Arabic: like with like, where the instruction takes 0.7 to 1.1 points.
+- **The model's makers** say the same: leaving it out costs 1 to 5 % in most searches ([the model's page](https://huggingface.co/Qwen/Qwen3-Embedding-8B)).
+- **The choice of the model stands without it too.** At 1,024 values Qwen is ahead in all three sets, proven for comments only.
+- **When the portal has real searches,** 50 of them read by a person decide better than all of this.
 
 ### An outside model
 
@@ -238,5 +281,5 @@ Qwen3-Embedding-8B (Alibaba, Apache 2.0) is too large for our CPUs; DeepInfra ru
 1. The checks with our own texts: done, the model is chosen.
 2. The contract event: done (v1.20.0). The tables, the hash columns, the topic, the writer and a login for the job (platform).
 3. The job here: built.
-4. On, one after another, since 27 December, 23:36: pictures and videos (about 0.4 million texts), then posts, then comments. $3 a day for the first hours, until both sessions have looked at the figures; $10 a day until everything older is done; then $1.50 (the platform, 27 December).
+4. On: pictures and videos since 27 December, 23:36, posts and comments since 28 December, about 00:48, with $10 a day until everything older is done; then $1.50 (the platform).
 5. The old vectors in PostgreSQL (`analysis.embeddings`, OpenAI's) stay until the owner says they may go.
