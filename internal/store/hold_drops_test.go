@@ -92,6 +92,61 @@ func TestDropPiece(t *testing.T) {
 	}
 }
 
+// TestDropFirstPiece: the list from before the pieces is found until it has
+// gone, goes back to its own place when it holds more than was looked up, and a
+// stopped run is finished by the next.
+func TestDropFirstPiece(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Truncate(holdPiece)
+	first := func(there, ready bool) {
+		t.Helper()
+		if p, r, err := s.FirstPiece(ctx); err != nil || (p != nil) != there || r != ready {
+			t.Fatalf("the first piece: %+v, ready %v, %v", p, r, err)
+		}
+	}
+	first(false, false)
+	for _, id := range []string{"fb:comment:1", "fb:comment:2"} {
+		it := counted(comment(id, "نص", at, "u1"), 0)
+		it.Version = at.UnixMicro()
+		holdAt(t, s, it, false, false, at)
+	}
+	if _, err := s.HoldPieces(ctx, at); err != nil {
+		t.Fatal(err)
+	}
+	first(true, false)
+	if err := s.PieceChecked(ctx, HoldsFirst, PieceCheck{Comments: 1, Same: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.DropPiece(ctx, HoldsFirst); !errors.Is(err, ErrPieceChanged) {
+		t.Fatalf("more than looked up: %v", err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.comment_holds`); n != 2 {
+		t.Fatalf("%d held after it went back, want 2", n)
+	}
+	first(true, false)
+	if ended, err := s.EndedPieces(ctx, at.AddDate(1, 0, 0), false); err != nil || len(ended) != 1 || !ended[0].Start.Equal(at) {
+		t.Fatalf("the pieces that ended: %+v, %v", ended, err)
+	}
+
+	if err := s.PieceChecked(ctx, HoldsFirst, PieceCheck{Comments: 2, Same: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(ctx, `ALTER TABLE analysis.comment_holds DETACH PARTITION analysis.comment_holds_first`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(ctx, `UPDATE analysis.comment_hold_pieces SET detached_at = now()`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.FinishDrops(ctx); err != nil || n != 1 {
+		t.Fatalf("%d finished: %v", n, err)
+	}
+	first(false, false)
+	if n := count(t, s, `SELECT count(*) FROM pg_class WHERE relname = 'comment_holds_first'`); n != 0 {
+		t.Fatal("its table is still there")
+	}
+}
+
 // TestDeletedAfterItLeft: a deletion of a comment that has left is kept in its
 // rank, whether it has one or not, and later counts don't bring it back; the
 // comment itself coming again does.

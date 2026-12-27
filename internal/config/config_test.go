@@ -1009,6 +1009,11 @@ func TestCommentPieces(t *testing.T) {
 		{CommentPieces{Check: true, Keep: 6 * time.Hour, RowsPerHour: 1_000_000}, false},
 		{CommentPieces{Enabled: true, Drop: true, Keep: 6 * time.Hour, RowsPerHour: 1_000_000}, false},
 		{CommentPieces{Enabled: true, Check: true, Keep: time.Minute, RowsPerHour: 1_000_000}, false},
+		{CommentPieces{Enabled: true, Check: true, OldList: OldHolds{Check: true}, Keep: 6 * time.Hour, RowsPerHour: 1_000_000}, true},
+		{CommentPieces{Enabled: true, Check: true, Drop: true, OldList: OldHolds{Check: true, Drop: true}, Keep: 6 * time.Hour, RowsPerHour: 1_000_000}, true},
+		{CommentPieces{Enabled: true, OldList: OldHolds{Check: true}, Keep: 6 * time.Hour, RowsPerHour: 1_000_000}, false},
+		{CommentPieces{Enabled: true, Check: true, OldList: OldHolds{Check: true, Drop: true}, Keep: 6 * time.Hour, RowsPerHour: 1_000_000}, false},
+		{CommentPieces{Enabled: true, Check: true, Drop: true, OldList: OldHolds{Drop: true}, Keep: 6 * time.Hour, RowsPerHour: 1_000_000}, false},
 		{CommentPieces{Enabled: true, Check: true, Keep: 6 * time.Hour, RowsPerHour: 1000}, false},
 	} {
 		cc := *c

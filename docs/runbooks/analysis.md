@@ -245,13 +245,18 @@ A comment stored before (or by an older version) keeps its stored reason, or non
 
   Without `drop` each piece is looked up once and stays. The counts are in `analysis.comment_hold_pieces`, in `sb_analysis_held_comments_checked_total` and in the log.
 - **`drop`:** a piece is looked up and then dropped whole. The comments that are `other` or `missing` first move to the newest piece, so they are looked up again with that one. If they are more than 5% of the piece (and more than 1,000), nothing moves and nothing goes: ClickHouse is behind or something is wrong, and it is looked up again 3 hours later.
-  - The first piece, the list from before the pieces, is never touched by this.
+  - The first piece, the list from before the pieces, isn't touched by this: see "The old list".
   - Dropping waits at most 3 seconds for the table and tries three times; otherwise the next run does it. If a run stops halfway, the next one finishes it. A piece with more comments in it than were looked up goes back into the table.
   - Kept from a dropped piece: that a comment was deleted (its rank's score is -1), the time of comments whose picture still waits, and how many were left out, by platform.
 - **One that climbs later:** a comment among its post's top ones that isn't here any more goes on the list `analysis.comment_fetches`. Every 15 minutes it is fetched from ClickHouse by its ID, up to 90 days back, and read as `top`. Not found: tried again after 10 minutes, 1, 6, 24 and 72 hours, then no more.
 - **Rows read:** at most `rows_per_hour` (600 million) an hour, both together. When they are used up, the next hour goes on where it stopped.
 - **Turning it on:** first `check` alone for a day. `other` and `missing` should be close to 0. Then `drop`, only after the platform's daily copy of ClickHouse has been read back.
 - **Turning `drop` off** stops the dropping. What has gone is in ClickHouse alone and doesn't come back by itself.
+- **The old list** (`pieces.old_list.check` and `.drop`, both off by default): the comments held before the pieces, all in `comment_holds_first`.
+  - **`check`** needs `pieces.check`. It looks the whole list up once, in runs of 5 minutes and within `rows_per_hour`, and only counts. That takes hours. The log says how far it is (`looked up in ClickHouse so far`); a restart begins again. Its counts are the row of `analysis.comment_hold_pieces` with the year 1.
+  - **`drop`** needs its own `check` and `pieces.drop`. It begins once a piece after the old list has gone, looks the whole list up again and drops it whole, by the same rule as a piece: what ClickHouse lacks moves to the newest piece, and with more than 5% or more than 500,000 of them nothing goes. Then it is looked up again a day later. While somebody reads the table it waits and tries again each minute, without another lookup.
+  - Its disk is free at once. Turn it on last, and only after the platform's daily copy has been read back.
+  - After it has gone, leave both on or off: there is nothing left to do.
 - **Tracked names:** their search among the held comments (30 days back) finds only those still here. Before `tracked_names.apply` goes on with `drop`, that search has to read ClickHouse.
 - **Alert `AnalysisHeldPieceStays`:** a piece is still here a day and a half after its time (its end and `keep`; up to about 19 hours are normal, as the nightly count comes first). Look at the rollup role's log: `it stays` gives the counts, `loop=comment-pieces-check` the error (login, network, a query over its limits). If there is neither, the keyword discovery hasn't counted that day (`analysis.keyword_discovery_days`). Nothing is lost; the database grows until it is solved.
 

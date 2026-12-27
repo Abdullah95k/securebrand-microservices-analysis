@@ -60,9 +60,9 @@ A lookup reads at least 8,192 rows for each ID and part of the table, as that is
 1. The count `sb-analysis comments stored` ([runbook](../runbooks/analysis.md)): how long after their text comments set aside are still read, and how much of the ranking is ever used. It decides the 6 hours and the 100.
 2. The lookup `sb-analysis comments archived` (the same runbook): whether ClickHouse has the comments set aside with the same text, and how soon. It changes nothing. The pieces use the same lookup as their proof.
 3. `analysis.comments.short_holds` on (29 December). The new table uses the same short record.
-4. Built and switched off: the table in pieces; their proof and dropping, with fetching by ID; removing what was read, with the carried totals; the shorter ranking; reading older comments back when the share goes up.
+4. Built and switched off: the table in pieces; their proof and dropping, with fetching by ID; removing what was read, with the carried totals; the shorter ranking; the old list's way out (6); reading older comments back when the share goes up.
 5. After the pilot has started (about 7 January), one at a time, the first of them comparing only for a day.
-6. Last, the old list, by then the first piece: its IDs are proven in ClickHouse, then it is dropped, which gives its disk back at once.
+6. Last, the old list, by then the first piece (`pieces.old_list`): its IDs are proven in ClickHouse by the same rule as a piece's, then it is dropped, which gives its disk back at once. It goes only after a piece has gone.
 
 ## What is lost
 

@@ -237,10 +237,16 @@ analysis:
     # there. It needs that login (the chart's clickhouse.secret).
     # drop: a piece goes once ClickHouse is proven to have its comments; those
     # it doesn't have stay. It needs check.
+    # old_list: the same for the list from before the pieces, their first one.
+    # check looks all of it up, in turns of 5 minutes (it takes hours), and
+    # counts; drop lets it go, once a piece after it has gone.
     pieces:
       enabled: false
       check: false
       drop: false
+      old_list:
+        check: false
+        drop: false
       keep: 6h
       rows_per_hour: 600000000
     # Comments that were read, and their readings, leave as well, once every AI

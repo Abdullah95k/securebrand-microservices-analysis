@@ -890,11 +890,23 @@ type CommentPieces struct {
 	// looked up right before; those it doesn't have move to the newest piece.
 	// One among its post's top ones later is fetched from there.
 	Drop bool `koanf:"drop"`
+	// OldList is the list from before the pieces, their first one.
+	OldList OldHolds `koanf:"old_list"`
 	// Keep is how long after its end a piece stays; with the keyword
 	// discovery on, also until its day has been counted.
 	Keep time.Duration `koanf:"keep"`
 	// RowsPerHour is the most rows this may read in ClickHouse in an hour.
 	RowsPerHour uint64 `koanf:"rows_per_hour"`
+}
+
+// OldHolds lets the comments held before the pieces go as well.
+type OldHolds struct {
+	// Check looks the whole list up in ClickHouse once and counts what it has
+	// of it, in turns of a few minutes.
+	Check bool `koanf:"check"`
+	// Drop: it goes as a piece does, looked up right before, once a piece after
+	// it has gone.
+	Drop bool `koanf:"drop"`
 }
 
 // AnalysisBackpressure caps the analysis queue's depth.
@@ -1381,6 +1393,9 @@ func (a *Analysis) Validate() error {
 	}
 	if p := a.Comments.Pieces; p.Check && !p.Enabled || p.Drop && !p.Check || p.Check && (p.Keep < time.Hour || p.RowsPerHour < 1_000_000) {
 		errs = append(errs, errors.New("analysis.comments.pieces: check needs enabled, a keep of at least 1h and rows_per_hour of at least 1000000; drop needs check"))
+	}
+	if p := a.Comments.Pieces; p.OldList.Check && !p.Check || p.OldList.Drop && (!p.OldList.Check || !p.Drop) {
+		errs = append(errs, errors.New("analysis.comments.pieces.old_list: check needs pieces.check; drop needs its own check and pieces.drop"))
 	}
 	if r := a.Comments.ReadLeaves; r.Check && !a.Comments.Pieces.Check || r.Drop && (!r.Check || !a.Comments.Pieces.Drop || !a.Audience.Enabled) {
 		errs = append(errs, errors.New("analysis.comments.read_leaves: check needs pieces.check; drop needs check, pieces.drop and analysis.audience.enabled "+

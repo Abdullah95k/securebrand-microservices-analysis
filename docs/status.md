@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 27 December 2026, 18:59 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 27 December 2026, 19:10 (Iraq time).*
 
 ## Where it stands
 
@@ -1513,6 +1513,7 @@
   - **Fourth step** (#217, merged 16:42 as `6b2e89a`; migration 00075, all off by default; [runbook](runbooks/analysis.md#held-comments-leave-for-clickhouse)): `pieces.check` looks each piece's comments up in ClickHouse once its time is over, and only counts. `pieces.drop` then drops a piece that ClickHouse is proven to have. The comments it doesn't have stay, and with more than 5 % of them nothing goes. A comment that climbs among its post's top ones later is fetched from ClickHouse by its ID and read. The old list isn't touched by it. It needs the ClickHouse login of 29 December.
   - **Fifth step** (#218, merged 17:44 as `e9e0fb5`; migrations 00076 and 00077, all off by default; [runbook](runbooks/analysis.md#read-comments-leave-for-clickhouse)): comments that were read. `read_leaves.check` looks each up in ClickHouse, the comment and its very reading, and only counts. `read_leaves.drop` then removes those it is proven to have, one by one; the rest stays. The daily totals, the use of topics and names, the bot scores and the audience mix are the same before and after (tested). A comment that comes again isn't paid for twice. In a test 3,800 left in a second; reading every comment needs about 190.
   - **Sixth step** (in review; no migration, off by default; [runbook](runbooks/analysis.md#a-shorter-ranking)): the ranking of comments by likes keeps each post's best 100. A comment without a like gets no row, and a post nobody counted for 35 days leaves; ClickHouse has all these counts. The table grew by about 5.7 GB a day. Turning it on needs neither ClickHouse nor the other steps, and it can be turned off again.
+  - **The old list** (in review; no migration, off by default; [runbook](runbooks/analysis.md#held-comments-leave-for-clickhouse)): the comments set aside before the pieces, the largest table here. `pieces.old_list.check` looks all of them up in ClickHouse and only counts. `pieces.old_list.drop` then drops the list whole, by the same rule as a piece, and only after a piece has gone. What ClickHouse lacks stays. It is the last to be turned on.
   - **Corrected sizes** (calculated): about 80 to 88 GB steady as said before, but at the day's fullest, before the nightly keyword count, about 100 GB at 10 % read and about 155 GB at 100 %. It doesn't grow from day to day at any share.
 - **27 Dec, 15:02 Iraq time: vectors for everything** (the owner, against our advice of posts only): posts, comments, and the text the AI makes from images and videos. The switch for posts only (#213) was closed without merging; nothing of it is in use.
   - **The design:** [`docs/design/text-vectors.md`](design/text-vectors.md). Texts come from ClickHouse, each text once, and the vectors live in ClickHouse. With OpenAI's model that would be about $75 once and $8 a day, by the platform's figures.

@@ -20,13 +20,12 @@ import (
 )
 
 const (
-	// batch is how many comments one lookup asks for. ClickHouse's table is
-	// sorted by ID, so a batch in the order of the IDs reads one stretch of
-	// it.
-	batch = 50_000
 	// recheck is how long a piece that couldn't go waits for its next lookup,
 	// which starts from its first comment again.
 	recheck = 3 * time.Hour
+	// recheckOld is the same for the list from before the pieces, whose
+	// lookup takes hours.
+	recheckOld = 24 * time.Hour
 	// moveShare is the most of a piece that may be missing in ClickHouse, or
 	// have another text there, for the rest to go and those to move to the
 	// newest piece; moveLeast is allowed in any piece. With more of them
@@ -41,6 +40,11 @@ const (
 	fetchBatch = 2000
 	fetchDays  = 90
 )
+
+// batch is how many comments one lookup asks for (a test lowers it).
+// ClickHouse's table is sorted by ID, so a batch in the order of the IDs reads
+// one stretch of it.
+var batch = 50_000
 
 // moveLeast is moveShare's floor (a test lowers it).
 var moveLeast = 1000.0
@@ -67,6 +71,10 @@ type Job struct {
 	// Drop: a piece that ClickHouse has goes. Off, each piece is looked up
 	// once and only counted.
 	Drop bool
+	// DropOld: the list from before the pieces goes too once ClickHouse has
+	// it (Old), after the first of the pieces has gone. Off, it is looked up
+	// once and only counted.
+	DropOld bool
 	// DropRead: a comment that was read goes once ClickHouse has it and its
 	// reading (Leave). Off, they are only counted.
 	DropRead bool
@@ -84,6 +92,7 @@ type Job struct {
 	hour time.Time // of used
 	used uint64
 	at   *progress
+	old  *progress // of the list from before the pieces
 }
 
 // progress is how far a piece's lookup has come. It goes on in the next run
@@ -96,6 +105,8 @@ type progress struct {
 	// open are the comments ClickHouse doesn't have as they are here, every
 	// one of them up to moveMost.
 	open []string
+	// goes: all is looked up, and what ClickHouse doesn't have has moved.
+	goes bool
 }
 
 // archive gives the connection.
@@ -173,21 +184,87 @@ func (j *Job) check(ctx context.Context) error {
 // piece looks one piece up, and drops it if it may go. done is false when the
 // hour's rows are used up before its end.
 func (j *Job) piece(ctx context.Context, piece time.Time) (done bool, err error) {
-	db, err := j.archive(ctx)
-	if err != nil {
-		return false, err
-	}
 	if j.at == nil || !j.at.piece.Equal(piece) {
 		j.at = &progress{piece: piece}
 	}
 	pr := j.at
-	for {
-		held, err := j.Store.PieceComments(ctx, piece, pr.after, batch)
+	if done, err := j.lookUp(ctx, pr, 0); err != nil || !done {
+		return false, err
+	}
+	j.at = nil
+	if err := j.settle(ctx, pr, j.Drop); err != nil || !pr.goes {
+		return true, err
+	}
+	_, err = j.drop(ctx, pr)
+	return true, err
+}
+
+// Old looks up the list from before the pieces and, with DropOld, lets it go as
+// a piece goes. It has far more comments than a piece, so a run goes on for a
+// stint only and the next one where it stopped; a restart begins again.
+func (j *Job) Old(ctx context.Context) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	_, err := j.Store.AloneOnHolds(ctx, func() error { return j.oldList(ctx) })
+	return err
+}
+
+func (j *Job) oldList(ctx context.Context) error {
+	if j.old != nil && j.old.goes {
+		return j.dropOld(ctx)
+	}
+	p, ready, err := j.Store.FirstPiece(ctx)
+	if err != nil || p == nil {
+		return err
+	}
+	drop := j.Drop && j.DropOld
+	if drop && !ready || !p.Checked.IsZero() && (!drop || j.Now().Sub(p.Checked) < recheckOld) {
+		return nil
+	}
+	if j.old == nil {
+		j.old = &progress{piece: p.Start}
+	}
+	pr := j.old
+	done, err := j.lookUp(ctx, pr, stint)
+	if err != nil || !done {
+		pr.log().Info("analysis: held comments looked up in ClickHouse so far")
+		return err
+	}
+	if err := j.settle(ctx, pr, drop); err != nil {
+		return err // and once more in the next run
+	}
+	return j.dropOld(ctx)
+}
+
+// dropOld drops the old list if it may go. When it is in use the next run tries
+// again: what was looked up stays true.
+func (j *Job) dropOld(ctx context.Context) error {
+	if j.old.goes {
+		dropped, err := j.drop(ctx, j.old)
+		if err != nil && !errors.Is(err, store.ErrPieceChanged) || err == nil && !dropped {
+			return err
+		}
+		j.old = nil
+		return err
+	}
+	j.old = nil
+	return nil
+}
+
+// lookUp looks a piece's comments up from where pr stands. done is false when
+// the hour's rows, or the time it may take (0: any), are used up before its end.
+func (j *Job) lookUp(ctx context.Context, pr *progress, most time.Duration) (done bool, err error) {
+	db, err := j.archive(ctx)
+	if err != nil {
+		return false, err
+	}
+	for began := time.Now(); most == 0 || time.Since(began) < most; {
+		held, err := j.Store.PieceComments(ctx, pr.piece, pr.after, batch)
 		if err != nil {
 			return false, err
 		}
 		if len(held) == 0 {
-			break
+			return true, nil
 		}
 		left := j.left()
 		if left == 0 {
@@ -215,8 +292,7 @@ func (j *Job) piece(ctx context.Context, piece time.Time) (done bool, err error)
 		pr.compare(held, found)
 		pr.after = held[len(held)-1].ID
 	}
-	j.at = nil
-	return true, j.settle(ctx, pr)
+	return false, nil
 }
 
 // compare counts a batch by what ClickHouse has of it.
@@ -242,16 +318,16 @@ func (pr *progress) compare(held []store.HeldText, found map[string]archive.Stor
 	}
 }
 
-// settle keeps what a piece's lookup found and, with Drop, moves the comments
-// ClickHouse doesn't have and drops the piece.
-func (j *Job) settle(ctx context.Context, pr *progress) error {
+// settle keeps what a piece's lookup found and, with drop, moves the comments
+// ClickHouse doesn't have and says whether the piece may go.
+func (j *Job) settle(ctx context.Context, pr *progress, drop bool) error {
 	n := &pr.n
 	for outcome, c := range map[string]int64{"same": n.Same, "newer": n.Newer, "other": n.Other, "missing": n.Missing} {
 		ametrics.HeldChecked.WithLabelValues(outcome).Add(float64(c))
 	}
 	bad := n.Other + n.Missing
 	stays := float64(bad) > max(moveLeast, moveShare*float64(n.Comments)) || bad > int64(len(pr.open))
-	if j.Drop && !stays {
+	if drop && !stays {
 		for ids := pr.open; len(ids) > 0; {
 			some := ids[:min(len(ids), moveBatch)]
 			moved, err := j.Store.MoveHeld(ctx, pr.piece, some, j.Now())
@@ -265,34 +341,46 @@ func (j *Job) settle(ctx context.Context, pr *progress) error {
 	if err := j.Store.PieceChecked(ctx, pr.piece, *n); err != nil {
 		return err
 	}
-	log := slog.With("piece", pr.piece.Format(time.RFC3339), "comments", n.Comments, "same", n.Same, "newer", n.Newer,
-		"other", n.Other, "missing", n.Missing, "moved", n.Moved)
+	pr.goes = drop && !stays
 	switch {
 	case stays:
-		log.Warn("analysis: ClickHouse doesn't have enough of a piece's held comments; it stays")
-		return nil
-	case !j.Drop:
-		log.Info("analysis: held comments looked up in ClickHouse")
-		return nil
+		pr.log().Warn("analysis: ClickHouse doesn't have enough of a piece's held comments; it stays")
+	case !drop:
+		pr.log().Info("analysis: held comments looked up in ClickHouse")
 	}
+	return nil
+}
+
+// log names a piece and what its lookup found.
+func (pr *progress) log() *slog.Logger {
+	name := pr.piece.Format(time.RFC3339)
+	if pr.piece.Equal(store.HoldsFirst) {
+		name = "the old list"
+	}
+	return slog.With("piece", name, "comments", pr.n.Comments, "same", pr.n.Same, "newer", pr.n.Newer,
+		"other", pr.n.Other, "missing", pr.n.Missing, "moved", pr.n.Moved)
+}
+
+// drop drops a piece that may go; false: it is in use now.
+func (j *Job) drop(ctx context.Context, pr *progress) (done bool, err error) {
 	for _, pause := range dropPauses {
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return false, ctx.Err()
 		case <-time.After(pause):
 		}
 		dropped, busy, err := j.Store.DropPiece(ctx, pr.piece)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if !busy {
 			ametrics.HeldDropped.WithLabelValues().Add(float64(dropped))
-			log.Info("analysis: held comments dropped, ClickHouse has them", "dropped", dropped)
-			return nil
+			pr.log().Info("analysis: held comments dropped, ClickHouse has them", "dropped", dropped)
+			return true, nil
 		}
 	}
-	log.Info("analysis: a piece of held comments is in use; it goes after its next lookup")
-	return nil
+	pr.log().Info("analysis: a piece of held comments is in use; it goes later")
+	return false, nil
 }
 
 // Fetch has the comments read that are among their post's top ones but have
