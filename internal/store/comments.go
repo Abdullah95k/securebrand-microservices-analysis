@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -41,14 +42,29 @@ func queueRank(b *pgx.Batch, c core.CommentCounts) {
 	b.Queue(rankSQL, c.ContentID, c.PostID, c.Platform, c.Score, c.ObservedAt)
 }
 
+// holdNews says when a held comment that comes again (n, the values sent) is
+// news to the one held (o): it is a later observation (version, then observed
+// time), but, with $12 (short), not one with nothing new but the time it was
+// seen and its score, which comment_ranks keeps. $10: the same one sent again
+// under another post moves it (refilePosts).
+func holdNews(n, o string) string {
+	return strings.NewReplacer("n.", n+".", "o.", o+".").Replace(`((n.version, n.observed_at) > (o.version, o.observed_at)
+			AND NOT ($12 AND o.status = 'visible' AND n.created_at = o.created_at AND n.post_id = o.post_id AND n.source_id = o.source_id
+				AND n.author_key IS NOT DISTINCT FROM o.author_key AND (o.left_out OR NOT n.left_out)
+				AND n.item - 'Score' = o.item - 'Score')
+		OR $10 AND n.version = o.version AND n.post_id <> o.post_id)`)
+}
+
 // queueHold queues a held comment: the latest observation (version, then
 // observed time) wins, and its post goes on the work list, in case its
 // counts already place it among the top. The same one sent again under
 // another post moves it (refilePosts). leftOut: it is in the sample, and
 // held for want of room in the queue. short: its record is kept short
 // (shortHold), and one sent again with nothing new but the time it was seen
-// and its score (kept in comment_ranks) leaves its row as it is.
-func queueHold(b *pgx.Batch, it *core.Item, leftOut, short bool) error {
+// and its score (kept in comment_ranks) leaves its row as it is. at: the piece
+// of the table it goes to; one held in an earlier piece moves there with its
+// news, and stays where it is without any.
+func queueHold(b *pgx.Batch, it *core.Item, leftOut, short bool, at holdPlace) error {
 	rec, err := json.Marshal(it)
 	if short {
 		rec, err = shortHold(it)
@@ -56,23 +72,34 @@ func queueHold(b *pgx.Batch, it *core.Item, leftOut, short bool) error {
 	if err != nil {
 		return fmt.Errorf("hold %s: %w", it.ContentID, err)
 	}
+	args := []any{it.ContentID, it.CreatedAt, it.Platform, it.ThreadID, it.SourceID, nilIfEmptyBytes(it.AuthorKey), it.Version, it.ObservedAt,
+		rec, !it.Misfiled(), leftOut, short}
+	const columns = "content_id, created_at, platform, post_id, source_id, author_key, version, observed_at, item, left_out"
+	into := `INSERT INTO ` + at.table + ` AS o (` + columns + `) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $11)`
+	if !at.piece.IsZero() {
+		args = append(args, at.piece)
+		into = `INSERT INTO ` + at.table + ` AS o (` + columns + `, piece) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $11, $13)`
+	}
+	if at.earlier[it.ContentID] {
+		const sent = `SELECT $1::text AS content_id, $2::timestamptz AS created_at, $3::text AS platform, $4::text AS post_id, $5::text AS source_id,
+			$6::bytea AS author_key, $7::bigint AS version, $8::timestamptz AS observed_at, $9::jsonb AS item, $11::boolean AS left_out`
+		b.Queue(`WITH n AS (`+sent+`),
+			o AS (DELETE FROM `+holdsTable+` o USING n WHERE o.content_id = $1 AND o.piece < $13 AND `+holdNews("n", "o")+` RETURNING o.*)
+			INSERT INTO `+at.table+` (`+columns+`, status, held_at, updated_at, read_at, piece)
+			SELECT `+columns+`, status, held_at, updated_at, read_at, $13 FROM o LIMIT 1
+			ON CONFLICT (content_id) DO NOTHING`, args...)
+		into = `INSERT INTO ` + at.table + ` AS o (` + columns + `, piece) SELECT n.*, $13 FROM (` + sent + `) n
+			WHERE NOT EXISTS (SELECT 1 FROM ` + holdsTable + ` h WHERE h.content_id = $1 AND h.piece < $13)`
+	}
 	b.Queue(`WITH h AS (
-			INSERT INTO analysis.comment_holds (content_id, created_at, platform, post_id, source_id, author_key, version, observed_at, item, left_out)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $11)
+			`+into+`
 			ON CONFLICT (content_id) DO UPDATE SET created_at = EXCLUDED.created_at, post_id = EXCLUDED.post_id,
 				source_id = EXCLUDED.source_id, author_key = EXCLUDED.author_key, version = EXCLUDED.version,
 				observed_at = EXCLUDED.observed_at, item = EXCLUDED.item, status = 'visible', updated_at = now(),
-				left_out = analysis.comment_holds.left_out OR EXCLUDED.left_out
-			WHERE (EXCLUDED.version, EXCLUDED.observed_at) > (analysis.comment_holds.version, analysis.comment_holds.observed_at)
-					AND NOT ($12 AND analysis.comment_holds.status = 'visible' AND EXCLUDED.created_at = analysis.comment_holds.created_at
-						AND EXCLUDED.post_id = analysis.comment_holds.post_id AND EXCLUDED.source_id = analysis.comment_holds.source_id
-						AND EXCLUDED.author_key IS NOT DISTINCT FROM analysis.comment_holds.author_key
-						AND (analysis.comment_holds.left_out OR NOT EXCLUDED.left_out)
-						AND EXCLUDED.item - 'Score' = analysis.comment_holds.item - 'Score')
-				OR $10 AND EXCLUDED.version = analysis.comment_holds.version AND EXCLUDED.post_id <> analysis.comment_holds.post_id
+				left_out = o.left_out OR EXCLUDED.left_out
+			WHERE `+holdNews("EXCLUDED", "o")+`
 			RETURNING post_id)
-		INSERT INTO analysis.comment_rank_todo (post_id) SELECT post_id FROM h ON CONFLICT (post_id) DO NOTHING`,
-		it.ContentID, it.CreatedAt, it.Platform, it.ThreadID, it.SourceID, nilIfEmptyBytes(it.AuthorKey), it.Version, it.ObservedAt, rec, !it.Misfiled(), leftOut, short)
+		INSERT INTO analysis.comment_rank_todo (post_id) SELECT post_id FROM h ON CONFLICT (post_id) DO NOTHING`, args...)
 	return nil
 }
 
@@ -172,6 +199,9 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 	var raise []string
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		ids, held, raise = nil, nil, nil
+		if err := holdsByIndex(ctx, tx); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `WITH t AS (
 				SELECT post_id FROM analysis.comment_rank_todo ORDER BY since LIMIT $1 FOR UPDATE SKIP LOCKED)
 			DELETE FROM analysis.comment_rank_todo d USING t WHERE d.post_id = t.post_id RETURNING d.post_id`, posts)

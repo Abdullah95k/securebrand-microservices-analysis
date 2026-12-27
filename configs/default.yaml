@@ -226,6 +226,13 @@ analysis:
     # disk. A version from before this setting can't read those, so turn it
     # on once every pod has it.
     short_holds: false
+    # The held comments in pieces of 3 hours, each a table of its own that can
+    # be dropped whole (docs/design/comments-kept.md). true puts the table in
+    # pieces, once: turning it off doesn't undo that, and a version from
+    # before this setting can't hold a comment then. Nothing is dropped by it.
+    # It needs short_holds.
+    pieces:
+      enabled: false
     always_brand: true
     sample_budget_share: 0.8
     metrics_topic: false

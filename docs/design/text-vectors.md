@@ -27,26 +27,39 @@ Key: hash, piece, model. Fields: `text_hash`, `piece` (0 for a whole text), `fro
 
 About 22.5 million different texts once, and about 3.6 million a day (5 million new comments a day, 71 % of them different).
 
-| Values | Bytes each | Once | A day | A year |
+| Values, 8 bits each | Bytes each | Once | A day | A year |
 |---|---|---|---|---|
-| 1,024, 16-bit | 2,048 | 46 GB | 7.4 GB | 2.7 TB |
-| 512, 16-bit | 1,024 | 23 GB | 3.7 GB | 1.3 TB |
-| 256, 16-bit | 512 | 12 GB | 1.8 GB | 0.7 TB |
-| 256, 8-bit | 256 | 6 GB | 0.9 GB | 0.3 TB |
+| 1,024 | 1,024 | 23 GB | 3.7 GB | 1.3 TB |
+| 512 | 512 | 12 GB | 1.8 GB | 0.7 TB |
+| 256 | 256 | 6 GB | 0.9 GB | 0.3 TB |
+
+16 bits a value take twice that and find nothing more (below).
 
 - **Length:** nothing in the code stands against 256 or 512. The price is the same at any length, so only quality decides, and the disk speaks for the short ones.
-- **Price** with today's model, from the platform's estimate ($170 to $215 once, $18 to $23 a day), after the same text once and the half price: about $60 to $75 once and $6 to $8 a day. New texts would fit in today's $10 a day.
+- **Price** with today's model: about $75 once and $8 a day (the platform's figures from measured tokens, 0.71 a letter, after the same text once and at half price). New texts fit in today's $10 a day.
+- **How fast:** OpenAI limits the tokens waiting in batches, by what the account has bought in all: 20 million at $5, 500 million at $100. Everything once is about 1,150 million tokens, so with 20 million it is about 58 rounds. The limit is a setting, and the job sends nothing more while it is full.
 - **The vectors made until now** are moved, not paid again, if the model stays: shortened here and published with their text's hash.
 
 ## The test before anything big
 
-Two models' vectors can't be compared, so a later change means making all of them again. `text-embedding-3-large` was chosen on 20 December from public figures; **we have never measured it on Iraqi text.** Our own candidates are measured ([`evaluation.md`](../analysis/evaluation.md), "Embeddings").
+Two models' vectors can't be compared, so a later change means making all of them again.
 
-- **Sets:** the two Belebele sets as before, and one of our own: the text in a picture must find its own post among a few thousand. It needs no judge, and it is our kind of text.
-- **Models:** `text-embedding-3-large` and `-small`, Harrier 0.6B and BGE-M3, each at 1,024, 512 and 256 values.
+**First figures** (the platform, 27 December; public Belebele texts, 898 questions each; how often the right text comes first, in %):
+
+| Model, values | `halves` | `questions` | short questions (Iraqi against formal Arabic) |
+|---|---|---|---|
+| `text-embedding-3-large`, 3,072 | 77.6 | 78.8 | 96.2 |
+| 1,024 | 76.5 | 77.4 | 96.1 |
+| 512 | 74.5 | 74.6 | 95.7 |
+| 256 | 71.8 | 69.8 | 95.5 |
+| `text-embedding-3-small`, 1,536 | 55.3 | 63.3 | 92.1 |
+
+- **8 bits a value** cost at most half a point at every length. **The small model is out.**
+- Harrier 0.6B and BGE-M3 follow on the same three sets, with their speed on short texts.
+- **Our own set** comes next: the text in a picture must find its own post among a few thousand. It needs no judge, and it is our kind of text.
 - **One paid pass a model:** the shorter lengths are cut from the long vector here. A few texts are asked for at 256 as well, to check that this is the same.
 - **Decides:** how often the right text comes first, on `halves` first, as before. The shortest length that isn't clearly worse is taken.
-- **Who runs it:** the owner said yes on 27 December, up to $1. The platform session runs the public sets itself, with a third one of short texts (an Iraqi question against the same question in formal Arabic), because comments are short. Our own set is a Job here for the two best models: off by default, at most $0.50, counts only in the log.
+- **Who runs it:** the owner said yes on 27 December, up to $1. The platform session runs the public sets itself. Our own set is a Job here for the two best models: off by default, at most $0.50, counts only in the log.
 
 ## Order of work
 

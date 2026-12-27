@@ -544,6 +544,17 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 					return err
 				})
 			})
+			if cfg.Comments.Pieces.Enabled {
+				fns = append(fns, func(ctx context.Context) error {
+					return Every(ctx, "comment-pieces", 10*time.Minute, func(ctx context.Context) error {
+						n, err := a.Store.HoldPieces(ctx, time.Now())
+						if n > 0 {
+							slog.Info("analysis: pieces made for the comments held unread", "pieces", n)
+						}
+						return err
+					})
+				})
+			}
 			if cfg.Past.Enabled {
 				fns = append(fns, func(ctx context.Context) error {
 					return Every(ctx, "past-readings", cfg.Past.SweepEvery, a.Pipeline.SweepPast)

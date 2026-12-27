@@ -828,7 +828,7 @@ func (s *Store) MediaDeadlines(ctx context.Context, since time.Time, after time.
 			       END AS old
 			FROM analysis.media_jobs m
 			LEFT JOIN analysis.content_index i ON i.content_id = m.owner_content_id
-			LEFT JOIN analysis.comment_holds h ON h.content_id = m.owner_content_id
+			LEFT JOIN LATERAL (SELECT created_at FROM analysis.comment_holds WHERE content_id = m.owner_content_id LIMIT 1) h ON true
 			WHERE (m.state = 'pending' AND m.delete_after < now() + interval '12 hours' AND NOT `+mediaInBatch+`)
 			   OR (m.done_at >= $1 AND (m.state = 'gone' OR (m.state = 'failed' AND m.last_error LIKE '%object not found%'))))
 		SELECT platform, due,

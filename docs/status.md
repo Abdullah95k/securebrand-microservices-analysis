@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 27 December 2026, 15:10 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 27 December 2026, 15:50 (Iraq time).*
 
 ## Where it stands
 
@@ -1508,7 +1508,8 @@
   - **The design** ([`docs/design/comments-kept.md`](design/comments-kept.md)) was changed for that: about 80 GB at 10 % of the comments and about 88 at 100 %, instead of 37 GB more every day (calculated, not measured). At 100 % the AI's price is the limit, not the disk.
   - **Agreed with the platform** (14:49): a ClickHouse login of their own for the live pods and the network rule about 29 December; a daily copy of the two tables, read back once, before any reading or the old list is deleted. 1,225 GB of disk are free, so nothing has to come earlier.
   - **First step** (#212, merged 14:53 as `2c1d0ad`; no migration): a count that only reads, `sb-analysis comments stored` ([runbook](runbooks/analysis.md)). Its first figures came at 14:57: on TikTok, Facebook and Instagram no comment set aside was read more than an hour after its text came, on YouTube 20 of 997 after 6 hours. So the text stays 6 hours, and the ranking keeps each post's best 100 (26 % of its rows). The count is repeated on 29 December.
-  - **Second step** (in review; no migration): `sb-analysis comments archived` looks a sample of set-aside comments up in ClickHouse by ID and compares the texts. It changes nothing; the deletions will use the same lookup as their proof.
+  - **Second step** (#214, merged 15:16 as `a56bddd`; no migration): `sb-analysis comments archived` looks a sample of set-aside comments up in ClickHouse by ID and compares the texts. It changes nothing; the deletions will use the same lookup as their proof.
+  - **Third step** (in review; migration 00074, off by default): `analysis.comments.pieces` keeps the comments set aside in pieces of 3 hours, so that a piece can later be dropped whole. It drops nothing itself. Setting a comment aside takes as long as before (measured here on 6,000 made-up comments). A comment will wait 6 to about 27 hours, not 6: its piece goes only after the nightly keyword count has read that day.
 - **27 Dec, 15:02 Iraq time: vectors for everything** (the owner, against our advice of posts only): posts, comments, and the text the AI makes from images and videos. The switch for posts only (#213) was closed without merging; nothing of it is in use.
-  - **The design:** [`docs/design/text-vectors.md`](design/text-vectors.md). Texts come from ClickHouse, the same text is paid once, at half price through OpenAI's batch API, and the vectors live in ClickHouse. By the platform's estimate that is about $60 to $75 once and $6 to $8 a day with today's model.
-  - **Not measured yet:** today's model on Iraqi text. A small paid test comes before anything big. The owner said yes to it, up to $1 (through the platform session, 15:04); the platform session runs the part with public texts itself. The part with our own texts follows here, for the two best models, at most $0.50.
+  - **The design:** [`docs/design/text-vectors.md`](design/text-vectors.md). Texts come from ClickHouse, the same text is paid once, at half price through OpenAI's batch API, and the vectors live in ClickHouse. By the platform's figures that is about $75 once and $8 a day with today's model.
+  - **A small paid test first** (the owner's yes, up to $1, through the platform session, 15:04). The platform's first figures came at 15:10, on public texts: today's model puts the right text first for 76.5 % at 1,024 values and 74.5 % at 512; its small sister gets 55 % at best and is out; 8 bits a value cost at most half a point, so a vector needs 0.5 to 1 KB. The two free models follow. Then our own texts here, for the two best models, at most $0.50.

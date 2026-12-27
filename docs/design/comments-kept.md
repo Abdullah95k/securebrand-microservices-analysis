@@ -24,17 +24,19 @@ Measured on 27 Dec, 13:00 to 14:23: the database grows by about 37 GB a day. Row
 
 | Table | Now | New |
 |---|---|---|
-| `comment_holds` | every comment not read, for good | the short record for about 6 hours, in hourly pieces that are dropped whole; then ClickHouse alone |
+| `comment_holds` | every comment not read, for good | the short record for 6 to about 27 hours, in pieces of 3 hours that are dropped whole; then ClickHouse alone |
 | `content_items`, `analyses`, `entity_mentions` | for good | comments: in hourly steps, once every route is done and ClickHouse has text and result. Posts stay |
 | `content_index` | for good | comments: goes with the reading. What must be remembered (text hash, hour, whether it was read) becomes about 16 bytes more in the comment network's row, which every comment has for 35 days, so nothing is paid twice and the bot scores keep working. After that `item_analysis` in ClickHouse is asked before paying |
 | `comment_ranks` | every comment | each post's best 100 |
 | `past_readings` | November's readings | goes about mid-January, with the owner's yes |
 
 - **Why 6 hours and not at once:** most top comments are read within minutes of their first sighting. Counted on 27 Dec (about 1 page in 500): of the comments set aside and read later, none on TikTok, Facebook and Instagram was read more than an hour after its text came, and 20 of 997 on YouTube more than 6 hours. The rows were 1 to 4 days old, so the count is repeated on 29 December. With the text still here, live reading never waits for ClickHouse, and an outage there stops nothing.
+- **Never before the nightly keyword count** (03:00) has read a day's comments. So a comment set aside in the morning waits until the next night. That is up to about 15 GB more than 6 hours alone at the day's fullest, at any share read. In return the count doesn't read ClickHouse twice a night, and it can't miss a comment.
+- **How the pieces work** (`analysis.comments.pieces`): `comment_holds` stays one table for everybody who reads it. Underneath, each 3 hours are a table of their own, and the list from before is the first of them. A comment that comes again with something new moves to the newest piece, so an old piece only gets emptier. Dropping a piece gives its disk back at once; deleting rows wouldn't.
 - **The best 100:** a post's best 100 are 26 % of the ranking's rows; the top 50 are read.
 - **The daily totals** are sums, rebuilt from the readings here. So a removed reading's share is added to a table of carried totals in the same transaction, and a rebuilt day is the carried totals plus what is still here.
 - **One that climbs later** is fetched by its ID. Not found yet: it stays on the ranking's work list.
-- **Other readers of `comment_holds`:** keyword discovery and a new tracked name read ClickHouse (names are matched here and never sent in a query). The commenter counts come from `audience_comments`, "left out" from the daily counts, and a picture's time is stored with its job.
+- **Other readers of `comment_holds`:** a new tracked name reads ClickHouse (names are matched here and never sent in a query); keyword discovery reads the pieces. The commenter counts come from `audience_comments`, "left out" from the daily counts, and a picture's time is stored with its job.
 - **A post that gets another ID** finds its comments in `comment_ranks` today. With only the best 100 there, the others come from ClickHouse.
 
 ## Proof before each deletion
@@ -46,11 +48,11 @@ A lookup reads at least 8,192 rows for each ID and part of the table, as that is
 ## Steps
 
 1. The count `sb-analysis comments stored` ([runbook](../runbooks/analysis.md)): how long after their text comments set aside are still read, and how much of the ranking is ever used. It decides the 6 hours and the 100.
-2. The lookup `sb-analysis comments archived` (the same runbook): whether ClickHouse has the comments set aside with the same text, and how soon. It changes nothing. The hourly table uses the same lookup as its proof.
+2. The lookup `sb-analysis comments archived` (the same runbook): whether ClickHouse has the comments set aside with the same text, and how soon. It changes nothing. The pieces use the same lookup as their proof.
 3. `analysis.comments.short_holds` on (29 December). The new table uses the same short record.
-4. Built and switched off: the hourly table with fetching by ID; removing what was read, with the carried totals; the shorter ranking; reading older comments back when the share goes up.
+4. Built and switched off: the table in pieces; their proof and dropping, with fetching by ID; removing what was read, with the carried totals; the shorter ranking; reading older comments back when the share goes up.
 5. After the pilot has started (about 7 January), one at a time, the first of them comparing only for a day.
-6. Last, the old `comment_holds`: its IDs are proven in ClickHouse, then the table is dropped, which gives its disk back at once.
+6. Last, the old list, by then the first piece: its IDs are proven in ClickHouse, then it is dropped, which gives its disk back at once.
 
 ## What is lost
 

@@ -826,6 +826,8 @@ type AnalysisComments struct {
 	// sent again with nothing new isn't written again. Off, it is kept
 	// whole. Both are read either way, by this version and later ones.
 	ShortHolds bool `koanf:"short_holds"`
+	// Pieces: the comments held unread in pieces that can go whole.
+	Pieces CommentPieces `koanf:"pieces"`
 	// AlwaysBrand: a comment that names a tracked registry entity (own
 	// brand, competitor or watch list), or a keyword of the owner's list
 	// tied to one (its group or spelling resolves to it) or one of its
@@ -842,6 +844,15 @@ type AnalysisComments struct {
 	// RankEvery: how often the posts whose comments' counts changed are
 	// ranked again.
 	RankEvery time.Duration `koanf:"rank_every"`
+}
+
+// CommentPieces keeps the comments held unread in pieces of a few hours, so
+// that what ClickHouse has can go here without rewriting a table.
+type CommentPieces struct {
+	// Enabled puts the table in pieces, once; it can't be undone by turning
+	// this off, and a version from before it can't hold a comment then. Off,
+	// a table in pieces stays so, and each piece is made when it is needed.
+	Enabled bool `koanf:"enabled"`
 }
 
 // AnalysisBackpressure caps the analysis queue's depth.
@@ -1317,6 +1328,10 @@ func (a *Analysis) Validate() error {
 	}
 	if a.Comments.AlwaysTop > 0 && a.Comments.RankEvery <= 0 {
 		errs = append(errs, errors.New("analysis.comments.rank_every must be > 0 when always_top is set"))
+	}
+	if a.Comments.Pieces.Enabled && (a.Comments.AlwaysTop <= 0 || !a.Comments.ShortHolds) {
+		errs = append(errs, errors.New("analysis.comments.pieces needs analysis.comments.always_top above 0 (without it no comment is held) "+
+			"and short_holds (without it a comment sent again with nothing new moves to the newest piece)"))
 	}
 	if a.Grouping.MaxItems <= 0 || a.Grouping.MaxChars <= 0 {
 		errs = append(errs, errors.New("analysis.grouping.max_items and max_chars must be > 0"))

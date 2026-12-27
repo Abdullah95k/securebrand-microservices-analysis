@@ -107,11 +107,24 @@ func TestShortHolds(t *testing.T) {
 // hold holds one comment.
 func hold(t *testing.T, s *Store, it *core.Item, leftOut, short bool) {
 	t.Helper()
-	b := &pgx.Batch{}
-	if err := queueHold(b, it, leftOut, short); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.DB.SendBatch(context.Background(), b).Close(); err != nil {
+	holdAt(t, s, it, leftOut, short, time.Now())
+}
+
+// holdAt holds one comment at a time.
+func holdAt(t *testing.T, s *Store, it *core.Item, leftOut, short bool, now time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	if err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		at, err := holdsPlace(ctx, tx, now, []string{it.ContentID})
+		if err != nil {
+			return err
+		}
+		b := &pgx.Batch{}
+		if err := queueHold(b, it, leftOut, short, at); err != nil {
+			return err
+		}
+		return tx.SendBatch(ctx, b).Close()
+	}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -119,8 +132,9 @@ func hold(t *testing.T, s *Store, it *core.Item, leftOut, short bool) {
 // TestHeldAgain: a held comment sent again leaves its row as it is while
 // nothing is new but the time it was seen and its score, and only with short
 // holds; anything else is written.
-func TestHeldAgain(t *testing.T) {
-	s := testStore(t)
+func TestHeldAgain(t *testing.T) { bothHolds(t, testHeldAgain) }
+
+func testHeldAgain(t *testing.T, s *Store) {
 	ctx := context.Background()
 	at := time.Date(2026, 12, 27, 6, 0, 0, 0, time.UTC)
 	seen := 0
