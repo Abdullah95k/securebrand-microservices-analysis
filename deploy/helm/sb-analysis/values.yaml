@@ -357,6 +357,8 @@ dialectTrain:
 # runbook's "Topics that rest"); it reads our Postgres alone, args: [].
 # comments-stored counts what is kept about comments (the runbook's "What is
 # kept about comments"); our Postgres alone, args: [] or ["--sample", "0.5"].
+# comments-archived looks some comments set aside up in ClickHouse and compares
+# their texts (the same place); args: [] or ["--comments", "300", "--rows", "15000000"].
 archiveReport:
   enabled: false
   run: "1"

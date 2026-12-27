@@ -308,6 +308,7 @@ jobs:
           helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.report=topic-ids | grep -q '\["topics","compare","--from",'
           helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.report=topics-rest --set-json 'archiveReport.args=[]' | grep -q '\["topics","rest"\]'
           helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.report=comments-stored --set-json 'archiveReport.args=[]' | grep -q '\["comments","stored"\]'
+          helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.report=comments-archived --set-json 'archiveReport.args=[]' | grep -q '\["comments","archived"\]'
           ! helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.report=other 2> /dev/null || exit 1
           # The client sources report Job (D-102): off by default; on, named
           # by its run, kept, never retried, analysis's own Postgres alone.
