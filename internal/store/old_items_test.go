@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 )
 
@@ -363,6 +365,90 @@ func TestEmbedsNewBeforeOld(t *testing.T) {
 	// Its text changed: embedded with the new ones, skip_old or not.
 	analyse("fb:comment:old1", "نص آخر", 40*day, core.PriorityHistory, core.RouteComment)
 	queue(3, 1)
+}
+
+// TestEmbedsPostsOnly: with embed.skip_comments no comment is queued, claimed
+// or counted; those that waited already stay and go on once it is off, and
+// the posts are found by indexes of their own.
+func TestEmbedsPostsOnly(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	s.EmbedEnabled, s.HistoryAfter = true, 72*time.Hour
+	now := time.Now().UTC().Truncate(time.Second)
+	analyse := func(id string, kind string, age time.Duration, priority int) {
+		t.Helper()
+		it := comment(id, "نص "+id, now.Add(-age), "h")
+		it.Kind = kind
+		if _, err := s.Ingest(ctx, []*core.Item{it}, func(it *core.Item) Plan {
+			p := plan(it)
+			p.Priority = priority
+			return p
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := s.WriteResults(ctx, []ItemResult{{Item: *it, Route: core.RouteComment, InputHash: it.InputHash(),
+			Result: core.Result{Sentiment: "neutral"}, Prov: core.Provenance{Provider: "p", Model: "m", AnalyzedAt: now}}}, RequestOutcome{}); err != nil || st.Written != 1 {
+			t.Fatalf("%s: %+v (%v)", id, st, err)
+		}
+	}
+	const day = 24 * time.Hour
+	analyse("fb:comment:before", core.KindComment, time.Hour, core.PriorityNormal)
+	analyse("fb:comment:before_old", core.KindReply, 40*day, core.PriorityHistory)
+	s.EmbedSkipComments = true
+	analyse("fb:comment:since", core.KindComment, time.Hour, core.PriorityNormal)
+	analyse("fb:post:new", core.KindPost, time.Hour, core.PriorityNormal)
+	analyse("fb:post:old", core.KindPost, 40*day, core.PriorityHistory)
+	check := func(fresh, old int64, want ...string) {
+		t.Helper()
+		if n, o, err := s.EmbedQueue(ctx); err != nil || n != fresh || o != old {
+			t.Errorf("skip_comments %v: waiting %d new and %d old (%v), want %d and %d", s.EmbedSkipComments, n, o, err, fresh, old)
+		}
+		js, err := s.ClaimEmbeds(ctx, 9, time.Minute, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, j := range js {
+			got = append(got, j.ContentID)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("skip_comments %v: claimed %v, want %v", s.EmbedSkipComments, got, want)
+		}
+		if _, err := s.DB.Exec(ctx, `UPDATE analysis.embed_queue SET lease_until = NULL`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(1, 1, "fb:post:new", "fb:post:old")
+	s.EmbedSkipComments = false
+	check(2, 2, "fb:comment:before", "fb:comment:before_old", "fb:post:new", "fb:post:old")
+
+	// Behind many comments, the posts are found without reading those.
+	s.EmbedSkipComments = true
+	for _, q := range []string{
+		`INSERT INTO analysis.embed_queue (content_id, created_at, old) SELECT 'tt:comment:' || n, now(), n % 2 = 0 FROM generate_series(1, 20000) n`,
+		`ANALYZE analysis.embed_queue`,
+	} {
+		if _, err := s.DB.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for index, q := range map[string]string{
+		"embed_queue_new_posts_idx": `NOT old` + s.embedKinds() + ` ORDER BY enqueued_at LIMIT 32`,
+		"embed_queue_old_posts_idx": `old` + s.embedKinds() + ` ORDER BY created_at DESC LIMIT 32`,
+	} {
+		rows, err := s.DB.Query(ctx, `EXPLAIN SELECT content_id FROM analysis.embed_queue WHERE `+q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan := strings.Join(lines, "\n"); !strings.Contains(plan, index) {
+			t.Errorf("not by %s:\n%s", index, plan)
+		}
+	}
 }
 
 // TestOldItemsMigration: 00067 marks the embeddings waiting for items that

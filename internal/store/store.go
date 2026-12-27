@@ -72,6 +72,9 @@ type Store struct {
 	// EmbedEnabled is analysis.embed.enabled: analysed posts and comments
 	// are queued in analysis.embed_queue for the embed role.
 	EmbedEnabled bool
+	// EmbedSkipComments is analysis.embed.skip_comments: only posts are
+	// queued, claimed and counted.
+	EmbedSkipComments bool
 	// KeywordOutcomes is analysis.keywords.discover.actions.outcomes: the
 	// portal's keyword actions are answered on
 	// analysis.keyword_action_outcomes.v1.

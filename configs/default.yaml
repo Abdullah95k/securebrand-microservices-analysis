@@ -319,6 +319,9 @@ analysis:
     # all; they stay in analysis.embed_queue, marked old, and are embedded
     # once this is false again.
     skip_old: false
+    # true: posts only. Comments waiting in the queue stay there, new ones
+    # aren't queued; vectors already made stay.
+    skip_comments: false
     batch: 32
     max_chars: 4000
     poll: 2s

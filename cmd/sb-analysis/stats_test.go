@@ -154,7 +154,7 @@ func TestStatsRequestsAndUrgentSetup(t *testing.T) {
 	r.NewestFirst, r.OldFirst = true, 720*time.Hour
 	r.OldWaiting = map[string]store.OldWaiting{"tiktok": {Posts: 3, Sample: 40, Comments: 80, First: 21}, "facebook": {Posts: 1, Unknown: 7}}
 	r.OldLine = store.OldLine{DailyUSD: 5, TotalUSD: 60, Today: 1.25, Spent: 21.5}
-	r.Embeds = &store.EmbedsWaiting{New: 5, Old: 900, SkipOld: true}
+	r.Embeds = &store.EmbedsWaiting{New: 5, Old: 900, SkipOld: true, SkipComments: true}
 	// The queue by tries: two fresh, one back after an error, one after an
 	// invalid answer, one on its third try.
 	for _, q := range []string{
@@ -205,7 +205,7 @@ func TestStatsRequestsAndUrgentSetup(t *testing.T) {
 			"  tiktok: 3 posts, 40 comments of the sample, 80 other comments; 21 of all these published in the last 30 days\n" +
 			"  places in line of the entries queued before 00067: not started yet\n",
 		"line for old text (history.line, beside the day's budget): $1.25 of $5.00 today, $21.50 of $60.00 in all, $38.50 left\n",
-		"waiting for an embedding: 5 new, 900 old (left out for now (embed.skip_old), kept in the queue)",
+		"waiting for an embedding: 5 new, 900 old (left out for now (embed.skip_old), kept in the queue); posts only (embed.skip_comments)",
 		"queue now, comment route, by tries counted: 2 none, 2 one, 0 two, 1 three or more; 1 last failed on their own answer (sent alone)",
 		"  came back because: batch request errored: Overloaded (#) 1, invalid: not JSON 1, no result in batch 1",
 		"comments, tiktok (by Iraq day, since the window's first): 1000 received, 98 in the 10% sample (9.8%), 2 kept outside it for the real-time lane; the rest counted, not stored; scale the analysed comments by 10 for all",

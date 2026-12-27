@@ -85,7 +85,7 @@ func statsCmd(args []string) error {
 			return err
 		}
 		if e := a.Cfg.Analysis.Embed; e.Enabled {
-			w := store.EmbedsWaiting{SkipOld: e.SkipOld}
+			w := store.EmbedsWaiting{SkipOld: e.SkipOld, SkipComments: e.SkipComments}
 			if w.New, w.Old, err = a.Store.EmbedQueue(ctx); err != nil {
 				return err
 			}
@@ -239,7 +239,11 @@ func printOld(b *strings.Builder, r store.PlatformReport) {
 		if e.SkipOld {
 			old = "left out for now (embed.skip_old), kept in the queue"
 		}
-		fmt.Fprintf(b, "waiting for an embedding: %d new, %d old (%s)\n", e.New, e.Old, old)
+		posts := ""
+		if e.SkipComments {
+			posts = "; posts only (embed.skip_comments)"
+		}
+		fmt.Fprintf(b, "waiting for an embedding: %d new, %d old (%s)%s\n", e.New, e.Old, old, posts)
 	}
 }
 

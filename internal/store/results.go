@@ -276,7 +276,7 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 	w.queue(it.ContentID, `UPDATE analysis.content_index SET analysis_version = $2, analyzed_hash = $3, analyzed_route = $4,
 		state = 'analyzed', updated_at = now() WHERE content_id = $1`, it.ContentID, version, r.InputHash, r.Route)
 	w.days = append(w.days, day)
-	if s.EmbedEnabled && (it.Kind == core.KindPost || it.Kind == core.KindComment || it.Kind == core.KindReply) {
+	if s.EmbedEnabled && (it.Kind == core.KindPost || !s.EmbedSkipComments && (it.Kind == core.KindComment || it.Kind == core.KindReply)) {
 		// Its text, now analysed, is embedded (again, after an edit); an old
 		// item's behind the new ones', or not for now (analysis.embed.skip_old).
 		old, args := s.embedOld(analyzedHash, r.InputHash)
