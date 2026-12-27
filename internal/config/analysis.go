@@ -54,6 +54,7 @@ type Analysis struct {
 	Past         AnalysisPast         `koanf:"past_readings"`
 	Media        AnalysisMedia        `koanf:"media"`
 	Embed        AnalysisEmbed        `koanf:"embed"`
+	Vectors      AnalysisVectors      `koanf:"vectors"`
 	Faces        AnalysisFaces        `koanf:"faces"`
 	Keywords     AnalysisKeywords     `koanf:"keywords"`
 	Candidates   AnalysisCandidates   `koanf:"candidates"`
@@ -70,6 +71,40 @@ type Analysis struct {
 	Topics       AnalysisTopics       `koanf:"topics"`
 	Entities     AnalysisEntities     `koanf:"entities"`
 	Bots         AnalysisBots         `koanf:"bots"`
+}
+
+// AnalysisVectors configures the role vectors (the owner's D-153 and D-156,
+// docs/design/text-vectors.md): a vector for every text the platform's
+// ClickHouse keeps, made by an outside model and published for ClickHouse.
+type AnalysisVectors struct {
+	Enabled bool `koanf:"enabled"`
+	// Provider is an openai_compat provider in analysis.providers, Model its
+	// name for the model, and Name the model's name beside each vector.
+	Provider string `koanf:"provider"`
+	Model    string `koanf:"model"`
+	Name     string `koanf:"name"`
+	// Dims is a vector's length, CommentDims that of a comment's. ClickHouse
+	// has a table for each length.
+	Dims        int `koanf:"dims"`
+	CommentDims int `koanf:"comment_dims"`
+	// Which texts get one: posts, what the AI read, saw and heard in pictures
+	// and videos, comments.
+	Posts    bool `koanf:"posts"`
+	Media    bool `koanf:"media"`
+	Comments bool `koanf:"comments"`
+	// Older: those from before the job began too, behind the new ones.
+	Older bool `koanf:"older"`
+	// Every is how often new texts are looked for.
+	Every time.Duration `koanf:"every"`
+	// Batch is how many texts one request has at most, AtOnce how many
+	// requests run side by side, Timeout how long one may take.
+	Batch   int           `koanf:"batch"`
+	AtOnce  int           `koanf:"at_once"`
+	Timeout time.Duration `koanf:"timeout"`
+	// DailyUSD is what the vectors may cost a day, beside budget.daily_usd.
+	DailyUSD float64 `koanf:"daily_usd"`
+	// RowsPerHour is how many rows the job reads in ClickHouse an hour at most.
+	RowsPerHour uint64 `koanf:"rows_per_hour"`
 }
 
 // AnalysisEmbed configures the embed role (D-086, the owner, 20 Dec 2026):
@@ -1461,6 +1496,18 @@ func (a *Analysis) Validate() error {
 		}
 		if e.DailyUSD < 0 {
 			errs = append(errs, fmt.Errorf("analysis.embed.daily_usd %v must be >= 0", e.DailyUSD))
+		}
+	}
+	if v := a.Vectors; v.Enabled {
+		if p, ok := a.Providers[v.Provider]; !ok || p.Kind != "openai_compat" {
+			errs = append(errs, fmt.Errorf("analysis.vectors.provider %q must name an openai_compat provider in analysis.providers", v.Provider))
+		}
+		if a.Pricing[v.Model].Input <= 0 {
+			errs = append(errs, fmt.Errorf("analysis.vectors.model %q needs a price in analysis.pricing, or its daily_usd wouldn't hold", v.Model))
+		}
+		if v.Name == "" || v.Dims < 1 || v.CommentDims < 1 || v.Every < time.Minute || v.Batch < 1 || v.AtOnce < 1 || v.Timeout <= 0 || v.DailyUSD <= 0 || v.RowsPerHour == 0 ||
+			!v.Posts && !v.Media && !v.Comments {
+			errs = append(errs, errors.New("analysis.vectors needs name, dims, comment_dims, batch, at_once, timeout, daily_usd and rows_per_hour above 0, every of a minute or more, and posts, media or comments, when enabled"))
 		}
 	}
 	if f := a.Faces; f.Enabled && (f.URL == "" || f.Timeout <= 0 || f.MinFacePx < 1 || f.MinFacePx > 10000 ||

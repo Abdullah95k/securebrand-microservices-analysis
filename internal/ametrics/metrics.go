@@ -118,22 +118,31 @@ var (
 	ReadLeft          = metrics.AnalysisReadLeft
 	ReadPassAge       = metrics.AnalysisReadPassAge
 	ReadOpenShare     = metrics.AnalysisReadOpenShare
-	Transcribed       = metrics.AnalysisTranscriptions
-	STTDeferred       = metrics.AnalysisSTTDeferred
-	TranscriptsCut    = metrics.AnalysisTranscriptsCut
-	SpeechPieces      = metrics.AnalysisSpeechPieces
-	KurdishVideos     = metrics.AnalysisKurdishVideos
-	OutboxBacklog     = metrics.AnalysisOutboxBacklog
-	Published         = metrics.AnalysisPublished
-	PublishFailed     = metrics.AnalysisPublishFailed
-	OutboxHeld        = metrics.AnalysisOutboxHeld
-	Erasures          = metrics.AnalysisErasures
-	ErasuresPending   = metrics.AnalysisErasuresWait
-	ErasureAnswers    = metrics.AnalysisErasureAnswer
-	ErasureUnanswered = metrics.AnalysisErasureUnansw
-	ErasureReplaced   = metrics.AnalysisErasureRepl
-	WithdrawnMedia    = metrics.AnalysisWithdrawnMed
-	RollupDays        = metrics.AnalysisRollupDays
+
+	VectorsTexts       = metrics.AnalysisVectorsTexts
+	VectorsRequests    = metrics.AnalysisVectorsRequests
+	VectorsRequestSecs = metrics.AnalysisVectorsRequestSecs
+	VectorsTokens      = metrics.AnalysisVectorsTokens
+	VectorsCostUSD     = metrics.AnalysisVectorsCostUSD
+	VectorsSpent       = metrics.AnalysisVectorsSpent
+	VectorsLate        = metrics.AnalysisVectorsLate
+	VectorsOlderDone   = metrics.AnalysisVectorsOlderDone
+	Transcribed        = metrics.AnalysisTranscriptions
+	STTDeferred        = metrics.AnalysisSTTDeferred
+	TranscriptsCut     = metrics.AnalysisTranscriptsCut
+	SpeechPieces       = metrics.AnalysisSpeechPieces
+	KurdishVideos      = metrics.AnalysisKurdishVideos
+	OutboxBacklog      = metrics.AnalysisOutboxBacklog
+	Published          = metrics.AnalysisPublished
+	PublishFailed      = metrics.AnalysisPublishFailed
+	OutboxHeld         = metrics.AnalysisOutboxHeld
+	Erasures           = metrics.AnalysisErasures
+	ErasuresPending    = metrics.AnalysisErasuresWait
+	ErasureAnswers     = metrics.AnalysisErasureAnswer
+	ErasureUnanswered  = metrics.AnalysisErasureUnansw
+	ErasureReplaced    = metrics.AnalysisErasureRepl
+	WithdrawnMedia     = metrics.AnalysisWithdrawnMed
+	RollupDays         = metrics.AnalysisRollupDays
 )
 
 // The portal's organisation sources (portal.client_sources.v1, D-102).

@@ -524,7 +524,7 @@ func compareVectors(w io.Writer, sets []eval.SearchSet, models []rated, values [
 				cut := func(ts []string, vecs map[string][]float32) [][]int8 {
 					out := make([][]int8, len(ts))
 					for i, t := range ts {
-						out[i] = eval.Short(vecs[t], kept)
+						out[i] = embed.Short(vecs[t], kept)
 					}
 					return out
 				}

@@ -112,6 +112,16 @@ comes back through the media queue's own retries. */ -}}
 {{- $_ := set $analysis "media" $media -}}
 {{- end -}}
 {{- end -}}
+{{- range $c := .Values.components -}}
+{{- if and $c.enabled (has "vectors" $c.roles) -}}
+{{- /* The component that makes the vectors turns their setting on. */ -}}
+{{- $analysis := default (dict) $cfg.analysis -}}
+{{- $vectors := default (dict) $analysis.vectors -}}
+{{- $_ := set $vectors "enabled" true -}}
+{{- $_ := set $analysis "vectors" $vectors -}}
+{{- $_ := set $cfg "analysis" $analysis -}}
+{{- end -}}
+{{- end -}}
 {{- if .Values.keywords.enabled -}}
 {{- /* The owner's keyword list, mounted from its Secret. */ -}}
 {{- $analysis := default (dict) $cfg.analysis -}}

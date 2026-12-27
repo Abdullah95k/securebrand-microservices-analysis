@@ -109,6 +109,23 @@ components:
     resources: {requests: {cpu: 500m, memory: 512Mi}, limits: {memory: 2Gi}}
     tmpSizeLimit: 3Gi
     pdb: {}
+  # A vector for every text in the platform's ClickHouse (D-153, D-156;
+  # docs/runbooks/analysis.md "Vectors for every text"). Off. On, it turns
+  # config.analysis.vectors.enabled on as well. It needs the provider's key
+  # (providerSecrets: deepinfra), a login to ClickHouse of its own (a Secret
+  # with CLICKHOUSE_HOST, _PORT, _SECURE, _DATABASE, _USER and _PASSWORD:
+  # SELECT on posts, comments, media_analysis and the two text_vectors_*
+  # tables; 2 threads, 2 GB, 120 seconds), and a way out to
+  # api.deepinfra.com, ClickHouse, Kafka and PostgreSQL. One replica: a
+  # second one would wait.
+  vectors:
+    enabled: false
+    media: false
+    roles: [vectors]
+    replicas: 1
+    clickhouseSecret: ""
+    resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}
+    pdb: {}
 
 # An own speech-to-text server for videos without the platform's captions:
 # Speaches (OpenAI-compatible) with one pinned Whisper model, CPU only. When

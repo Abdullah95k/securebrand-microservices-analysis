@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -407,5 +408,14 @@ func TestWorkerOutsideProvider(t *testing.T) {
 	spend, err := s.SpendByRoute(ctx, at.Add(-time.Hour))
 	if err != nil || len(spend) != 1 || spend[0].Route != core.RouteEmbed || spend[0].Done != cost {
 		t.Fatalf("the day's spend: %+v (%v)", spend, err)
+	}
+}
+
+func TestShort(t *testing.T) {
+	if got := embed.Short([]float32{0.1, -0.2, 0.05, 0.9}, 3); !slices.Equal(got, []int8{64, -127, 32}) {
+		t.Errorf("cut to 3, by the largest of the 3: %v", got)
+	}
+	if got := embed.Short([]float32{0, 0}, 1024); !slices.Equal(got, []int8{0, 0}) {
+		t.Errorf("no direction: %v", got)
 	}
 }

@@ -342,6 +342,16 @@ jobs:
           ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/chlive.yaml
           test "$(grep -c 'name: clickhouse-live' /tmp/chlive.yaml)" = 1
           grep -A3 'name: clickhouse-live' /tmp/chlive.yaml | grep -q 'name: own'
+          # The vectors for every text: off by default; on, a Deployment of its
+          # own with its own ClickHouse login, and the setting on.
+          ! grep -q "name: sba-vectors$" /tmp/production.yaml || exit 1
+          ! helm template sba $c -f $c/values-production.yaml --set components.vectors.enabled=true 2> /dev/null || exit 1
+          helm template sba $c -f $c/values-production.yaml --set components.vectors.enabled=true,components.vectors.clickhouseSecret=clickhouse-vectors,clickhouse.secret=clickhouse-live > /tmp/vectors.yaml
+          ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/vectors.yaml
+          test "$(grep -c 'name: clickhouse-vectors' /tmp/vectors.yaml)" = 1
+          test "$(grep -c 'name: clickhouse-live' /tmp/vectors.yaml)" = 1
+          grep -A60 '^  name: sba-vectors$' /tmp/vectors.yaml | grep -q '"--roles", "vectors"'
+          test "$(grep -A1 '^      vectors:' /tmp/vectors.yaml | grep -c 'enabled: true')" = 2
           # The vectors' check (D-154): off by default; on, named by its
           # run, kept, never retried, our own server beside it in the pod.
           ! grep -q "vectors-check" /tmp/production.yaml || exit 1

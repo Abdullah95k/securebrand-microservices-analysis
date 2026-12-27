@@ -11,6 +11,15 @@ runs the pipeline also runs the embed role. */ -}}
 {{- end }}
 {{- /* The keyword list goes to the component of the scheduled jobs. */ -}}
 {{- $keywords := and $root.Values.keywords.enabled (has "rollup" $c.roles) }}
+{{- /* A ClickHouse login goes to the component of the scheduled jobs, and
+another one to the component that makes the vectors. */ -}}
+{{- $clickhouse := "" }}
+{{- if has "rollup" $c.roles }}
+{{- $clickhouse = $root.Values.clickhouse.secret }}
+{{- end }}
+{{- if has "vectors" $c.roles }}
+{{- $clickhouse = required (printf "components.%s: the vectors need clickhouseSecret, a login to the platform's ClickHouse" $name) $c.clickhouseSecret }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -48,11 +57,10 @@ spec:
           imagePullPolicy: {{ include "sba.pullPolicy" (dict "root" $root "media" $c.media) }}
           args: ["run", "--roles", {{ join "," $roles | quote }}, "--migrate={{ not $root.Values.migrate.enabled }}"]
           env: {{- include "sba.env" $root | nindent 12 }}
-          {{- /* The ClickHouse login goes to the component of the scheduled jobs. */}}
-          {{- if and $root.Values.clickhouse.secret (has "rollup" $c.roles) }}
+          {{- if $clickhouse }}
           envFrom:
             - secretRef:
-                name: {{ $root.Values.clickhouse.secret }}
+                name: {{ $clickhouse }}
             {{- with $root.Values.secretEnv.existingSecret }}
             - secretRef:
                 name: {{ . }}
