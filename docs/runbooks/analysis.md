@@ -255,6 +255,22 @@ A comment stored before (or by an older version) keeps its stored reason, or non
 - **Tracked names:** their search among the held comments (30 days back) finds only those still here. Before `tracked_names.apply` goes on with `drop`, that search has to read ClickHouse.
 - **Alert `AnalysisHeldPieceStays`:** a piece is still here a day and a half after its time (its end and `keep`; up to about 19 hours are normal, as the nightly count comes first). Look at the rollup role's log: `it stays` gives the counts, `loop=comment-pieces-check` the error (login, network, a query over its limits). If there is neither, the keyword discovery hasn't counted that day (`analysis.keyword_discovery_days`). Nothing is lost; the database grows until it is solved.
 
+## Read comments leave for ClickHouse
+
+`analysis.comments.read_leaves.check` and `.drop`, both off by default (since 27 Dec; [design](../design/comments-kept.md)). `check` needs `pieces.check` (the same login, `keep` and hour's rows); `drop` needs `check`, `pieces.drop` and `analysis.audience.enabled`. Posts never leave.
+
+- **`check`:** every minute the rollup role goes on with its pass over all comments that were read, at most 5 minutes at a time. It takes those that came over `keep` ago (6h), whose day has been counted by the keyword discovery, and that wait for nothing: not in the queue, not failed, no picture waiting. It looks each up in ClickHouse and counts it (`sb_analysis_read_comments_checked_total`):
+  - `there`: the comment with this text (or a later record of it) and this very reading;
+  - `no_comment`: not there, or only with another text;
+  - `no_reading`: the comment is there, its reading isn't.
+- **`drop`:** what is `there` goes at once, 5,000 in a transaction: the comment, its readings, its mentions and its place in the index. In the same transaction its share goes into the carried totals (`rollup_…_daily_left`, `topic_uses_left`), and what must be remembered into the comment network. The rest stays and is looked up again in the next pass.
+- **A pass** begins when the keyword discovery has counted another day, or 12 hours after the last one began. `analysis.read_comment_passes` has a row for each: how many were looked up, found and removed, and how many of the last 3 days ClickHouse lacked (`recent_open` of `recent`). The log says when one has ended.
+- **One that comes again** with the same text isn't stored, held or read again: `check` alone already makes the intake ask for that. **So `check` stays on for good once anything has left;** without it such a comment is paid for twice.
+- **Turning it on:** first `check` alone for a day. `no_comment` and `no_reading` should be close to 0 for new comments. Then `drop`, only after the platform's daily copy of ClickHouse has been read back, and after `pieces.drop` has run well.
+- **Turning `drop` off** stops it at once. What has gone is in ClickHouse alone and doesn't come back by itself.
+- **The first passes** have everything read since December before them. Rows come free for new ones, but the tables don't shrink by themselves: PostgreSQL gives disk back only from their end. `pg_repack` or `VACUUM FULL` would, and either is a decision of its own.
+- **Alert `AnalysisReadCommentsStay`:** the last whole pass began a day and a half ago, or ClickHouse lacked more than 5% of the last 3 days' comments. The rollup role's log has the error (`loop=comments-read-check`: login, network, a query over its limits). Without one, look at the last passes: many `no_reading` means that results don't reach ClickHouse (the platform's writer of `analysis.result.v1`; the topic keeps 7 days), many `no_comment` the same for `content.comment.v1`. Nothing is lost here; the database grows until it is solved.
+
 ## Media
 
 `sb_analysis_media_ttl_at_risk > 0` means files are within 6h of deletion (`delete_after`). Files deleted before analysis are lost for it: fbs logs `ttl_expired`.

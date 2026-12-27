@@ -362,7 +362,8 @@ func (s *Store) Topics(ctx context.Context, status string, minSeen int) ([]Topic
 	rows, err := s.DB.Query(ctx, `SELECT topic_id, coalesce(parent_id, ''), name_en, coalesce(name_ar, ''), status, coalesce(merged_into, ''),
 			source, used, first_seen, last_seen, known FROM (
 		SELECT t.*, k.known, CASE WHEN t.status = 'candidate' AND NOT k.known THEN (SELECT count(*) FROM analysis.analyses a
-				WHERE a.is_current AND a.taken_from IS NULL AND a.topics @> ARRAY[t.topic_id]) ELSE t.seen END AS used
+				WHERE a.is_current AND a.taken_from IS NULL AND a.topics @> ARRAY[t.topic_id])
+				+ (SELECT coalesce(sum(l.items), 0) FROM analysis.topic_uses_left l WHERE l.topic = t.topic_id) ELSE t.seen END::bigint AS used
 		FROM analysis.topics t, LATERAL (SELECT t.status = 'candidate' AND (t.source = $3 OR t.rested_at IS NOT NULL) AS known) k
 		WHERE $1 = '' OR t.status = $1) x
 		WHERE used >= $2 ORDER BY (status = 'candidate') DESC, used DESC, ord`, status, minSeen, PastArchive)
@@ -582,7 +583,10 @@ func (s *Store) repointTopic(ctx context.Context, tx pgx.Tx, id string, into *st
 			return err
 		}
 	}
-	return nil
+	if err := moveLeft(ctx, tx, "topic", id, into); err != nil {
+		return err
+	}
+	return moveTopicUses(ctx, tx, id, into)
 }
 
 func topicEvent(id, parent, en, ar, status, into string) *analysisv1.TopicUpdate {
@@ -687,6 +691,7 @@ func nameScore(query, name []string) float64 {
 // TopicItems counts the current analyses carrying any of the topic ids.
 func (s *Store) TopicItems(ctx context.Context, ids []string) (int64, error) {
 	var n int64
-	err := s.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.analyses WHERE is_current AND topics && $1`, ids).Scan(&n)
+	err := s.DB.QueryRow(ctx, `SELECT (SELECT count(*) FROM analysis.analyses WHERE is_current AND topics && $1)
+		+ (SELECT coalesce(sum(items), 0) FROM analysis.rollup_topic_daily_left WHERE topic = ANY($1))::bigint`, ids).Scan(&n)
 	return n, err
 }

@@ -186,6 +186,18 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 		}
 		st.Replaced += kept
 		s.countReplaced("items", kept)
+		var left map[string]bool // read before, with the same text, and not here any more
+		if s.ReadGoes {
+			var away []*core.Item
+			for _, it := range items {
+				if _, ok := existing[it.ContentID]; !ok && it.Kind != core.KindPost && it.Status == core.StatusVisible && !gone[it.ContentID] {
+					away = append(away, it)
+				}
+			}
+			if left, err = leftUnchanged(ctx, tx, away); err != nil {
+				return err
+			}
+		}
 		b := &pgx.Batch{}
 		var adopt []*core.Item
 		var moved []itemKey
@@ -295,6 +307,18 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 				// for again. Items stored from fbs's own topics (version 0)
 				// have no version to compare and go on as before.
 				st.Stale++
+				continue
+			}
+			if left[it.ContentID] {
+				// It isn't paid for again; only its likes may be news.
+				if s.CommentTop > 0 && it.Counted && it.ThreadID != "" {
+					queueRank(b, core.CommentCounts{ContentID: it.ContentID, PostID: it.ThreadID, Platform: it.Platform,
+						Score: it.Score, ObservedAt: it.ObservedAt}, true)
+				}
+				if it.ReadAs != "" {
+					b.Queue(`UPDATE analysis.comment_holds SET read_at = now() WHERE content_id = $1 AND read_at IS NULL`, it.ContentID)
+				}
+				st.Unchanged++
 				continue
 			}
 			pl := plan(it)

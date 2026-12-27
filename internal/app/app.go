@@ -90,6 +90,7 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	st.CommentTop = cfg.Analysis.Comments.AlwaysTop
 	st.ShortHolds = cfg.Analysis.Comments.ShortHolds
 	st.HoldsGo = cfg.Analysis.Comments.Pieces.Drop
+	st.ReadGoes = cfg.Analysis.Comments.ReadLeaves.Check
 	if n := cfg.Analysis.Names; n.Apply {
 		st.NamesLimit, st.NamesHeldDays = n.DailyLimit, n.HeldDays
 	}
@@ -578,14 +579,19 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 				})
 			}
 			if p := cfg.Comments.Pieces; p.Check {
-				job := &holds.Job{Store: a.Store, Open: openArchive, Keep: p.Keep, Drop: p.Drop, Rows: p.RowsPerHour, Plan: a.Pipeline.Plan,
-					Counted: cfg.Keywords.File != "" && cfg.Keywords.Discover.Enabled, Now: time.Now}
+				job := &holds.Job{Store: a.Store, Open: openArchive, Keep: p.Keep, Drop: p.Drop, DropRead: cfg.Comments.ReadLeaves.Drop,
+					Rows: p.RowsPerHour, Plan: a.Pipeline.Plan, Counted: cfg.Keywords.File != "" && cfg.Keywords.Discover.Enabled, Now: time.Now}
 				fns = append(fns, func(ctx context.Context) error {
 					return Every(ctx, "comment-pieces-check", 10*time.Minute, job.Check)
 				})
 				if p.Drop {
 					fns = append(fns, func(ctx context.Context) error {
 						return Every(ctx, "comment-fetches", 15*time.Minute, job.Fetch)
+					})
+				}
+				if cfg.Comments.ReadLeaves.Check {
+					fns = append(fns, func(ctx context.Context) error {
+						return Every(ctx, "comments-read-check", time.Minute, job.Leave)
 					})
 				}
 			}

@@ -179,8 +179,8 @@ type RankRun struct {
 	// and reason: top, or brand or hot when that now applies too); sample
 	// comments still waiting that moved up to top (Raised), and those read
 	// already whose results went out again with that reason (Resent);
-	// comments among the top that aren't here, put on the list to be fetched
-	// (Fetch, with Store.HoldsGo).
+	// comments among the top that aren't here and weren't read, put on the
+	// list to be fetched (Fetch, with Store.HoldsGo).
 	Posts  int
 	Read   map[string]map[string]int
 	Raised int
@@ -193,7 +193,8 @@ type RankRun struct {
 // ID). A held comment among them is stored and queued to be read with
 // reason top (through Ingest, with plan); a sample comment among them
 // still waiting in the queue moves up to normal priority and reason top, and
-// one read already is published again with that reason (resendAsTop).
+// one read already is published again with that reason (resendAsTop), unless
+// it has left since (LeaveComments): it keeps the reason it was read for.
 // The posts' work-list rows go once read; if storing fails they are put
 // back.
 func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts int, plan Planner) (RankRun, error) {
@@ -223,14 +224,14 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 			FROM unnest($1::text[]) AS p(post_id)
 			CROSS JOIN LATERAL (
 				-- A deleted comment, held or stored, takes no place.
-				SELECT x.content_id FROM analysis.comment_ranks x
+				SELECT x.content_id, x.was_read FROM analysis.comment_ranks x
 				WHERE x.post_id = p.post_id AND x.score >= $3
 				  AND NOT EXISTS (SELECT 1 FROM analysis.comment_holds d WHERE d.content_id = x.content_id AND d.status = 'deleted')
 				  AND NOT EXISTS (SELECT 1 FROM analysis.content_index d WHERE d.content_id = x.content_id AND NOT d.visible)
 				ORDER BY x.score DESC, x.content_id LIMIT $2) r
 			LEFT JOIN analysis.content_index i ON i.content_id = r.content_id
 			LEFT JOIN analysis.comment_holds h ON h.content_id = r.content_id AND h.status = 'visible'
-			WHERE $4 OR i.content_id IS NOT NULL OR h.content_id IS NOT NULL`, ids, top, minScore, s.HoldsGo)
+			WHERE $4 AND NOT r.was_read OR i.content_id IS NOT NULL OR h.content_id IS NOT NULL`, ids, top, minScore, s.HoldsGo)
 		if err != nil {
 			return err
 		}

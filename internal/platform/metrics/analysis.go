@@ -194,6 +194,12 @@ var (
 	AnalysisHeldPieceLate = analysisGauge("held_piece_late_seconds", "How long ago the oldest piece of held comments was over by more than analysis.comments.pieces.keep (0: none waits, or drop is off). Up to about 19 hours are normal with the keyword discovery on, whose nightly count comes first.")
 	AnalysisHeldFetched   = analysisCounter("held_comments_fetched_total", "Comments among their post's top ones that weren't here any more, looked up in ClickHouse to be read, by outcome (found, missing: tried again later).", "outcome")
 
+	// Comments that were read leaving for ClickHouse (analysis.comments.read_leaves).
+	AnalysisReadChecked   = analysisCounter("read_comments_checked_total", "Comments that were read, looked up in the platform's ClickHouse, by outcome: there (it has the comment and its reading), no_comment, no_reading (it lacks one: the comment stays, and is looked up again).", "outcome")
+	AnalysisReadLeft      = analysisCounter("read_comments_left_total", "Comments that were read and have left with their readings, ClickHouse having them (analysis.comments.read_leaves.drop).")
+	AnalysisReadPassAge   = analysisGauge("read_comments_pass_age_seconds", "How long ago the last whole pass over the comments that were read began (0: none yet, or read_leaves is off). Up to about a day is normal.")
+	AnalysisReadOpenShare = analysisGauge("read_comments_open_share", "Of the comments of the last three days looked up in the last whole pass, the share ClickHouse lacked, or their reading.")
+
 	// Outbox, erasure, rollups.
 	AnalysisOutboxBacklog = analysisGauge("outbox_backlog", "Records waiting in the outbox.")
 	AnalysisPublished     = analysisCounter("published_total", "Records published from the outbox, by topic.", "topic")

@@ -914,6 +914,40 @@ func TestHistoryLine(t *testing.T) {
 	}
 }
 
+// analysis.comments.read_leaves: off by default; the check needs the pieces'
+// one (ClickHouse, the hour's rows), and drop also what is remembered of a
+// comment that has left.
+func TestReadLeaves(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := c.Analysis.Comments.ReadLeaves; r != (ReadLeaves{}) {
+		t.Fatalf("not off by default: %+v", r)
+	}
+	for _, x := range []struct {
+		r                    ReadLeaves
+		check, drop, network bool
+		ok                   bool
+	}{
+		{ReadLeaves{Check: true}, true, false, false, true},
+		{ReadLeaves{Check: true}, false, false, true, false},
+		{ReadLeaves{Check: true, Drop: true}, true, true, true, true},
+		{ReadLeaves{Drop: true}, true, true, true, false},
+		{ReadLeaves{Check: true, Drop: true}, true, false, true, false},
+		{ReadLeaves{Check: true, Drop: true}, true, true, false, false},
+	} {
+		cc := *c
+		cm := &cc.Analysis.Comments
+		cm.AlwaysTop, cm.ShortHolds, cm.ReadLeaves = 50, true, x.r
+		cm.Pieces.Enabled, cm.Pieces.Check, cm.Pieces.Drop = true, x.check, x.drop
+		cc.Analysis.Audience.Enabled = x.network
+		if err := cc.Validate(); (err == nil) != x.ok {
+			t.Errorf("%+v: %v", x, err)
+		}
+	}
+}
+
 // analysis.comments.pieces: off by default; on, it needs the comments held
 // (always_top) and their short records.
 func TestCommentPieces(t *testing.T) {

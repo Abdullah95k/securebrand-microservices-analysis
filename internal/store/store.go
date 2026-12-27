@@ -60,6 +60,12 @@ type Store struct {
 	// been: its rank says that it was deleted, the comment network that it
 	// came before, and one among its post's top ones is fetched.
 	HoldsGo bool
+
+	// ReadGoes is analysis.comments.read_leaves: comments that were read
+	// leave, or have left, once ClickHouse is proven to have them and their
+	// readings (LeaveComments), so one that comes again is first looked up
+	// among those that have left.
+	ReadGoes bool
 	// NamesLimit is analysis.tracked_names.daily_limit while its apply is
 	// on: how many comments a day may be read only because they hold a name
 	// the portal's organisations follow (D-112; 0: none). NamesHeldDays

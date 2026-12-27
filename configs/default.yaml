@@ -243,6 +243,17 @@ analysis:
       drop: false
       keep: 6h
       rows_per_hour: 600000000
+    # Comments that were read, and their readings, leave as well, once every AI
+    # route is done with them (docs/design/comments-kept.md). The daily totals,
+    # the topics' use, the bot scores and who comments where keep counting them.
+    # check: they are looked up in ClickHouse and counted. It needs
+    # pieces.check, and stays on once anything has left: with it a comment that
+    # comes again isn't read and paid for twice.
+    # drop: one that ClickHouse is proven to have, with its reading, goes; the
+    # others stay. It needs check, pieces.drop and audience.enabled.
+    read_leaves:
+      check: false
+      drop: false
     always_brand: true
     sample_budget_share: 0.8
     metrics_topic: false

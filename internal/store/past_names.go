@@ -185,7 +185,9 @@ func (s *Store) PastSince(ctx context.Context) (since entities.PastSince, err er
 	}); err != nil {
 		return since, err
 	}
-	rows, err = s.DB.Query(ctx, `SELECT entity_id, count(*)::int FROM analysis.entity_mentions WHERE entity_id IS NOT NULL GROUP BY 1`)
+	rows, err = s.DB.Query(ctx, `SELECT entity_id, sum(n)::int FROM (
+			SELECT entity_id, count(*) AS n FROM analysis.entity_mentions WHERE entity_id IS NOT NULL GROUP BY 1
+			UNION ALL SELECT entity_id, mentions FROM analysis.rollup_entity_daily_left) x GROUP BY 1`)
 	if err != nil {
 		return since, err
 	}
@@ -487,5 +489,5 @@ func undoRestored(ctx context.Context, tx pgx.Tx, p entities.PastEntity) error {
 			return err
 		}
 	}
-	return nil
+	return moveEntityLeft(ctx, tx, p.ID, nil)
 }

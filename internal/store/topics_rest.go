@@ -59,7 +59,8 @@ func (s *Store) TopicsUse(ctx context.Context, since time.Time, share float64) (
 			WHERE a.analyzed_at >= $1 GROUP BY topic)
 		SELECT t.topic_id, coalesce(m.n, 0) + (SELECT count(*) FROM (SELECT 1 FROM analysis.analyses a
 				WHERE a.topics @> ARRAY[t.topic_id] AND a.is_current AND a.taken_from IS NULL AND a.analyzed_at >= $1 LIMIT $2) x)
-		FROM analysis.topics t LEFT JOIN m ON m.topic = t.topic_id WHERE `+mayRest, since, most)
+			+ (SELECT coalesce(sum(l.items), 0) FROM analysis.topic_uses_left l WHERE l.topic = t.topic_id AND l.day >= ($1 AT TIME ZONE $3)::date)::bigint
+		FROM analysis.topics t LEFT JOIN m ON m.topic = t.topic_id WHERE `+mayRest, since, most, s.Loc.String())
 	if err != nil {
 		return u, fmt.Errorf("topics use: %w", err)
 	}

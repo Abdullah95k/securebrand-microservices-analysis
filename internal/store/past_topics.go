@@ -18,7 +18,9 @@ func (s *Store) TopicUses(ctx context.Context) (map[string]int, error) {
 	rows, err := s.DB.Query(ctx, `SELECT t, sum(n)::bigint FROM (
 			SELECT t, count(*) AS n FROM analysis.past_readings p, jsonb_array_elements_text(coalesce(p.result->'topics', '[]')) AS t GROUP BY t
 			UNION ALL
-			SELECT t, count(*) FROM analysis.analyses a, unnest(a.topics) AS t WHERE a.is_current AND a.taken_from IS NULL GROUP BY t) x
+			SELECT t, count(*) FROM analysis.analyses a, unnest(a.topics) AS t WHERE a.is_current AND a.taken_from IS NULL GROUP BY t
+			UNION ALL
+			SELECT topic, items FROM analysis.topic_uses_left) x
 		WHERE NOT starts_with(t, '@') GROUP BY t`)
 	if err != nil {
 		return nil, fmt.Errorf("topic uses: %w", err)

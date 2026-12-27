@@ -229,7 +229,8 @@ func (s *Store) applyAccount(ctx context.Context, e core.PersonalErasure, consum
 
 // withHandle are the Facebook accounts that wrote something here and whose
 // handle has the hash ("" for none), without those collected as a page, at
-// most one more than one person can have. A comment that is only held isn't
+// most one more than one person can have. Of one whose comments have left there
+// can be a number, a score or a picture. A comment that is only held isn't
 // in analysis.accounts, so the held comments are read as well; no index
 // finds them, and this isn't done under the erasure lock, which ingestion
 // waits for.
@@ -239,7 +240,10 @@ func (s *Store) withHandle(ctx context.Context, hash string) ([]string, error) {
 	}
 	rows, err := s.DB.Query(ctx, `SELECT x.id FROM (
 			SELECT a.account_id AS id FROM analysis.accounts a WHERE a.platform = 'facebook' AND a.handle IS NOT NULL AND `+handleHash("a.handle")+` = $1
-				AND EXISTS (SELECT 1 FROM analysis.content_items c WHERE c.author_key = convert_to(a.account_id, 'UTF8'))
+				AND (EXISTS (SELECT 1 FROM analysis.content_items c WHERE c.author_key = convert_to(a.account_id, 'UTF8'))
+					OR EXISTS (SELECT 1 FROM analysis.account_numbers n WHERE n.account_id = a.account_id)
+					OR EXISTS (SELECT 1 FROM analysis.authors t WHERE t.platform = 'facebook' AND t.author_key = convert_to(a.account_id, 'UTF8'))
+					OR EXISTS (SELECT 1 FROM analysis.media_jobs m WHERE m.owner_content_id = a.account_id))
 			UNION SELECT a->>'ID' FROM analysis.comment_holds h, `+heldAccounts+` a
 				WHERE h.platform = 'facebook' AND a->>'ID' = h.item->>'AuthorID' AND `+handleHash("a->>'Handle'")+` = $1) x
 		WHERE x.id LIKE 'fb:account:%' AND position(':account:erased:' IN x.id) = 0 AND NOT `+asPage("x.id")+` LIMIT $2`, hash, maxHandleIDs+1)
@@ -484,8 +488,9 @@ var accountColumns = []struct {
 	{"location_published", "account_id", false}, {"media_analyses", "owner_content_id", false}, {"media_analyses", "source_id", false},
 	{"media_jobs", "owner_content_id", false}, {"media_jobs", "source_id", false}, {"persons", "account_id", false},
 	{"portal_sources", "account_id", false}, {"replaced_writers", "author_id", false}, {"replaced_writers", "author_key", true},
-	{"rollup_entity_daily", "source_id", false}, {"rollup_flag_daily", "source_id", false}, {"rollup_source_daily", "source_id", false},
-	{"rollup_topic_daily", "source_id", false},
+	{"rollup_entity_daily", "source_id", false}, {"rollup_entity_daily_left", "source_id", false}, {"rollup_flag_daily", "source_id", false},
+	{"rollup_flag_daily_left", "source_id", false}, {"rollup_source_daily", "source_id", false}, {"rollup_source_daily_left", "source_id", false},
+	{"rollup_topic_daily", "source_id", false}, {"rollup_topic_daily_left", "source_id", false},
 }
 
 // heldIDs are those of ids that something here is stored under, found in one

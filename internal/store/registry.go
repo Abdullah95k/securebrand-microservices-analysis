@@ -421,5 +421,19 @@ func mergeEntity(ctx context.Context, tx pgx.Tx, from, into string) error {
 			return err
 		}
 	}
-	return nil
+	return moveEntityLeft(ctx, tx, from, &into)
+}
+
+// moveEntityLeft puts what comments that have left count for one entity under
+// another (nil: under none).
+func moveEntityLeft(ctx context.Context, tx pgx.Tx, from string, into *string) error {
+	if err := moveLeft(ctx, tx, "entity_id", from, into); err != nil {
+		return err
+	}
+	tag := into
+	if into != nil {
+		t := "@" + *into
+		tag = &t
+	}
+	return moveLeft(ctx, tx, "topic", "@"+from, tag)
 }

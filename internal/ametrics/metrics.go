@@ -112,6 +112,10 @@ var (
 	HeldDropped       = metrics.AnalysisHeldDropped
 	HeldPieceLate     = metrics.AnalysisHeldPieceLate
 	HeldFetched       = metrics.AnalysisHeldFetched
+	ReadChecked       = metrics.AnalysisReadChecked
+	ReadLeft          = metrics.AnalysisReadLeft
+	ReadPassAge       = metrics.AnalysisReadPassAge
+	ReadOpenShare     = metrics.AnalysisReadOpenShare
 	Transcribed       = metrics.AnalysisTranscriptions
 	STTDeferred       = metrics.AnalysisSTTDeferred
 	TranscriptsCut    = metrics.AnalysisTranscriptsCut
