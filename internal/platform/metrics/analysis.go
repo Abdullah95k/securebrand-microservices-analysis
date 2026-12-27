@@ -187,6 +187,7 @@ var (
 	// Reading the loud comments (owner D-093).
 	AnalysisCommentReads  = analysisCounter("comment_reads_total", "Comments stored to be read, by platform and reason (brand: names a tracked entity or a keyword tied to one; hot: on a hot-tier account's post; top: among its post's top comments by likes plus replies; sample: the fixed share of the rest).", "platform", "reason")
 	AnalysisCommentCounts = analysisCounter("comment_counts_total", "Comments' counts received without their text (a partial comment record or content.metrics.v1), to rank them.")
+	AnalysisRanksTrimmed  = analysisCounter("comment_ranks_trimmed_total", "Comments' counts taken out of the ranking, as they aren't among their post's best or nobody counted the post for long (analysis.comments.ranks).")
 
 	// Held comments leaving for ClickHouse (analysis.comments.pieces).
 	AnalysisHeldChecked   = analysisCounter("held_comments_checked_total", "Held comments looked up in the platform's ClickHouse, by what it has: same (this very text), newer (a later record of it), other (another text), missing.", "outcome")

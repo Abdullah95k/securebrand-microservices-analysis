@@ -312,7 +312,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 			if left[it.ContentID] {
 				// It isn't paid for again; only its likes may be news.
 				if s.CommentTop > 0 && it.Counted && it.ThreadID != "" {
-					queueRank(b, core.CommentCounts{ContentID: it.ContentID, PostID: it.ThreadID, Platform: it.Platform,
+					s.queueRank(b, core.CommentCounts{ContentID: it.ContentID, PostID: it.ThreadID, Platform: it.Platform,
 						Score: it.Score, ObservedAt: it.ObservedAt}, true)
 				}
 				if it.ReadAs != "" {
@@ -344,7 +344,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 					}
 				}
 				if s.CommentTop > 0 && it.Counted && it.ThreadID != "" {
-					queueRank(b, core.CommentCounts{ContentID: it.ContentID, PostID: it.ThreadID, Platform: it.Platform,
+					s.queueRank(b, core.CommentCounts{ContentID: it.ContentID, PostID: it.ThreadID, Platform: it.Platform,
 						Score: it.Score, ObservedAt: it.ObservedAt}, true)
 				}
 				// Its first time here: counted by the names it holds.

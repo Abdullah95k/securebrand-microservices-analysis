@@ -828,6 +828,8 @@ type AnalysisComments struct {
 	ShortHolds bool `koanf:"short_holds"`
 	// Pieces: the comments held unread in pieces that can go whole.
 	Pieces CommentPieces `koanf:"pieces"`
+	// Ranks: whose counts the ranking keeps.
+	Ranks CommentRanks `koanf:"ranks"`
 	// ReadLeaves: the comments that were read leave as well.
 	ReadLeaves ReadLeaves `koanf:"read_leaves"`
 	// AlwaysBrand: a comment that names a tracked registry entity (own
@@ -859,6 +861,18 @@ type ReadLeaves struct {
 	Check bool `koanf:"check"`
 	// Drop: one that ClickHouse is proven to have, with its reading, goes.
 	Drop bool `koanf:"drop"`
+}
+
+// CommentRanks says whose counts the ranking keeps. Only a post's top comments
+// (AlwaysTop) are ever read for their place in it.
+type CommentRanks struct {
+	// Keep is how many comments of a post keep their counts, its best; the
+	// others' go, and one without a like or reply (TopMinScore) gets none. They
+	// come again with the comment's next observation. 0: every comment's stay.
+	Keep int `koanf:"keep"`
+	// Days: a post none of whose comments was counted for so many days leaves
+	// the ranking, with Keep above 0; seen again, it is ranked anew (0: never).
+	Days int `koanf:"days"`
 }
 
 // CommentPieces keeps the comments held unread in pieces of a few hours, so
@@ -1356,6 +1370,10 @@ func (a *Analysis) Validate() error {
 	}
 	if a.Comments.AlwaysTop > 0 && a.Comments.RankEvery <= 0 {
 		errs = append(errs, errors.New("analysis.comments.rank_every must be > 0 when always_top is set"))
+	}
+	if r := a.Comments.Ranks; r.Keep < 0 || r.Keep > 0 && (a.Comments.AlwaysTop <= 0 || r.Keep < a.Comments.AlwaysTop) || r.Days < 0 || r.Days > 0 && r.Days < 7 {
+		errs = append(errs, fmt.Errorf("analysis.comments.ranks: keep %d must be 0 (every comment) or at least always_top (%d), and days %d must be 0 (never) or at least 7",
+			r.Keep, a.Comments.AlwaysTop, r.Days))
 	}
 	if a.Comments.Pieces.Enabled && (a.Comments.AlwaysTop <= 0 || !a.Comments.ShortHolds) {
 		errs = append(errs, errors.New("analysis.comments.pieces needs analysis.comments.always_top above 0 (without it no comment is held) "+

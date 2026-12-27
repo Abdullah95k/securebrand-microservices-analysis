@@ -254,6 +254,14 @@ analysis:
     read_leaves:
       check: false
       drop: false
+    # The ranking behind always_top: how many comments of a post keep their
+    # counts, its best (0 = every comment; at least always_top, 100 leaves room
+    # for deleted ones). The others' go, and one without a like or reply gets no
+    # row. With keep, a post none of whose comments was counted for days leaves
+    # the ranking (0 = never); seen again, it is ranked anew.
+    ranks:
+      keep: 0
+      days: 35
     always_brand: true
     sample_budget_share: 0.8
     metrics_topic: false

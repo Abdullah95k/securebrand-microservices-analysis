@@ -82,3 +82,26 @@ func TestLoudCommentsEndToEnd(t *testing.T) {
 		t.Errorf("%d comments held unread, want 1", n)
 	}
 }
+
+// TestRanksTrimmedEndToEnd: with a limit, the rollup role takes what was
+// counted before it out of the ranking by itself, and a post nobody counted
+// for long.
+func TestRanksTrimmedEndToEnd(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	e := newE2E(t, ctx, []string{"rollup"})
+	e.cfg.Analysis.Comments.Ranks.Keep, e.cfg.Analysis.Comments.Ranks.Days = 2, 35
+	a := e.app
+	a.Store.RankKeep, a.Store.RankMin = 2, 1
+	if _, err := a.DB.Exec(ctx, `INSERT INTO analysis.comment_ranks (content_id, post_id, platform, score, counted_at, updated_at)
+		SELECT 'fb:comment:' || p * 10 + n, 'fb:post:' || p, 'facebook', n, now(), now() - p * interval '20 days'
+		FROM generate_series(1, 2) p, generate_series(0, 5) n`); err != nil {
+		t.Fatal(err)
+	}
+	stop := e.run(t, ctx, "rollup")
+	defer stop()
+	waitFor(t, ctx, func() bool { return count(t, a, `SELECT count(*) FROM analysis.comment_ranks`) == 2 })
+	if n := count(t, a, `SELECT count(*) FROM analysis.comment_ranks WHERE content_id IN ('fb:comment:14', 'fb:comment:15')`); n != 2 {
+		t.Errorf("%d of the best two are left", n)
+	}
+}

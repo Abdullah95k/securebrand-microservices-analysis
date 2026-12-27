@@ -207,7 +207,7 @@ Since 20 Dec 2026 (the owner's D-093, item 6; REQ-026), the comments people reac
 
 A comment stored before (or by an older version) keeps its stored reason, or none. The reason goes out with each result on `analysis.result.v1` as `read_reason` (contracts v1.6.0; empty for items stored before 20 Dec).
 
-- **Counts:** the counts come with each comment record (a record with counts and no text, a partial one, counts too) and, with `analysis.comments.metrics_topic: true`, from `content.metrics.v1` (the platform's count updates, keyed by post; `target_kind` comment, `parent_id` its post). Post metrics are not used. Each comment's latest counts are kept in `analysis.comment_ranks` (the latest observation wins), so a post ranks all its comments, read or not.
+- **Counts:** the counts come with each comment record (a record with counts and no text, a partial one, counts too) and, with `analysis.comments.metrics_topic: true`, from `content.metrics.v1` (the platform's count updates, keyed by post; `target_kind` comment, `parent_id` its post). Post metrics are not used. Each comment's latest counts are kept in `analysis.comment_ranks` (the latest observation wins), so a post ranks all its comments, read or not. Or only its best: [A shorter ranking](#a-shorter-ranking).
 - **Held comments:** a new comment outside every group above is held unread in `analysis.comment_holds` with its text (the latest version wins; a deletion marks it `deleted`, never removes it). Nothing is deleted outside erasure. Only with `always_top` above 0.
 - **Their disk** (`analysis.comments.short_holds`, off by default; since 27 Dec): a held comment takes about 1,540 bytes with its indexes, as its record is kept whole, with empty fields and those the row has as columns. On, a new one is kept short, in about 790 bytes, and one sent again with nothing new but the time it was seen and its score isn't written again.
   - Nothing stored is rewritten by the switch. A comment kept whole takes the short form only when it is sent again, as it is written then anyway. The file doesn't shrink.
@@ -268,8 +268,20 @@ A comment stored before (or by an older version) keeps its stored reason, or non
 - **One that comes again** with the same text isn't stored, held or read again: `check` alone already makes the intake ask for that. **So `check` stays on for good once anything has left;** without it such a comment is paid for twice.
 - **Turning it on:** first `check` alone for a day. `no_comment` and `no_reading` should be close to 0 for new comments. Then `drop`, only after the platform's daily copy of ClickHouse has been read back, and after `pieces.drop` has run well.
 - **Turning `drop` off** stops it at once. What has gone is in ClickHouse alone and doesn't come back by itself.
-- **The first passes** have everything read since December before them. Rows come free for new ones, but the tables don't shrink by themselves: PostgreSQL gives disk back only from their end. `pg_repack` or `VACUUM FULL` would, and either is a decision of its own.
+- **The first passes** have everything read since December before them. Rows come free for new ones, but the tables don't shrink by themselves: PostgreSQL gives disk back only from their end. `REPACK` would ([A shorter ranking](#a-shorter-ranking)), as a decision of its own.
 - **Alert `AnalysisReadCommentsStay`:** the last whole pass began a day and a half ago, or ClickHouse lacked more than 5% of the last 3 days' comments. The rollup role's log has the error (`loop=comments-read-check`: login, network, a query over its limits). Without one, look at the last passes: many `no_reading` means that results don't reach ClickHouse (the platform's writer of `analysis.result.v1`; the topic keeps 7 days), many `no_comment` the same for `content.comment.v1`. Nothing is lost here; the database grows until it is solved.
+
+## A shorter ranking
+
+`analysis.comments.ranks.keep` (0, off by default; since 27 Dec; [design](../design/comments-kept.md)): `analysis.comment_ranks` keeps the counts of each post's best comments only, planned are 100. It must be at least `always_top`. It needs nothing else: no ClickHouse login and none of the switches above.
+
+- **What gets a row:** a comment whose score is at least `top_min_score` and that is among its post's best `keep`. About 70 % have no like or reply and get none. Any other can't be read as a top one.
+- **What goes:** the ranking takes out what fell below the best `keep` of the posts whose counts changed. Once a day the rollup role goes over all posts (1,000 at a time, half of the time waiting, so that the others get their turn) and does the same there. With `days` (35; 0 = never) it also takes out a post none of whose comments was counted for so long. A deleted comment's mark (score -1) stays.
+- **What is lost:** nothing that isn't in ClickHouse: a row holds a comment's likes and replies, and `comments` and `metrics` there have every observation. No comment and no reading is touched. A comment counted again gets its place by its new counts.
+- **Turning it on:** set `keep: 100` once every pod runs a version that has the setting. The table then stops growing with every comment (by about 5.7 GB a day on 27 Dec).
+- **The first pass** has every comment counted since December before it. In a test 27,000 rows went in a second, so 150 million would take about 3 hours with the waiting. The log says `ranking trimmed to each post's best comments` with the number of rows; `sb_analysis_comment_ranks_trimmed_total` counts them. A restart begins the pass again, which then finds less.
+- **Turning it off** is safe at any time: every comment counted from then on has its row again. Those that went come back only with their next counts.
+- **The disk:** the rows' room is used again, but the file doesn't shrink. PostgreSQL 19 can rewrite a table while it is used: `REPACK (CONCURRENTLY) analysis.comment_ranks`. It needs free disk of the new table and its indexes, a free replication slot of its own kind (`max_repack_replication_slots`) and a login that may maintain the table. It can't run inside a transaction, and VACUUM waits meanwhile. It locks the table for everybody only at the end, for a moment. Read from PostgreSQL's documentation, not tried here; when and whether is the platform's decision, after the first pass.
 
 ## Media
 
@@ -769,7 +781,7 @@ The owner chose our own model on 27 Dec 2026: BGE-M3 in 8 bits on our own server
   - **What the model's page says goes into `env`:** `EMBED_POOLING` (`cls`, `mean` or `last`; leave it out if the file gives a `sentence_embedding`), `EMBED_PREFIX` for stored texts, `EMBED_QUERY_PREFIX` for searches, `EMBED_PAD_ID` (the tokenizer's number for `<pad>`).
   - **Lengths:** `args: ["--values", "1024,768,512,256"]`. A model with fewer values is shown at its full length in the first group.
   - **It needs** a way out to huggingface.co (and the host it sends large files from), up to 16 GiB of disk while it runs, up to 8 GiB of memory while a model is packed (3.2 for EmbeddingGemma 2), and then 1 to 2 GiB for each server. The servers work one after another.
-  - **EmbeddingGemma 2** as an example, measured on 27 Dec:
+  - **The three to compare** (the platform's choice of 27 Dec; [figures](../design/text-vectors.md#another-model)): EmbeddingGemma 2, Arctic L v2 (Snowflake, Apache 2.0) and Harrier 270M (Microsoft, MIT; 640 values):
 
     ```yaml
     - name: embeddinggemma-2-int8
@@ -787,6 +799,34 @@ The owner chose our own model on 27 Dec 2026: BGE-M3 in 8 bits on our own server
         EMBED_PAD_ID: "0"
         EMBED_PREFIX: "title: none | text: "
         EMBED_QUERY_PREFIX: "task: search result | query: "
+    - name: arctic-l-v2-int8
+      files:
+        model.onnx:
+          url: https://huggingface.co/Snowflake/snowflake-arctic-embed-l-v2.0/resolve/ac6544c8a46e00af67e330e85a9028c66b8cfd9a/onnx/model.onnx
+          sha256: f74aa79745ccfb1e75daa7e8e6552a78402d4de193eb8ca67a931358d3e0a25e
+        model.onnx_data:
+          url: https://huggingface.co/Snowflake/snowflake-arctic-embed-l-v2.0/resolve/ac6544c8a46e00af67e330e85a9028c66b8cfd9a/onnx/model.onnx_data
+          sha256: fe7d75ff258fbda10a6bea63c5422df5579d625355b1aca69ba6923c0ba604a9
+        tokenizer.json:
+          url: https://huggingface.co/Snowflake/snowflake-arctic-embed-l-v2.0/resolve/ac6544c8a46e00af67e330e85a9028c66b8cfd9a/tokenizer.json
+          sha256: 39feb9863a378165ab9c5c689047203d789422966c0c58721c5309fd039a8edc
+      env:
+        EMBED_POOLING: "cls"
+        EMBED_QUERY_PREFIX: "query: "
+    - name: harrier-270m-int8
+      files:
+        model.onnx:
+          url: https://huggingface.co/onnx-community/harrier-oss-v1-270m-ONNX/resolve/d59c919d0159aea2c19ed7d04288fcdd048d0f9c/onnx/model.onnx
+          sha256: d5bff170c042556850e4941617bd45e05e7f2dd0868dc9e2beef05b8c5b62d06
+        model.onnx_data:
+          url: https://huggingface.co/onnx-community/harrier-oss-v1-270m-ONNX/resolve/d59c919d0159aea2c19ed7d04288fcdd048d0f9c/onnx/model.onnx_data
+          sha256: f27e5e94060e994a9d79be8be9910fc2513e0f9939d934103489a2156b0ff9a8
+        tokenizer.json:
+          url: https://huggingface.co/onnx-community/harrier-oss-v1-270m-ONNX/resolve/d59c919d0159aea2c19ed7d04288fcdd048d0f9c/tokenizer.json
+          sha256: ec95be298bea26f90370854faa650744c9fb0a04ca5e5ff95dd3913393ac5e45
+      env:
+        EMBED_PAD_ID: "0"
+        EMBED_QUERY_PREFIX: "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "
     ```
 - **Back to off:** set `vectorsCheck.enabled: false` once the log is read. The finished Job stays (it isn't pruned).
 
@@ -1820,6 +1860,7 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 | `sb_analysis_items_ingested_total{outcome}` | new, edited, unchanged, skipped, deleted, redacted, suppressed; refiled (a post that took its real ID) and moved (a comment that changed post) |
 | `sb_analysis_comment_reads_total{platform,reason}` | new comments queued to be read, by reason: brand, hot, top, sample ([Reading the loud comments](#reading-the-loud-comments)) |
 | `sb_analysis_comments_left_out_total{platform}`, `sb_analysis_comments_holding` | comments of the sample held unread because the queue was full, and 1 while that happens ([Queue backlog](#queue-backlog)) |
+| `sb_analysis_comment_ranks_trimmed_total` | rows below their post's best, or of posts nobody counted for long, taken out of the ranking ([A shorter ranking](#a-shorter-ranking)) |
 | `sb_analysis_comment_counts_total` | comment counts received without their text (partial comment records, `content.metrics.v1`) |
 | `sb_analysis_items_analyzed_total{route,model,outcome}` | written, stale (edited meanwhile), duplicate |
 | `sb_analysis_candidates_waiting{list}` | names (`entities`) and topics (`topics`) seen often enough that wait for the curation ([Topics](#topics-the-growing-list)) |

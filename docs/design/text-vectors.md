@@ -61,18 +61,28 @@ The server takes one by its settings (`deploy/embed/server.py`): files, how a te
 | the same, told to calculate in 8 (`accuracy_level` 4) | 43 | 11 |
 | **its full file, packed with our `convert.py`** | **148** | **42** |
 
-So a model is timed with a file from `convert.py`, not with a ready-made one. The container's own speed varies by a third between runs, so the two models were also timed in turns, five rounds: EmbeddingGemma 2 149 and 52 a second, BGE-M3 163 and 52 (middle values). They are equally fast.
+So a model is timed with a file from `convert.py`, not with a ready-made one. The container's own speed varies by a third between runs, so models are compared in turns, five rounds, middle values (27 December, 18:53, 4 threads):
+
+| Model | 61 letters, a second | 241 letters, a second | Memory |
+|---|---|---|---|
+| BGE-M3 | 186 | 53 | 1.2 GB |
+| **Harrier 270M** (Microsoft, MIT, 640 values) | **355** | **93** | 0.8 GB |
+| EmbeddingGemma 2 | 153 | 47 | 0.9 GB |
+| Arctic L v2 (Snowflake, Apache 2.0), its ready-made 8-bit file | 125 | 37 | 1.2 GB |
+
+Arctic is built like BGE-M3, so packed by us it should be as fast as that; not measured yet.
 
 **How well it finds** (public sets, 8-bit values, both files from `convert.py`; right text first, `halves` / `questions`):
 
-| Values | BGE-M3 | EmbeddingGemma 2, as a search | EmbeddingGemma 2, text against text |
-|---|---|---|---|
-| 1,024 | 68.1 / 80.9 | (it has 768) | |
-| 768 | 65.8 / 79.4 | 69.1 / 80.3 | 64.2 / 78.8 |
-| 512 | 63.8 / 77.1 | 67.7 / 79.8 | 63.6 / 78.4 |
-| 256 | 58.4 / 71.3 | 66.0 / 77.6 | 61.9 / 74.2 |
+| Values | BGE-M3 | EmbeddingGemma 2, as a search | EmbeddingGemma 2, text against text | Arctic L v2, as a search | Harrier 270M, as a search |
+|---|---|---|---|---|---|
+| 1,024 | 68.1 / 80.9 | (it has 768) | | 71.0 / 80.2 | (it has 640) |
+| 768 | 65.8 / 79.4 | 69.1 / 80.3 | 64.2 / 78.8 | 71.0 / 80.4 | |
+| 640 | | | | | 70.4 / 77.7 (the platform) |
+| 512 | 63.8 / 77.1 | 67.7 / 79.8 | 63.6 / 78.4 | 71.0 / 79.2 | 70.6 / 77.7 |
+| 256 | 58.4 / 71.3 | 66.0 / 77.6 | 61.9 / 74.2 | **71.6 / 78.4** | 60.3 / 65.6 |
 
-At full length both are about equal; shortened, EmbeddingGemma 2 loses less. The sets are small (486 and 900 questions), so a difference under about 4 points isn't proven. Our own texts decide.
+At full length all are about equal. Shortened, Arctic loses nothing down to 256 values, EmbeddingGemma 2 a little; Harrier holds to 512. Text against text both new ones lose, up to 7 points for questions. (Arctic's figures are from its ready-made file.) The sets are small (486 and 900 questions), so a difference under about 4 points isn't proven. Our own texts decide.
 
 ## Contract event (proposal, `analysis.text_vectors.v1`)
 

@@ -52,6 +52,11 @@ type Store struct {
 	// comment in none of the groups read is held, unread, with its counts
 	// (0 = off: not stored, as before).
 	CommentTop int
+	// RankKeep is analysis.comments.ranks.keep: how many of a post's comments
+	// keep their counts, its best (TrimRanks; 0: all of them). RankMin is
+	// top_min_score: with less a comment is never a top one.
+	RankKeep int
+	RankMin  int64
 	// ShortHolds is analysis.comments.short_holds: a held comment's record
 	// is kept without its empty fields and those that are columns.
 	ShortHolds bool

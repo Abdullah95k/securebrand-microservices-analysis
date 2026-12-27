@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -14,7 +16,8 @@ import (
 )
 
 // Reading the loud comments (owner D-093, item 6). Every comment's latest
-// counts are kept (analysis.comment_ranks); a comment in none of the groups
+// counts are kept (analysis.comment_ranks), or those of each post's best
+// (Store.RankKeep, TrimRanks); a comment in none of the groups
 // read is held with its text (analysis.comment_holds). A post whose
 // comments' counts changed, or that got a held comment, is put on a work
 // list (analysis.comment_rank_todo); the ranking job (RankComments) reads
@@ -25,10 +28,15 @@ import (
 // list when its score or its post changed (or it is new). The old ones are
 // read first: the update's RETURNING sees only the new ones. The same
 // counts sent again under another post move it (refilePosts). Counts alone
-// ($6 false) don't bring a deleted comment back (rankDeleted).
+// ($6 false) don't bring a deleted comment back (rankDeleted). With $7 (not
+// 0) a comment without a row gets one only when it is among the best $7 of its
+// post and has a score of at least $8: any other can't be read as a top one.
 const rankSQL = `WITH o AS (SELECT score, post_id FROM analysis.comment_ranks WHERE content_id = $1),
 	r AS (
-		INSERT INTO analysis.comment_ranks (content_id, post_id, platform, score, counted_at) VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO analysis.comment_ranks (content_id, post_id, platform, score, counted_at)
+		SELECT $1::text, $2::text, $3::text, $4::bigint, $5::timestamptz
+		WHERE $7::int = 0 OR EXISTS (SELECT 1 FROM o) OR $4 >= $8::bigint AND $7 > (SELECT count(*) FROM (
+			SELECT 1 FROM analysis.comment_ranks b WHERE b.post_id = $2 AND b.score >= $4 AND (b.score > $4 OR b.content_id < $1) LIMIT $7) x)
 		ON CONFLICT (content_id) DO UPDATE SET post_id = EXCLUDED.post_id,
 			score = CASE WHEN $6 OR analysis.comment_ranks.score >= 0 THEN EXCLUDED.score ELSE analysis.comment_ranks.score END,
 			counted_at = EXCLUDED.counted_at, updated_at = now()
@@ -40,8 +48,8 @@ const rankSQL = `WITH o AS (SELECT score, post_id FROM analysis.comment_ranks WH
 	ON CONFLICT (post_id) DO NOTHING`
 
 // queueRank queues a comment's counts; came: with the comment itself.
-func queueRank(b *pgx.Batch, c core.CommentCounts, came bool) {
-	b.Queue(rankSQL, c.ContentID, c.PostID, c.Platform, c.Score, c.ObservedAt, came)
+func (s *Store) queueRank(b *pgx.Batch, c core.CommentCounts, came bool) {
+	b.Queue(rankSQL, c.ContentID, c.PostID, c.Platform, c.Score, c.ObservedAt, came, s.RankKeep, s.RankMin)
 }
 
 // holdNews says when a held comment that comes again (n, the values sent) is
@@ -125,7 +133,8 @@ func (s *Store) CommentsLeftOut(ctx context.Context) (map[string]int64, error) {
 // UpsertCommentCounts keeps comments' counts that came without their text
 // (a partial comment record, content.metrics.v1), the latest observation
 // winning per comment; it returns how many it received. A comment seen
-// only through its counts gets a row too, so its post ranks every comment.
+// only through its counts gets a row too, so its post ranks every comment
+// (or its best: RankKeep).
 func (s *Store) UpsertCommentCounts(ctx context.Context, counts []core.CommentCounts) (int, error) {
 	if s.CommentTop <= 0 || len(counts) == 0 {
 		return 0, nil
@@ -163,7 +172,7 @@ func (s *Store) UpsertCommentCounts(ctx context.Context, counts []core.CommentCo
 			if rep, ok := sup[core.PostAccount(c.PostID)]; ok {
 				c.PostID = core.ErasedPost(rep)
 			}
-			queueRank(b, c, false)
+			s.queueRank(b, c, false)
 		}
 		return tx.SendBatch(ctx, b).Close()
 	})
@@ -180,12 +189,14 @@ type RankRun struct {
 	// comments still waiting that moved up to top (Raised), and those read
 	// already whose results went out again with that reason (Resent);
 	// comments among the top that aren't here and weren't read, put on the
-	// list to be fetched (Fetch, with Store.HoldsGo).
-	Posts  int
-	Read   map[string]map[string]int
-	Raised int
-	Resent int
-	Fetch  int
+	// list to be fetched (Fetch, with Store.HoldsGo); rows below the posts'
+	// best that went (Trimmed, with Store.RankKeep).
+	Posts   int
+	Read    map[string]map[string]int
+	Raised  int
+	Resent  int
+	Fetch   int
+	Trimmed int64
 }
 
 // RankComments ranks the comments of up to posts posts on the work list:
@@ -262,6 +273,11 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 			return err
 		}
 		rows.Close()
+		if s.ReadGoes {
+			if away, err = notRead(ctx, tx, away); err != nil {
+				return err
+			}
+		}
 		if len(away) > 0 {
 			tag, err := tx.Exec(ctx, `INSERT INTO analysis.comment_fetches (content_id) SELECT unnest($1::text[]) ON CONFLICT DO NOTHING`, away)
 			if err != nil {
@@ -293,6 +309,11 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 		return run, err
 	}
 	run.Posts = len(ids)
+	trimmed, terr := s.trimPosts(ctx, ids, time.Time{})
+	if run.Trimmed = trimmed; terr != nil {
+		// The next pass over all posts does it (TrimRanks).
+		slog.Warn("analysis: these posts' ranking isn't trimmed yet", "err", terr)
+	}
 	// again puts the posts back on the work list: ranked on the next pass.
 	again := func(err error) error {
 		if _, perr := s.DB.Exec(ctx, `INSERT INTO analysis.comment_rank_todo (post_id) SELECT unnest($1::text[])

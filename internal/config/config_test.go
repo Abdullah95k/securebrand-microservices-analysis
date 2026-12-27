@@ -948,6 +948,37 @@ func TestReadLeaves(t *testing.T) {
 	}
 }
 
+// analysis.comments.ranks: every comment by default; a limit leaves room for the
+// top ones that are read.
+func TestCommentRanks(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := c.Analysis.Comments.Ranks; r != (CommentRanks{Days: 35}) {
+		t.Fatalf("not off by default: %+v", r)
+	}
+	for _, x := range []struct {
+		top int
+		r   CommentRanks
+		ok  bool
+	}{
+		{50, CommentRanks{Keep: 100, Days: 35}, true},
+		{50, CommentRanks{Keep: 50}, true},
+		{50, CommentRanks{Keep: 49}, false},
+		{50, CommentRanks{Keep: 100, Days: 6}, false},
+		{50, CommentRanks{Keep: -1}, false},
+		{0, CommentRanks{Keep: 100}, false},
+		{0, CommentRanks{Days: 35}, true},
+	} {
+		cc := *c
+		cc.Analysis.Comments.AlwaysTop, cc.Analysis.Comments.Ranks = x.top, x.r
+		if err := cc.Validate(); (err == nil) != x.ok {
+			t.Errorf("%+v: %v", x, err)
+		}
+	}
+}
+
 // analysis.comments.pieces: off by default; on, it needs the comments held
 // (always_top) and their short records.
 func TestCommentPieces(t *testing.T) {
