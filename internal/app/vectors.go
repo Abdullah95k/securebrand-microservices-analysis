@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -16,6 +15,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ametrics"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/archive"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/embed"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/httpx"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/kafka"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/relay"
@@ -45,8 +45,7 @@ func (a *App) vectorsRole() (func(context.Context) error, error) {
 	if err != nil {
 		return nil, err
 	}
-	hc := &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true,
-		MaxIdleConns: vc.AtOnce, MaxIdleConnsPerHost: vc.AtOnce, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second}}
+	hc := httpx.Own(vc.AtOnce)
 	job := &vectors.Job{Store: a.Store, Cfg: vc, Price: provider.Pricing(cfg.Pricing).Price(vc.Model).Input, Now: time.Now,
 		Open: openTexts,
 		Embed: func(ctx context.Context, dims int, texts []string) ([][]float32, int, error) {

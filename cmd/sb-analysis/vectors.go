@@ -27,6 +27,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/embed"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/eval"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/httpx"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
@@ -155,10 +156,10 @@ func (c *vectorCheck) run(ctx context.Context, a *app.App, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.MaxIdleConnsPerHost = c.atOnce
+	hc := httpx.Own(c.atOnce)
+	hc.Timeout = 2 * time.Minute
 	client := embed.OpenAI{BaseURL: pc.BaseURL, APIKey: pc.APIKey, Model: c.model, Dims: slices.Max(c.values),
-		HTTP: &http.Client{Timeout: 2 * time.Minute, Transport: transport}}
+		HTTP: hc}
 	b := &bill{store: a.Store, pricing: pricing, provider: c.provider, model: c.model, maxUSD: c.maxUSD}
 	outside := asked{name: c.model, from: c.model, stored: &paid{b, client}, batch: c.batch, atOnce: c.atOnce}
 	if c.queryPrefix != "" {

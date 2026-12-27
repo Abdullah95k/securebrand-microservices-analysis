@@ -1,6 +1,6 @@
 # Vectors for every text
 
-*Design, 27 December 2026. Built: the job that makes the vectors (role `vectors`, off by default; [runbook](../runbooks/analysis.md#vectors-for-every-text)), and before it our own vector server and the checks that chose the model. The platform builds the tables and the writer.*
+*Design, 27 December 2026. Built: the job that makes the vectors (role `vectors`, off by default, on in production since 27 December, 23:36; [runbook](../runbooks/analysis.md#vectors-for-every-text)), and before it our own vector server and the checks that chose the model. The platform builds the tables and the writer.*
 
 **Asked by the owner** (27 Dec): vectors for everything: posts, comments, and the text the AI makes from images and videos.
 
@@ -16,7 +16,7 @@
 4. **Long texts in pieces** of at most 1,500 letters, cut at a sentence's end. Mostly transcripts: one vector for an hour of talk says little.
 5. **No vector** for a text with fewer than two letters once links and @names are taken out: a comment that only tags a friend says nothing.
 6. **New texts first,** of every kind, by the time ClickHouse wrote them (every 10 minutes). Then the older ones, the newest month first: posts, the text in pictures, descriptions, transcripts, comments. Older ones may use 85 % of a day's money, so new ones always have some left.
-7. **Side by side.** DeepInfra's answers take from half a second to about 30 seconds. So 64 requests of up to 128 texts run at once, and up to four pages of 50,000 texts are under way beside the oldest one: a slow answer holds up no other. A request that fails or takes more than a minute is tried again up to four times. A text the model refuses is left out alone, not with its neighbours.
+7. **Side by side.** DeepInfra's answers take from half a second to about 30 seconds. So 64 requests of up to 128 texts run at once, and up to four pages of 50,000 texts are under way beside the oldest one: a slow answer holds up no other. Each has a connection of its own, because one that all share can hang and stop everything (27 December, 15 minutes). A request that fails or takes more than a minute is tried again up to four times. A text the model refuses is left out alone, not with its neighbours.
 8. **PostgreSQL keeps nothing of it but how far the job is and what a day has cost** (migration 00079). A vector is published as soon as it is made; after a crash the last pages are looked up again in ClickHouse, and what isn't there yet is made again, with the same key. The vectors in `analysis.embeddings` are another model's: they are made again, not moved.
 9. **It stops at the day's limit in dollars** (`daily_usd`, its own, beside the AI's budget) and goes on the next day. What a request may cost is set aside before it is sent.
 
@@ -237,6 +237,6 @@ Qwen3-Embedding-8B (Alibaba, Apache 2.0) is too large for our CPUs; DeepInfra ru
 
 1. The checks with our own texts: done, the model is chosen.
 2. The contract event: done (v1.20.0). The tables, the hash columns, the topic, the writer and a login for the job (platform).
-3. The job here: built, off.
-4. On, one after another: pictures and videos (about 0.4 million texts), then posts, then comments. $3 a day for the first hours, until both sessions have looked at the figures; $10 a day until everything older is done; then $1.50 (the platform, 27 December).
+3. The job here: built.
+4. On, one after another, since 27 December, 23:36: pictures and videos (about 0.4 million texts), then posts, then comments. $3 a day for the first hours, until both sessions have looked at the figures; $10 a day until everything older is done; then $1.50 (the platform, 27 December).
 5. The old vectors in PostgreSQL (`analysis.embeddings`, OpenAI's) stay until the owner says they may go.

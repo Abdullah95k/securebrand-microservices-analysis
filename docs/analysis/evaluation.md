@@ -400,3 +400,18 @@ sb-eval speech-report --clips clips.jsonl transcripts.jsonl
 - **The same clips, two servers at a time:** how many points apart they are, with a 95% interval. A difference is real when the interval leaves out zero. The servers' own intervals can overlap all the same, because some clips are hard for every server.
 
 With about 4,000 spoken words, a gap of under roughly 5 points between two servers doesn't decide anything (estimate).
+
+### Our own 30 videos
+
+The check before the switch ([runbook](../runbooks/analysis.md#changing-the-speech-model)), read by the owner on 27 December 2026 without knowing which text is whose:
+
+| Videos | The small Cohere model better | Whisper better | Equal | Both useless |
+|---|---|---|---|---|
+| All 30 | 7 | 2 | 5 | 16 |
+| 19 with music or noise behind the speech | 3 | 2 | 2 | 12 |
+| 9 longer than a minute | 3 | 1 | 1 | 4 |
+
+- **It doesn't decide by itself:** of the 9 that one model won, 8 would have to go to the same one.
+- **The owner switched to the Cohere model** that evening, with the public clips (31.9 % of the words wrong against Whisper's 48.2 %) and half the time a minute.
+- **Many of the 16 are songs or chants,** the owner says; which ones isn't noted. No sound is kept, so these 30 can't be used to test a way to recognise them.
+- **A candidate for that: YAMNet** (Google, Apache 2.0, 3.7 million weights). It judges about every second of sound by 521 classes, among them Speech, Singing, Chant, Choir, Child singing, Rapping and, separately, Music. Its page gives no accuracy for each class, and it has none for latmiyat or Quran recitation. Not tried yet.

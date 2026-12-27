@@ -253,7 +253,7 @@ messages:
   - name: TextVector
     topic: analysis.text_vectors.v1
     key: "contracts.TextVectorKey: the text's hash in hex, piece, dims and model, with colons between them"
-    partitions: 12
+    partitions: 6
     retention: 72h
     published_when: "analysis.vectors.enabled (owner D-153 and D-156, contracts v1.20.0; docs/design/text-vectors.md): a text in the platform's ClickHouse has no vector yet; published to Kafka directly, not through the outbox. A record can come twice, with the same key and nearly the same values"
     fields:
