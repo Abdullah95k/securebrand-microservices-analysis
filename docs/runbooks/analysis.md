@@ -751,7 +751,7 @@ Since the owner's D-094 (20 Dec 2026), the vectors can come from OpenAI's embedd
 
 ### Vectors: our own model (D-154)
 
-The owner chose our own model on 27 Dec 2026: BGE-M3 in 8 bits on our own server, for every text, if a last check with our own texts confirms it. The check ran on 27 Dec: [result](../design/text-vectors.md#the-checks-result). Design and figures: [`text-vectors.md`](../design/text-vectors.md). Built so far: the server's image, the check, and a measurement of the speed alone. Nothing live uses either.
+The owner chose our own model on 27 Dec 2026: BGE-M3 in 8 bits on our own server, for every text, if a last check with our own texts confirms it. The check ran on 27 Dec: [result](../design/text-vectors.md#the-checks-result). That evening the owner asked for a better and faster model, so the choice is open again. Design and figures: [`text-vectors.md`](../design/text-vectors.md). Built so far: the server's image, the check, and a measurement of the speed alone. Nothing live uses either.
 
 - **The server's image:** `deploy/docker/Dockerfile --target analysis-embed`. The build downloads 2.3 GB from Hugging Face, needs about 6.5 GB of memory for a minute, and stops unless the 8-bit file it makes is the one that was measured (SHA-256). The model is inside the image, so a start downloads nothing. It sets `ORT_DISABLE_TELEMETRY=1`: without it, onnxruntime sends usage events to Microsoft.
 - **The check:** the chart's `vectorsCheck` (off), a Job that runs `sb-analysis vectors check` with that server beside it. It ends by itself.

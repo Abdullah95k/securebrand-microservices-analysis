@@ -4,7 +4,7 @@
 
 **Asked by the owner** (27 Dec): vectors for everything: posts, comments, and the text the AI makes from images and videos.
 
-**The model** (the owner's D-154, 27 Dec): our own, BGE-M3 on our own server, in place of OpenAI's, if the check with our own texts confirms it. It ran on 27 December ([result](#the-checks-result)): as good for the text in pictures, a little behind for comments and for halves of posts. The platform tells the owner and goes on unless they object.
+**The model** (the owner's D-154, 27 Dec): our own, BGE-M3 on our own server, in place of OpenAI's, if the check with our own texts confirms it. It ran on 27 December ([result](#the-checks-result)): as good for the text in pictures, a little behind for comments and for halves of posts. **The model is open again since that evening:** the owner wants a better and a faster one. The platform compares newer models on the public texts; the best two or three then get this check. What follows holds for any model, but its figures, and the lengths of 1,024 and 512, are BGE-M3's.
 
 **Today** (`analysis.embed`): only posts and comments the AI has read get one, from their own text, 1,024 values, one text at a time at the full price, kept in PostgreSQL (5.7 KB each with the index). Comments not read, and the text from pictures and videos, get none. Nothing reads the vectors yet.
 
@@ -58,8 +58,8 @@ One record for each vector. Key: `text_hash`, `piece`, `dims`, `model`.
 | `text_hash` | 16 bytes, as ClickHouse gave it (`sipHash128(text)`, a column of its own on `posts`, `comments` and the picture and video results). We send it back unchanged and never compute it, so both sides can't differ. |
 | `piece`, `pieces` | 0 and 1 for a whole text; for a long one, which piece and of how many. |
 | `from`, `to` | a piece's place in the text, in letters; empty for a whole text. |
-| `model` | `bge-m3-int8`. |
-| `dims` | 1,024 (posts, pictures, videos) or 512 (comments). |
+| `model` | the model and its form, as `bge-m3-int8`. |
+| `dims` | how many values: with BGE-M3 1,024 (posts, pictures, videos) or 512 (comments). |
 | `vector` | `dims` bytes: each value in 8 bits, by the vector's own largest. Cosine similarity needs no scale. |
 | `made_at` | when it was made. |
 
@@ -83,7 +83,7 @@ About 22.5 million different texts once, and about 3.6 million a day (5 million 
 
 16 bits a value take twice that and find nothing more (below).
 
-- **Length** (the platform's proposal; the check confirms it): 1,024 values for posts and for the text from pictures and videos, 512 for comments. A vector of 1,024 cut to its first 512 can be compared with a comment's. That is about 13 GB once and 0.7 TB a year, as nearly all texts are comments.
+- **Length** (the platform's proposal; right for BGE-M3 by the check, to be looked at again with another model): 1,024 values for posts and for the text from pictures and videos, 512 for comments. A vector of 1,024 cut to its first 512 can be compared with a comment's. That is about 13 GB once and 0.7 TB a year, as nearly all texts are comments.
 - **Price:** none but the server's time. (OpenAI's would have been about $75 once and $8 a day.)
 
 ## The test before anything big
