@@ -711,6 +711,20 @@ Since the owner's D-094 (20 Dec 2026), the vectors can come from OpenAI's embedd
 - **Off:** `config.analysis.embed.enabled: false`. The queue and the vectors stay.
 - **Erasure (D-098):** an erased account's items keep their vectors (their text stays), under its replacement ID. A collector's redaction keeps the item's vector too (its text stays).
 
+### Vectors: our own model (D-154)
+
+The owner chose our own model on 27 Dec 2026: BGE-M3 in 8 bits on our own server, for every text, if a last check with our own texts confirms it. Design and figures: [`text-vectors.md`](../design/text-vectors.md). Built so far: the server's image and the check. Nothing live uses either.
+
+- **The server's image:** `deploy/docker/Dockerfile --target analysis-embed`. The build downloads 2.3 GB from Hugging Face, needs about 6.5 GB of memory for a minute, and stops unless the 8-bit file it makes is the one that was measured (SHA-256). The model is inside the image, so a start downloads nothing.
+- **The check:** the chart's `vectorsCheck` (off), a Job that runs `sb-analysis vectors check` with that server beside it. It ends by itself.
+  - **To run it:** `vectorsCheck.enabled: true`, `run` a new value for each run, `image.repository` (and `image.tag`) the platform's build. The OpenAI key comes from `providerSecrets`, as for the embed role, which may be off.
+  - **It costs** about $0.30 by estimate. It stops before `--max-usd` (0.5). It counts in the day's total, and ends unpaid with "the day's budget has no room" when too little of it is left: then a new `run` later. Each request is in `analysis.provider_requests` on the route `embed`.
+  - **It takes** about 10 to 15 minutes at the speed measured here. Its server may use 4 CPUs and 2 GiB, but requests little, so collecting goes first.
+  - **Our server is asked first.** If it doesn't answer, nothing is paid. A run that fails isn't repeated by itself.
+  - **It prints counts only,** no text and no ID: the texts in each set, our server's texts a second by length, and for each set, at 1,024 and at 512 values, how often the right text comes first and in the first 10 with each model.
+  - **How to read it:** the last column says by how many points our model puts the right text first more often (minus: less often), with the range that could have with other texts. A range that includes 0 shows no difference. Look at the text in a picture and at the halves first; comments often say nothing about their post, so both models find few of them.
+- **Back to off:** set `vectorsCheck.enabled: false` once the log is read. The finished Job stays (it isn't pruned).
+
 ## Faces (REQ-028)
 
 The owner's D-095: every face is checked, linked to a known person or grouped as "Unknown person #N". Design: [`face-recognition-plan.md`](../master/face-recognition-plan.md).

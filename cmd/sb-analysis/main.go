@@ -14,6 +14,7 @@
 //	sb-analysis kafka-topics [--partitions-cap n] [--replicas n]
 //	sb-analysis erasures list | apply --request id --yes-delete
 //	sb-analysis dialect train [--days 90] [--estimate] [--dry-run] | models
+//	sb-analysis vectors check --url http://localhost:8080 [--questions 1500] [--max-usd 0.5]
 package main
 
 import (
@@ -95,6 +96,8 @@ func main() {
 		err = pastReadingsCmd(args)
 	case "comments":
 		err = commentsCmd(args)
+	case "vectors":
+		err = vectorsCmd(args)
 	case "help", "-h", "--help":
 		fmt.Println(usage)
 		return

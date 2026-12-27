@@ -7,6 +7,8 @@
 #     YuNet and SFace on CPU (deploy/faces)
 #   --target analysis-faces-compare: a test's image (D-133), sb-analysis with
 #     the face models it compares; nothing live runs it
+#   --target analysis-embed: the vector server (D-154), Python with BGE-M3 in
+#     8 bits on CPU (deploy/embed)
 FROM golang:1.27-alpine AS build
 WORKDIR /src
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath GOTOOLCHAIN=local
@@ -99,6 +101,45 @@ COPY --from=hyperface --chmod=0444 /build/hyperface.onnx /models/hyperface-50k-s
 COPY --from=build /out/sb-analysis /usr/local/bin/sb-analysis
 COPY deploy/faces/compare.py deploy/faces/compare.sh deploy/faces/models.json deploy/faces/test_compare.py /opt/faces/
 ENTRYPOINT ["/usr/bin/tini", "--", "/opt/faces/compare.sh"]
+
+# The vector server (D-154). BGE-M3 is BAAI's, MIT licence: its published ONNX
+# file, pinned to a commit and its SHA-256, is put in 8 bits here
+# (deploy/embed/convert.py). The result must be the very file that was measured
+# on the public Iraqi sets (27 Dec 2026; docs/design/text-vectors.md).
+FROM debian:13-slim AS embed-base
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends python3 python3-venv tini \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --uid 65532 --create-home --home-dir /home/nonroot nonroot
+COPY deploy/embed/requirements.txt /opt/embed/requirements.txt
+RUN python3 -m venv /opt/embed/venv \
+ && /opt/embed/venv/bin/pip install --no-cache-dir --disable-pip-version-check --no-deps -r /opt/embed/requirements.txt
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp
+
+FROM embed-base AS bge-m3
+RUN /opt/embed/venv/bin/pip install --no-cache-dir --disable-pip-version-check --no-deps \
+    onnx==1.24.0 protobuf==7.37.1 ml_dtypes==0.7.0 typing_extensions==4.16.0 flatbuffers==26.12.11 packaging==26.4
+ADD --checksum=sha256:f84251230831afb359ab26d9fd37d5936d4d9bb5d1d5410e66442f630f24435b \
+    https://huggingface.co/BAAI/bge-m3/resolve/5617a9f61b028005a4858fdac845db406aefb181/onnx/model.onnx \
+    /build/model.onnx
+ADD --checksum=sha256:1eebfb28493f67bba03ce0ef64bfdc7fc5a3bd9d7493f818bb1d78cd798416b4 \
+    https://huggingface.co/BAAI/bge-m3/resolve/5617a9f61b028005a4858fdac845db406aefb181/onnx/model.onnx_data \
+    /build/model.onnx_data
+COPY deploy/embed/convert.py /build/
+WORKDIR /build
+RUN /opt/embed/venv/bin/python convert.py model.onnx bge-m3-int8.onnx \
+ && echo "e05d27e444606cd8b04e81c89afb911af54ea3cca0813dd0530422a396a09611  bge-m3-int8.onnx" | sha256sum -c -
+
+FROM embed-base AS analysis-embed
+ADD --checksum=sha256:6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790 --chmod=0444 \
+    https://huggingface.co/BAAI/bge-m3/resolve/5617a9f61b028005a4858fdac845db406aefb181/onnx/tokenizer.json \
+    /models/tokenizer.json
+COPY --from=bge-m3 --chmod=0444 /build/bge-m3-int8.onnx /models/bge-m3-int8.onnx
+COPY deploy/embed/server.py deploy/embed/test_server.py /opt/embed/
+WORKDIR /opt/embed
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["/usr/bin/tini", "--", "/opt/embed/venv/bin/python", "/opt/embed/server.py"]
 
 FROM gcr.io/distroless/static-debian12:nonroot AS sb-analysis
 COPY --from=build /out/ /usr/local/bin/
