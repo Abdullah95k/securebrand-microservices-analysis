@@ -423,6 +423,33 @@ faceCompare:
     requests: {cpu: 500m, memory: 2560Mi}
     limits: {cpu: "1", memory: 4Gi}
 
+# Our own vector model against the outside one on our own texts (the owner's
+# D-154; docs/runbooks/analysis.md, "Vectors: our own model"): a Job running
+# "sb-analysis vectors check" with the vector server (image target
+# analysis-embed) beside it. It pays the outside model for a sample, at most
+# $0.50 and inside the day's budget, keeps no vector and logs counts only. Off.
+# Each run is a reviewed change that sets run to a new value (the Job's name).
+vectorsCheck:
+  enabled: false
+  run: "1"
+  image:
+    repository: ""         # the platform's build of the target
+    tag: ""                # "" = the chart's appVersion
+    pullPolicy: IfNotPresent
+  # For example "--questions", "1500", "--texts", "4000", "--max-usd", "0.5".
+  args: []
+  activeDeadlineSeconds: 10800
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {cpu: "1", memory: 1Gi}
+  # Little requested and much allowed: when the machine is busy, whoever
+  # requested more goes first.
+  server:
+    threads: 4
+    resources:
+      requests: {cpu: 100m, memory: 1536Mi}
+      limits: {cpu: "4", memory: 2Gi}
+
 podSecurityContext:
   runAsNonRoot: true
   runAsUser: 65532

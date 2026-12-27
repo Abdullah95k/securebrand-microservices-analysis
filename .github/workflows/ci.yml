@@ -218,6 +218,18 @@ jobs:
           docker run --rm --read-only --tmpfs /tmp sb-analysis-faces-compare:ci -h 2>&1 | grep -q -- '-people'
           docker logs faces
           docker rm -f faces
+          docker rmi sb-analysis-faces-compare:ci
+          # The vector server (D-154): the 8-bit file made from BAAI's own
+          # and compared by its SHA-256, the server's tests with a stand-in
+          # model, and the real one as in production.
+          docker build -f deploy/docker/Dockerfile --target analysis-embed -t sb-analysis-embed:ci .
+          docker run --rm --entrypoint /opt/embed/venv/bin/python sb-analysis-embed:ci -m unittest -v test_server
+          docker run -d --name embed -p 8082:8080 -e EMBED_THREADS=2 --read-only --tmpfs /tmp --cpus 2 --memory 2g sb-analysis-embed:ci
+          for i in $(seq 1 60); do curl -sf localhost:8082/health && break; sleep 1; done
+          echo
+          docker logs embed
+          SB_TEST_EMBED_URL=http://localhost:8082 go test -count=1 -run TestServer -v ./internal/embed/
+          docker rm -f embed
       - uses: azure/setup-helm@v4
       # Kept from run to run: a run that has them all asks nobody for them.
       - uses: actions/cache@v4
@@ -318,6 +330,16 @@ jobs:
           grep -q "name: sba-client-sources-report-3" /tmp/csreport.yaml
           grep -q '\["client-sources","report","--days","30","--cost-days","7"\]' /tmp/csreport.yaml
           ! grep -A20 "name: sba-client-sources-report-3" /tmp/csreport.yaml | grep -q 'clickhouse-ro' || exit 1
+          # The vectors' check (D-154): off by default; on, named by its
+          # run, kept, never retried, our own server beside it in the pod.
+          ! grep -q "vectors-check" /tmp/production.yaml || exit 1
+          helm template sba $c -f $c/values-production.yaml --set vectorsCheck.enabled=true,vectorsCheck.run=2,vectorsCheck.image.repository=example/embed > /tmp/vc.yaml
+          ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/vc.yaml
+          grep -q "name: sba-vectors-check-2" /tmp/vc.yaml
+          grep -q 'helm.sh/resource-policy: keep' /tmp/vc.yaml
+          grep -q 'image: "example/embed:' /tmp/vc.yaml
+          grep -q '\["vectors","check","--url","http://localhost:8080"\]' /tmp/vc.yaml
+          ! helm template sba $c --set vectorsCheck.enabled=true 2> /dev/null || exit 1
           # The face models' comparison Job (D-133): off by default; on,
           # named by its run, kept, its own image, the people's list only
           # when a Secret is named.

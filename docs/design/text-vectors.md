@@ -1,8 +1,10 @@
 # Vectors for every text
 
-*Design, 27 December 2026. Nothing of it is built. The model and the cost go to the owner first.*
+*Design, 27 December 2026. Built: the vector server and the check with our own texts, both off. The rest isn't.*
 
 **Asked by the owner** (27 Dec): vectors for everything: posts, comments, and the text the AI makes from images and videos.
+
+**The model** (the owner's D-154, 27 Dec): our own, BGE-M3 on our own server, in place of OpenAI's, if the check with our own texts below confirms it. If it is clearly worse there, the question goes back to the owner.
 
 **Today** (`analysis.embed`): only posts and comments the AI has read get one, from their own text, 1,024 values, one text at a time at the full price, kept in PostgreSQL (5.7 KB each with the index). Comments not read, and the text from pictures and videos, get none. Nothing reads the vectors yet.
 
@@ -14,8 +16,18 @@
 4. **Long texts in pieces** of about 1,500 letters, cut at a sentence. Mostly transcripts: one vector for an hour of talk says little. (Today a text is cut off at 4,000 bytes, about 2,000 Arabic letters.)
 5. **No vector** for a text with fewer than two letters.
 6. **Order:** posts, pictures and videos, comments that were read (brands, hot pages, top), then the rest; the newest day first.
-7. **All of it through OpenAI's batch API,** at half the price. Nothing needs a vector within minutes, so there is no quick way beside it until something does.
-8. **PostgreSQL keeps only what is on its way:** the batches sent and the hashes in them. The finished file is published from the provider's answer straight away; after a crash it is published again, with the same key.
+7. **Our own server makes them** (`deploy/embed`, next section), a few texts at a time. No text leaves the cluster, and there is no bill and no batch to wait for.
+8. **PostgreSQL keeps nothing of it but how far the job is.** A vector is published as soon as it is made; after a crash the last few are made again, with the same key. The vectors in `analysis.embeddings` are another model's: they are made again, not moved.
+
+## The server
+
+- **What it is:** BGE-M3 (BAAI, MIT licence) with its weights in 8 bits, ONNX Runtime on CPU, in an image of its own (`deploy/docker/Dockerfile --target analysis-embed`). The 8-bit file is made in the image's build from the ONNX file BAAI publishes (`deploy/embed/convert.py`) and compared by its SHA-256. It is 570 MB, so nothing is downloaded at a start.
+- **Asked** as text-embeddings-inference is (`POST /embed`), so `internal/embed`'s client works with either.
+- **Needs** 1.6 GB of memory, whatever the texts' length (measured). 4 threads, with little CPU requested, so that collecting goes first when the machine is busy.
+- **Nothing goes out:** the library that runs the model (onnxruntime 1.32) sends usage events to Microsoft unless it is told not to. The server and its image tell it (`ORT_DISABLE_TELEMETRY=1`). Checked on 27 Dec: three tries to connect without it, none with it, and the same vectors.
+- **Speed** (4 threads in this session's container, 27 Dec): texts of 61 letters 70 to 75 a second, of 193 letters 26, of 1,500 letters 3. The platform's machine did 99 a second with 61 letters. Our server's own speed comes out of the check.
+- **What that means:** 3.6 million different texts a day take 10 to 14 hours of 4 threads every day. All old texts once, in the hours left, take about 5 to 9 days. If that is too much beside collecting, pictures, posts and read comments go first (the order above), and the rest waits.
+- **A text's vector isn't quite the same every time:** the 8-bit ranges are taken over the texts that run together, so one text alone and among others is 0.98 alike (middle value; the least of 512 was 0.95). The figures below include that.
 
 ## Contract event (proposal, `analysis.text_vectors.v1`)
 
@@ -35,16 +47,45 @@ About 22.5 million different texts once, and about 3.6 million a day (5 million 
 
 16 bits a value take twice that and find nothing more (below).
 
-- **Length:** nothing in the code stands against 256 or 512. The price is the same at any length, so only quality decides, and the disk speaks for the short ones.
-- **Price** with today's model: about $75 once and $8 a day (the platform's figures from measured tokens, 0.71 a letter, after the same text once and at half price). New texts fit in today's $10 a day.
-- **How fast:** OpenAI limits the tokens waiting in batches, by what the account has bought in all: 20 million at $5, 500 million at $100. Everything once is about 1,150 million tokens, so with 20 million it is about 58 rounds. The limit is a setting, and the job sends nothing more while it is full.
-- **The vectors made until now** are moved, not paid again, if the model stays: shortened here and published with their text's hash.
+- **Length** (the platform's proposal, if the check doesn't speak against it): 1,024 values for posts and for the text from pictures and videos, 512 for comments. A vector of 1,024 cut to its first 512 can be compared with a comment's. That is about 13 GB once and 0.7 TB a year, as nearly all texts are comments.
+- **Price:** none but the server's time. (OpenAI's would have been about $75 once and $8 a day.)
 
 ## The test before anything big
 
 Two models' vectors can't be compared, so a later change means making all of them again.
 
-**First figures** (the platform, 27 December; public Belebele texts, 898 questions each; how often the right text comes first, in %):
+**The public sets** (Belebele, 27 December; how often the right text comes first, in %):
+
+| Model | Values | `halves` | `questions` | short questions |
+|---|---|---|---|---|
+| OpenAI `text-embedding-3-large` | 1,024 | 76.5 | 77.4 | 96.1 |
+| BGE-M3, 32-bit weights | 1,024 | 69.5 | 81.6 | 96.5 |
+| | 512 | 65.0 | 78.9 | 96.0 |
+| **BGE-M3, 8-bit weights** (a published file) | 1,024 | 68.5 | 80.2 | 96.1 |
+| | 512 | 63.8 | 77.4 | 96.0 |
+| **BGE-M3, 8-bit weights, our own file** | 1,024 | 68.5 | 80.4 to 80.6 | |
+| | 512 | 63.8 to 64.0 | 76.7 to 77.8 | |
+| Harrier 0.6B | 1,024 | 74.3 | 77.9 | 94.7 |
+| | 512 | 67.3 | 68.4 | 92.1 |
+
+- The platform measured all but our own file, which was measured here, twice. Our rows are with 8 bits a value; the platform's are partly with 32, which makes at most half a point.
+- **OpenAI against BGE-M3 in 8 bits,** search by search: 8.0 points more on `halves` (3.9 to 12.1), 2.8 fewer on `questions` (0.1 to 5.4), none on the short ones (1.6 either way).
+- Harrier loses much more when it is cut, and is slower.
+
+**The check with our own texts** (`sb-analysis vectors check`; the chart's `vectorsCheck`, off). Both models get the same texts of ours. In each set what is right is known, so nobody has to judge:
+
+| Set | The question | Among |
+|---|---|---|
+| A picture's text | the text the AI read in a picture must find its own post | about 4,000 posts or more |
+| A comment | a comment of at least 40 letters must find its own post | the same posts |
+| Halves | the first half of one of our long posts must find its second half | the other halves |
+
+- 1,500 questions in each, at most 5 of one page. Many comments say nothing about their post, so that set's figures will be low for both; only the difference counts.
+- **It prints counts only:** how often the right one comes first and in the first 10, at 1,024 and 512 values, the difference with its 95% range, and our server's speed. No vector is kept.
+- **It pays** OpenAI about $0.30 by estimate, at most $0.50, inside the day's budget and on its bill.
+- **Decides:** if BGE-M3 is not clearly worse, it is the model. OpenAI is ahead on `halves` in the public set, so our own halves are the ones to look at.
+
+**OpenAI's lengths** (the platform, 27 December; the same public sets):
 
 | Model, values | `halves` | `questions` | short questions (Iraqi against formal Arabic) |
 |---|---|---|---|
@@ -54,16 +95,11 @@ Two models' vectors can't be compared, so a later change means making all of the
 | 256 | 71.8 | 69.8 | 95.5 |
 | `text-embedding-3-small`, 1,536 | 55.3 | 63.3 | 92.1 |
 
-- **8 bits a value** cost at most half a point at every length. **The small model is out.**
-- Harrier 0.6B and BGE-M3 follow on the same three sets, with their speed on short texts.
-- **Our own set** comes next: the text in a picture must find its own post among a few thousand. It needs no judge, and it is our kind of text.
-- **One paid pass a model:** the shorter lengths are cut from the long vector here. A few texts are asked for at 256 as well, to check that this is the same.
-- **Decides:** how often the right text comes first, on `halves` first, as before. The shortest length that isn't clearly worse is taken.
-- **Who runs it:** the owner said yes on 27 December, up to $1. The platform session runs the public sets itself. Our own set is a Job here for the two best models: off by default, at most $0.50, counts only in the log.
+- **8 bits a value** cost at most half a point at every length. The small model is out.
 
 ## Order of work
 
-1. `comments-kept.md`, step A.
-2. The test with our own texts.
-3. After the owner's choice: the hash columns, the table and the contract event (platform), the job here.
-4. Trial with pictures and videos (about 0.4 million texts, a few dollars at most), then posts, then comments.
+1. The check with our own texts, before the later parts of `comments-kept.md`: everything about vectors waits for it.
+2. The contract event, the table and the hash columns (platform).
+3. The job here, and the server in the chart for good.
+4. Trial with pictures and videos (about 0.4 million texts), then posts, then comments.

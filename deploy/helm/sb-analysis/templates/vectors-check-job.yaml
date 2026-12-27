@@ -1,0 +1,66 @@
+{{- if .Values.vectorsCheck.enabled }}
+{{- /* Our own vector model against the outside one on our own texts (D-154):
+"sb-analysis vectors check", with the vector server (deploy/embed) beside it in
+the pod, which ends with the Job. It pays the outside model for a sample
+(--max-usd, and the day's budget), keeps no vector and logs counts only, never
+a text or an ID. Each run is a reviewed change that sets vectorsCheck.run to a
+new value: the Job's name, so a finished Job is never changed. Old Jobs are
+kept, not pruned (their logs hold the counts, also in Loki). */}}
+{{- $c := .Values.vectorsCheck }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "sba.fullname" . }}-vectors-check-{{ required "vectorsCheck.run names the run (a new value for each run)" $c.run }}
+  labels: {{- include "sba.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
+spec:
+  # A failed run isn't tried again by itself: it would pay again.
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ $c.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "sba.selector" (dict "root" . "name" "vectors-check") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      initContainers:
+        # restartPolicy Always: it runs beside the command, which starts once
+        # it answers, and is stopped when the command ends.
+        - name: embed
+          image: "{{ required "vectorsCheck.image.repository: the build of the target analysis-embed" $c.image.repository }}:{{ $c.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ $c.image.pullPolicy }}
+          restartPolicy: Always
+          env:
+            - {name: EMBED_THREADS, value: {{ $c.server.threads | quote }}}
+          startupProbe:
+            httpGet: {path: /health, port: 8080}
+            periodSeconds: 2
+            failureThreshold: 150
+          resources: {{- toYaml $c.server.resources | nindent 12 }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      containers:
+        - name: vectors-check
+          image: {{ include "sba.image" (dict "root" .) | quote }}
+          imagePullPolicy: {{ include "sba.pullPolicy" (dict "root" .) }}
+          args: {{- toJson (concat (list "vectors" "check" "--url" "http://localhost:8080") $c.args) | nindent 12 }}
+          env: {{- include "sba.env" . | nindent 12 }}
+          {{- if .Values.secretEnv.existingSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.secretEnv.existingSecret }}
+          {{- end }}
+          resources: {{- toYaml $c.resources | nindent 12 }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts: {{- include "sba.volumeMounts" . | nindent 12 }}
+      volumes: {{- include "sba.volumesFor" (dict "root" . "configMap" (printf "%s-config" (include "sba.fullname" .))) | nindent 8 }}
+{{- end }}
