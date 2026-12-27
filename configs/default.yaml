@@ -166,6 +166,11 @@ analysis:
       timeout: 120s
       max_retries: 2
       rps: 5
+    # Open models by the token, for the vectors (analysis.vectors, D-156).
+    deepinfra:
+      kind: openai_compat
+      base_url: "https://api.deepinfra.com/v1/openai"
+      api_key: ""
     # An own speech-to-text server with an OpenAI-compatible API (for
     # example faster-whisper with Whisper large-v3-turbo). Cheaper than a
     # per-minute API above ~150M items a year (design section 16); used
@@ -195,6 +200,7 @@ analysis:
     # Embeddings: input only (OpenAI's model pages, checked 2026-12-20).
     text-embedding-3-large: {input: 0.13, batch_discount: 0.5}
     text-embedding-3-small: {input: 0.02, batch_discount: 0.5}
+    Qwen/Qwen3-Embedding-8B: {input: 0.01} # DeepInfra, 2026-12-27
     gpt-4o-mini-transcribe: {per_minute: 0.003}
     deepdml/faster-whisper-large-v3-turbo-ct2: {per_minute: 0} # own server: a fixed cost
     fake:                  {input: 0, output: 0}
@@ -376,6 +382,28 @@ analysis:
     idle_poll: 30s
     lease: 5m
     timeout: 2m
+  # Vectors for every text the platform's ClickHouse keeps (the owner's D-153
+  # and D-156, docs/design/text-vectors.md): the role vectors finds posts,
+  # comments and the texts from pictures and videos that have none, asks an
+  # outside model for them and publishes them for ClickHouse. It needs a login
+  # to ClickHouse and the provider's key. The texts leave the cluster.
+  vectors:
+    enabled: false
+    provider: deepinfra
+    model: Qwen/Qwen3-Embedding-8B
+    name: qwen3-embedding-8b   # beside each vector
+    dims: 1024
+    comment_dims: 512
+    posts: true
+    media: true            # text in the picture, description, transcript
+    comments: true
+    older: true            # what was there before the job, too
+    every: 10m             # how often new texts are looked for
+    batch: 128             # texts a request
+    at_once: 64            # requests side by side
+    timeout: 60s
+    daily_usd: 3           # beside budget.daily_usd
+    rows_per_hour: 1500000000
   # Faces (REQ-028, the owner's D-095): the face server finds faces in
   # images and video frames and gives each a 128-number vector (SFace) and
   # a 112x112 crop. F1 adds the server (the chart's faces.enabled sets

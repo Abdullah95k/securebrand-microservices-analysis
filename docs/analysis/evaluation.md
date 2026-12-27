@@ -230,7 +230,7 @@ sb-eval retrieval --pairs pairs.jsonl --out scores.jsonl --url http://127.0.0.1:
 - **`--api openai`** is for servers with OpenAI's API (`--url .../v1`), with `--dims 1024` for the length. A hosted API is a paid call, so it needs the owner's yes; its key goes in `SB_EVAL_EMBED_API_KEY`.
 - **`--query-prefix`:** Qwen3-Embedding and Harrier want an instruction before the question, not before the texts searched: `--query-prefix $'Instruct: Find posts about the same story\nQuery: '`. Measure such a model with and without it, under two names (`--name`).
 
-**Decided on 27 December 2026 (the owner's D-154):** BGE-M3 in 8 bits on our own server, if the check with our own texts confirms it. The figures on Belebele, the check (`sb-analysis vectors check`) and what decides are in [`text-vectors.md`](../design/text-vectors.md).
+**Decided on 27 December 2026 (the owner's D-156):** Qwen3-Embedding-8B at DeepInfra, confirmed that evening by the check with our own texts; before it (D-154) it was to be BGE-M3 on our own server. The figures on Belebele, the check (`sb-analysis vectors check`) and what decided are in [`text-vectors.md`](../design/text-vectors.md).
 
 **The pairs without people** (the proposal of before; step 1 was run on 27 December, the others weren't):
 

@@ -577,6 +577,33 @@ func TestEmbedProvider(t *testing.T) {
 	}
 }
 
+// analysis.vectors (D-153, D-156): off by default, and switching it on is
+// enough; a model without a price would have no limit.
+func TestVectors(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := c.Analysis.Vectors; v.Enabled || v.Dims != 1024 || v.CommentDims != 512 || v.DailyUSD != 3 || !v.Older {
+		t.Fatalf("defaults: %+v", v)
+	}
+	c.Analysis.Vectors.Enabled = true
+	if err := c.Validate(); err != nil {
+		t.Errorf("switched on: %v", err)
+	}
+	for name, change := range map[string]func(*AnalysisVectors){
+		"daily_usd": func(v *AnalysisVectors) { v.DailyUSD = 0 }, "price": func(v *AnalysisVectors) { v.Model = "another" },
+		"openai_compat": func(v *AnalysisVectors) { v.Provider = "anthropic" }, "posts, media or comments": func(v *AnalysisVectors) { v.Posts, v.Media, v.Comments = false, false, false },
+	} {
+		old := c.Analysis.Vectors
+		change(&c.Analysis.Vectors)
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: %v", name, err)
+		}
+		c.Analysis.Vectors = old
+	}
+}
+
 // analysis.keywords.discover (REQ-027): off by default with the agreed
 // thresholds; on, it needs the owner's list and sane numbers.
 func TestDiscoverDefaults(t *testing.T) {

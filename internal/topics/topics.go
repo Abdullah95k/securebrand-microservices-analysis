@@ -28,6 +28,9 @@ const (
 	AnalysisMedia  = "analysis.media.v1"
 	AnalysisAuthor = "analysis.author.v1"
 	AnalysisTopic  = "analysis.topic.v1"
+	// A text's vector, for ClickHouse alone; not compacted, kept 3 days
+	// (contracts v1.20.0).
+	AnalysisTextVectors = "analysis.text_vectors.v1"
 	// Compacted, keyed by keyword ID; a tombstone when a keyword leaves
 	// the list (contracts v1.3.0).
 	AnalysisKeywordVariants = "analysis.keyword_variants.v1"

@@ -1,26 +1,28 @@
 # Vectors for every text
 
-*Design, 27 December 2026. Built: the vector server, the check with our own texts (run on 27 December; it can now compare several models) and a measurement of the speed alone, all off. The rest isn't.*
+*Design, 27 December 2026. Built: the job that makes the vectors (role `vectors`, off by default; [runbook](../runbooks/analysis.md#vectors-for-every-text)), and before it our own vector server and the checks that chose the model. The platform builds the tables and the writer.*
 
 **Asked by the owner** (27 Dec): vectors for everything: posts, comments, and the text the AI makes from images and videos.
 
-**The model** (the owner's D-154, 27 Dec): our own, BGE-M3 on our own server, in place of OpenAI's, if the check with our own texts confirms it. It ran on 27 December ([result](#the-checks-result)): as good for the text in pictures, a little behind for comments and for halves of posts. That evening the owner asked for a better and a faster one, and at 19:40 chose **Qwen3-Embedding-8B at DeepInfra**, an outside service, if the check with our own texts confirms it ([figures](#an-outside-model)). Until then nothing is decided for good. What follows holds for any model, but its figures, the lengths of 1,024 and 512, and "no text leaves the cluster" are BGE-M3's.
+**The model:** Qwen3-Embedding-8B at DeepInfra, an outside service (the owner's D-156, 27 Dec, in place of our own BGE-M3, D-154). The check with our own texts confirmed it that evening: better than BGE-M3 in all three sets ([figures](#the-model-chosen-with-our-own-texts)). So the texts leave our servers, without account names and without IDs; a text itself can name people. If DeepInfra ever drops out, the best of our own is Arctic L v2, and all vectors are made again: two models' vectors can't be compared.
 
 **Today** (`analysis.embed`): only posts and comments the AI has read get one, from their own text, 1,024 values, one text at a time at the full price, kept in PostgreSQL (5.7 KB each with the index). Comments not read, and the text from pictures and videos, get none. Nothing reads the vectors yet.
 
 ## How it works
 
-1. **ClickHouse is the source, not our database.** A job asks it for texts without a vector, a day at a time, sends them, and publishes the vectors. So old and new texts, posts, comments and pictures go the same way; live reading isn't touched; and a deletion here never waits for a vector.
-2. **The same text once.** `comments`, `posts` and the picture and video results get a column with the text's hash, made by ClickHouse itself. A vector belongs to hash, piece and model, not to an item. An edited text has another hash, so it gets its own vector by itself.
+1. **ClickHouse is the source, not our database.** The job asks it for texts without a vector, has them made, and publishes the vectors. So old and new texts, posts, comments and pictures go the same way; live reading isn't touched; and a deletion here never waits for a vector.
+2. **The same text once.** `comments`, `posts` and the picture and video results have a column with the text's hash, made by ClickHouse itself. A vector belongs to hash, piece, length and model, not to an item. An edited text has another hash, so it gets its own vector by itself.
 3. **One text, one vector; nothing is joined together.** The description, the text in the image and the transcript each get their own. The text in a news picture is the post's real message; the description is one English sentence, so mixed together they would be neither.
-4. **Long texts in pieces** of about 1,500 letters, cut at a sentence. Mostly transcripts: one vector for an hour of talk says little. (Today a text is cut off at 4,000 bytes, about 2,000 Arabic letters.)
-5. **No vector** for a text with fewer than two letters.
-6. **Order** (the platform, 27 December): new texts of every kind first; then the old ones: posts, pictures and videos, comments that were read, the rest, the newest day first. So a slow day only delays old comments.
-   - The job asks ClickHouse for a page of up to 100,000 texts at a time, about once in 15 minutes to an hour, because each question reads a month's rows once. It sends the page sorted by length: that is where much of the speed comes from.
-7. **Our own server makes them** (`deploy/embed`, next section), 512 texts at a time. No text leaves the cluster, and there is no bill and no batch to wait for.
-8. **PostgreSQL keeps nothing of it but how far the job is.** A vector is published as soon as it is made; after a crash the last few are made again, with the same key. The vectors in `analysis.embeddings` are another model's: they are made again, not moved.
+4. **Long texts in pieces** of at most 1,500 letters, cut at a sentence's end. Mostly transcripts: one vector for an hour of talk says little.
+5. **No vector** for a text with fewer than two letters once links and @names are taken out: a comment that only tags a friend says nothing.
+6. **New texts first,** of every kind, by the time ClickHouse wrote them (every 10 minutes). Then the older ones, the newest month first: posts, the text in pictures, descriptions, transcripts, comments. Older ones may use 85 % of a day's money, so new ones always have some left.
+7. **Side by side.** DeepInfra's answers take from half a second to about 30 seconds. So 64 requests of up to 128 texts run at once, and up to four pages of 50,000 texts are under way beside the oldest one: a slow answer holds up no other. A request that fails or takes more than a minute is tried again up to four times. A text the model refuses is left out alone, not with its neighbours.
+8. **PostgreSQL keeps nothing of it but how far the job is and what a day has cost** (migration 00079). A vector is published as soon as it is made; after a crash the last pages are looked up again in ClickHouse, and what isn't there yet is made again, with the same key. The vectors in `analysis.embeddings` are another model's: they are made again, not moved.
+9. **It stops at the day's limit in dollars** (`daily_usd`, its own, beside the AI's budget) and goes on the next day. What a request may cost is set aside before it is sent.
 
-## The server
+**Measured** (27 December, this session's container, made-up texts, a stand-in for the model that answers in 2 to 6 seconds and one time in 50 in 25): about 1,800 texts a second, with about 120 MB of memory. How fast DeepInfra itself answers so many decides on the real server.
+
+## Our own server (built, not used)
 
 - **What it is:** BGE-M3 (BAAI, MIT licence) with its weights in 8 bits, ONNX Runtime on CPU, in an image of its own (`deploy/docker/Dockerfile --target analysis-embed`). The 8-bit file is made in the image's build from the ONNX file BAAI publishes (`deploy/embed/convert.py`) and compared by its SHA-256. It is 570 MB, so nothing is downloaded at a start.
 - **Asked** as text-embeddings-inference is (`POST /embed`), so `internal/embed`'s client works with either.
@@ -84,27 +86,27 @@ Arctic is built like BGE-M3, so packed by us it should be as fast as that; not m
 
 At full length all are about equal. Shortened, Arctic loses nothing down to 256 values, EmbeddingGemma 2 a little; Harrier holds to 512. Text against text both new ones lose, up to 7 points for questions. (Arctic's figures are from its ready-made file.) The sets are small (486 and 900 questions), so a difference under about 4 points isn't proven. Our own texts decide.
 
-## Contract event (proposal, `analysis.text_vectors.v1`)
+## Contract event (`analysis.text_vectors.v1`, contracts v1.20.0)
 
-One record for each vector. Key: `text_hash`, `piece`, `dims`, `model`.
+One record for each vector. Key: `text_hash` in hex, `piece`, `dims`, `model`, with colons between them. The topic keeps three days and isn't compacted.
 
 | Field | What |
 |---|---|
 | `text_hash` | 16 bytes, as ClickHouse gave it (`sipHash128(text)`, a column of its own on `posts`, `comments` and the picture and video results). We send it back unchanged and never compute it, so both sides can't differ. |
-| `piece`, `pieces` | 0 and 1 for a whole text; for a long one, which piece and of how many. |
-| `from`, `to` | a piece's place in the text, in letters; empty for a whole text. |
-| `model` | the model and its form, as `bge-m3-int8`. |
-| `dims` | how many values: with BGE-M3 1,024 (posts, pictures, videos) or 512 (comments). |
+| `piece`, `pieces` | 1 and 1 for a whole text; for a long one, which piece and of how many. |
+| `char_start`, `char_end` | a piece's place in the text, in Unicode characters; both 0 for a whole text. |
+| `model` | `qwen3-embedding-8b`. |
+| `dims` | how many values: 1,024 (posts, pictures, videos) or 512 (comments). |
 | `vector` | `dims` bytes: each value in 8 bits, by the vector's own largest. Cosine similarity needs no scale. |
 | `made_at` | when it was made. |
 
 No text, no item ID, no account.
 
-**Two tables in ClickHouse,** one for each length, both ordered by `text_hash, piece`. A text that is both a post and a comment gets one vector in each; the job looks for what is missing in each table by itself.
+**Two tables in ClickHouse,** `text_vectors_1024` and `text_vectors_512`, both ordered by `text_hash, piece`. A text that is both a post and a comment gets one vector in each; the job looks for what is missing in each table by itself. Their index has a mark every 256 rows, not 8,192: looking up 1,000 hashes among 20 million rows then reads 2.3 million rows, not 14 million (measured here on 27 December).
 
 **A limit of ClickHouse 26.8** (tried on 27 December): its vector index takes 32-bit, 64-bit or BFloat16 values only, not 8-bit ones. Without an index, comparing one vector of 512 values with 300,000 others takes 0.3 seconds with 2 threads, so about 20 seconds with 20 million. That is enough for reports and groups. If a page of the portal ever has to search all comments at once, a BFloat16 column with an index can be derived from the same vectors (twice the bytes, and the index wants memory).
 
-**Erasure:** when the last item with a text is erased, its vector goes too. That is a step in ClickHouse.
+**Erasure:** when a person's texts are deleted in ClickHouse, the writer also deletes their vectors, unless another item has the same text (the platform). The job reads its texts from ClickHouse, not from Kafka, so it doesn't make them again. Two small gaps: a text the job had read just before the erasure is published seconds to minutes later; and a writer that starts again at an older place of the topic writes up to three days of vectors again. Such a vector has no text and no ID beside it, only a hash that belongs to nothing any more.
 
 ## Size and price
 
@@ -118,8 +120,8 @@ About 22.5 million different texts once, and about 3.6 million a day (5 million 
 
 16 bits a value take twice that and find nothing more (below).
 
-- **Length** (the platform's proposal; right for BGE-M3 by the check, to be looked at again with another model): 1,024 values for posts and for the text from pictures and videos, 512 for comments. A vector of 1,024 cut to its first 512 can be compared with a comment's. That is about 13 GB once and 0.7 TB a year, as nearly all texts are comments.
-- **Price:** none but the server's time. (OpenAI's would have been about $75 once and $8 a day.)
+- **Length:** 1,024 values for posts and for the text from pictures and videos, 512 for comments (the platform's decision, confirmed by the check). A vector of 1,024 cut to its first 512 can be compared with a comment's. That is about 13 GB once and 0.7 TB a year, as nearly all texts are comments.
+- **Price:** $0.01 a million tokens: about $10 once for everything older (1,005 million tokens) and about $1 on a busy day (109 million), calculated.
 
 ## The test before anything big
 
@@ -143,6 +145,38 @@ Two models' vectors can't be compared, so a later change means making all of the
 - **OpenAI against BGE-M3 in 8 bits,** search by search: 8.0 points more on `halves` (3.9 to 12.1), 2.8 fewer on `questions` (0.1 to 5.4), none on the short ones (1.6 either way).
 - Harrier loses much more when it is cut, and is slower.
 
+### The model, chosen with our own texts
+
+The same check as [below](#the-checks-result), 27 December, 8 bits a value; how often the right one comes first, and in the first 10, in %. The last column: points fewer than Qwen's.
+
+**Qwen3-Embedding-8B at DeepInfra** (20:36, $0.012 paid), with an instruction before searches. Every difference is real (95 %):
+
+| Set | Values | Qwen3-Embedding-8B | BGE-M3 in 8 bits | BGE-M3 |
+|---|---|---|---|---|
+| A picture's text, its post | 1,024 | **61.9 / 78.0** | 58.9 / 74.5 | −3.1 |
+| | 512 | 60.4 / 76.9 | 58.1 / 72.3 | −2.3 |
+| | 256 | 59.8 / 75.6 | 57.3 / 71.5 | −2.5 |
+| A comment, its post | 1,024 | **10.0 / 22.7** | 7.1 / 15.9 | −2.9 |
+| | 512 | 8.6 / 21.4 | 6.1 / 14.2 | −2.5 |
+| | 256 | 8.0 / 19.1 | 5.6 / 14.4 | −2.4 |
+| First half of a post, its second | 1,024 | **56.9 / 79.6** | 54.0 / 79.3 | −2.9 |
+| | 512 | 57.0 / 79.0 | 53.5 / 78.2 | −3.5 |
+| | 256 | 54.9 / 78.3 | 50.4 / 74.2 | −4.5 |
+
+- 0 requests refused, 0 failed. With 32 side by side an answer took 2.7 to 15.7 seconds in the middle, by kind of text, and at most 24.1: the job is built for that.
+- Whether searches keep the instruction is checked the same night. It doesn't change the stored vectors.
+
+**Our own models** (19:58, no cost), the first in %, at full length / 512 / 256 values:
+
+| Model | A picture's text | A comment | Halves |
+|---|---|---|---|
+| BGE-M3 | 58.1 / 57.9 / 56.7 | 7.2 / 6.0 / 6.3 | 55.3 / 53.6 / 50.6 |
+| Arctic L v2 | 60.5 / 59.3 / 59.2 | 8.0 / 7.8 / 7.3 | 53.8 / 53.9 / 53.8 |
+| Harrier 270M | 57.8 / 57.5 / 53.1 | 7.1 / 6.9 / 5.3 | 55.8 / 54.7 / 50.7 |
+| EmbeddingGemma 2 | 59.7 / 59.7 / 58.0 | 8.7 / 8.1 / 7.3 | 53.1 / 52.7 / 51.1 |
+
+- Arctic with 256 values finds about as well as BGE-M3 with 1,024: the one to take if DeepInfra ever drops out. Harrier is about twice as fast.
+
 ### An outside model
 
 Qwen3-Embedding-8B (Alibaba, Apache 2.0) is too large for our CPUs; DeepInfra runs it for $0.01 a million tokens. On the public texts (measured by the platform, 27 December, 8 bits a value, no instruction before searches), how often the right one comes first, in %:
@@ -156,8 +190,8 @@ Qwen3-Embedding-8B (Alibaba, Apache 2.0) is too large for our CPUs; DeepInfra ru
 
 - **At 256 values it is still ahead of all others at 1,024,** so its vectors might need a quarter of the disk.
 - **What it would cost** by its price: about $10 once for everything older (1,005 million tokens) and about $1 on a busy day (109 million).
-- **What it changes:** our texts go to one more company, and when it is down, texts wait. BGE-M3 can't fill in, because two models' vectors can't be compared.
-- **Built for the check** (off): the instruction before searches, requests side by side, and errors that never hold a text ([runbook](../runbooks/analysis.md#vectors-our-own-model-d-154)). The job that makes all vectors comes after the check.
+- **Measured at DeepInfra with public texts** (the platform, 20:04): with the instruction before searches 85.2 / 93.9 / 97.3 at 1,024 values and 84.0 / 93.2 / 96.7 at 512. With 128 requests of 64 texts side by side 5,000 short texts a second, and none refused.
+- **What it changes:** our texts go to one more company, and when it is down, texts wait. Its documentation says it keeps no texts and trains nothing with them; where its servers stand isn't said.
 
 **The check with our own texts** (`sb-analysis vectors check`; the chart's `vectorsCheck`, off). Both models get the same texts of ours. In each set what is right is known, so nobody has to judge:
 
@@ -201,7 +235,8 @@ Qwen3-Embedding-8B (Alibaba, Apache 2.0) is too large for our CPUs; DeepInfra ru
 
 ## Order of work
 
-1. The check with our own texts: done. Then the speed alone, with 4 and with 8 threads (platform).
-2. The contract event, the table and the hash columns (platform).
-3. The job here, and the server in the chart for good.
-4. Trial with pictures and videos (about 0.4 million texts), then posts, then comments.
+1. The checks with our own texts: done, the model is chosen.
+2. The contract event: done (v1.20.0). The tables, the hash columns, the topic, the writer and a login for the job (platform).
+3. The job here: built, off.
+4. On, one after another: pictures and videos (about 0.4 million texts), then posts, then comments. $3 a day for the first hours, until both sessions have looked at the figures; $10 a day until everything older is done; then $1.50 (the platform, 27 December).
+5. The old vectors in PostgreSQL (`analysis.embeddings`, OpenAI's) stay until the owner says they may go.

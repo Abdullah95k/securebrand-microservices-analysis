@@ -1,7 +1,7 @@
 // Command sb-analysis is SecureBrand's content analysis service
 // (docs/design/analysis-service.md).
 //
-//	sb-analysis [run] [--roles ingest,pipeline,media,relay,rollup]
+//	sb-analysis [run] [--roles ingest,pipeline,media,relay,rollup,embed,vectors]
 //	sb-analysis migrate
 //	sb-analysis entities import [--file f.yaml] | review | resolve | merge | track | curate | names | brands | brand
 //	sb-analysis sources monitor --client c --source fb:page:1
@@ -111,7 +111,7 @@ func main() {
 }
 
 const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|tracked-names|past-readings|comments|media-compare|speech-compare] [flags]
-  run            run the service (--roles ingest,pipeline,media,relay,rollup; default all)
+  run            run the service (--roles ingest,pipeline,media,relay,rollup,embed,vectors; default all)
   migrate        apply the analysis migrations
   entities       import [--file f] | review [--min-seen n] | resolve --norm n --type t --action accept|merge|reject [--entity-id id] [--name n]
                  | merge --from id --into id | track --client c --entity id [--role own|competitor|watch] | curate (decide candidates now)

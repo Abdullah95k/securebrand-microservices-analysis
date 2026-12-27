@@ -40,17 +40,9 @@ type HeldText struct {
 	ObservedAt time.Time
 }
 
-// AloneOnHolds runs fn while no other replica does; false: one does. The lock
-// belongs to a transaction that does nothing else, as PgBouncer hands a
-// session's connection on between its transactions.
+// AloneOnHolds runs fn while no other replica does; false: one does.
 func (s *Store) AloneOnHolds(ctx context.Context, fn func() error) (ran bool, err error) {
-	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(hashtext('analysis.held_pieces'))").Scan(&ran); err != nil || !ran {
-			return err
-		}
-		return fn()
-	})
-	return ran, err
+	return s.alone(ctx, "analysis.held_pieces", fn)
 }
 
 // EndedPiece is a piece whose time is over.

@@ -202,6 +202,16 @@ var (
 	AnalysisReadPassAge   = analysisGauge("read_comments_pass_age_seconds", "How long ago the last whole pass over the comments that were read began (0: none yet, or read_leaves is off). Up to about a day is normal.")
 	AnalysisReadOpenShare = analysisGauge("read_comments_open_share", "Of the comments of the last three days looked up in the last whole pass, the share ClickHouse lacked, or their reading.")
 
+	// Vectors for every text (analysis.vectors).
+	AnalysisVectorsTexts       = analysisCounter("vectors_texts_total", "Texts looked at for their vector, by source (posts, text_in_image, description, transcript, comments) and outcome: made, there (ClickHouse has it), no_words, refused (by the model). A text met again within a while isn't counted again.", "source", "outcome")
+	AnalysisVectorsRequests    = analysisCounter("vectors_requests_total", "Requests for vectors, by outcome (ok; again: it failed and is tried again; failed).", "outcome")
+	AnalysisVectorsRequestSecs = analysisHist("vectors_request_seconds", "How long the outside model takes to answer a request for vectors.", prometheus.ExponentialBuckets(0.1, 2, 11))
+	AnalysisVectorsTokens      = analysisCounter("vectors_tokens_total", "Tokens paid for vectors.")
+	AnalysisVectorsCostUSD     = analysisCounter("vectors_cost_usd_total", "What the vectors cost, in USD.")
+	AnalysisVectorsSpent       = analysisGauge("vectors_spent_today_usd", "What the vectors have cost today, of analysis.vectors.daily_usd.")
+	AnalysisVectorsLate        = analysisGauge("vectors_late_seconds", "How long ago the oldest texts were written to ClickHouse that haven't been looked at for their vector (0: the job is off). Up to about 15 minutes are normal.")
+	AnalysisVectorsOlderDone   = analysisGaugeVec("vectors_older_done", "1 once the texts from before the job began all have their vector, by source.", "source")
+
 	// Outbox, erasure, rollups.
 	AnalysisOutboxBacklog = analysisGauge("outbox_backlog", "Records waiting in the outbox.")
 	AnalysisPublished     = analysisCounter("published_total", "Records published from the outbox, by topic.", "topic")

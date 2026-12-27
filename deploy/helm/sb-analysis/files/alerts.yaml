@@ -288,3 +288,11 @@ groups:
           summary: Comments that were read don't leave the database
           description: Either no pass over them has been completed for a day and a half, or ClickHouse lacks more than 5% of the last three days' comments or their readings (sb_analysis_read_comments_checked_total, by outcome). Nothing is lost; the database grows until it is solved.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#read-comments-leave-for-clickhouse
+      - alert: AnalysisVectorsLate
+        expr: max(sb_analysis_vectors_late_seconds) > 10800
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "New texts wait for their vector since {{ $value | humanizeDuration }}"
+          description: The outside model doesn't answer, ClickHouse can't be asked, or the day's money for vectors is used up (sb_analysis_vectors_spent_today_usd; logs of the role vectors). Nothing is lost; the job goes on where it stopped.
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#vectors-for-every-text

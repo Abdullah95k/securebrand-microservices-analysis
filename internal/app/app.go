@@ -49,7 +49,7 @@ import (
 )
 
 // Roles a process can run.
-var Roles = []string{"ingest", "pipeline", "media", "relay", "rollup", "embed"}
+var Roles = []string{"ingest", "pipeline", "media", "relay", "rollup", "embed", "vectors"}
 
 // App holds the wired components.
 type App struct {
@@ -587,15 +587,21 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 				})
 			})
 		case "relay":
-			if a.Producer == nil {
-				p, err := kafka.NewProducer(a.Kafka)
-				if err != nil {
-					return nil, err
-				}
-				a.Producer = p
+			p, err := a.producer()
+			if err != nil {
+				return nil, err
 			}
-			rl := &relay.Relay{Store: a.Store, Producer: a.Producer}
+			rl := &relay.Relay{Store: a.Store, Producer: p}
 			fns = append(fns, rl.Run)
+		case "vectors":
+			if !cfg.Vectors.Enabled {
+				continue
+			}
+			fn, err := a.vectorsRole()
+			if err != nil {
+				return nil, err
+			}
+			fns = append(fns, fn)
 		case "rollup":
 			// The scheduled jobs: rollups, topic curation, keyword
 			// variants, bot scoring (each takes a database lock or a

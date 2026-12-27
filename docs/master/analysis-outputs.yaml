@@ -250,6 +250,24 @@ messages:
       - {name: taxonomy_version, meaning: "tax-v1, then tax-v1.N per change", type: text, example: "tax-v1.3", present: always}
       - {name: updated_at, type: timestamp, example: "2026-11-04T12:00:00Z", present: always}
 
+  - name: TextVector
+    topic: analysis.text_vectors.v1
+    key: "contracts.TextVectorKey: the text's hash in hex, piece, dims and model, with colons between them"
+    partitions: 12
+    retention: 72h
+    published_when: "analysis.vectors.enabled (owner D-153 and D-156, contracts v1.20.0; docs/design/text-vectors.md): a text in the platform's ClickHouse has no vector yet; published to Kafka directly, not through the outbox. A record can come twice, with the same key and nearly the same values"
+    fields:
+      - {name: text_hash, meaning: "the text's hash as ClickHouse made it (sipHash128)", type: "bytes, 16", present: always}
+      - {name: piece, meaning: "which piece of the text, from 1", type: uint32, example: 1, present: always}
+      - {name: pieces, meaning: "of how many; 1 for a whole text", type: uint32, example: 1, present: always}
+      - {name: char_start, meaning: "a piece's first character in the text, in Unicode characters", type: uint32, present: sometimes, notes: "0 for a whole text"}
+      - {name: char_end, meaning: "the character after its last", type: uint32, present: sometimes, notes: "0 for a whole text"}
+      - {name: model, type: text, example: qwen3-embedding-8b, present: always}
+      - {name: dims, meaning: "how many values: 1,024 for posts and the texts of pictures and videos, 512 for comments", type: uint32, example: 512, present: always}
+      - {name: vector, meaning: "one signed byte a value, by the vector's own largest; compare by cosine similarity", type: "bytes, dims", present: always}
+      - {name: made_at, type: timestamp, present: always}
+    not_published: ["the text, the item's or the account's ID", "texts with fewer than two letters once links and @names are out", "texts the model refuses (a metric counts them)"]
+
 nested:
   Sentiment:
     - {name: label, type: "text: positive, negative, neutral, mixed", present: always}

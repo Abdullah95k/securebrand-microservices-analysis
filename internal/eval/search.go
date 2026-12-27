@@ -16,24 +16,6 @@ type SearchSet struct {
 	Texts     []string
 }
 
-// Short cuts a vector to its first dims values and puts each in 8 bits, by
-// the vector's own largest value: cosine similarity needs no scale kept.
-func Short(v []float32, dims int) []int8 {
-	v = v[:min(dims, len(v))]
-	var top float64
-	for _, x := range v {
-		top = max(top, math.Abs(float64(x)))
-	}
-	out := make([]int8, len(v))
-	if top == 0 {
-		return out
-	}
-	for i, x := range v {
-		out[i] = int8(math.Round(float64(x) / top * 127))
-	}
-	return out
-}
-
 // Places gives, for each question, where its right answer comes among all
 // the texts (1: first), nearest first.
 func Places(questions, texts [][]int8, right []int) []int {

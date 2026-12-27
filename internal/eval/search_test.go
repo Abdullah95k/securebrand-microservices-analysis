@@ -5,15 +5,6 @@ import (
 	"testing"
 )
 
-func TestShort(t *testing.T) {
-	if got := Short([]float32{0.1, -0.2, 0.05, 0.9}, 3); !slices.Equal(got, []int8{64, -127, 32}) {
-		t.Errorf("cut to 3, by the largest of the 3: %v", got)
-	}
-	if got := Short([]float32{0, 0}, 1024); !slices.Equal(got, []int8{0, 0}) {
-		t.Errorf("no direction: %v", got)
-	}
-}
-
 func TestPlaces(t *testing.T) {
 	texts := [][]int8{{127, 0}, {0, 127}, {90, 90}, {0, 0}}
 	// Near the first, but the third is asked for; the second exactly; the

@@ -742,6 +742,8 @@ Results (`analysis.result.v1`, `analysis.media.v1`) and media acks (`fb.media.pr
 
 ## Embeddings
 
+*The older way, from texts the AI has read into PostgreSQL. OpenAI's part of it goes off on 27 Dec 2026; [vectors for every text](#vectors-for-every-text) take its place.*
+
 Since 20 Dec 2026 (D-086): analysed posts and comments become vectors made by a local model on the cluster's CPUs. The model is BAAI/bge-m3, served by Hugging Face's text-embeddings-inference, the chart's `embed` component. There is no outside vendor and no bill.
 - **On:** `embed.enabled: true` in the chart starts the server (one pod, a 10 GiB volume for the model). It turns on `analysis.embed`, sets its url, and adds the `embed` role to the component that runs the pipeline.
 - **Database:** the vectors need **pgvector** in the analysis database: a superuser runs `CREATE EXTENSION vector` once (pgvector 0.7 or later, for `halfvec`). The role makes `analysis.embeddings` (`halfvec(1024)` keyed by `content_id`, with an HNSW index for cosine distance) and the agent view `agent.item_embeddings` at start. Without pgvector it logs `analysis: embeddings not set up; the embed role waits` every 10 minutes, and the pod's other roles carry on.
@@ -776,9 +778,51 @@ Since the owner's D-094 (20 Dec 2026), the vectors can come from OpenAI's embedd
 - **Off:** `config.analysis.embed.enabled: false`. The queue and the vectors stay.
 - **Erasure (D-098):** an erased account's items keep their vectors (their text stays), under its replacement ID. A collector's redaction keeps the item's vector too (its text stays).
 
-### Vectors: our own model (D-154)
+## Vectors for every text
 
-The owner chose our own model on 27 Dec 2026: BGE-M3 in 8 bits on our own server, for every text, if a last check with our own texts confirms it. The check ran on 27 Dec: [result](../design/text-vectors.md#the-checks-result). That evening the owner asked for a better and faster model, and chose Qwen3-Embedding-8B at DeepInfra, if the check with our own texts confirms it. Design and figures: [`text-vectors.md`](../design/text-vectors.md). Built so far: the server's image, the check, and a measurement of the speed alone. Nothing live uses either.
+The role `vectors` (off by default) makes a vector for every text in the platform's ClickHouse: posts, comments, and what the AI read, saw and heard in pictures and videos. The model is Qwen3-Embedding-8B at DeepInfra (the owner's D-156, 27 Dec 2026). **Every text goes to that company,** without account names and IDs; a text itself can name people. Why and how: [`text-vectors.md`](../design/text-vectors.md).
+
+- **It needs,** before it is switched on:
+  - in ClickHouse the hash columns (`comments.text_hash`, `posts.full_text` and `posts.text_hash`, `media_analysis.text_in_image_hash`, `description_hash` and `transcript_hash`) and the tables `text_vectors_1024` and `text_vectors_512`;
+  - the topic `analysis.text_vectors.v1` (3 days, not compacted), our write permission on it, and the writer that fills the two tables. **The writer must run first:** the job sees in the tables what is made already, so without it texts are paid again after a restart;
+  - a login of its own to ClickHouse (only SELECT on `posts`, `comments`, `media_analysis` and the two tables; 2 threads, 2 GB, 120 seconds, 2 billion rows an hour) in a Secret with `CLICKHOUSE_HOST`, `_PORT`, `_SECURE`, `_DATABASE`, `_USER` and `_PASSWORD`;
+  - DeepInfra's key in its Secret, and a way out to api.deepinfra.com, ClickHouse, Kafka and PostgreSQL.
+- **On, first with pictures and videos only:**
+
+  ```yaml
+  components:
+    vectors:
+      enabled: true
+      clickhouseSecret: <the login's Secret>
+  providerSecrets:
+    - {provider: deepinfra, secret: deepinfra-provider}
+  config:
+    analysis:
+      vectors: {posts: false, comments: false}
+  ```
+
+  The component turns `analysis.vectors.enabled` on by itself. Then `posts: true`, then `comments: true`. What is newly switched on starts with the texts written from then on, and the older ones after them.
+- **What it may cost:** `daily_usd` (3), beside the AI's `budget.daily_usd` and not part of it. The plan: 3 for the first hours, 10 until everything older is done (about $10 in all), then 1.5. At the limit it stops until midnight Iraq time; older texts stop at 85 % of it, so that new ones go on.
+- **What to look at:**
+  - `sb_analysis_vectors_late_seconds`: how long the oldest new texts have waited. Up to about 15 minutes are normal; above 3 hours the alert AnalysisVectorsLate fires.
+  - `sb_analysis_vectors_texts_total` by `source` and `outcome`: `made`; `there` (ClickHouse had it); `no_words` (fewer than two letters); `refused` (by the model).
+  - `sb_analysis_vectors_older_done` by `source`: 1 once everything older has its vector.
+  - `sb_analysis_vectors_spent_today_usd`, `sb_analysis_vectors_request_seconds`, and `sb_analysis_vectors_requests_total` by `outcome` (`again`: tried once more).
+  - The log line "analysis: vectors made" after each run of about five minutes. No text and no ID is logged.
+- **It stopped or is late:**
+  - "the provider has no key": the Secret is missing. Write it and restart the pod.
+  - "no more vectors today": the day's money is used up. It goes on after midnight; raise `daily_usd` if new texts wait.
+  - An error with a status (401, 402, 429, 5xx) is DeepInfra's: a wrong key, no money on the account, too many requests, or it is down. The job tries again by itself, at first after a minute, at most every 15 minutes. If there are many 429, lower `at_once` (64).
+  - An error that names a table or a column: something is missing in ClickHouse, or the login may not read it.
+  - "the model refuses too many texts": more than 20 and more than 1 % of a run. Something about the requests is wrong, so it stops rather than leave texts out.
+  - After a pause it catches up by itself, an hour of new texts at a time, before it goes on with older ones.
+- **More room in ClickHouse:** `rows_per_hour` (1.5 billion) must stay below the login's own limit.
+- **Off:** `components.vectors.enabled: false`. Nothing is lost: it goes on where it stopped.
+- **Another model or another length** makes all vectors new: change `model` and `name` together (and `dims`), and tell the platform first. Two models' vectors can't be compared.
+
+### Vectors: the checks that chose the model
+
+The checks ran on 27 Dec 2026: BGE-M3 on our own server against OpenAI's model, then three more of our own, then Qwen3-Embedding-8B at DeepInfra, which the owner chose ([figures](../design/text-vectors.md#the-model-chosen-with-our-own-texts)). The tools stay for a later model: the server's image, the check, and a measurement of the speed alone. Nothing live uses them.
 
 - **The server's image:** `deploy/docker/Dockerfile --target analysis-embed`. The build downloads 2.3 GB from Hugging Face, needs about 6.5 GB of memory for a minute, and stops unless the 8-bit file it makes is the one that was measured (SHA-256). The model is inside the image, so a start downloads nothing. It sets `ORT_DISABLE_TELEMETRY=1`: without it, onnxruntime sends usage events to Microsoft.
 - **The check:** the chart's `vectorsCheck` (off), a Job that runs `sb-analysis vectors check` with that server beside it. It ends by itself.
@@ -788,7 +832,7 @@ The owner chose our own model on 27 Dec 2026: BGE-M3 in 8 bits on our own server
   - **Our server is asked first.** If it doesn't answer, nothing is paid. A run that fails isn't repeated by itself.
   - **It prints counts only,** no text and no ID: the texts in each set, our server's texts a second by length, and for each set, at 1,024 and at 512 values, how often the right text comes first and in the first 10 with each model.
   - **How to read it:** the last column says by how many points our model puts the right text first more often (minus: less often), with the range that could have with other texts. A range that includes 0 shows no difference. Look at the text in a picture and at the halves first; comments often say nothing about their post, so both models find few of them.
-- **Another outside model** (since 27 Dec, for Qwen3-Embedding-8B at DeepInfra; the owner's choice of that evening, if this check confirms it): any OpenAI-compatible service in `analysis.providers`, in place of OpenAI. **It sends about 9,000 of our own texts to that company,** so it runs only once the owner has opened the account and saved the key.
+- **Another outside model** (since 27 Dec; so Qwen3-Embedding-8B at DeepInfra was checked): any OpenAI-compatible service in `analysis.providers`, in place of OpenAI. **It sends about 9,000 of our own texts to that company,** so it runs only once the owner has opened the account and saved the key.
 
   ```yaml
   config:
