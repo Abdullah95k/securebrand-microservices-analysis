@@ -224,6 +224,11 @@ jobs:
           # model, and the real one as in production.
           docker build -f deploy/docker/Dockerfile --target analysis-embed -t sb-analysis-embed:ci .
           docker run --rm --entrypoint /opt/embed/venv/bin/python sb-analysis-embed:ci -m unittest -v test_server
+          # Another model's files, as a check's Job takes them (its tokenizer
+          # only, to keep it short), and what puts a model in 8 bits.
+          docker run --rm --read-only --tmpfs /tmp --entrypoint /opt/embed/venv/bin/python sb-analysis-embed:ci /opt/embed/fetch.py /tmp/m tokenizer.json \
+            https://huggingface.co/BAAI/bge-m3/resolve/5617a9f61b028005a4858fdac845db406aefb181/onnx/tokenizer.json 6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790
+          docker run --rm --read-only --tmpfs /tmp --entrypoint /opt/embed/venv/bin/python sb-analysis-embed:ci -c "import sys; sys.path.insert(0, '/opt/embed'); import convert"
           docker run -d --name embed -p 8082:8080 -e EMBED_THREADS=2 --read-only --tmpfs /tmp --cpus 2 --memory 2g sb-analysis-embed:ci
           for i in $(seq 1 60); do curl -sf localhost:8082/health && break; sleep 1; done
           echo
@@ -351,6 +356,33 @@ jobs:
           helm template sba $c --set vectorsCheck.enabled=true,vectorsCheck.run=3,vectorsCheck.image.repository=example/embed,vectorsCheck.speedOnly=true,vectorsCheck.server.threads=8 > /tmp/vs.yaml
           grep -q '\["vectors","speed","--url","http://localhost:8080"\]' /tmp/vs.yaml
           grep -q 'name: EMBED_THREADS, value: "8"' /tmp/vs.yaml
+          # Further models of our own, without the paid side: each fetched,
+          # put in 8 bits and served beside the first.
+          cat > /tmp/others.yaml <<'EOF'
+          vectorsCheck:
+            enabled: true
+            run: "4"
+            oursOnly: true
+            image: {repository: example/embed}
+            args: ["--values", "1024,512,256"]
+            others:
+              - name: other-0.6b
+                files: &files
+                  model.onnx: {url: https://example.com/m, sha256: "0000000000000000000000000000000000000000000000000000000000000000"}
+                  tokenizer.json: {url: https://example.com/t, sha256: "0000000000000000000000000000000000000000000000000000000000000000"}
+                env: {EMBED_POOLING: last, EMBED_QUERY_PREFIX: "query: "}
+              - {name: as-it-is, convert: false, files: *files}
+          EOF
+          helm template sba $c -f $c/values-production.yaml -f /tmp/others.yaml > /tmp/vo.yaml
+          ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/vo.yaml
+          grep -qF '["vectors","check","--url","http://localhost:8080","--url","http://localhost:8081","--url","http://localhost:8082","--ours-only","--values","1024,512,256"]' /tmp/vo.yaml
+          test "$(grep -c -- '- --convert' /tmp/vo.yaml)" = 1
+          grep -q 'value: "/models/other-0.6b/model-int8.onnx"' /tmp/vo.yaml
+          grep -q 'value: "/models/as-it-is/model.onnx"' /tmp/vo.yaml
+          grep -q 'name: EMBED_QUERY_PREFIX, value: "query: "' /tmp/vo.yaml
+          ! grep -q "name: models" /tmp/vc.yaml || exit 1
+          ! helm template sba $c -f /tmp/others.yaml --set vectorsCheck.speedOnly=true 2> /dev/null || exit 1
+          ! helm template sba $c -f /tmp/others.yaml --set 'vectorsCheck.others[0].files.model\.onnx.sha256=1' 2> /dev/null || exit 1
           # The face models' comparison Job (D-133): off by default; on,
           # named by its run, kept, its own image, the people's list only
           # when a Secret is named.

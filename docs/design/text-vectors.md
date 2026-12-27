@@ -1,6 +1,6 @@
 # Vectors for every text
 
-*Design, 27 December 2026. Built: the vector server, the check with our own texts (run on 27 December) and a measurement of its speed alone, all off. The rest isn't.*
+*Design, 27 December 2026. Built: the vector server, the check with our own texts (run on 27 December; it can now compare several models) and a measurement of the speed alone, all off. The rest isn't.*
 
 **Asked by the owner** (27 Dec): vectors for everything: posts, comments, and the text the AI makes from images and videos.
 
@@ -48,6 +48,31 @@
 
   8 threads would make it faster, but not twice as fast if the machine has no 8 cores free.
 - **A text's vector isn't quite the same every time:** the 8-bit ranges are taken over the texts that run together, so one text alone and among others is 0.98 alike (middle value; the least of 512 was 0.95). The figures below include that.
+
+## Another model
+
+The server takes one by its settings (`deploy/embed/server.py`): files, how a text's vector comes out of the model, the words some models want in front of a stored text and of a search, and the length. The check compares several of our own servers on the same texts, without the paid side ([runbook](../runbooks/analysis.md), "Other models").
+
+**How the 8-bit file is packed decides the speed.** EmbeddingGemma 2 (Google, Apache 2.0, 270 million weights for text) with 4 threads in this session's container, 27 December, one run each:
+
+| File | 61 letters, a second | 241 letters, a second |
+|---|---|---|
+| the ready-made 8-bit one (onnx-community): weights in 8 bits, calculated in 32 | 23 | 8 |
+| the same, told to calculate in 8 (`accuracy_level` 4) | 43 | 11 |
+| **its full file, packed with our `convert.py`** | **148** | **42** |
+
+So a model is timed with a file from `convert.py`, not with a ready-made one. The container's own speed varies by a third between runs, so the two models were also timed in turns, five rounds: EmbeddingGemma 2 149 and 52 a second, BGE-M3 163 and 52 (middle values). They are equally fast.
+
+**How well it finds** (public sets, 8-bit values, both files from `convert.py`; right text first, `halves` / `questions`):
+
+| Values | BGE-M3 | EmbeddingGemma 2, as a search | EmbeddingGemma 2, text against text |
+|---|---|---|---|
+| 1,024 | 68.1 / 80.9 | (it has 768) | |
+| 768 | 65.8 / 79.4 | 69.1 / 80.3 | 64.2 / 78.8 |
+| 512 | 63.8 / 77.1 | 67.7 / 79.8 | 63.6 / 78.4 |
+| 256 | 58.4 / 71.3 | 66.0 / 77.6 | 61.9 / 74.2 |
+
+At full length both are about equal; shortened, EmbeddingGemma 2 loses less. The sets are small (486 and 900 questions), so a difference under about 4 points isn't proven. Our own texts decide.
 
 ## Contract event (proposal, `analysis.text_vectors.v1`)
 

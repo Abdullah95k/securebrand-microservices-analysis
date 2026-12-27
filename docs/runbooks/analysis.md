@@ -764,6 +764,30 @@ The owner chose our own model on 27 Dec 2026: BGE-M3 in 8 bits on our own server
 - **The speed alone** (`vectorsCheck.speedOnly: true`, with a new `run` and an image of the target `analysis-embed` built from the same commit as the service): `sb-analysis vectors speed` sends up to 3,000 stored comments and 1,000 posts to our own server and prints how many it took in a second. No outside model, no key, no cost, a few minutes.
   - **Other thread counts:** `vectorsCheck.server.threads` and `vectorsCheck.server.resources.limits.cpu` go together (`8` and `"8"`). The memory limit of 3 GiB is enough for both.
   - **Clear `args`** if they are still those of the check. Its own are `--texts` and `--batch` (texts a request, 512; at most 1,024).
+- **Other models** (`vectorsCheck.others`, with `oursOnly: true`): each gets a server of its own in the Job's pod and the same texts as BGE-M3, which the others are compared with. No outside model, no key, no cost.
+  - **For each model:** a name and its files, each with its https address and SHA-256: `model.onnx` (the full one; with `model.onnx_data` if it has one) and `tokenizer.json`. The Job checks them and puts the model in 8 bits itself. Don't take a ready-made 8-bit file: it can be many times slower ([figures](../design/text-vectors.md#another-model)).
+  - **What the model's page says goes into `env`:** `EMBED_POOLING` (`cls`, `mean` or `last`; leave it out if the file gives a `sentence_embedding`), `EMBED_PREFIX` for stored texts, `EMBED_QUERY_PREFIX` for searches, `EMBED_PAD_ID` (the tokenizer's number for `<pad>`).
+  - **Lengths:** `args: ["--values", "1024,768,512,256"]`. A model with fewer values is shown at its full length in the first group.
+  - **It needs** a way out to huggingface.co (and the host it sends large files from), up to 16 GiB of disk while it runs, up to 8 GiB of memory while a model is packed (3.2 for EmbeddingGemma 2), and then 1 to 2 GiB for each server. The servers work one after another.
+  - **EmbeddingGemma 2** as an example, measured on 27 Dec:
+
+    ```yaml
+    - name: embeddinggemma-2-int8
+      files:
+        model.onnx:
+          url: https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/resolve/daa72c51243991dfcaf9f9137d2c573d8f7790c0/onnx/model.onnx
+          sha256: bc47de15f81208a5c99e5ab10f746d5e33b51ea228b7dc0bef9c133a94f1c1c3
+        model.onnx_data:
+          url: https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/resolve/daa72c51243991dfcaf9f9137d2c573d8f7790c0/onnx/model.onnx_data
+          sha256: 9fd452bfc6916e5a92f080f8dada35598ca4512b21c65897d4c5974d5f9630a2
+        tokenizer.json:
+          url: https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/resolve/daa72c51243991dfcaf9f9137d2c573d8f7790c0/tokenizer.json
+          sha256: 4d777ef5bdc1aa36227abdfb77c3e49e7b9c892d16e1b6bda41c393504828be4
+      env:
+        EMBED_PAD_ID: "0"
+        EMBED_PREFIX: "title: none | text: "
+        EMBED_QUERY_PREFIX: "task: search result | query: "
+    ```
 - **Back to off:** set `vectorsCheck.enabled: false` once the log is read. The finished Job stays (it isn't pruned).
 
 ## Faces (REQ-028)

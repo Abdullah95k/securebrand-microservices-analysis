@@ -45,6 +45,9 @@ type Embedder interface {
 type Client struct {
 	URL  string
 	HTTP *http.Client
+	// Queries: the texts are searches, for which some models want other words
+	// in front than for texts that are kept.
+	Queries bool
 }
 
 // Embed asks for the vectors of texts.
@@ -56,7 +59,11 @@ func (c *Client) Embed(ctx context.Context, texts []string) ([][]float32, int, e
 func (c *Client) embed(ctx context.Context, texts []string) ([][]float32, error) {
 	// Our own server then answers with bytes; text-embeddings-inference
 	// doesn't know the field and answers with numbers.
-	body, err := json.Marshal(map[string]any{"inputs": texts, "normalize": true, "truncate": true, "encoding_format": "base64"})
+	in := map[string]any{"inputs": texts, "normalize": true, "truncate": true, "encoding_format": "base64"}
+	if c.Queries {
+		in["prompt_name"] = "query"
+	}
+	body, err := json.Marshal(in)
 	if err != nil {
 		return nil, err
 	}

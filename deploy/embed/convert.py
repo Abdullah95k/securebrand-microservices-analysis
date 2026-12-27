@@ -1,4 +1,5 @@
-"""Makes BGE-M3's 8-bit file from the ONNX file BAAI publishes (MIT).
+"""Makes BGE-M3's 8-bit file from the ONNX file BAAI publishes (MIT), or
+another model's.
 
   python3 convert.py <model.onnx> <out.onnx>
 
@@ -7,7 +8,10 @@ the layers are put in 8 bits as they come, so no sample texts are needed.
 reduce_range leaves the weights a bit of room: without it, processors that
 have AVX2 or AVX-512 but not VNNI clip some sums (ONNX Runtime's guide,
 "Quantize ONNX models"). The same versions give the same file: the image's
-build compares its SHA-256. It takes about 6.5 GB of memory.
+build compares its SHA-256. BGE-M3 takes about 6.5 GB of memory.
+
+A model's own ready-made 8-bit file may be much slower: EmbeddingGemma 2's
+keeps its weights in 8 bits but calculates in 32 (docs/design/text-vectors.md).
 """
 
 import sys
