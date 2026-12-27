@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 27 December 2026, 16:10 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 27 December 2026, 16:25 (Iraq time).*
 
 ## Where it stands
 
@@ -1515,5 +1515,5 @@
   - **A small paid test first** (the owner's yes, up to $1, through the platform session, 15:04). The platform's first figures came at 15:10, on public texts: today's model puts the right text first for 76.5 % at 1,024 values and 74.5 % at 512; its small sister gets 55 % at best and is out; 8 bits a value cost at most half a point, so a vector needs 0.5 to 1 KB. The two free models followed (next entry).
 - **27 Dec, 15:36 Iraq time: our own model for the vectors** (the owner's D-154, through the platform session: "yes lets do it"), if a last check with our own texts confirms it. BGE-M3, free, in 8 bits on our own server: no text leaves the cluster for it and no bill.
   - **Why it can stand in for OpenAI's:** on the public texts it is better at finding the text that answers a question (80 % against 77 % at 1,024 values), equal on short ones, and worse at finding the second half of a text (69 % against 77 %). So the check looks at that with our own posts.
-  - **The server's image and the check** (in review; no migration; both off): `deploy/embed`, `sb-analysis vectors check` and the chart's `vectorsCheck` ([runbook](runbooks/analysis.md), "Vectors: our own model"). The 8-bit file is made in the image's build from the file BAAI publishes, and gives the platform's figures. It makes 70 to 75 vectors of short texts a second here with 4 threads and needs 1.6 GB. The check costs about $0.30, at most $0.50, and prints counts only.
+  - **The server's image and the check** (in review; no migration; both off): `deploy/embed`, `sb-analysis vectors check` and the chart's `vectorsCheck` ([runbook](runbooks/analysis.md), "Vectors: our own model"). The 8-bit file is made in the image's build from the file BAAI publishes, and gives the platform's figures. It makes 70 to 75 vectors of short texts a second here with 4 threads and needs 1.6 GB. The check costs about $0.30, at most $0.50, and prints counts only. The library that runs the model sends usage events to Microsoft by default; that is off in the server and its image. Nothing live uses that library (the face server runs on OpenCV).
   - **From tonight, 23:50,** the vectors through OpenAI are off (`embed.enabled: false`), and their $10 leave the day's total. The queue and the vectors made so far stay. Nothing reads them yet.

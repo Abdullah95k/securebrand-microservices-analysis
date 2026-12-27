@@ -715,7 +715,7 @@ Since the owner's D-094 (20 Dec 2026), the vectors can come from OpenAI's embedd
 
 The owner chose our own model on 27 Dec 2026: BGE-M3 in 8 bits on our own server, for every text, if a last check with our own texts confirms it. Design and figures: [`text-vectors.md`](../design/text-vectors.md). Built so far: the server's image and the check. Nothing live uses either.
 
-- **The server's image:** `deploy/docker/Dockerfile --target analysis-embed`. The build downloads 2.3 GB from Hugging Face, needs about 6.5 GB of memory for a minute, and stops unless the 8-bit file it makes is the one that was measured (SHA-256). The model is inside the image, so a start downloads nothing.
+- **The server's image:** `deploy/docker/Dockerfile --target analysis-embed`. The build downloads 2.3 GB from Hugging Face, needs about 6.5 GB of memory for a minute, and stops unless the 8-bit file it makes is the one that was measured (SHA-256). The model is inside the image, so a start downloads nothing. It sets `ORT_DISABLE_TELEMETRY=1`: without it, onnxruntime sends usage events to Microsoft.
 - **The check:** the chart's `vectorsCheck` (off), a Job that runs `sb-analysis vectors check` with that server beside it. It ends by itself.
   - **To run it:** `vectorsCheck.enabled: true`, `run` a new value for each run, `image.repository` (and `image.tag`) the platform's build. The OpenAI key comes from `providerSecrets`, as for the embed role, which may be off.
   - **It costs** about $0.30 by estimate. It stops before `--max-usd` (0.5). It counts in the day's total, and ends unpaid with "the day's budget has no room" when too little of it is left: then a new `run` later. Each request is in `analysis.provider_requests` on the route `embed`.

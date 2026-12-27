@@ -227,8 +227,8 @@ jobs:
           docker run -d --name embed -p 8082:8080 -e EMBED_THREADS=2 --read-only --tmpfs /tmp --cpus 2 --memory 2g sb-analysis-embed:ci
           for i in $(seq 1 60); do curl -sf localhost:8082/health && break; sleep 1; done
           echo
-          SB_TEST_EMBED_URL=http://localhost:8082 go test -count=1 -run TestServer -v ./internal/embed/
           docker logs embed
+          SB_TEST_EMBED_URL=http://localhost:8082 go test -count=1 -run TestServer -v ./internal/embed/
           docker rm -f embed
       - uses: azure/setup-helm@v4
       # Kept from run to run: a run that has them all asks nobody for them.

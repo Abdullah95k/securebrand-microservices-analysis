@@ -5,6 +5,9 @@
 
 import http.client
 import json
+import os
+import subprocess
+import sys
 import threading
 import unittest
 from http.server import ThreadingHTTPServer
@@ -34,6 +37,14 @@ class Stand:
         # What fills a row up is marked as such, and is the model's <pad>.
         assert np.all((mask == 1) | (ids == 1))
         return out
+
+
+class QuietTest(unittest.TestCase):
+    def test_nothing_sent_out(self):
+        """The server tells onnxruntime to send nothing, whoever starts it."""
+        env = {k: v for k, v in os.environ.items() if k != "ORT_DISABLE_TELEMETRY"}
+        code = "import server, sys; assert 'onnxruntime' not in sys.modules; import os; print(os.environ['ORT_DISABLE_TELEMETRY'])"
+        self.assertEqual(subprocess.check_output([sys.executable, "-c", code], env=env, text=True).strip(), "1")
 
 
 class RunsTest(unittest.TestCase):

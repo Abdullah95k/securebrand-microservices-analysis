@@ -23,6 +23,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
 
+# onnxruntime sends usage events to Microsoft unless this is set before it is
+# loaded (its Privacy.md, "Disabling Telemetry").
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+
 MODEL = "bge-m3-int8"
 DIMS = 1024
 MAX_BYTES = int(os.environ.get("EMBED_MAX_BYTES", str(8 << 20)))

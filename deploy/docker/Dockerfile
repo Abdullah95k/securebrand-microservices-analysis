@@ -114,7 +114,9 @@ RUN apt-get update \
 COPY deploy/embed/requirements.txt /opt/embed/requirements.txt
 RUN python3 -m venv /opt/embed/venv \
  && /opt/embed/venv/bin/pip install --no-cache-dir --disable-pip-version-check --no-deps -r /opt/embed/requirements.txt
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp
+# onnxruntime sends usage events to Microsoft unless told not to (its
+# Privacy.md; server.py sets it too).
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp ORT_DISABLE_TELEMETRY=1
 
 FROM embed-base AS bge-m3
 RUN /opt/embed/venv/bin/pip install --no-cache-dir --disable-pip-version-check --no-deps \
@@ -131,6 +133,9 @@ RUN /opt/embed/venv/bin/python convert.py model.onnx bge-m3-int8.onnx \
  && echo "e05d27e444606cd8b04e81c89afb911af54ea3cca0813dd0530422a396a09611  bge-m3-int8.onnx" | sha256sum -c -
 
 FROM embed-base AS analysis-embed
+# Made first: --chmod below would give the folder it makes the file's mode, and
+# then the server's user can't enter it.
+RUN mkdir /models
 ADD --checksum=sha256:6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2faf790 --chmod=0444 \
     https://huggingface.co/BAAI/bge-m3/resolve/5617a9f61b028005a4858fdac845db406aefb181/onnx/tokenizer.json \
     /models/tokenizer.json
