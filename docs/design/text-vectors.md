@@ -46,11 +46,11 @@ Two models' vectors can't be compared, so a later change means making all of the
 - **Models:** `text-embedding-3-large` and `-small`, Harrier 0.6B and BGE-M3, each at 1,024, 512 and 256 values.
 - **One paid pass a model:** the shorter lengths are cut from the long vector here. A few texts are asked for at 256 as well, to check that this is the same.
 - **Decides:** how often the right text comes first, on `halves` first, as before. The shortest length that isn't clearly worse is taken.
-- A Job, off by default, counts only in the log. It runs after the owner's yes to the paid calls (well under a dollar).
+- **Who runs it:** the owner said yes on 27 December, up to $1. The platform session runs the public sets itself, with a third one of short texts (an Iraqi question against the same question in formal Arabic), because comments are short. Our own set is a Job here for the two best models: off by default, at most $0.50, counts only in the log.
 
 ## Order of work
 
 1. `comments-kept.md`, step A.
-2. The test Job.
+2. The test with our own texts.
 3. After the owner's choice: the hash columns, the table and the contract event (platform), the job here.
 4. Trial with pictures and videos (about 0.4 million texts, a few dollars at most), then posts, then comments.
