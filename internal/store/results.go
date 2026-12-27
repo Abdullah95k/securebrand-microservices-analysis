@@ -275,7 +275,7 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 	}
 	w.queue(it.ContentID, `UPDATE analysis.content_index SET analysis_version = $2, analyzed_hash = $3, analyzed_route = $4,
 		state = 'analyzed', updated_at = now() WHERE content_id = $1`, it.ContentID, version, r.InputHash, r.Route)
-	w.queue(it.ContentID, `INSERT INTO analysis.rollup_dirty (day) VALUES ($1) ON CONFLICT (day) DO UPDATE SET marked_at = now()`, day)
+	w.days = append(w.days, day)
 	if s.EmbedEnabled && (it.Kind == core.KindPost || it.Kind == core.KindComment || it.Kind == core.KindReply) {
 		// Its text, now analysed, is embedded (again, after an edit); an old
 		// item's behind the new ones', or not for now (analysis.embed.skip_old).
@@ -365,6 +365,9 @@ func dequeue(w *pendingWrites, id, route string, req uuid.UUID) error {
 type pendingWrites struct {
 	b      pgx.Batch
 	labels []string
+	// days are counted again: marked last, each once and in order, so that
+	// two requests of the same days never wait for each other (a deadlock).
+	days []time.Time
 	// names are the published results' account and author names.
 	names map[string]accountName
 }
@@ -388,6 +391,10 @@ func (w *pendingWrites) outbox(label, topic, key string, msg proto.Message) erro
 // send runs the queued writes in order, in one round trip, and returns
 // the first failure, naming what it was for.
 func (w *pendingWrites) send(ctx context.Context, tx pgx.Tx) error {
+	if len(w.days) > 0 {
+		w.queue("days", `INSERT INTO analysis.rollup_dirty (day) SELECT DISTINCT d FROM unnest($1::date[]) d ORDER BY d
+			ON CONFLICT (day) DO UPDATE SET marked_at = now()`, w.days)
+	}
 	if w.b.Len() == 0 {
 		return nil
 	}

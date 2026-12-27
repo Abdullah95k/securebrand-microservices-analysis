@@ -400,6 +400,7 @@ faceCompare:
     repository: ""         # the platform's build of the target
     tag: ""                # "" = the chart's appVersion
     pullPolicy: IfNotPresent
+  # "--without", "<model>" leaves one out, with its mirror form.
   args: ["--sample", "1", "--faces", "20000"]
   # A Secret whose key people.txt lists people picked by eye: a line each,
   # their face numbers, no name. Empty: none; pages' own pictures and the

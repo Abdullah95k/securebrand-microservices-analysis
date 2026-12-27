@@ -28,7 +28,10 @@ import (
 // most of the "mistakes" at 1 in 100,000. A pair that every model takes for
 // one person, each above its own line for 1 in 10,000, is left out for all
 // of them alike. A mistake they all make goes with it, so the shares are
-// good for comparing the models, and a little too kind to each.
+// good for comparing the models, and a little too kind to each. A model that
+// finds next to nothing never agrees, and then those pairs count as the
+// others' mistakes: it has to be left out (--without). On 26 Dec one such
+// model left 43 of 36 million pairs to be taken out.
 //
 // One person comes from three places, each with its own figures:
 //   - by eye: people picked by a person looking at pictures.

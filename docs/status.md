@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 27 December 2026, 01:40 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 27 December 2026, 04:15 (Iraq time).*
 
 ## Where it stands
 
@@ -1488,5 +1488,12 @@
 - **27 Dec, 01:25 to 01:40 Iraq time: every text batch failed after the topics came back.**
   - **What happened:** from 01:05 all 9 text batches (3,573 requests) came back without an answer. Picture batches went through. Nothing is lost: the texts wait, no text ran out of tries, and failed requests cost nothing.
   - **Our mistake:** we had told the platform that nothing stood against 477 topics. We had checked size and memory, but never sent such a request to the provider.
-  - **The likely cause, not proven yet:** a text request's answer format lists every topic twice, a picture request's once. The provider refuses a format that is too complex, without giving a number. The platform sets `analysis.topics.schema_ids: topics` (one list), and `none` if that fails too.
-  - **Next, in review:** the log names the reason of failed batch requests. A batch without a single answer no longer costs its texts a try, its route pauses for 15 minutes, and `AnalysisBatchesUnanswered` raises an alarm ([runbook](runbooks/analysis.md)).
+  - **The cause** (the provider's words, read at 01:58: "Schema is too complex for compilation"): a text request's answer format lists every topic twice, a picture request's once. The provider refuses a format that is too complex, without giving a number. The platform sets `analysis.topics.schema_ids: topics` (one list), and `none` if that fails too.
+  - **Working again since 01:47** with `topics`: the first round went through whole, 2,159 of 2,159 requests. In all, five rounds had failed (01:05 to 01:43; 10,199 requests). No text ran out of tries.
+  - **So that it shows at once** (#209, merged 01:45 as `a9645b3`): the log names the reason of failed batch requests. A batch without a single answer no longer costs its texts a try, its route pauses for 15 minutes, and `AnalysisBatchesUnanswered` raises an alarm ([runbook](runbooks/analysis.md)).
+- **27 Dec, 04:15 Iraq time: face models compared on our own faces, first run** (the master's; 20,263 stored crops, about 36 million pairs of two people). Nothing live changes.
+  - **HyperFace is out.** It finds 0.4 in 100 of one person's pairs at 1 mistake in 1,000, where today's model finds 50. Two faces of one picture pass its line 110 times as often as two accounts' faces (today's model: 11 times). So it seems to go by how a picture looks, not by who is on it.
+  - **AuraFace finds somewhat more than today's model** on pages' own pictures: 58 against 50 in 100 at 1 mistake in 1,000 (3 to 13 more), mostly on small faces. At 1 in 10,000, about as strict as the live line, it is 37 against 34, and the range includes no difference. Grouped by today's rules, the sample comes out nearly the same. It takes 10 times as long a face, and four times the room.
+  - **The strict figures aren't final.** A pair that every model takes for one person is no mistake, and HyperFace never agreed: only 43 pairs were left out. So public figures shown by many accounts counted as mistakes of the others. `faces compare --without <model>` (in review) leaves a model out, and the same sample is measured again.
+  - **So far no reason to change the live model.** The owner decides after the second measurement, with about ten named people.
+- **27 Dec, 04:15 Iraq time: two requests stored at the same time no longer stop each other** (in review). 5 of the 2,159 results of 01:47 met a deadlock and were stored 10 minutes later; none was lost. Both requests marked the same days for the daily totals, in another order. The days are now marked last, each once and in order.
