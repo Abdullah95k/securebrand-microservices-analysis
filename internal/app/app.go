@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/adapter"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ametrics"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/archive"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/bots"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/candidates"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
@@ -29,6 +31,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/faceactions"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/faces"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/holds"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ingest"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/keywords"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/location"
@@ -86,6 +89,7 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	st.CommentShare = cfg.Analysis.Comments.SampleShare
 	st.CommentTop = cfg.Analysis.Comments.AlwaysTop
 	st.ShortHolds = cfg.Analysis.Comments.ShortHolds
+	st.HoldsGo = cfg.Analysis.Comments.Pieces.Drop
 	if n := cfg.Analysis.Names; n.Apply {
 		st.NamesLimit, st.NamesHeldDays = n.DailyLimit, n.HeldDays
 	}
@@ -227,10 +231,10 @@ func (a *App) RankComments(ctx context.Context) error {
 			return nil
 		}
 	}
-	var posts, read, raised, resent int
+	var posts, read, raised, resent, fetch int
 	for range rankPasses {
 		run, err := a.Store.RankComments(ctx, c.AlwaysTop, c.TopMinScore, rankPosts, a.Pipeline.Plan)
-		posts, raised, resent = posts+run.Posts, raised+run.Raised, resent+run.Resent
+		posts, raised, resent, fetch = posts+run.Posts, raised+run.Raised, resent+run.Resent, fetch+run.Fetch
 		for platform, reasons := range run.Read {
 			for reason, n := range reasons {
 				read += n
@@ -246,10 +250,25 @@ func (a *App) RankComments(ctx context.Context) error {
 			break
 		}
 	}
-	if read > 0 || raised > 0 || resent > 0 {
-		slog.Info("analysis: comments ranked", "posts", posts, "read", read, "sample_raised", raised, "sample_sent_again", resent)
+	if read > 0 || raised > 0 || resent > 0 || fetch > 0 {
+		slog.Info("analysis: comments ranked", "posts", posts, "read", read, "sample_raised", raised, "sample_sent_again", resent, "to_fetch", fetch)
 	}
 	return nil
+}
+
+// openArchive connects to the platform's ClickHouse with the running
+// service's own login.
+func openArchive(ctx context.Context) (holds.Archive, error) {
+	c, err := archive.ConfigFromEnv(os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	c.Limits = archive.LiveLimits
+	db, err := archive.Open(ctx, c, "sb-analysis")
+	if err != nil {
+		return nil, err
+	}
+	return db, nil
 }
 
 // RefreshEntities reloads the registry snapshot.
@@ -341,6 +360,9 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 				fns = append(fns, a.trackedNames, a.lookForNames, a.trackedNamesTotals)
 			}
 			if cfg.Names.Apply {
+				if cfg.Comments.Pieces.Drop {
+					slog.Warn("analysis: tracked names are looked for only among the held comments still here (comments.pieces.drop is on)")
+				}
 				fns = append(fns, a.readHeldNames)
 			} else if err := a.Store.ForgetNameSearch(context.Background()); err != nil {
 				return nil, err
@@ -554,6 +576,18 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 						return err
 					})
 				})
+			}
+			if p := cfg.Comments.Pieces; p.Check {
+				job := &holds.Job{Store: a.Store, Open: openArchive, Keep: p.Keep, Drop: p.Drop, Rows: p.RowsPerHour, Plan: a.Pipeline.Plan,
+					Counted: cfg.Keywords.File != "" && cfg.Keywords.Discover.Enabled, Now: time.Now}
+				fns = append(fns, func(ctx context.Context) error {
+					return Every(ctx, "comment-pieces-check", 10*time.Minute, job.Check)
+				})
+				if p.Drop {
+					fns = append(fns, func(ctx context.Context) error {
+						return Every(ctx, "comment-fetches", 15*time.Minute, job.Fetch)
+					})
+				}
 			}
 			if cfg.Past.Enabled {
 				fns = append(fns, func(ctx context.Context) error {

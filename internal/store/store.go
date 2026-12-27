@@ -55,6 +55,11 @@ type Store struct {
 	// ShortHolds is analysis.comments.short_holds: a held comment's record
 	// is kept without its empty fields and those that are columns.
 	ShortHolds bool
+	// HoldsGo is analysis.comments.pieces.drop: held comments leave once
+	// ClickHouse has them (DropPiece). So a comment that isn't here may have
+	// been: its rank says that it was deleted, the comment network that it
+	// came before, and one among its post's top ones is fetched.
+	HoldsGo bool
 	// NamesLimit is analysis.tracked_names.daily_limit while its apply is
 	// on: how many comments a day may be read only because they hold a name
 	// the portal's organisations follow (D-112; 0: none). NamesHeldDays

@@ -17,7 +17,8 @@ type Commenter struct {
 	// whether the lists are applied or only counted.
 	Followed bool
 	// Comments it wrote, read or held, and the pages they are on; both
-	// counted up to the most asked for.
+	// counted up to the most asked for. When held comments leave
+	// (Store.HoldsGo), those of the comment network count.
 	Comments, Pages int
 }
 
@@ -43,14 +44,17 @@ func (s *Store) Commenter(ctx context.Context, accountID string, most int) (Comm
 				OR EXISTS (SELECT 1 FROM analysis.persons WHERE account_id = ANY(ARRAY(SELECT id FROM ids))),
 			EXISTS (SELECT 1 FROM analysis.portal_sources WHERE account_id = ANY(ARRAY(SELECT id FROM ids)) AND removed_at IS NULL)
 				OR EXISTS (SELECT 1 FROM analysis.client_sources WHERE source_id = ANY(ARRAY(SELECT id FROM ids))),
-			w.comments, w.pages
+			greatest(w.comments, n.comments), greatest(w.pages, n.pages)
 		FROM (SELECT count(*) AS comments, count(DISTINCT page) AS pages FROM (
 			(SELECT source_id AS page FROM analysis.content_items
 				WHERE author_key = ANY(ARRAY(SELECT convert_to(id, 'UTF8') FROM ids)) AND kind <> 'post' LIMIT $2)
 			UNION ALL
 			(SELECT source_id FROM analysis.comment_holds
-				WHERE author_key = ANY(ARRAY(SELECT convert_to(id, 'UTF8') FROM ids)) AND read_at IS NULL LIMIT $2)) x) w`,
-		core.AccountForms(accountID), max(most, 1), codePrefix+"%").Scan(&c.Named, &c.Followed, &c.Comments, &c.Pages)
+				WHERE author_key = ANY(ARRAY(SELECT convert_to(id, 'UTF8') FROM ids)) AND read_at IS NULL LIMIT $2)) x) w,
+		(SELECT count(*) AS comments, count(DISTINCT owner) AS pages FROM (
+			SELECT c.owner FROM analysis.account_numbers a JOIN analysis.audience_comments c ON c.commenter = a.num
+			WHERE $4 AND a.account_id = ANY(ARRAY(SELECT id FROM ids)) LIMIT $2) x) n`,
+		core.AccountForms(accountID), max(most, 1), codePrefix+"%", s.HoldsGo && s.AudienceEdges).Scan(&c.Named, &c.Followed, &c.Comments, &c.Pages)
 	c.Comments = min(c.Comments, max(most, 1))
 	return c, err
 }

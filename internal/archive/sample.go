@@ -119,7 +119,7 @@ func (d *DB) Comments(ctx context.Context, w Window, oneIn, maxRows uint64, fn f
 	// rows left out are one group, counted only.
 	share := float64(step) / float64(oneIn)
 	b := &budget{left: maxRows}
-	rows, err := d.Conn.Query(Query(ctx, maxRows, &b.used, nil), `SELECT toBool(kept), argMax(if(kept, text, ''), version),
+	rows, err := d.Conn.Query(d.Query(ctx, maxRows, &b.used, nil), `SELECT toBool(kept), argMax(if(kept, text, ''), version),
 			toDate(min(observed_at), 'Asia/Baghdad'), count(),
 			observed_at >= ? AND observed_at < ? AND cityHash64(platform, id) % ? < ? AND text != '' AS kept`+some+`
 		GROUP BY kept, if(kept, toString(platform), ''), if(kept, id, '')`,
@@ -219,7 +219,7 @@ func (d *DB) Names(ctx context.Context, w Window, types []string, oneIn, maxRows
 	if err := b.check("the readings", n); err != nil {
 		return out, err
 	}
-	rows, err := d.Conn.Query(Query(ctx, b.rest(), &b.used, nil), `SELECT platform, id, c.1, c.2, c.3,
+	rows, err := d.Conn.Query(d.Query(ctx, b.rest(), &b.used, nil), `SELECT platform, id, c.1, c.2, c.3,
 			toBool(NOT c.5 AND arrayExists((i, t) -> i = '' AND t IN (?), c.6, c.7)) AS open, if(open, c.4, '')
 		FROM (SELECT platform, id, argMaxIf(tuple(content_kind, account_name, post_id, entities, refused, entity_ids, entity_types),
 				(version, event_id), purpose != 'audit') AS c, countIf(purpose != 'audit') AS n`+some+` GROUP BY platform, id)
@@ -328,7 +328,7 @@ func (d *DB) texts(ctx context.Context, b *budget, table, text, page string, of,
 				return err
 			}
 		}
-		rows, err := d.Conn.Query(Query(ctx, max(b.rest(), 1), &b.used, nil, tab), `SELECT id, argMaxIf(t, version, t != ''), argMaxIf(p, version, p != '')
+		rows, err := d.Conn.Query(d.Query(ctx, max(b.rest(), 1), &b.used, nil, tab), `SELECT id, argMaxIf(t, version, t != ''), argMaxIf(p, version, p != '')
 			FROM (SELECT id, version, `+text+` AS t, `+page+` AS p FROM `+table+`
 				WHERE platform = ? AND id IN (SELECT id FROM wanted_ids)) GROUP BY id`, platform)
 		if err != nil {

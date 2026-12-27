@@ -330,6 +330,13 @@ jobs:
           grep -q "name: sba-client-sources-report-3" /tmp/csreport.yaml
           grep -q '\["client-sources","report","--days","30","--cost-days","7"\]' /tmp/csreport.yaml
           ! grep -A20 "name: sba-client-sources-report-3" /tmp/csreport.yaml | grep -q 'clickhouse-ro' || exit 1
+          # The running service's ClickHouse login (comments.pieces.check):
+          # none by default; given, for the scheduled jobs' component alone.
+          ! grep -q "clickhouse-live" /tmp/production.yaml || exit 1
+          helm template sba $c -f $c/values-production.yaml --set clickhouse.secret=clickhouse-live,secretEnv.existingSecret=own > /tmp/chlive.yaml
+          ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/chlive.yaml
+          test "$(grep -c 'name: clickhouse-live' /tmp/chlive.yaml)" = 1
+          grep -A3 'name: clickhouse-live' /tmp/chlive.yaml | grep -q 'name: own'
           # The vectors' check (D-154): off by default; on, named by its
           # run, kept, never retried, our own server beside it in the pod.
           ! grep -q "vectors-check" /tmp/production.yaml || exit 1

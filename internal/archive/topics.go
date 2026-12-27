@@ -22,7 +22,7 @@ func (d *DB) Topics(ctx context.Context, w Window) ([]taxonomy.Decided, error) {
 	if err := d.Check(ctx, topicsColumns); err != nil {
 		return nil, err
 	}
-	rows, err := d.Conn.Query(Query(ctx, topicsMost, nil, nil), `SELECT id, x.1, x.2, x.3, x.4, x.5 FROM (
+	rows, err := d.Conn.Query(d.Query(ctx, topicsMost, nil, nil), `SELECT id, x.1, x.2, x.3, x.4, x.5 FROM (
 			SELECT id, argMax((parent_id, name_en, name_ar, toString(topic_status), merged_into), (version, event_id)) AS x
 			FROM topic_updates WHERE observed_at >= ? AND observed_at < ? AND id != '' GROUP BY id)
 		WHERE x.4 IN (?, ?, ?) ORDER BY id`, w.From.UTC(), w.Until.UTC(), taxonomy.Active, taxonomy.Merged, taxonomy.Rejected)

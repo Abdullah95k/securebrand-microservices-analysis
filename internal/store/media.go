@@ -746,7 +746,8 @@ func (s *Store) OwnerContext(ctx context.Context, ownerID string) (Owner, error)
 	it, ok := items[ownerID]
 	if !ok {
 		var o Owner
-		if err := s.DB.QueryRow(ctx, `SELECT created_at FROM analysis.comment_holds WHERE content_id = $1`, ownerID).
+		if err := s.DB.QueryRow(ctx, `SELECT created_at FROM analysis.comment_holds WHERE content_id = $1
+			UNION ALL SELECT owner_created_at FROM analysis.media_jobs WHERE owner_content_id = $1 AND owner_created_at IS NOT NULL LIMIT 1`, ownerID).
 			Scan(&o.HeldAt); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return Owner{}, fmt.Errorf("owner held: %w", err)
 		}
@@ -823,8 +824,8 @@ func (s *Store) MediaDeadlines(ctx context.Context, since time.Time, after time.
 	rows, err := s.DB.Query(ctx, `WITH f AS (
 			SELECT m.platform, m.state = 'pending' AS due, split_part(m.owner_content_id, ':', 2) AS kind,
 			       CASE WHEN m.history THEN true
-			            WHEN coalesce(i.created_at, h.created_at) IS NULL THEN NULL
-			            ELSE $2::float8 > 0 AND coalesce(i.created_at, h.created_at) < m.received_at - make_interval(secs => $2::float8)
+			            WHEN coalesce(i.created_at, h.created_at, m.owner_created_at) IS NULL THEN NULL
+			            ELSE $2::float8 > 0 AND coalesce(i.created_at, h.created_at, m.owner_created_at) < m.received_at - make_interval(secs => $2::float8)
 			       END AS old
 			FROM analysis.media_jobs m
 			LEFT JOIN analysis.content_index i ON i.content_id = m.owner_content_id

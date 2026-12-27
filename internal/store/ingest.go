@@ -238,6 +238,11 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 					// A held comment deleted: kept, marked, never read.
 					b.Queue(`UPDATE analysis.comment_holds SET status = 'deleted', updated_at = now()
 						WHERE content_id = $1 AND status = 'visible'`, it.ContentID)
+					if s.HoldsGo { // it may not be here any more
+						b.Queue(`INSERT INTO analysis.comment_ranks (content_id, post_id, platform, score, counted_at) SELECT $1, $2, $3, $4, $5 WHERE $2 <> ''
+							ON CONFLICT (content_id) DO UPDATE SET score = EXCLUDED.score, updated_at = now()`,
+							it.ContentID, it.ThreadID, it.Platform, rankDeleted, it.ObservedAt)
+					}
 				}
 				if s.CommentTop > 0 && it.Kind != core.KindPost && it.ThreadID != "" {
 					// Its place among the post's top comments is free.
@@ -316,7 +321,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 				}
 				if s.CommentTop > 0 && it.Counted && it.ThreadID != "" {
 					queueRank(b, core.CommentCounts{ContentID: it.ContentID, PostID: it.ThreadID, Platform: it.Platform,
-						Score: it.Score, ObservedAt: it.ObservedAt})
+						Score: it.Score, ObservedAt: it.ObservedAt}, true)
 				}
 				// Its first time here: counted by the names it holds.
 				first := pl.Looked && !seen && it.ReadAs == ""

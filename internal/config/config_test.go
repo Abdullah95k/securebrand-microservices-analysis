@@ -921,8 +921,8 @@ func TestCommentPieces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Analysis.Comments.Pieces.Enabled {
-		t.Fatal("on by default")
+	if p := c.Analysis.Comments.Pieces; p != (CommentPieces{Keep: 6 * time.Hour, RowsPerHour: 600_000_000}) {
+		t.Fatalf("not all off by default: %+v", p)
 	}
 	for _, x := range []struct {
 		top   int
@@ -934,6 +934,22 @@ func TestCommentPieces(t *testing.T) {
 		cc.Analysis.Comments.AlwaysTop, cc.Analysis.Comments.ShortHolds = x.top, x.short
 		if err := cc.Validate(); (err == nil) != x.ok {
 			t.Errorf("%+v: %v", x, err)
+		}
+	}
+	for _, x := range []struct {
+		p  CommentPieces
+		ok bool
+	}{
+		{CommentPieces{Enabled: true, Check: true, Drop: true, Keep: 6 * time.Hour, RowsPerHour: 1_000_000}, true},
+		{CommentPieces{Check: true, Keep: 6 * time.Hour, RowsPerHour: 1_000_000}, false},
+		{CommentPieces{Enabled: true, Drop: true, Keep: 6 * time.Hour, RowsPerHour: 1_000_000}, false},
+		{CommentPieces{Enabled: true, Check: true, Keep: time.Minute, RowsPerHour: 1_000_000}, false},
+		{CommentPieces{Enabled: true, Check: true, Keep: 6 * time.Hour, RowsPerHour: 1000}, false},
+	} {
+		cc := *c
+		cc.Analysis.Comments.AlwaysTop, cc.Analysis.Comments.ShortHolds, cc.Analysis.Comments.Pieces = 50, true, x.p
+		if err := cc.Validate(); (err == nil) != x.ok {
+			t.Errorf("%+v: %v", x.p, err)
 		}
 	}
 }

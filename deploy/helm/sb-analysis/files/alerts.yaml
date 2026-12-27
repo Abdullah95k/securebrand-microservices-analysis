@@ -272,3 +272,11 @@ groups:
           summary: The day's limit of comments read for a tracked name is used up
           description: The others wait, unread, for the next days (the newest first). If this happens day after day, raise analysis.tracked_names.daily_limit, or hold back a name that is no brand.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#tracked-names
+      - alert: AnalysisHeldPieceStays
+        expr: max(sb_analysis_held_piece_late_seconds) > 129600
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "A piece of the held comments is still here {{ $value | humanizeDuration }} after its time"
+          description: ClickHouse doesn't have enough of its comments, it can't be asked, or the nightly keyword count didn't run (logs of the rollup role, "comment-pieces-check" and "it stays"). Nothing is lost; the database grows until it is solved.
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#held-comments-leave-for-clickhouse

@@ -48,7 +48,18 @@ spec:
           imagePullPolicy: {{ include "sba.pullPolicy" (dict "root" $root "media" $c.media) }}
           args: ["run", "--roles", {{ join "," $roles | quote }}, "--migrate={{ not $root.Values.migrate.enabled }}"]
           env: {{- include "sba.env" $root | nindent 12 }}
+          {{- /* The ClickHouse login goes to the component of the scheduled jobs. */}}
+          {{- if and $root.Values.clickhouse.secret (has "rollup" $c.roles) }}
+          envFrom:
+            - secretRef:
+                name: {{ $root.Values.clickhouse.secret }}
+            {{- with $root.Values.secretEnv.existingSecret }}
+            - secretRef:
+                name: {{ . }}
+            {{- end }}
+          {{- else }}
           {{- include "sba.envFrom" $root | nindent 10 }}
+          {{- end }}
           ports:
             - {name: metrics, containerPort: 9090}
           # /readyz pings PostgreSQL at most once a minute and answers from
