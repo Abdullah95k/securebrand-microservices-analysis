@@ -429,6 +429,7 @@ func leaveEntity(ctx context.Context, tx pgx.Tx, entityID string) error {
 	_, err := tx.Exec(ctx, `DELETE FROM analysis.entities e WHERE entity_id = $1 AND from_portal AND status = 'active'
 		AND NOT EXISTS (SELECT 1 FROM analysis.tracked_brands WHERE entity_id = $1)
 		AND NOT EXISTS (SELECT 1 FROM analysis.entity_mentions WHERE entity_id = $1)
+		AND NOT EXISTS (SELECT 1 FROM analysis.rollup_entity_daily_left WHERE entity_id = $1)
 		AND NOT EXISTS (SELECT 1 FROM analysis.entity_candidates WHERE resolved_entity_id = $1)
 		AND NOT EXISTS (SELECT 1 FROM analysis.client_entities WHERE entity_id = $1)
 		AND NOT EXISTS (SELECT 1 FROM analysis.entities WHERE merged_into = $1)
@@ -739,7 +740,8 @@ func (s *Store) Brands(ctx context.Context, state string, fits bool) ([]BrandRow
 // no reading names yet: they are shown to no model.
 func (s *Store) UnnamedPortalEntities(ctx context.Context) (map[string]bool, error) {
 	rows, err := s.DB.Query(ctx, `SELECT entity_id FROM analysis.entities e WHERE from_portal
-		AND NOT EXISTS (SELECT 1 FROM analysis.entity_mentions m WHERE m.entity_id = e.entity_id)`)
+		AND NOT EXISTS (SELECT 1 FROM analysis.entity_mentions m WHERE m.entity_id = e.entity_id)
+		AND NOT EXISTS (SELECT 1 FROM analysis.rollup_entity_daily_left l WHERE l.entity_id = e.entity_id)`)
 	if err != nil {
 		return nil, err
 	}

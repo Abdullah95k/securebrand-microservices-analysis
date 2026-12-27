@@ -563,6 +563,9 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 		ON CONFLICT (day) DO UPDATE SET marked_at = now()`, id); err != nil {
 		return nil, err
 	}
+	if err := moveLeft(ctx, tx, "source_id", id, &rep); err != nil {
+		return nil, fmt.Errorf("erase: %w", err)
+	}
 	// E2: its flag waiting to be published goes (analysis.author.v1 isn't
 	// compacted: nothing more is sent for it), and the records that named
 	// it are published again under rep.

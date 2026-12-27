@@ -1,6 +1,7 @@
-// Package holds lets comments held unread leave the database once the
-// platform's ClickHouse is proven to have them (docs/design/comments-kept.md),
-// and fetches the few of them that are to be read after all.
+// Package holds lets comments leave the database once the platform's ClickHouse
+// is proven to have them (docs/design/comments-kept.md): those held unread, and
+// those read, with their readings. It fetches the few held ones that are to be
+// read after all.
 package holds
 
 import (
@@ -51,20 +52,26 @@ var dropPauses = []time.Duration{0, 5 * time.Second, 20 * time.Second}
 type Archive interface {
 	CommentTexts(ctx context.Context, ids []string, w archive.Window, rows uint64, read *atomic.Uint64) (map[string]archive.StoredTexts, error)
 	CommentsByID(ctx context.Context, ids []string, w archive.Window, rows uint64, read *atomic.Uint64) (map[string]archive.StoredComment, error)
+	ReadingsByID(ctx context.Context, ids []string, w archive.Window, rows uint64, read *atomic.Uint64) (map[string]archive.StoredReadings, error)
 }
 
-// Job looks the held comments' pieces up in ClickHouse, and drops them.
+// Job looks comments up in ClickHouse, and lets those go that it has.
 type Job struct {
 	Store *store.Store
 	// Open connects to ClickHouse, at the first need of it. What it gives
 	// connects again by itself when a connection is lost.
 	Open func(context.Context) (Archive, error)
-	// Keep is how long after its end a piece stays.
+	// Keep is how long after its end a piece stays, and how long after it
+	// came a comment that was read.
 	Keep time.Duration
 	// Drop: a piece that ClickHouse has goes. Off, each piece is looked up
 	// once and only counted.
 	Drop bool
-	// Counted: a piece waits until the keyword discovery has counted its day.
+	// DropRead: a comment that was read goes once ClickHouse has it and its
+	// reading (Leave). Off, they are only counted.
+	DropRead bool
+	// Counted: a piece waits until the keyword discovery has counted its day,
+	// and so does a comment that was read.
 	Counted bool
 	// Rows is how many rows may be read in ClickHouse in an hour.
 	Rows uint64
@@ -72,7 +79,7 @@ type Job struct {
 	Plan store.Planner
 	Now  func() time.Time
 
-	mu   sync.Mutex // one of the two loops at a time
+	mu   sync.Mutex // one of the loops at a time
 	db   Archive
 	hour time.Time // of used
 	used uint64

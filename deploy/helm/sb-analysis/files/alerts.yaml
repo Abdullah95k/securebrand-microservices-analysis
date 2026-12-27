@@ -280,3 +280,11 @@ groups:
           summary: "A piece of the held comments is still here {{ $value | humanizeDuration }} after its time"
           description: ClickHouse doesn't have enough of its comments, it can't be asked, or the nightly keyword count didn't run (logs of the rollup role, "comment-pieces-check" and "it stays"). Nothing is lost; the database grows until it is solved.
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#held-comments-leave-for-clickhouse
+      - alert: AnalysisReadCommentsStay
+        expr: max(sb_analysis_read_comments_pass_age_seconds) > 129600 or max(sb_analysis_read_comments_open_share) > 0.05
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: Comments that were read don't leave the database
+          description: Either no pass over them has been completed for a day and a half, or ClickHouse lacks more than 5% of the last three days' comments or their readings (sb_analysis_read_comments_checked_total, by outcome). Nothing is lost; the database grows until it is solved.
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#read-comments-leave-for-clickhouse

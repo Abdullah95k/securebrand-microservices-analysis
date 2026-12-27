@@ -828,6 +828,8 @@ type AnalysisComments struct {
 	ShortHolds bool `koanf:"short_holds"`
 	// Pieces: the comments held unread in pieces that can go whole.
 	Pieces CommentPieces `koanf:"pieces"`
+	// ReadLeaves: the comments that were read leave as well.
+	ReadLeaves ReadLeaves `koanf:"read_leaves"`
 	// AlwaysBrand: a comment that names a tracked registry entity (own
 	// brand, competitor or watch list), or a keyword of the owner's list
 	// tied to one (its group or spelling resolves to it) or one of its
@@ -844,6 +846,19 @@ type AnalysisComments struct {
 	// RankEvery: how often the posts whose comments' counts changed are
 	// ranked again.
 	RankEvery time.Duration `koanf:"rank_every"`
+}
+
+// ReadLeaves lets comments leave that were read, with their readings, once every
+// AI route is done with them. pieces.keep and pieces.rows_per_hour count here
+// too.
+type ReadLeaves struct {
+	// Check looks them up in the platform's ClickHouse, over and over, and
+	// counts whether it has each and its reading. It stays on while Drop is, and
+	// after: with it a comment that comes again is known to have been read, and
+	// isn't paid for twice.
+	Check bool `koanf:"check"`
+	// Drop: one that ClickHouse is proven to have, with its reading, goes.
+	Drop bool `koanf:"drop"`
 }
 
 // CommentPieces keeps the comments held unread in pieces of a few hours, so
@@ -1348,6 +1363,10 @@ func (a *Analysis) Validate() error {
 	}
 	if p := a.Comments.Pieces; p.Check && !p.Enabled || p.Drop && !p.Check || p.Check && (p.Keep < time.Hour || p.RowsPerHour < 1_000_000) {
 		errs = append(errs, errors.New("analysis.comments.pieces: check needs enabled, a keep of at least 1h and rows_per_hour of at least 1000000; drop needs check"))
+	}
+	if r := a.Comments.ReadLeaves; r.Check && !a.Comments.Pieces.Check || r.Drop && (!r.Check || !a.Comments.Pieces.Drop || !a.Audience.Enabled) {
+		errs = append(errs, errors.New("analysis.comments.read_leaves: check needs pieces.check; drop needs check, pieces.drop and analysis.audience.enabled "+
+			"(what is still needed of a comment that has left is kept there)"))
 	}
 	if a.Grouping.MaxItems <= 0 || a.Grouping.MaxChars <= 0 {
 		errs = append(errs, errors.New("analysis.grouping.max_items and max_chars must be > 0"))

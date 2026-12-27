@@ -19,11 +19,12 @@ import (
 
 // clickHouse stands in for the platform's.
 type clickHouse struct {
-	texts   map[string]archive.StoredTexts
-	items   map[string]*core.Item
-	rows    uint64 // each ID asked for costs so many
-	asked   int
-	windows []archive.Window
+	texts    map[string]archive.StoredTexts
+	items    map[string]*core.Item
+	readings map[string]archive.StoredReadings
+	rows     uint64 // each ID asked for costs so many
+	asked    int
+	windows  []archive.Window
 }
 
 func (c *clickHouse) cost(ids []string, w archive.Window, rows uint64, read *atomic.Uint64) error {
@@ -87,7 +88,8 @@ func newBench(t *testing.T) *bench {
 	}
 	s := store.New(db, loc)
 	s.CommentShare, s.CommentTop, s.ShortHolds = 0.000001, 1, true
-	b := &bench{T: t, s: s, ch: &clickHouse{texts: map[string]archive.StoredTexts{}, items: map[string]*core.Item{}, rows: 1}}
+	b := &bench{T: t, s: s, ch: &clickHouse{texts: map[string]archive.StoredTexts{}, items: map[string]*core.Item{},
+		readings: map[string]archive.StoredReadings{}, rows: 1}}
 	b.at = time.Now().UTC().Truncate(time.Second)
 	b.now = b.at.Add(12 * time.Hour)
 	b.job = &Job{Store: s, Keep: 6 * time.Hour, Rows: 1000, Plan: b.plan, Now: func() time.Time { return b.now },

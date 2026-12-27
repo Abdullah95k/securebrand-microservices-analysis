@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,27 +34,37 @@ type BotRun struct {
 // Formulaic texts (contest entries, prayers, tags) never count as
 // repetition or coordination: thousands of people write the same "تم".
 // Authors are people (personKey): a Facebook writer known only by a code
-// is left out.
+// is left out. Of the comments that were read and have left, the comment
+// network has what is needed (audience_comments.read_flags): their time by
+// the hour, and no key of their own for a person known by their handle, whose
+// codes are then those stored (keys).
 var authorSignals = `
 WITH w AS MATERIALIZED (
-  SELECT * FROM (
-    SELECT c.platform, ` + personKey + ` AS author_key, c.author_key AS item_key, c.created_at, c.content_id, c.kind, c.source_id,
-         coalesce(c.thread_id, c.content_id) AS thread,
-         md5(lower(regexp_replace(btrim(c.text), '\s+', ' ', 'g'))) AS th,
-         (c.created_at AT TIME ZONE $3)::date AS day,
-         char_length(c.text) AS len,
-         coalesce(array_length(regexp_split_to_array(btrim(c.text), '\s+'), 1), 0) AS words,
-         coalesce(a.intent IN ('giveaway_entry', 'greeting_religious', 'tagging'), false) AS formulaic,
-         coalesce(a.spam OR a.intent = 'spam_ad' OR a.ad_type IS NOT NULL OR 'fraud_scam' = ANY(coalesce(a.legal, '{}')), false) AS spammy
+  SELECT x.*, (created_at AT TIME ZONE $3)::date AS day, extract(hour FROM created_at AT TIME ZONE $3)::int AS hour FROM (
+    SELECT c.platform, ` + personKey + ` AS author_key, c.author_key AS item_key, c.created_at, c.source_id,
+         ` + threadKey(`coalesce(c.thread_id, c.content_id)`) + ` AS thread,
+         CASE WHEN c.kind <> 'post' AND c.thread_id <> c.content_id THEN c.thread_id END AS post,
+         analysis.text_key(c.text) AS th, ` + isLong + ` AS long, ` + isSentence + ` AS sentence,
+         ` + isFormulaic + ` AS formulaic, ` + isSpammy + ` AS spammy, false AS with_post, false AS quick
     FROM analysis.content_items c ` + personJoin + `
     LEFT JOIN analysis.analyses a ON a.created_at = c.created_at AND a.content_id = c.content_id AND a.is_current
-    WHERE c.created_at >= $1 AND c.author_key IS NOT NULL AND NOT c.author_is_source AND c.text IS NOT NULL AND c.status <> 'redacted') x
+    WHERE c.created_at >= $1 AND c.author_key IS NOT NULL AND NOT c.author_is_source AND c.text IS NOT NULL AND c.status <> 'redacted'
+    UNION ALL
+    SELECT ` + platformOf("n.account_id") + `, convert_to(n.account_id, 'UTF8'),
+         CASE WHEN NOT starts_with(n.account_id, '` + handlePrefix + `') THEN convert_to(n.account_id, 'UTF8') END,
+         (e.day + make_interval(hours => e.read_flags & ` + strconv.Itoa(leftHour) + `)) AT TIME ZONE $3, o.account_id, e.read_thread, NULL,
+         e.read_text, ` + leftFlag(leftLong) + `, ` + leftFlag(leftSentence) + `, ` + leftFlag(leftFormulaic) + `, ` + leftFlag(leftSpammy) + `,
+         ` + leftFlag(leftPost) + `, ` + leftFlag(leftQuick) + `
+    FROM analysis.audience_comments e
+    JOIN analysis.account_numbers n ON n.num = e.commenter AND NOT starts_with(n.account_id, '` + codePrefix + `')
+    JOIN analysis.account_numbers o ON o.num = e.owner
+    WHERE e.read_text IS NOT NULL AND e.read_text <> analysis.text_key('') AND e.day >= ($1 AT TIME ZONE $3)::date) x
   WHERE author_key IS NOT NULL
 ),
 -- Coordination: the same substantial text from at least $4 authors on
 -- the same (Iraq) day. Long quotes repeated over weeks do not count.
 ct AS (
-  SELECT platform, th, day FROM w WHERE len >= 30 AND words >= 5 AND NOT formulaic
+  SELECT platform, th, day FROM w WHERE long AND NOT formulaic
   GROUP BY 1, 2, 3 HAVING count(DISTINCT author_key) >= $4),
 wc AS MATERIALIZED (
   SELECT w.*, (ct.th IS NOT NULL) AS coord FROM w LEFT JOIN ct USING (platform, th, day)),
@@ -70,34 +81,38 @@ base AS (
   SELECT platform, author_key, count(*) AS items,
          count(DISTINCT day) AS active_days,
          count(DISTINCT source_id) AS sources,
-         count(DISTINCT extract(hour FROM created_at AT TIME ZONE $3)) AS active_hours,
+         count(DISTINCT hour) AS active_hours,
          count(*) FILTER (WHERE spammy) AS spammy,
          count(*) FILTER (WHERE coord) AS coordinated,
          count(DISTINCT th) FILTER (WHERE coord) AS coordinated_texts,
          min(created_at) AS first_seen, max(created_at) AS last_seen,
-         array_agg(DISTINCT item_key) AS keys
+         array_agg(DISTINCT item_key) FILTER (WHERE item_key IS NOT NULL) AS keys, bool_or(item_key IS NULL) AS by_handle
   FROM aw GROUP BY 1, 2),
 hourly AS (
   SELECT platform, author_key, max(n) AS max_per_hour FROM (
-    SELECT platform, author_key, date_trunc('hour', created_at) AS h, count(*) AS n FROM aw GROUP BY 1, 2, 3) x
+    SELECT platform, author_key, count(*) AS n FROM aw GROUP BY 1, 2, day, hour) x
   GROUP BY 1, 2),
 rep AS (
   SELECT platform, author_key, sum(n) AS repeated FROM (
     SELECT platform, author_key, th, count(*) AS n, count(DISTINCT thread) AS threads
-    FROM aw WHERE len >= 15 AND NOT formulaic GROUP BY 1, 2, 3) x
+    FROM aw WHERE sentence AND NOT formulaic GROUP BY 1, 2, 3) x
   WHERE threads >= 3 GROUP BY 1, 2),
 fast AS (
-  SELECT aw.platform, aw.author_key, count(*) AS base,
-         count(*) FILTER (WHERE aw.created_at - ci.created_at BETWEEN interval '0' AND interval '60 seconds') AS fast
-  FROM aw JOIN analysis.content_index ci ON ci.content_id = aw.thread
-  WHERE aw.kind <> 'post' AND aw.thread <> aw.content_id GROUP BY 1, 2)
+  SELECT c.platform, c.author_key, count(*) AS base, count(*) FILTER (WHERE c.quick OR ` + isQuick + `) AS fast
+  FROM aw c LEFT JOIN analysis.content_index p ON p.content_id = c.post
+  WHERE c.with_post OR p.content_id IS NOT NULL GROUP BY 1, 2),
+codes AS (
+  SELECT convert_to('` + handlePrefix + `' || ` + handleHash("p.handle") + `, 'UTF8') AS author_key, array_agg(convert_to(p.account_id, 'UTF8')) AS keys
+  FROM analysis.accounts p WHERE p.account_id LIKE '` + codePrefix + `%' AND p.handle <> '' AND EXISTS (SELECT 1 FROM base WHERE by_handle)
+  GROUP BY 1)
 SELECT b.platform, b.author_key, b.items, b.active_days, coalesce(h.max_per_hour, 0), b.sources, b.active_hours,
        coalesce(r.repeated, 0), b.coordinated, coalesce(f.fast, 0), coalesce(f.base, 0), b.spammy,
-       b.first_seen, b.last_seen, b.coordinated_texts, b.keys
+       b.first_seen, b.last_seen, b.coordinated_texts, CASE WHEN b.by_handle THEN coalesce(k.keys, b.keys, '{}') ELSE b.keys END
 FROM base b
 LEFT JOIN hourly h USING (platform, author_key)
 LEFT JOIN rep r USING (platform, author_key)
-LEFT JOIN fast f USING (platform, author_key)`
+LEFT JOIN fast f USING (platform, author_key)
+LEFT JOIN codes k ON b.by_handle AND k.author_key = b.author_key`
 
 // AuthorSignals returns the behaviour of the authors active since since.
 func (s *Store) AuthorSignals(ctx context.Context, since time.Time, minItems, coordAuthors int) ([]core.AuthorSignals, error) {

@@ -125,6 +125,59 @@ func (d *DB) CommentTexts(ctx context.Context, ids []string, w Window, rows uint
 	return out, nil
 }
 
+// StoredReadings are the readings the platform's ClickHouse has of one post or
+// comment, audits aside.
+type StoredReadings struct{ keys []string }
+
+// NewStoredReading is an item with one reading.
+func NewStoredReading(version int64, inputHash []byte) StoredReadings {
+	return StoredReadings{keys: []string{readingKey(version, inputHash)}}
+}
+
+func readingKey(version int64, inputHash []byte) string {
+	return fmt.Sprintf("%d:%x", version, inputHash)
+}
+
+// Has says whether the reading of this input that was published as this version
+// is there.
+func (r StoredReadings) Has(version int64, inputHash []byte) bool {
+	return slices.Contains(r.keys, readingKey(version, inputHash))
+}
+
+// HasInput says whether any reading of this input is there.
+func (r StoredReadings) HasInput(inputHash []byte) bool {
+	return slices.ContainsFunc(r.keys, func(k string) bool { return strings.HasSuffix(k, fmt.Sprintf(":%x", inputHash)) })
+}
+
+// ReadingsByID gives the readings of the items among ids, by ID, that were made
+// in the window. Its limits are those of CommentsByID.
+func (d *DB) ReadingsByID(ctx context.Context, ids []string, w Window, rows uint64, read *atomic.Uint64) (map[string]StoredReadings, error) {
+	tab, codes, err := wantedIDs(ids)
+	if err != nil {
+		return nil, err
+	}
+	res, err := d.Conn.Query(d.Query(ctx, max(rows, 1), read, nil, tab), `SELECT id, groupUniqArray(concat(toString(version), ':', lower(input_hash)))
+		FROM item_analysis WHERE platform IN (?) AND id IN (SELECT id FROM wanted_ids) AND observed_at >= ? AND observed_at < ? AND purpose <> 'audit'
+		GROUP BY id`, codes, w.From, w.Until)
+	if err != nil {
+		return nil, tooMany("readings", err)
+	}
+	defer func() { _ = res.Close() }()
+	out := make(map[string]StoredReadings, len(ids))
+	for res.Next() {
+		var id string
+		var r StoredReadings
+		if err := res.Scan(&id, &r.keys); err != nil {
+			return nil, fmt.Errorf("clickhouse: readings: %w", err)
+		}
+		out[id] = r
+	}
+	if err := res.Err(); err != nil {
+		return nil, tooMany("readings", err)
+	}
+	return out, nil
+}
+
 // wantedIDs is the table of the IDs a query asks for, and their platforms by
 // the IDs' own code, as ClickHouse has them.
 func wantedIDs(ids []string) (tab *ext.Table, codes []string, err error) {
