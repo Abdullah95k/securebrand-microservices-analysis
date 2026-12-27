@@ -93,6 +93,8 @@ func main() {
 		err = trackedNamesCmd(args)
 	case "past-readings":
 		err = pastReadingsCmd(args)
+	case "comments":
+		err = commentsCmd(args)
 	case "help", "-h", "--help":
 		fmt.Println(usage)
 		return
@@ -105,7 +107,7 @@ func main() {
 	}
 }
 
-const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|tracked-names|past-readings|media-compare|speech-compare] [flags]
+const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|tracked-names|past-readings|comments|media-compare|speech-compare] [flags]
   run            run the service (--roles ingest,pipeline,media,relay,rollup; default all)
   migrate        apply the analysis migrations
   entities       import [--file f] | review [--min-seen n] | resolve --norm n --type t --action accept|merge|reject [--entity-id id] [--name n]
@@ -125,6 +127,8 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
                  | compare [--comments 400] [--posts 100] [--days 3] [--seed 1] [--max-usd 1]: how far readings differ when the
                  request lists the topic IDs less often (analysis.topics.schema_ids); paid calls, nothing stored; counts only
                  | rest [--days 21]: how many topics few texts carry (analysis.topics.rest would take them off the list); counts only
+  comments       stored [--sample 0.5]: what this database keeps about comments, how long after their text those set aside are
+                 still read, and its largest tables; over a sample of the pages (counts only, read-only)
   authors        list [--all] [--limit n] | mark --key hex --as bot|human|none --by name [--note why] [--platform facebook]
                  | log [--key hex] | score
   kafka-topics   create the analysis's own Kafka topics (content.*, analysis.*), never fbs's [--partitions-cap n] [--replicas n]

@@ -355,6 +355,8 @@ dialectTrain:
 # args are ["--comments", "400", "--posts", "100", "--max-usd", "1"].
 # topics-rest counts the topics of the list that few texts carry (the
 # runbook's "Topics that rest"); it reads our Postgres alone, args: [].
+# comments-stored counts what is kept about comments (the runbook's "What is
+# kept about comments"); our Postgres alone, args: [] or ["--sample", "0.5"].
 archiveReport:
   enabled: false
   run: "1"
