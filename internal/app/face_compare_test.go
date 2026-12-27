@@ -120,12 +120,43 @@ func TestCompareFaces(t *testing.T) {
 	if m := r.Models[0]; m.Model != faces.Embedder || m.AsLive < 0.999 || m.Groups.Groups != 6 {
 		t.Fatalf("today's model: %+v", m)
 	}
+	// A model left out isn't asked for, nor measured; what it has stays.
+	models = append(models, "third", "third+mirror")
+	c.Without = []string{"third"}
+	if _, r, err = a.CompareFaces(ctx, c); err != nil || asked.Load() != 6 || len(r.Models) != 2 {
+		t.Fatalf("without the third: %d asked for, %d measured (%v)", asked.Load(), len(r.Models), err)
+	}
+	c.Without = nil
+	models = models[:2]
 	// A server whose first model isn't today's is refused.
 	c.Wait = 0
 	models = slices.Clone(models)
 	slices.Reverse(models)
 	if _, _, err := a.CompareFaces(ctx, c); err == nil || !strings.Contains(err.Error(), "today's") {
 		t.Fatalf("another first model: %v", err)
+	}
+}
+
+func TestLeaveOut(t *testing.T) {
+	models := []string{"today", "today+mirror", "poor", "poor+mirror", "good"}
+	for _, c := range []struct {
+		without []string
+		want    string // the models left, or a word of the error
+	}{
+		{nil, "today today+mirror poor poor+mirror good"},
+		{[]string{"poor"}, "today today+mirror good"},
+		{[]string{"poor", "good"}, "today today+mirror"},
+		{[]string{"today"}, "today's"},
+		{[]string{"por"}, "no model"},
+		{[]string{"poor+mirror"}, "no model"},
+	} {
+		got, err := leaveOut(models, c.without)
+		if s := strings.Join(got, " "); s != c.want && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("without %v: %q (%v), want %q", c.without, s, err, c.want)
+		}
+	}
+	if len(models) != 5 || models[2] != "poor" {
+		t.Errorf("the server's list changed: %v", models)
 	}
 }
 

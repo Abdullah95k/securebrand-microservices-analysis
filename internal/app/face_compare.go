@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,7 +27,11 @@ type FaceCompare struct {
 	Pages int
 	// People are face numbers by person, picked by eye.
 	People [][]int64
-	Server *faces.Compare
+	// Without: models left out, each with its other forms ("+mirror"): one
+	// that finds next to nothing would keep the others from agreeing on
+	// which pairs are one person (store.CompareFaces).
+	Without []string
+	Server  *faces.Compare
 	// Crop reads a stored crop; errNoCrop when it is gone.
 	Crop func(ctx context.Context, key string) ([]byte, error)
 	// AtOnce is how many faces are asked for at the same time (at least 1).
@@ -66,6 +72,10 @@ func (a *App) CompareFaces(ctx context.Context, c FaceCompare) (store.FaceSample
 	}); err != nil {
 		return store.FaceSample{}, out, err
 	}
+	models, err := leaveOut(models, c.Without)
+	if err != nil {
+		return store.FaceSample{}, out, err
+	}
 	sample, err := a.Store.SampleFaces(ctx, c.Sample, faces.Embedder, c.Faces, c.Pages, c.People)
 	if err != nil {
 		return sample, out, err
@@ -97,6 +107,21 @@ func (a *App) CompareFaces(ctx context.Context, c FaceCompare) (store.FaceSample
 	m := a.Cfg.Analysis.Faces.Match
 	out, err = a.Store.CompareFaces(ctx, c.Sample, models, faceMatchParams(m))
 	return sample, out, err
+}
+
+// leaveOut is the server's models without those named, in every form. The
+// first is today's, which the others are measured against: it stays.
+func leaveOut(models, without []string) ([]string, error) {
+	name := func(model string) string { n, _, _ := strings.Cut(model, "+"); return n }
+	for _, w := range without {
+		if w == name(models[0]) {
+			return nil, fmt.Errorf("faces compare: today's model, %s, can't be left out", w)
+		}
+		if !slices.ContainsFunc(models, func(m string) bool { return name(m) == w }) {
+			return nil, fmt.Errorf("faces compare: no model %q to leave out; there are %s", w, strings.Join(models, ", "))
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(models), func(m string) bool { return slices.Contains(without, name(m)) }), nil
 }
 
 func (c FaceCompare) face(ctx context.Context, st *store.Store, f store.CompareCrop) error {

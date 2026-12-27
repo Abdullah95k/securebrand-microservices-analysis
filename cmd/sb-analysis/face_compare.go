@@ -28,6 +28,7 @@ func faceCompareCmd(args []string) error {
 	n := fs.Int("faces", 20_000, "faces in the sample, besides the pages' and the people's")
 	pages := fs.Int("pages", 600, "pages whose own pictures (at most 5 each, one face in each) are compared too; 0: none")
 	people := fs.String("people", "", "a file with one person a line: their face numbers, and no name")
+	without := fs.String("without", "", "models to leave out, with commas between, each with its +mirror form; vectors they have stay stored")
 	url := fs.String("url", "http://127.0.0.1:8080", "the comparison's server (deploy/faces/compare.py)")
 	atOnce := fs.Int("at-once", 1, "faces asked for at the same time: as many as the server has workers (FACES_WORKERS)")
 	wait := fs.Duration("wait", 2*time.Minute, "how long the server may take to start, or to come back")
@@ -55,7 +56,8 @@ func faceCompareCmd(args []string) error {
 			return err
 		}
 		sm, r, err := a.CompareFaces(ctx, app.FaceCompare{Sample: *sample, Faces: *n, Pages: *pages, People: who, AtOnce: *atOnce, Wait: *wait,
-			Server: &faces.Compare{URL: *url, HTTP: &http.Client{Timeout: time.Minute}}, Crop: app.BucketCrops(s3, bucket)})
+			Without: strings.FieldsFunc(*without, func(r rune) bool { return r == ',' || r == ' ' }),
+			Server:  &faces.Compare{URL: *url, HTTP: &http.Client{Timeout: time.Minute}}, Crop: app.BucketCrops(s3, bucket)})
 		if err != nil {
 			return err
 		}
