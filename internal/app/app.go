@@ -85,6 +85,7 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	st.PagesFirst = cfg.Analysis.Media.PagesFirst
 	st.CommentShare = cfg.Analysis.Comments.SampleShare
 	st.CommentTop = cfg.Analysis.Comments.AlwaysTop
+	st.ShortHolds = cfg.Analysis.Comments.ShortHolds
 	if n := cfg.Analysis.Names; n.Apply {
 		st.NamesLimit, st.NamesHeldDays = n.DailyLimit, n.HeldDays
 	}

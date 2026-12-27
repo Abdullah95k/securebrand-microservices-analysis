@@ -53,7 +53,7 @@ type namesTest struct {
 func newNames(t *testing.T, names ...string) *namesTest {
 	t.Helper()
 	x := &namesTest{T: t, s: testStore(t), ctx: context.Background()}
-	x.s.CommentShare, x.s.CommentTop, x.s.NamesLimit, x.s.NamesHeldDays = 0.10, 3, 20_000, 30
+	x.s.CommentShare, x.s.CommentTop, x.s.NamesLimit, x.s.NamesHeldDays, x.s.ShortHolds = 0.10, 3, 20_000, 30, true
 	// Noon, so an hour before and after are the same day.
 	x.now = x.s.DayStart(time.Now()).Add(12 * time.Hour)
 	x.set("e1", names...)

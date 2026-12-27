@@ -45,9 +45,14 @@ func queueRank(b *pgx.Batch, c core.CommentCounts) {
 // observed time) wins, and its post goes on the work list, in case its
 // counts already place it among the top. The same one sent again under
 // another post moves it (refilePosts). leftOut: it is in the sample, and
-// held for want of room in the queue.
-func queueHold(b *pgx.Batch, it *core.Item, leftOut bool) error {
+// held for want of room in the queue. short: its record is kept short
+// (shortHold), and one sent again with nothing new but the time it was seen
+// and its score (kept in comment_ranks) leaves its row as it is.
+func queueHold(b *pgx.Batch, it *core.Item, leftOut, short bool) error {
 	rec, err := json.Marshal(it)
+	if short {
+		rec, err = shortHold(it)
+	}
 	if err != nil {
 		return fmt.Errorf("hold %s: %w", it.ContentID, err)
 	}
@@ -59,10 +64,15 @@ func queueHold(b *pgx.Batch, it *core.Item, leftOut bool) error {
 				observed_at = EXCLUDED.observed_at, item = EXCLUDED.item, status = 'visible', updated_at = now(),
 				left_out = analysis.comment_holds.left_out OR EXCLUDED.left_out
 			WHERE (EXCLUDED.version, EXCLUDED.observed_at) > (analysis.comment_holds.version, analysis.comment_holds.observed_at)
+					AND NOT ($12 AND analysis.comment_holds.status = 'visible' AND EXCLUDED.created_at = analysis.comment_holds.created_at
+						AND EXCLUDED.post_id = analysis.comment_holds.post_id AND EXCLUDED.source_id = analysis.comment_holds.source_id
+						AND EXCLUDED.author_key IS NOT DISTINCT FROM analysis.comment_holds.author_key
+						AND (analysis.comment_holds.left_out OR NOT EXCLUDED.left_out)
+						AND EXCLUDED.item - 'Score' = analysis.comment_holds.item - 'Score')
 				OR $10 AND EXCLUDED.version = analysis.comment_holds.version AND EXCLUDED.post_id <> analysis.comment_holds.post_id
 			RETURNING post_id)
 		INSERT INTO analysis.comment_rank_todo (post_id) SELECT post_id FROM h ON CONFLICT (post_id) DO NOTHING`,
-		it.ContentID, it.CreatedAt, it.Platform, it.ThreadID, it.SourceID, nilIfEmptyBytes(it.AuthorKey), it.Version, it.ObservedAt, rec, !it.Misfiled(), leftOut)
+		it.ContentID, it.CreatedAt, it.Platform, it.ThreadID, it.SourceID, nilIfEmptyBytes(it.AuthorKey), it.Version, it.ObservedAt, rec, !it.Misfiled(), leftOut, short)
 	return nil
 }
 
@@ -172,7 +182,7 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 		if err != nil || len(ids) == 0 {
 			return err
 		}
-		rows, err = tx.Query(ctx, `SELECT r.content_id, h.item, i.content_id IS NOT NULL
+		rows, err = tx.Query(ctx, `SELECT r.content_id, `+heldItem+`, i.content_id IS NOT NULL
 			FROM unnest($1::text[]) AS p(post_id)
 			CROSS JOIN LATERAL (
 				-- A deleted comment, held or stored, takes no place.
@@ -199,12 +209,12 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 				raise = append(raise, id)
 				continue
 			}
-			var it core.Item
-			if err := json.Unmarshal(rec, &it); err != nil {
+			it, err := readHold(rec)
+			if err != nil {
 				return fmt.Errorf("held comment %s: %w", id, err)
 			}
 			it.ReadAs = core.ReadTop
-			held = append(held, &it)
+			held = append(held, it)
 		}
 		if err := rows.Err(); err != nil {
 			return err

@@ -52,6 +52,9 @@ type Store struct {
 	// comment in none of the groups read is held, unread, with its counts
 	// (0 = off: not stored, as before).
 	CommentTop int
+	// ShortHolds is analysis.comments.short_holds: a held comment's record
+	// is kept without its empty fields and those that are columns.
+	ShortHolds bool
 	// NamesLimit is analysis.tracked_names.daily_limit while its apply is
 	// on: how many comments a day may be read only because they hold a name
 	// the portal's organisations follow (D-112; 0: none). NamesHeldDays

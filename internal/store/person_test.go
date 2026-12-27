@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	contracts "github.com/abdullah95k/securebrand-contracts"
 	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
 
@@ -157,13 +155,7 @@ func TestDiscoveryCountsPeopleNotCodes(t *testing.T) {
 	held, heldNone := codeItem("5", "pfbidD", "SOME.ONE", "نص خامس", at), codeItem("6", "pfbidE", "", "نص سادس", at)
 	for _, it := range []*core.Item{held, heldNone} {
 		it.ThreadID, it.ParentID, it.ObservedAt = "fb:post:1", "fb:post:1", at
-		b := &pgx.Batch{}
-		if err := queueHold(b, it, false); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.DB.SendBatch(ctx, b).Close(); err != nil {
-			t.Fatal(err)
-		}
+		hold(t, s, it, false, true)
 	}
 	got := map[string]string{}
 	if err := s.ScanDiscoveryItems(ctx, at.Add(-time.Hour), at.Add(time.Hour), nil, func(it DiscoveryItem) error {

@@ -41,6 +41,7 @@ func TestCommentReading(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	s.CommentShare, s.CommentTop = 0.10, 3
+	s.ShortHolds = true
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	readPlan := func(it *core.Item) Plan {
 		p := plan(it)
