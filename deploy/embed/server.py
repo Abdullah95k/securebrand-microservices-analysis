@@ -1,6 +1,7 @@
-"""sb-analysis's vector server (D-154): BGE-M3 on CPU, its weights in 8 bits.
+"""sb-analysis's vector server (D-154): BGE-M3 on CPU, its weights in 8 bits,
+or another model by its settings.
 
-The model is BAAI's (MIT); convert.py makes the 8-bit file from the ONNX file
+BGE-M3 is BAAI's (MIT); convert.py makes the 8-bit file from the ONNX file
 BAAI publishes, and the image is built with it, pinned by SHA-256.
 
   POST /embed    {"inputs": ["<text>", ...]}: a list of vectors, one per
@@ -9,8 +10,15 @@ BAAI publishes, and the image is built with it, pinned by SHA-256.
                  so internal/embed's client asks either. A text longer than
                  EMBED_MAX_TOKENS is cut. With "encoding_format": "base64" a
                  vector is its 32-bit numbers, little-endian, in base64: half
-                 the bytes, and next to no work.
-  GET  /health
+                 the bytes, and next to no work. With "prompt_name": "query" the
+                 texts are searches, not texts to be kept: some models want
+                 other words in front of each (EMBED_QUERY_PREFIX).
+  GET  /health   the model's name, its values, and whether searches differ
+
+Another model: EMBED_NAME, EMBED_MODEL and EMBED_TOKENIZER (files),
+EMBED_POOLING (how a text's vector comes out of the model: "output", the
+file's own, by default; "cls", "mean" or "last" of its tokens),
+EMBED_PREFIX and EMBED_QUERY_PREFIX, EMBED_PAD_ID.
 
 One request is worked on at a time: its texts go through the model in groups
 of about the same length, EMBED_THREADS groups side by side with one thread
@@ -35,8 +43,11 @@ import numpy as np
 # loaded (its Privacy.md, "Disabling Telemetry").
 os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
-MODEL = "bge-m3-int8"
-DIMS = 1024
+NAME = os.environ.get("EMBED_NAME", "bge-m3-int8")
+POOLING = os.environ.get("EMBED_POOLING", "output")
+PREFIX = os.environ.get("EMBED_PREFIX", "")
+QUERY_PREFIX = os.environ.get("EMBED_QUERY_PREFIX", PREFIX)
+PAD_ID = int(os.environ.get("EMBED_PAD_ID", "1"))
 MAX_BYTES = int(os.environ.get("EMBED_MAX_BYTES", str(8 << 20)))
 MAX_TEXTS = int(os.environ.get("EMBED_MAX_TEXTS", "1024"))
 # The model takes 8,192, but the memory of one text grows with the square of
@@ -55,8 +66,9 @@ class BadRequest(Exception):
 
 
 def parse(body):
-    """The texts of a request, and whether the vectors go back in base64;
-    BadRequest says what is wrong, never a text."""
+    """The texts of a request, with the words the model wants in front, and
+    whether the vectors go back in base64; BadRequest says what is wrong,
+    never a text."""
     try:
         req = json.loads(body)
     except ValueError:
@@ -68,7 +80,10 @@ def parse(body):
         raise BadRequest("inputs: want a list of texts, none empty")
     if len(texts) > MAX_TEXTS:
         raise BadRequest(f"inputs: {len(texts)} texts, at most {MAX_TEXTS}")
-    return texts, req.get("encoding_format") == "base64"
+    if req.get("prompt_name") not in (None, "query"):
+        raise BadRequest('prompt_name: "query" or none')
+    prefix = QUERY_PREFIX if req.get("prompt_name") else PREFIX
+    return [prefix + t for t in texts], req.get("encoding_format") == "base64"
 
 
 def runs(lengths, run_tokens):
@@ -81,6 +96,30 @@ def runs(lengths, run_tokens):
         group.append(i)
     if group:
         out.append(group)
+    return out
+
+
+def pool(hidden, mask, how):
+    """Each text's vector out of its tokens' (the texts are filled up at the
+    end)."""
+    if how == "cls":
+        return hidden[:, 0]
+    if how == "last":
+        return hidden[np.arange(len(hidden)), mask.sum(axis=1) - 1]
+    if how == "mean":
+        return (hidden * mask[:, :, None]).sum(axis=1) / mask.sum(axis=1, keepdims=True)
+    raise ValueError(f"EMBED_POOLING: {how}")
+
+
+def nothing(inputs):
+    """No picture, no film and no sound, for a model that takes those too."""
+    out = {}
+    for i in inputs:
+        if i.name in ("input_ids", "attention_mask", "token_type_ids", "position_ids"):
+            continue
+        if i.type != "tensor(float)" or not i.name.endswith("_features") or not all(isinstance(n, int) for n in i.shape[1:]):
+            raise SystemExit(f"embed: the model wants {i.name}, which this server doesn't give")
+        out[i.name] = np.zeros((0, *i.shape[1:]), np.float32)
     return out
 
 
@@ -99,13 +138,23 @@ class Model:
         opts.inter_op_num_threads = 1
         self.pool = ThreadPoolExecutor(threads)
         self.session = ort.InferenceSession(model, opts, providers=["CPUExecutionProvider"])
+        self.inputs = {i.name for i in self.session.get_inputs()}
+        self.none = nothing(self.session.get_inputs())
+        outputs = [o.name for o in self.session.get_outputs()]
+        self.output = "sentence_embedding" if POOLING == "output" else next(o for o in outputs if o != "sentence_embedding")
+        if self.output not in outputs:
+            raise SystemExit(f"embed: the model gives {outputs}: set EMBED_POOLING")
+        self.dims = self.first(np.array([[0, 2]]), np.array([[1, 1]])).shape[1]
 
     def tokens(self, texts):
         return [e.ids for e in self.tokenizer.encode_batch(texts, padding=None, truncation=self.cut)]
 
     def first(self, ids, mask):
-        """The first token's vector of each text."""
-        return self.session.run(["sentence_embedding"], {"input_ids": ids, "attention_mask": mask})[0]
+        """Each text's vector, not yet of length 1."""
+        given = {"input_ids": ids, "attention_mask": mask, "token_type_ids": np.zeros_like(ids),
+                 "position_ids": np.tile(np.arange(ids.shape[1]), (len(ids), 1)), **self.none}
+        out = self.session.run([self.output], {k: v for k, v in given.items() if k in self.inputs})[0]
+        return out if POOLING == "output" else pool(out, mask, POOLING)
 
     def map(self, do, groups):
         """do for each group, as many side by side as there are threads."""
@@ -115,17 +164,17 @@ class Model:
 def embed(model, texts, run_tokens=None):
     """The texts' vectors, each of length 1."""
     ids = model.tokens(texts)
-    out = np.zeros((len(texts), DIMS), np.float32)
+    out = np.zeros((len(texts), model.dims), np.float32)
 
     def one(group):
         n = max(len(ids[i]) for i in group)
-        batch = np.ones((len(group), n), np.int64)  # 1 fills up (<pad>)
+        batch = np.full((len(group), n), PAD_ID, np.int64)
         mask = np.zeros((len(group), n), np.int64)
         for row, i in enumerate(group):
             batch[row, :len(ids[i])] = ids[i]
             mask[row, :len(ids[i])] = 1
         vecs = np.asarray(model.first(batch, mask), np.float32)
-        if vecs.shape != (len(group), DIMS):
+        if vecs.shape != (len(group), model.dims):
             raise RuntimeError(f"the model gave {vecs.shape}")
         norms = np.linalg.norm(vecs, axis=1, keepdims=True)
         if not np.all(np.isfinite(norms) & (norms > 0)):
@@ -168,7 +217,7 @@ def make_handler(model):
 
         def do_GET(self):
             if self.path == "/health":
-                self.send_json(200, {"status": "ok", "model": MODEL, "dims": DIMS})
+                self.send_json(200, {"status": "ok", "model": NAME, "dims": model.dims, "queries": QUERY_PREFIX != PREFIX})
             else:
                 self.fail(404, "not found")
 
@@ -207,7 +256,7 @@ def main():
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    print(f"embed: {MODEL} loaded, {threads} threads, port {srv.server_address[1]}", flush=True)
+    print(f"embed: {NAME} loaded, {threads} threads, port {srv.server_address[1]}", flush=True)
     srv.serve_forever()
 
 

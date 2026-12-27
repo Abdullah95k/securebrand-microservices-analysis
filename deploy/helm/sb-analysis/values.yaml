@@ -448,6 +448,25 @@ vectorsCheck:
   # Only measure how many of our texts the server takes in a second: no outside
   # model, no cost. Its own args: "--texts", "3000", "--batch", "512".
   speedOnly: false
+  # Leave the outside model out: no key, no cost. The others are then compared
+  # with the image's own model.
+  oursOnly: false
+  # Further models on the same texts, each with a server of its own in the pod.
+  # Its files come from the internet, each checked against its SHA-256, and
+  # model.onnx (the full one, not a ready-made small one) is put in 8 bits
+  # there; "convert: false" takes it as it is. env: what deploy/embed/server.py
+  # reads. For example:
+  #   - name: embeddinggemma-2-int8
+  #     files:
+  #       model.onnx: {url: https://huggingface.co/..., sha256: ...}
+  #       model.onnx_data: {url: https://huggingface.co/..., sha256: ...}
+  #       tokenizer.json: {url: https://huggingface.co/..., sha256: ...}
+  #     env: {EMBED_PAD_ID: "0", EMBED_PREFIX: "title: none | text: "}
+  others: []
+  modelsSize: 16Gi         # their files, on the machine's disk while it runs
+  fetchResources:
+    requests: {cpu: 100m, memory: 1Gi}
+    limits: {cpu: "4", memory: 8Gi}
   # For example "--questions", "1500", "--texts", "4000", "--max-usd", "0.5".
   args: []
   activeDeadlineSeconds: 10800

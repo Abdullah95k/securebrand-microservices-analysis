@@ -108,19 +108,20 @@ ENTRYPOINT ["/usr/bin/tini", "--", "/opt/faces/compare.sh"]
 # on the public Iraqi sets (27 Dec 2026; docs/design/text-vectors.md).
 FROM debian:13-slim AS embed-base
 RUN apt-get update \
- && apt-get install -y --no-install-recommends python3 python3-venv tini \
+ && apt-get install -y --no-install-recommends ca-certificates python3 python3-venv tini \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 65532 --create-home --home-dir /home/nonroot nonroot
 COPY deploy/embed/requirements.txt /opt/embed/requirements.txt
 RUN python3 -m venv /opt/embed/venv \
  && /opt/embed/venv/bin/pip install --no-cache-dir --disable-pip-version-check --no-deps -r /opt/embed/requirements.txt
+# What convert.py needs: below, and for another model in a check's Job.
+RUN /opt/embed/venv/bin/pip install --no-cache-dir --disable-pip-version-check --no-deps \
+    onnx==1.24.0 protobuf==7.37.1 ml_dtypes==0.7.0 typing_extensions==4.16.0 flatbuffers==26.12.11 packaging==26.4
 # onnxruntime sends usage events to Microsoft unless told not to (its
 # Privacy.md; server.py sets it too).
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp ORT_DISABLE_TELEMETRY=1
 
 FROM embed-base AS bge-m3
-RUN /opt/embed/venv/bin/pip install --no-cache-dir --disable-pip-version-check --no-deps \
-    onnx==1.24.0 protobuf==7.37.1 ml_dtypes==0.7.0 typing_extensions==4.16.0 flatbuffers==26.12.11 packaging==26.4
 ADD --checksum=sha256:f84251230831afb359ab26d9fd37d5936d4d9bb5d1d5410e66442f630f24435b \
     https://huggingface.co/BAAI/bge-m3/resolve/5617a9f61b028005a4858fdac845db406aefb181/onnx/model.onnx \
     /build/model.onnx
@@ -140,7 +141,7 @@ ADD --checksum=sha256:6710678b12670bc442b99edc952c4d996ae309a7020c1fa0096dd245c2
     https://huggingface.co/BAAI/bge-m3/resolve/5617a9f61b028005a4858fdac845db406aefb181/onnx/tokenizer.json \
     /models/tokenizer.json
 COPY --from=bge-m3 --chmod=0444 /build/bge-m3-int8.onnx /models/bge-m3-int8.onnx
-COPY deploy/embed/server.py deploy/embed/test_server.py /opt/embed/
+COPY deploy/embed/server.py deploy/embed/fetch.py deploy/embed/convert.py deploy/embed/test_server.py /opt/embed/
 WORKDIR /opt/embed
 USER 65532:65532
 EXPOSE 8080

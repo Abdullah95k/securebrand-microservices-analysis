@@ -7,6 +7,7 @@ import (
 	"hash/fnv"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -153,7 +154,7 @@ func TestVectorsCheck(t *testing.T) {
 		}
 	}
 
-	c := vectorCheck{questions: 30, texts: 40, url: ours.URL, provider: "openai", model: "text-embedding-3-large", maxUSD: 0.5, wait: time.Second}
+	c := vectorCheck{questions: 30, texts: 40, urls: urls{ours.URL}, values: lengths{1024, 512}, provider: "openai", model: "text-embedding-3-large", maxUSD: 0.5, wait: time.Second}
 	var b strings.Builder
 	if err := c.run(ctx, a, &b); err != nil {
 		t.Fatal(err)
@@ -196,14 +197,49 @@ func TestVectorsCheck(t *testing.T) {
 	if err := c.run(ctx, a, &b); err == nil || !strings.Contains(err.Error(), "budget") {
 		t.Errorf("no room in the day's budget: %v", err)
 	}
-	// The speed alone: our own server only, no key and no bill.
+	// Our own models alone, the second compared with the first: no key and no
+	// bill. The second is told which texts are searches, and gives fewer
+	// values than asked for.
 	delete(a.Cfg.Analysis.Providers, "openai")
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			_, _ = w.Write([]byte(`{"model": "second", "queries": true}`))
+			return
+		}
+		var in struct {
+			Inputs     []string
+			PromptName string `json:"prompt_name"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		var out [][]float32
+		for _, text := range in.Inputs {
+			v := wordVector(text, false)[:600]
+			if in.PromptName != "query" {
+				v[599] = 0.5
+			}
+			out = append(out, v)
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	}))
+	defer second.Close()
+	c.urls, c.oursOnly = urls{ours.URL, second.URL}, true
+	b.Reset()
+	if err := c.run(ctx, a, &b); err != nil {
+		t.Fatal(err)
+	}
+	out = b.String()
+	if !strings.Contains(out, "points more than our own") || !strings.Contains(out, "second, as searches, texts") || strings.Contains(out, "paid") ||
+		strings.Count(out, "+0.0 (+0.0 to +0.0)") != 6 || !regexp.MustCompile(`(?m)^comment, its post +\d+ +\d+ +600 +second +100\.0 +100\.0`).MatchString(out) {
+		t.Errorf("two models of our own:\n%s", out)
+	}
+
+	// The speed alone.
 	var sp strings.Builder
 	s := vectorSpeed{url: ours.URL, texts: 30, batch: 7, wait: time.Second}
 	if err := s.run(ctx, a, &sp); err != nil {
 		t.Fatal(err)
 	}
-	if out := sp.String(); !strings.Contains(out, "comments: 30 (") || !strings.Contains(out, "posts: 10 (") || strings.Count(out, "a second") != 4 {
+	if out := sp.String(); !strings.Contains(out, "comments: 30 (") || !strings.Contains(out, "posts: 10 (") || strings.Count(out, "a second") != 2 {
 		t.Errorf("the speed:\n%s", out)
 	}
 	for _, it := range items {

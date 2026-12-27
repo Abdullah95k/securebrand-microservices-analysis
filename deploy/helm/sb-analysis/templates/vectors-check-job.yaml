@@ -2,11 +2,33 @@
 {{- /* Our own vector model against the outside one on our own texts (D-154):
 "sb-analysis vectors check", with the vector server (deploy/embed) beside it in
 the pod, which ends with the Job. It pays the outside model for a sample
-(--max-usd, and the day's budget), keeps no vector and logs counts only, never
+(--max-usd, and the day's budget; nothing with oursOnly), keeps no vector and logs counts only, never
 a text or an ID. Each run is a reviewed change that sets vectorsCheck.run to a
 new value: the Job's name, so a finished Job is never changed. Old Jobs are
 kept, not pruned (their logs hold the counts, also in Loki). */}}
 {{- $c := .Values.vectorsCheck }}
+{{- if and $c.speedOnly (or $c.oursOnly $c.others) }}
+{{- fail "vectorsCheck.speedOnly measures the image's own model only: with others, oursOnly prints the speed of each" }}
+{{- end }}
+{{- $image := printf "%s:%s" (required "vectorsCheck.image.repository: the build of the target analysis-embed" $c.image.repository) ($c.image.tag | default .Chart.AppVersion) }}
+{{- $command := list "vectors" (ternary "speed" "check" $c.speedOnly) "--url" "http://localhost:8080" }}
+{{- range $i, $m := $c.others }}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9.-]*$" (toString $m.name)) }}
+{{- fail (printf "vectorsCheck.others[%d].name: small letters, digits, dots and dashes" $i) }}
+{{- end }}
+{{- range $file := list "model.onnx" "tokenizer.json" }}
+{{- if not (hasKey (default dict $m.files) $file) }}
+{{- fail (printf "vectorsCheck.others %s: files needs %s" $m.name $file) }}
+{{- end }}
+{{- end }}
+{{- range $file, $f := $m.files }}
+{{- if not (and (hasPrefix "https://" (toString $f.url)) (regexMatch "^[0-9a-f]{64}$" (toString $f.sha256))) }}
+{{- fail (printf "vectorsCheck.others %s: %s needs its url (https) and its sha256" $m.name $file) }}
+{{- end }}
+{{- end }}
+{{- $command = concat $command (list "--url" (printf "http://localhost:%d" (add 8081 $i))) }}
+{{- end }}
+{{- if $c.oursOnly }}{{ $command = append $command "--ours-only" }}{{ end }}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -32,10 +54,32 @@ spec:
       {{- end }}
       securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
       initContainers:
+        {{- range $m := $c.others }}
+        # The model's files, each checked against its SHA-256, then in 8 bits.
+        - name: fetch-{{ $m.name | replace "." "-" }}
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ $c.image.pullPolicy }}
+          command: ["/opt/embed/venv/bin/python", "/opt/embed/fetch.py"]
+          args:
+            {{- if ne (toString $m.convert) "false" }}
+            - --convert
+            {{- end }}
+            - /models/{{ $m.name }}
+            {{- range $file, $f := $m.files }}
+            - {{ $file | quote }}
+            - {{ $f.url | quote }}
+            - {{ $f.sha256 | quote }}
+            {{- end }}
+          resources: {{- toYaml $c.fetchResources | nindent 12 }}
+          securityContext: {{- toYaml $.Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: models, mountPath: /models}
+        {{- end }}
         # restartPolicy Always: it runs beside the command, which starts once
         # it answers, and is stopped when the command ends.
         - name: embed
-          image: "{{ required "vectorsCheck.image.repository: the build of the target analysis-embed" $c.image.repository }}:{{ $c.image.tag | default .Chart.AppVersion }}"
+          image: {{ $image | quote }}
           imagePullPolicy: {{ $c.image.pullPolicy }}
           restartPolicy: Always
           env:
@@ -48,11 +92,35 @@ spec:
           securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
+        {{- range $i, $m := $c.others }}
+        - name: embed-{{ $m.name | replace "." "-" }}
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ $c.image.pullPolicy }}
+          restartPolicy: Always
+          env:
+            - {name: EMBED_THREADS, value: {{ $c.server.threads | quote }}}
+            - {name: EMBED_PORT, value: {{ add 8081 $i | quote }}}
+            - {name: EMBED_NAME, value: {{ $m.name | quote }}}
+            - {name: EMBED_MODEL, value: "/models/{{ $m.name }}/{{ ternary "model.onnx" "model-int8.onnx" (eq (toString $m.convert) "false") }}"}
+            - {name: EMBED_TOKENIZER, value: "/models/{{ $m.name }}/tokenizer.json"}
+            {{- range $k, $v := $m.env }}
+            - {name: {{ $k }}, value: {{ $v | quote }}}
+            {{- end }}
+          startupProbe:
+            httpGet: {path: /health, port: {{ add 8081 $i }}}
+            periodSeconds: 2
+            failureThreshold: 150
+          resources: {{- toYaml $c.server.resources | nindent 12 }}
+          securityContext: {{- toYaml $.Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: models, mountPath: /models, readOnly: true}
+        {{- end }}
       containers:
         - name: vectors-check
           image: {{ include "sba.image" (dict "root" .) | quote }}
           imagePullPolicy: {{ include "sba.pullPolicy" (dict "root" .) }}
-          args: {{- toJson (concat (list "vectors" (ternary "speed" "check" $c.speedOnly) "--url" "http://localhost:8080") $c.args) | nindent 12 }}
+          args: {{- toJson (concat $command $c.args) | nindent 12 }}
           env: {{- include "sba.env" . | nindent 12 }}
           {{- if .Values.secretEnv.existingSecret }}
           envFrom:
@@ -63,4 +131,8 @@ spec:
           securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
           volumeMounts: {{- include "sba.volumeMounts" . | nindent 12 }}
       volumes: {{- include "sba.volumesFor" (dict "root" . "configMap" (printf "%s-config" (include "sba.fullname" .))) | nindent 8 }}
+        {{- if $c.others }}
+        - name: models
+          emptyDir: {sizeLimit: {{ $c.modelsSize }}}
+        {{- end }}
 {{- end }}
