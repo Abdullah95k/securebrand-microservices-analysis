@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 27 December 2026, 14:45 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 27 December 2026, 15:10 (Iraq time).*
 
 ## Where it stands
 
@@ -36,7 +36,7 @@
 - Nothing on the shared server (201.79.36.209) without the owner's approval.
 - ~~What goes to an AI provider doesn't change: phone numbers, e-mails and author names never leave (D-010).~~ Replaced by the owner's D-094 (20 Dec): names, phone numbers and e-mails may go to the AI providers; the platform turns `privacy.mask_pii` and `privacy.mask_tagged_users` off in production (config only).
 - ~~Erasure stays as it is (it records, deletes nothing); don't remove it, and don't apply it without the owner's written order.~~ Replaced by the owner's D-098 (20 Dec): personal data is erased from `lifecycle.erasure.v1` requests, keeping the content under a replacement ID; the master switches `analysis.erasure.mode` to `apply` after E2. `fb.erasure.v1` is recorded only, never applied.
-- Every analysis result is kept, every version.
+- Every analysis result is kept, every version. For comments, since the owner's yes of 27 Dec: in ClickHouse. Here comments, their readings and the old list of set-aside comments may be deleted once ClickHouse is proven to have them, with a check before each deletion ([design](design/comments-kept.md)). Posts stay.
 - Keep this document current.
 
 ## Open decisions (owner or master)
@@ -1504,7 +1504,11 @@
   - **When:** from 29 December, when the master switches it on (the owner's D-150: nothing about the disk before). Rewriting what is stored already needs the owner's yes, and no job for it is built.
   - **Not built:** leaving comments without a like out of the ranking index. A post that gets another ID finds its comments by the same index, so it would need a second one, to save at most about 1.5 GB.
 - **27 Dec, 14:24 Iraq time: the AI database is to keep only what is waiting** (the owner's words, through the master). A comment that doesn't go to the AI is deleted here once ClickHouse has it, one that does after the AI is done; it must hold up to reading all comments. **Nothing is deleted before the owner's own yes in this session.**
-  - **The design** was sent at about 14:40 and is in [`docs/design/comments-kept.md`](design/comments-kept.md): about 79 GB at 10 % of the comments and 155 at 100 %, instead of 37 GB more every day. At 100 % the AI's price is the limit, not the disk.
-  - **Asked of the platform:** a ClickHouse login for the live pods with a higher row limit, the network rule, a daily copy of two tables instead of a weekly one, and the free disk.
-  - **For the owner:** the embeddings cost $10 and 7 to 8 GB a day, and nothing reads them yet. Our advice is to stop making them for comments.
-  - **First step** (in review; no migration): a count that only reads, `sb-analysis comments stored` ([runbook](runbooks/analysis.md)).
+  - **The owner's yes came at about 15:05** (in this session): comments, their readings and the old list may be deleted here once ClickHouse is proven to have them, each after a check. A missing vector doesn't hold a deletion up, and the size must not depend on how many comments are read. Nothing is deleted yet: the first deletion comes after the pilot has started (about 7 January) and after the daily copy has been read back.
+  - **The design** ([`docs/design/comments-kept.md`](design/comments-kept.md)) was changed for that: about 80 GB at 10 % of the comments and about 88 at 100 %, instead of 37 GB more every day (calculated, not measured). At 100 % the AI's price is the limit, not the disk.
+  - **Agreed with the platform** (14:49): a ClickHouse login of their own for the live pods and the network rule about 29 December; a daily copy of the two tables, read back once, before any reading or the old list is deleted. 1,225 GB of disk are free, so nothing has to come earlier.
+  - **First step** (#212, merged 14:53 as `2c1d0ad`; no migration): a count that only reads, `sb-analysis comments stored` ([runbook](runbooks/analysis.md)). Its first figures came at 14:57: on TikTok, Facebook and Instagram no comment set aside was read more than an hour after its text came, on YouTube 20 of 997 after 6 hours. So the text stays 6 hours, and the ranking keeps each post's best 100 (26 % of its rows). The count is repeated on 29 December.
+  - **Second step** (in review; no migration): `sb-analysis comments archived` looks a sample of set-aside comments up in ClickHouse by ID and compares the texts. It changes nothing; the deletions will use the same lookup as their proof.
+- **27 Dec, 15:02 Iraq time: vectors for everything** (the owner, against our advice of posts only): posts, comments, and the text the AI makes from images and videos. The switch for posts only (#213) was closed without merging; nothing of it is in use.
+  - **The design:** [`docs/design/text-vectors.md`](design/text-vectors.md). Texts come from ClickHouse, the same text is paid once, at half price through OpenAI's batch API, and the vectors live in ClickHouse. By the platform's estimate that is about $60 to $75 once and $6 to $8 a day with today's model.
+  - **Not measured yet:** today's model on Iraqi text. A small paid test comes before anything big; it waits for the owner's yes through the platform session.
