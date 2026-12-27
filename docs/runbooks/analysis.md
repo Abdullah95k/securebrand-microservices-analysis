@@ -751,7 +751,7 @@ Since the owner's D-094 (20 Dec 2026), the vectors can come from OpenAI's embedd
 
 ### Vectors: our own model (D-154)
 
-The owner chose our own model on 27 Dec 2026: BGE-M3 in 8 bits on our own server, for every text, if a last check with our own texts confirms it. Design and figures: [`text-vectors.md`](../design/text-vectors.md). Built so far: the server's image and the check. Nothing live uses either.
+The owner chose our own model on 27 Dec 2026: BGE-M3 in 8 bits on our own server, for every text, if a last check with our own texts confirms it. The check ran on 27 Dec: [result](../design/text-vectors.md#the-checks-result). That evening the owner asked for a better and faster model, so the choice is open again. Design and figures: [`text-vectors.md`](../design/text-vectors.md). Built so far: the server's image, the check, and a measurement of the speed alone. Nothing live uses either.
 
 - **The server's image:** `deploy/docker/Dockerfile --target analysis-embed`. The build downloads 2.3 GB from Hugging Face, needs about 6.5 GB of memory for a minute, and stops unless the 8-bit file it makes is the one that was measured (SHA-256). The model is inside the image, so a start downloads nothing. It sets `ORT_DISABLE_TELEMETRY=1`: without it, onnxruntime sends usage events to Microsoft.
 - **The check:** the chart's `vectorsCheck` (off), a Job that runs `sb-analysis vectors check` with that server beside it. It ends by itself.
@@ -761,6 +761,9 @@ The owner chose our own model on 27 Dec 2026: BGE-M3 in 8 bits on our own server
   - **Our server is asked first.** If it doesn't answer, nothing is paid. A run that fails isn't repeated by itself.
   - **It prints counts only,** no text and no ID: the texts in each set, our server's texts a second by length, and for each set, at 1,024 and at 512 values, how often the right text comes first and in the first 10 with each model.
   - **How to read it:** the last column says by how many points our model puts the right text first more often (minus: less often), with the range that could have with other texts. A range that includes 0 shows no difference. Look at the text in a picture and at the halves first; comments often say nothing about their post, so both models find few of them.
+- **The speed alone** (`vectorsCheck.speedOnly: true`, with a new `run` and an image of the target `analysis-embed` built from the same commit as the service): `sb-analysis vectors speed` sends up to 3,000 stored comments and 1,000 posts to our own server and prints how many it took in a second. No outside model, no key, no cost, a few minutes.
+  - **Other thread counts:** `vectorsCheck.server.threads` and `vectorsCheck.server.resources.limits.cpu` go together (`8` and `"8"`). The memory limit of 3 GiB is enough for both.
+  - **Clear `args`** if they are still those of the check. Its own are `--texts` and `--batch` (texts a request, 512; at most 1,024).
 - **Back to off:** set `vectorsCheck.enabled: false` once the log is read. The finished Job stays (it isn't pruned).
 
 ## Faces (REQ-028)

@@ -7,18 +7,26 @@ BAAI publishes, and the image is built with it, pinned by SHA-256.
                  text, in order, each of length 1 (cosine similarity is a dot
                  product). The form of Hugging Face's text-embeddings-inference,
                  so internal/embed's client asks either. A text longer than
-                 EMBED_MAX_TOKENS is cut.
+                 EMBED_MAX_TOKENS is cut. With "encoding_format": "base64" a
+                 vector is its 32-bit numbers, little-endian, in base64: half
+                 the bytes, and next to no work.
   GET  /health
 
-One request is worked on at a time, with EMBED_THREADS threads: more at once
-would only share them. Nothing is stored and nothing about a text is logged.
+One request is worked on at a time: its texts go through the model in groups
+of about the same length, EMBED_THREADS groups side by side with one thread
+each. That takes 2 to 3 times as many texts in a second as one group with all
+the threads (27 Dec 2026, docs/design/text-vectors.md). So a caller sends many
+texts at once, sorted by length when it has more than one request's worth.
+Nothing is stored and nothing about a text is logged.
 """
 
+import base64
 import json
 import os
 import signal
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
@@ -30,14 +38,16 @@ os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 MODEL = "bge-m3-int8"
 DIMS = 1024
 MAX_BYTES = int(os.environ.get("EMBED_MAX_BYTES", str(8 << 20)))
-MAX_TEXTS = int(os.environ.get("EMBED_MAX_TEXTS", "256"))
+MAX_TEXTS = int(os.environ.get("EMBED_MAX_TEXTS", "1024"))
 # The model takes 8,192, but the memory of one text grows with the square of
-# its tokens. 2,048 are about 3,000 Arabic letters.
-MAX_TOKENS = int(os.environ.get("EMBED_MAX_TOKENS", "2048"))
+# its tokens, and EMBED_THREADS of them run side by side: with 2,048 the server
+# took 4.2 GB with 4 threads and 6.3 GB with 8. 1,024 are about 3,200 Arabic
+# letters; long texts come in pieces of about 1,500.
+MAX_TOKENS = int(os.environ.get("EMBED_MAX_TOKENS", "1024"))
 # Texts of about the same length run together, up to this many tokens with
-# what fills the shorter ones up. More at once is slower: 4,096 took about 40%
-# longer on short texts (27 Dec 2026).
-RUN_TOKENS = int(os.environ.get("EMBED_RUN_TOKENS", "1024"))
+# what fills the shorter ones up. More at once is slower, and so is less
+# (27 Dec 2026).
+RUN_TOKENS = int(os.environ.get("EMBED_RUN_TOKENS", "256"))
 
 
 class BadRequest(Exception):
@@ -45,7 +55,8 @@ class BadRequest(Exception):
 
 
 def parse(body):
-    """The texts of a request; BadRequest says what is wrong, never a text."""
+    """The texts of a request, and whether the vectors go back in base64;
+    BadRequest says what is wrong, never a text."""
     try:
         req = json.loads(body)
     except ValueError:
@@ -57,7 +68,7 @@ def parse(body):
         raise BadRequest("inputs: want a list of texts, none empty")
     if len(texts) > MAX_TEXTS:
         raise BadRequest(f"inputs: {len(texts)} texts, at most {MAX_TEXTS}")
-    return texts
+    return texts, req.get("encoding_format") == "base64"
 
 
 def runs(lengths, run_tokens):
@@ -84,10 +95,9 @@ class Model:
         self.tokenizer = tokenizers.Tokenizer.from_file(tokenizer).compile()
         self.cut = tokenizers.Truncation(MAX_TOKENS)
         opts = ort.SessionOptions()
-        opts.intra_op_num_threads = threads
+        opts.intra_op_num_threads = 1
         opts.inter_op_num_threads = 1
-        # Idle threads sleep: the server shares its machine.
-        opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        self.pool = ThreadPoolExecutor(threads)
         self.session = ort.InferenceSession(model, opts, providers=["CPUExecutionProvider"])
 
     def tokens(self, texts):
@@ -97,12 +107,17 @@ class Model:
         """The first token's vector of each text."""
         return self.session.run(["sentence_embedding"], {"input_ids": ids, "attention_mask": mask})[0]
 
+    def map(self, do, groups):
+        """do for each group, as many side by side as there are threads."""
+        return self.pool.map(do, groups)
+
 
 def embed(model, texts, run_tokens=None):
     """The texts' vectors, each of length 1."""
     ids = model.tokens(texts)
     out = np.zeros((len(texts), DIMS), np.float32)
-    for group in runs([len(t) for t in ids], run_tokens or RUN_TOKENS):
+
+    def one(group):
         n = max(len(ids[i]) for i in group)
         batch = np.ones((len(group), n), np.int64)  # 1 fills up (<pad>)
         mask = np.zeros((len(group), n), np.int64)
@@ -116,7 +131,17 @@ def embed(model, texts, run_tokens=None):
         if not np.all(np.isfinite(norms) & (norms > 0)):
             raise RuntimeError("the model gave a vector without a direction")
         out[group] = vecs / norms
+
+    # The longest first, so that no thread is left with one at the end.
+    for _ in model.map(one, runs([len(t) for t in ids], run_tokens or RUN_TOKENS)[::-1]):
+        pass
     return out
+
+
+def answer(vecs, as_base64):
+    if as_base64:
+        return [base64.b64encode(v.tobytes()).decode() for v in vecs.astype("<f4")]
+    return [[round(float(x), 6) for x in v] for v in vecs]
 
 
 def make_handler(model):
@@ -156,7 +181,7 @@ def make_handler(model):
             if int(length) > MAX_BYTES:
                 return self.fail(413, f"larger than {MAX_BYTES} bytes")
             try:
-                texts = parse(self.rfile.read(int(length)))
+                texts, as_base64 = parse(self.rfile.read(int(length)))
             except BadRequest as e:
                 return self.fail(400, str(e))
             try:
@@ -165,7 +190,7 @@ def make_handler(model):
             except Exception as e:  # noqa: BLE001 - the caller tries again
                 print(f"embed: {type(e).__name__}", file=sys.stderr, flush=True)
                 return self.fail(500, "no vectors")
-            self.send_json(200, [[round(float(x), 6) for x in v] for v in vecs])
+            self.send_json(200, answer(vecs, as_base64))
 
     return Handler
 

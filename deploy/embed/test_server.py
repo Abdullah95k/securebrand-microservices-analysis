@@ -3,6 +3,7 @@
   python3 -m unittest test_server
 """
 
+import base64
 import http.client
 import json
 import os
@@ -26,6 +27,8 @@ class Stand:
 
     def tokens(self, texts):
         return [[0] + [ord(c) for c in t][:server.MAX_TOKENS - 2] + [2] for t in texts]
+
+    map = staticmethod(map)
 
     def first(self, ids, mask):
         self.shapes.append(ids.shape)
@@ -63,7 +66,7 @@ class EmbedTest(unittest.TestCase):
         np.testing.assert_allclose(np.linalg.norm(vecs, axis=1), 1, rtol=1e-5)
         for t, v in zip(texts, vecs):
             self.assertAlmostEqual(v[1] / v[0], ord(t[0]) / (len(t) + 2), places=3)
-        self.assertEqual(m.shapes, [(2, 22), (1, 52), (1, 52)])
+        self.assertEqual(m.shapes, [(1, 52), (1, 52), (2, 22)])
 
     def test_no_direction(self):
         m = Stand()
@@ -96,6 +99,13 @@ class HTTPTest(unittest.TestCase):
         self.assertEqual((status, len(vecs), len(vecs[0])), (200, 2, server.DIMS))
         self.assertAlmostEqual(vecs[1][1] / vecs[1][0], ord("b") / 3, places=2)
         self.assertEqual(self.ask("POST", "/embed", json.dumps({"inputs": "b"}))[1], [vecs[1]])
+
+    def test_base64(self):
+        status, vecs = self.ask("POST", "/embed", json.dumps({"inputs": ["سلام", "b"], "encoding_format": "base64"}))
+        self.assertEqual((status, len(vecs)), (200, 2))
+        v = np.frombuffer(base64.b64decode(vecs[1]), "<f4")
+        self.assertEqual(len(v), server.DIMS)
+        self.assertAlmostEqual(v[1] / v[0], ord("b") / 3, places=2)
 
     def test_health(self):
         self.assertEqual(self.ask("GET", "/health"), (200, {"status": "ok", "model": server.MODEL, "dims": server.DIMS}))

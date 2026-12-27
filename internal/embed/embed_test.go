@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -58,6 +59,30 @@ func TestClientCallsEmbed(t *testing.T) {
 	}
 	if _, _, err := c.Embed(context.Background(), []string{"a", "b", "c"}); err == nil || !strings.Contains(err.Error(), "status 429") {
 		t.Fatalf("error status: %v", err)
+	}
+}
+
+// TestClientBytes: our own server answers in base64, as asked; a vector cut
+// off in the middle of a number is refused.
+func TestClientBytes(t *testing.T) {
+	answer := `["AACAPwAAAL8=", "AAAAAAAAgD8="]` // 1, -0.5 and 0, 1
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var got map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		if got["encoding_format"] != "base64" {
+			t.Errorf("request %v, want base64", got)
+		}
+		_, _ = w.Write([]byte(answer))
+	}))
+	defer srv.Close()
+	c := &embed.Client{URL: srv.URL}
+	v, _, err := c.Embed(context.Background(), []string{"a", "b"})
+	if want := [][]float32{{1, -0.5}, {0, 1}}; err != nil || !reflect.DeepEqual(v, want) {
+		t.Fatalf("%v %v, want %v", v, err, want)
+	}
+	answer = `["AACAPwAAAL8=", "AAAA"]`
+	if _, _, err := c.Embed(context.Background(), []string{"a", "b"}); err == nil {
+		t.Fatal("a vector of 3 bytes is taken")
 	}
 }
 

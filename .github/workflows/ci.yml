@@ -347,6 +347,10 @@ jobs:
           grep -q 'image: "example/embed:' /tmp/vc.yaml
           grep -q '\["vectors","check","--url","http://localhost:8080"\]' /tmp/vc.yaml
           ! helm template sba $c --set vectorsCheck.enabled=true 2> /dev/null || exit 1
+          # Its speed alone: our own server only, nothing paid.
+          helm template sba $c --set vectorsCheck.enabled=true,vectorsCheck.run=3,vectorsCheck.image.repository=example/embed,vectorsCheck.speedOnly=true,vectorsCheck.server.threads=8 > /tmp/vs.yaml
+          grep -q '\["vectors","speed","--url","http://localhost:8080"\]' /tmp/vs.yaml
+          grep -q 'name: EMBED_THREADS, value: "8"' /tmp/vs.yaml
           # The face models' comparison Job (D-133): off by default; on,
           # named by its run, kept, its own image, the people's list only
           # when a Secret is named.

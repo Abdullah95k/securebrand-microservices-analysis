@@ -47,12 +47,23 @@ type vectorCheck struct {
 	wait             time.Duration
 }
 
-// vectorsCmd runs "vectors check". It pays the outside model for the texts of
-// the sample, inside the day's budget; it keeps no vector and prints counts
+// vectorsCmd runs "vectors check", which pays the outside model for the texts
+// of the sample, inside the day's budget, or "vectors speed", which asks our
+// own server only and costs nothing. Both keep no vector and print counts
 // only.
 func vectorsCmd(args []string) error {
+	if len(args) > 0 && args[0] == "speed" {
+		fs := flag.NewFlagSet("vectors speed", flag.ExitOnError)
+		var c vectorSpeed
+		fs.StringVar(&c.url, "url", "", "our own vector server")
+		fs.IntVar(&c.texts, "texts", 3000, "comments to send, and a third as many posts")
+		fs.IntVar(&c.batch, "batch", 512, "texts in a request")
+		fs.DurationVar(&c.wait, "wait", 10*time.Minute, "wait so long for the server to start")
+		return withApp("vectors", args[1:], fs, func(ctx context.Context, a *app.App) error { return c.run(ctx, a, os.Stdout) })
+	}
 	if len(args) == 0 || args[0] != "check" {
-		return errors.New("usage: sb-analysis vectors check --url http://localhost:8080 [--questions 1500] [--texts 4000] [--max-usd 0.5]")
+		return errors.New("usage: sb-analysis vectors check --url http://localhost:8080 [--questions 1500] [--texts 4000] [--max-usd 0.5]\n" +
+			"       sb-analysis vectors speed --url http://localhost:8080 [--texts 3000] [--batch 512]")
 	}
 	fs := flag.NewFlagSet("vectors check", flag.ExitOnError)
 	var c vectorCheck
@@ -162,6 +173,74 @@ func (c *vectorCheck) run(ctx context.Context, a *app.App, w io.Writer) error {
 	}
 	_, _ = fmt.Fprintf(w, "%s: $%.3f paid\n\n", c.model, paid)
 	return compareVectors(w, sets, vecs, c.model)
+}
+
+// vectorSpeed is "vectors speed": how many of our texts our own server takes
+// in a second. It costs nothing.
+type vectorSpeed struct {
+	url          string
+	texts, batch int
+	wait         time.Duration
+}
+
+// run sends stored comments and posts as they come, short ones too, each text
+// once.
+func (c *vectorSpeed) run(ctx context.Context, a *app.App, w io.Writer) error {
+	if c.url == "" || c.texts < 1 || c.batch < 1 {
+		return errors.New("--url is needed, and --texts and --batch above 0")
+	}
+	items, err := a.Store.SampleItems(ctx, 20*c.texts, 2)
+	if err != nil {
+		return err
+	}
+	var comments, posts []string
+	seen := map[string]bool{}
+	for _, it := range items {
+		t := textnorm.Truncate(a.Pipeline.Outbound(it.Text, it.Spans, 0), vectorCut)
+		if n := textnorm.Normalize(t); seen[n] || !strings.ContainsFunc(t, unicode.IsLetter) {
+			continue
+		} else {
+			seen[n] = true
+		}
+		if it.Kind == core.KindPost {
+			if len(posts) < max(1, c.texts/3) {
+				posts = append(posts, t)
+			}
+		} else if len(comments) < c.texts {
+			comments = append(comments, t)
+		}
+	}
+	if err := waitHealthy(ctx, c.url, c.wait); err != nil {
+		return err
+	}
+	ours := &embed.Client{URL: c.url, HTTP: &http.Client{Timeout: 5 * time.Minute}}
+	return errors.Join(c.measure(ctx, w, ours, "comments", comments), c.measure(ctx, w, ours, "posts", posts))
+}
+
+// measure sends the texts and prints how fast they went.
+func (c *vectorSpeed) measure(ctx context.Context, w io.Writer, ours *embed.Client, name string, texts []string) error {
+	if len(texts) == 0 {
+		_, err := fmt.Fprintf(w, "%s: none stored\n", name)
+		return err
+	}
+	letters := 0
+	for _, t := range texts {
+		letters += utf8.RuneCountInString(t)
+	}
+	// By length, as the job sends a page of them: texts of one length go
+	// through the model together.
+	slices.SortFunc(texts, func(a, b string) int { return len(a) - len(b) })
+	start := time.Now()
+	if err := eachBatch(ctx, texts, c.batch, func(ts []string) error {
+		_, _, err := ours.Embed(ctx, ts)
+		return err
+	}); err != nil {
+		return fmt.Errorf("%s: our own server: %w", name, err)
+	}
+	took := time.Since(start).Seconds()
+	_, err := fmt.Fprintf(w, "%s: %d (%d letters each on average), %d a request: %.1f a second, %.0f letters a second\n",
+		name, len(texts), letters/len(texts), c.batch, float64(len(texts))/took, float64(letters)/took)
+	return err
 }
 
 // compareVectors prints how often each model puts the right text first.
