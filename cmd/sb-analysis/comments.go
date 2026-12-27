@@ -20,11 +20,16 @@ var (
 	storedPlaces = []int{50, 100, 200}
 )
 
-// commentsCmd runs "comments stored": what this database keeps about
-// comments, and how much of it is used later. Read-only, counts only.
+// commentsCmd runs "comments stored" (what this database keeps about
+// comments, and how much of it is used later) and "comments archived"
+// (whether the platform's ClickHouse has the ones set aside). Both are
+// read-only and print counts only.
 func commentsCmd(args []string) error {
+	if len(args) > 0 && args[0] == "archived" {
+		return commentsArchivedCmd(args[1:])
+	}
 	if len(args) == 0 || args[0] != "stored" {
-		return errors.New("usage: sb-analysis comments stored [--sample 0.5]")
+		return errors.New("usage: sb-analysis comments stored [--sample 0.5] | comments archived [--comments 300] [--rows 15000000]")
 	}
 	fs := flag.NewFlagSet("comments stored", flag.ExitOnError)
 	sample := fs.Float64("sample", 0.5, "look at so many in 100 of the tables' pages")
