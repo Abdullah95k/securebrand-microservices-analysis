@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -61,7 +63,9 @@ func madeText(seed, from, n int) string {
 // TestVectorsCheck: pictures, comments and halves find their own texts with
 // a model that sees words; what is printed holds counts only, the outside
 // model's cost is on the day's bill, and nothing is asked of it above the
-// limit or while our own server fails.
+// limit or while our own server fails. Asked side by side it gets no more
+// requests at once than allowed and its instruction before searches only,
+// and its errors don't bring a text into the log.
 func TestVectorsCheck(t *testing.T) {
 	retryAfter = time.Millisecond
 	db := testenv.Postgres(t)
@@ -69,12 +73,19 @@ func TestVectorsCheck(t *testing.T) {
 	if err := store.Migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	var asked atomic.Int64
+	var asked, atOnce, most, searches, plain atomic.Int64
+	var refusing atomic.Bool
+	const instruct = "Instruct: find it\nQuery:"
 	outside := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Input      []string
-			Dimensions int
+			Input          []string
+			Dimensions     int
+			EncodingFormat string `json:"encoding_format"`
 		}
+		for n := atOnce.Add(1); n > most.Load(); {
+			most.Store(n)
+		}
+		defer atOnce.Add(-1)
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || r.Header.Get("Authorization") != "Bearer k" || in.Dimensions != 1024 {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
@@ -83,16 +94,36 @@ func TestVectorsCheck(t *testing.T) {
 			http.Error(w, "busy", http.StatusTooManyRequests) // tried again
 			return
 		}
+		if refusing.Load() {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_ = json.NewEncoder(w).Encode(map[string]any{"detail": []map[string]any{{"type": "string_too_long", "input": in.Input[0]}}})
+			return
+		}
 		type d struct {
-			Index     int       `json:"index"`
-			Embedding []float32 `json:"embedding"`
+			Index     int `json:"index"`
+			Embedding any `json:"embedding"`
 		}
 		var out struct {
 			Data  []d            `json:"data"`
 			Usage map[string]int `json:"usage"`
 		}
 		for i, text := range in.Input {
-			out.Data = append(out.Data, d{i, wordVector(text, true)})
+			text, search := strings.CutPrefix(text, instruct)
+			if search {
+				searches.Add(1)
+			} else {
+				plain.Add(1)
+			}
+			v := wordVector(text, true)
+			if in.EncodingFormat != "base64" {
+				out.Data = append(out.Data, d{i, v})
+				continue
+			}
+			b := make([]byte, 0, 4*len(v))
+			for _, x := range v {
+				b = binary.LittleEndian.AppendUint32(b, math.Float32bits(x))
+			}
+			out.Data = append(out.Data, d{i, b})
 		}
 		out.Usage = map[string]int{"prompt_tokens": 1000, "total_tokens": 1000}
 		_ = json.NewEncoder(w).Encode(out)
@@ -154,7 +185,8 @@ func TestVectorsCheck(t *testing.T) {
 		}
 	}
 
-	c := vectorCheck{questions: 30, texts: 40, urls: urls{ours.URL}, values: lengths{1024, 512}, provider: "openai", model: "text-embedding-3-large", maxUSD: 0.5, wait: time.Second}
+	c := vectorCheck{questions: 30, texts: 40, urls: urls{ours.URL}, values: lengths{1024, 512}, provider: "openai", model: "text-embedding-3-large",
+		batch: 128, atOnce: 1, maxUSD: 0.5, wait: time.Second}
 	var b strings.Builder
 	if err := c.run(ctx, a, &b); err != nil {
 		t.Fatal(err)
@@ -182,7 +214,35 @@ func TestVectorsCheck(t *testing.T) {
 		t.Errorf("%d requests on the bill of %d answered, $%f", calls, asked.Load()-1, usd)
 	}
 
+	if !strings.Contains(out, "1 refused as too many (429), 0 failed otherwise") || !strings.Contains(out, "vectors as bytes (base64): yes, the same ones") ||
+		most.Load() != 1 || searches.Load() != 0 {
+		t.Errorf("how it answered, %d at once, %d searches:\n%s", most.Load(), searches.Load(), out)
+	}
+
+	// Another service: four requests at once, and an instruction before a
+	// search.
+	a.Cfg.Analysis.Providers["other"] = config.Provider{Kind: "openai_compat", BaseURL: outside.URL, APIKey: "k"}
+	a.Cfg.Analysis.Pricing["Some/Model-8B"] = config.ModelPrice{Input: 0.01}
+	other := c
+	other.provider, other.model, other.queryPrefix, other.batch, other.atOnce = "other", "Some/Model-8B", instruct, 3, 4
+	plain.Store(0)
+	b.Reset()
+	if err := other.run(ctx, a, &b); err != nil {
+		t.Fatal(err)
+	}
+	out = b.String()
+	if !strings.Contains(out, "Some/Model-8B, as searches, texts ") || most.Load() < 2 || most.Load() > 4 || searches.Load() != 90 || plain.Load() != 78 {
+		t.Errorf("%d at once, %d searches, %d texts:\n%s", most.Load(), searches.Load(), plain.Load(), out)
+	}
+	refusing.Store(true)
 	before := asked.Load()
+	err = other.run(ctx, a, &b)
+	if err == nil || err.Error() != "Some/Model-8B: embed: status 422 (string_too_long)" || asked.Load() > before+4 {
+		t.Errorf("refused, and not asked again: %v, %d requests", err, asked.Load()-before)
+	}
+	refusing.Store(false)
+
+	before = asked.Load()
 	broken.Store(true)
 	if err := c.run(ctx, a, &b); err == nil || !strings.Contains(err.Error(), "our own server") {
 		t.Errorf("our own server fails: %v", err)

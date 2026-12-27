@@ -772,13 +772,13 @@ Since the owner's D-094 (20 Dec 2026), the vectors can come from OpenAI's embedd
 - **What is sent:** the item's text, as `analysis.privacy` allows (D-094: names, phone numbers and e-mails are not masked, as for the analysis prompts). Cut to `analysis.embed.max_chars`, `analysis.embed.batch` texts a request.
 - **Cost:** $0.13 per million tokens (OpenAI's model page, checked 20 Dec 2026). About 16M tokens a day is about $2 a day. Each request is logged in `analysis.provider_requests` on the route `embed`, with its tokens and cost, so it counts in the day's total and in `sb-analysis stats`.
 - **Budget:** its own line, `analysis.embed.daily_usd` (3), inside `analysis.budget.daily_usd`. When the line or the day's total is reached, batches wait in the queue: the role logs `analysis: embeddings wait, budget reached` at most every 10 minutes and checks again after 10 minutes. Nothing is lost; the queue (`sb_analysis_embed_pending`) grows until the next day.
-- **Watch:** `sb_analysis_embeddings_total{outcome="deferred"}` (waiting for budget) and `{outcome="failed"}` (an error from the API, logged as `analysis: embed` with OpenAI's message; the batch goes back for a minute). Tokens and cost also show in `sb_analysis_tokens_total{route="embed"}` and `sb_analysis_cost_usd_total{route="embed"}`.
+- **Watch:** `sb_analysis_embeddings_total{outcome="deferred"}` (waiting for budget) and `{outcome="failed"}` (an error from the API, logged as `analysis: embed` with its status and its short code, such as `insufficient_quota`; the batch goes back for a minute). Tokens and cost also show in `sb_analysis_tokens_total{route="embed"}` and `sb_analysis_cost_usd_total{route="embed"}`.
 - **Off:** `config.analysis.embed.enabled: false`. The queue and the vectors stay.
 - **Erasure (D-098):** an erased account's items keep their vectors (their text stays), under its replacement ID. A collector's redaction keeps the item's vector too (its text stays).
 
 ### Vectors: our own model (D-154)
 
-The owner chose our own model on 27 Dec 2026: BGE-M3 in 8 bits on our own server, for every text, if a last check with our own texts confirms it. The check ran on 27 Dec: [result](../design/text-vectors.md#the-checks-result). That evening the owner asked for a better and faster model, so the choice is open again. Design and figures: [`text-vectors.md`](../design/text-vectors.md). Built so far: the server's image, the check, and a measurement of the speed alone. Nothing live uses either.
+The owner chose our own model on 27 Dec 2026: BGE-M3 in 8 bits on our own server, for every text, if a last check with our own texts confirms it. The check ran on 27 Dec: [result](../design/text-vectors.md#the-checks-result). That evening the owner asked for a better and faster model, and chose Qwen3-Embedding-8B at DeepInfra, if the check with our own texts confirms it. Design and figures: [`text-vectors.md`](../design/text-vectors.md). Built so far: the server's image, the check, and a measurement of the speed alone. Nothing live uses either.
 
 - **The server's image:** `deploy/docker/Dockerfile --target analysis-embed`. The build downloads 2.3 GB from Hugging Face, needs about 6.5 GB of memory for a minute, and stops unless the 8-bit file it makes is the one that was measured (SHA-256). The model is inside the image, so a start downloads nothing. It sets `ORT_DISABLE_TELEMETRY=1`: without it, onnxruntime sends usage events to Microsoft.
 - **The check:** the chart's `vectorsCheck` (off), a Job that runs `sb-analysis vectors check` with that server beside it. It ends by itself.
@@ -788,6 +788,40 @@ The owner chose our own model on 27 Dec 2026: BGE-M3 in 8 bits on our own server
   - **Our server is asked first.** If it doesn't answer, nothing is paid. A run that fails isn't repeated by itself.
   - **It prints counts only,** no text and no ID: the texts in each set, our server's texts a second by length, and for each set, at 1,024 and at 512 values, how often the right text comes first and in the first 10 with each model.
   - **How to read it:** the last column says by how many points our model puts the right text first more often (minus: less often), with the range that could have with other texts. A range that includes 0 shows no difference. Look at the text in a picture and at the halves first; comments often say nothing about their post, so both models find few of them.
+- **Another outside model** (since 27 Dec, for Qwen3-Embedding-8B at DeepInfra; the owner's choice of that evening, if this check confirms it): any OpenAI-compatible service in `analysis.providers`, in place of OpenAI. **It sends about 9,000 of our own texts to that company,** so it runs only once the owner has opened the account and saved the key.
+
+  ```yaml
+  config:
+    analysis:
+      providers:
+        deepinfra: {kind: openai_compat, base_url: "https://api.deepinfra.com/v1/openai"}
+      pricing:
+        Qwen/Qwen3-Embedding-8B: {input: 0.01}
+  providerSecrets:
+    - {provider: deepinfra, secret: deepinfra-provider}
+  vectorsCheck:
+    enabled: true
+    run: "3"
+    args:
+      - "--provider"
+      - "deepinfra"
+      - "--model"
+      - "Qwen/Qwen3-Embedding-8B"
+      - "--query-prefix"
+      - "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"
+      - "--at-once"
+      - "32"
+      - "--values"
+      - "1024,768,512,256"
+      - "--max-usd"
+      - "0.1"
+  ```
+
+  - **`--query-prefix`** goes in front of searches only; the texts to be found go as they are. Keep the double quotes: in them `\n` is a line break.
+  - **`--at-once`** is how many requests run side by side (1 by default), **`--batch`** how many texts are in each (128).
+  - **The log adds** for short and for longer texts: texts and tokens a second, requests refused as too many (429), requests that failed otherwise, and the middle and the longest time of an answer. Then the length of its vectors (1.0 when they come normalised) and whether it also gives them as bytes (base64), which is much less to download.
+  - **It asks for the largest of `--values`** and makes the shorter ones from that answer. A vector of another length ends the run at once, and so does a wrong key (401) or a refused request (422).
+  - **An error shows** its status and, at most, a known short code. Some services repeat the texts they were sent in their error, so nothing else of it is logged. This holds for OpenAI too.
 - **The speed alone** (`vectorsCheck.speedOnly: true`, with a new `run` and an image of the target `analysis-embed` built from the same commit as the service): `sb-analysis vectors speed` sends up to 3,000 stored comments and 1,000 posts to our own server and prints how many it took in a second. No outside model, no key, no cost, a few minutes.
   - **Other thread counts:** `vectorsCheck.server.threads` and `vectorsCheck.server.resources.limits.cpu` go together (`8` and `"8"`). The memory limit of 3 GiB is enough for both.
   - **Clear `args`** if they are still those of the check. Its own are `--texts` and `--batch` (texts a request, 512; at most 1,024).

@@ -284,7 +284,8 @@ func TestNotQueuedWhenOff(t *testing.T) {
 // TestOpenAIClient: the OpenAI client posts to /embeddings with the model,
 // the dimensions asked and the key as a bearer token, places the vectors
 // by their index, returns the tokens billed, and reports an error status
-// with OpenAI's message (never the key).
+// with its known code, never the key and nothing else of the answer, which
+// may repeat a text.
 func TestOpenAIClient(t *testing.T) {
 	var got map[string]any
 	var auth string
@@ -298,7 +299,21 @@ func TestOpenAIClient(t *testing.T) {
 		inputs := got["input"].([]any)
 		if len(inputs) == 3 {
 			w.WriteHeader(http.StatusTooManyRequests)
-			_, _ = w.Write([]byte(`{"error":{"message":"Rate limit reached","type":"requests"}}`))
+			_, _ = w.Write([]byte(`{"error":{"message":"Rate limit reached for a secret text","type":"requests","code":null}}`))
+			return
+		}
+		if len(inputs) == 4 { // as FastAPI refuses a request
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"detail":[{"type":"a secret text","input":"a secret text"},{"type":"string_too_long","loc":["body","input",0],"input":"a secret text"}]}`))
+			return
+		}
+		if len(inputs) == 5 {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte("a secret text"))
+			return
+		}
+		if got["encoding_format"] == "base64" { // 1, 0 and 0, 1 in 32 bits
+			_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":"AACAPwAAAAA="},{"index":1,"embedding":"AAAAAAAAgD8="}],"usage":{"prompt_tokens":7,"total_tokens":7}}`))
 			return
 		}
 		// Out of order, as the API may answer.
@@ -313,9 +328,23 @@ func TestOpenAIClient(t *testing.T) {
 	if auth != "Bearer sk-test" || got["model"] != "text-embedding-3-large" || got["dimensions"] != float64(2) || got["encoding_format"] != "float" {
 		t.Fatalf("request %v, auth %q", got, auth)
 	}
-	_, _, err = c.Embed(context.Background(), []string{"a", "b", "c"})
-	if err == nil || !strings.Contains(err.Error(), "status 429") || !strings.Contains(err.Error(), "Rate limit reached") || strings.Contains(err.Error(), "sk-test") {
-		t.Fatalf("error status: %v", err)
+	if in := got["input"].([]any); in[0] != "بغداد" {
+		t.Errorf("a text that is kept goes as it is: %v", in)
+	}
+	for n, want := range map[int]string{3: "embed: status 429 (requests)", 4: "embed: status 422 (string_too_long)", 5: "embed: status 502"} {
+		var se *embed.StatusError
+		if _, _, err := c.Embed(context.Background(), make([]string, n)); err == nil || err.Error() != want || !errors.As(err, &se) {
+			t.Errorf("error status: %v, want %s", err, want)
+		}
+	}
+	// As bytes, and with the instruction before a search.
+	c.Bytes, c.Prefix = true, "Instruct: find it\nQuery:"
+	v, _, err = c.Embed(context.Background(), []string{"بغداد", "Erbil"})
+	if err != nil || len(v) != 2 || len(v[0]) != 2 || v[0][0] != 1 || v[1][1] != 1 {
+		t.Fatalf("as bytes: %v (%v)", v, err)
+	}
+	if in := got["input"].([]any); in[0] != "Instruct: find it\nQuery:بغداد" || in[1] != "Instruct: find it\nQuery:Erbil" {
+		t.Errorf("searches: %v", in)
 	}
 }
 
