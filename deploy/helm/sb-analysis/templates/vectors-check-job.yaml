@@ -52,7 +52,7 @@ spec:
         - name: vectors-check
           image: {{ include "sba.image" (dict "root" .) | quote }}
           imagePullPolicy: {{ include "sba.pullPolicy" (dict "root" .) }}
-          args: {{- toJson (concat (list "vectors" "check" "--url" "http://localhost:8080") $c.args) | nindent 12 }}
+          args: {{- toJson (concat (list "vectors" (ternary "speed" "check" $c.speedOnly) "--url" "http://localhost:8080") $c.args) | nindent 12 }}
           env: {{- include "sba.env" . | nindent 12 }}
           {{- if .Values.secretEnv.existingSecret }}
           envFrom:

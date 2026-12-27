@@ -1,10 +1,10 @@
 # Vectors for every text
 
-*Design, 27 December 2026. Built: the vector server and the check with our own texts, both off. The rest isn't.*
+*Design, 27 December 2026. Built: the vector server, the check with our own texts (run on 27 December) and a measurement of its speed alone, all off. The rest isn't.*
 
 **Asked by the owner** (27 Dec): vectors for everything: posts, comments, and the text the AI makes from images and videos.
 
-**The model** (the owner's D-154, 27 Dec): our own, BGE-M3 on our own server, in place of OpenAI's, if the check with our own texts below confirms it. If it is clearly worse there, the question goes back to the owner.
+**The model** (the owner's D-154, 27 Dec): our own, BGE-M3 on our own server, in place of OpenAI's, if the check with our own texts confirms it. It ran on 27 December ([result](#the-checks-result)): as good for the text in pictures, a little behind for comments and for halves of posts. The platform tells the owner and goes on unless they object.
 
 **Today** (`analysis.embed`): only posts and comments the AI has read get one, from their own text, 1,024 values, one text at a time at the full price, kept in PostgreSQL (5.7 KB each with the index). Comments not read, and the text from pictures and videos, get none. Nothing reads the vectors yet.
 
@@ -15,23 +15,59 @@
 3. **One text, one vector; nothing is joined together.** The description, the text in the image and the transcript each get their own. The text in a news picture is the post's real message; the description is one English sentence, so mixed together they would be neither.
 4. **Long texts in pieces** of about 1,500 letters, cut at a sentence. Mostly transcripts: one vector for an hour of talk says little. (Today a text is cut off at 4,000 bytes, about 2,000 Arabic letters.)
 5. **No vector** for a text with fewer than two letters.
-6. **Order:** posts, pictures and videos, comments that were read (brands, hot pages, top), then the rest; the newest day first.
-7. **Our own server makes them** (`deploy/embed`, next section), a few texts at a time. No text leaves the cluster, and there is no bill and no batch to wait for.
+6. **Order** (the platform, 27 December): new texts of every kind first; then the old ones: posts, pictures and videos, comments that were read, the rest, the newest day first. So a slow day only delays old comments.
+   - The job asks ClickHouse for a page of up to 100,000 texts at a time, about once in 15 minutes to an hour, because each question reads a month's rows once. It sends the page sorted by length: that is where much of the speed comes from.
+7. **Our own server makes them** (`deploy/embed`, next section), 512 texts at a time. No text leaves the cluster, and there is no bill and no batch to wait for.
 8. **PostgreSQL keeps nothing of it but how far the job is.** A vector is published as soon as it is made; after a crash the last few are made again, with the same key. The vectors in `analysis.embeddings` are another model's: they are made again, not moved.
 
 ## The server
 
 - **What it is:** BGE-M3 (BAAI, MIT licence) with its weights in 8 bits, ONNX Runtime on CPU, in an image of its own (`deploy/docker/Dockerfile --target analysis-embed`). The 8-bit file is made in the image's build from the ONNX file BAAI publishes (`deploy/embed/convert.py`) and compared by its SHA-256. It is 570 MB, so nothing is downloaded at a start.
 - **Asked** as text-embeddings-inference is (`POST /embed`), so `internal/embed`'s client works with either.
-- **Needs** 1.6 GB of memory, whatever the texts' length (measured). 4 threads, with little CPU requested, so that collecting goes first when the machine is busy.
+- **Side by side:** a request's texts go through the model in groups of about the same length (up to 256 tokens a group), as many groups at once as there are threads, one thread each. Measured on 27 December with 4 threads in this session's container:
+
+  | How | 64 letters, a second | 283 letters, a second |
+  |---|---|---|
+  | as in the check: one group with 4 threads, 64 texts a request | 52 | 16 |
+  | the same, 512 texts a request | 71 | 18 |
+  | 2 groups with 2 threads each, smaller groups, 512 texts | 106 | 25 |
+  | **4 groups with 1 thread each, sorted by length** | **140** | **34** |
+
+  The vectors are as good: `halves` 68.1 and `questions` 80.9 at 1,024 values, 63.8 and 77.1 at 512 (before: 68.5, 80.4, 64.0, 77.8).
+- **In bytes:** asked with `"encoding_format": "base64"`, it answers with 32-bit numbers in base64, not with a list of digits. Rounding to 8 bits stays with the caller, because a comment's vector is cut first.
+- **Needs** 1.2 to 1.4 GB of memory with our texts and pieces. With nothing but the longest texts it takes (1,024 tokens, about 3,200 Arabic letters; longer ones are cut): 1.8 GB with 4 threads, 2.3 GB with 8. Little CPU is requested, so that collecting goes first when the machine is busy.
 - **Nothing goes out:** the library that runs the model (onnxruntime 1.32) sends usage events to Microsoft unless it is told not to. The server and its image tell it (`ORT_DISABLE_TELEMETRY=1`). Checked on 27 Dec: three tries to connect without it, none with it, and the same vectors.
-- **Speed** (4 threads in this session's container, 27 Dec): texts of 61 letters 70 to 75 a second, of 193 letters 26, of 1,500 letters 3. The platform's machine did 99 a second with 61 letters. Our server's own speed comes out of the check.
-- **What that means:** 3.6 million different texts a day take 10 to 14 hours of 4 threads every day. All old texts once, in the hours left, take about 5 to 9 days. If that is too much beside collecting, pictures, posts and read comments go first (the order above), and the rest waits.
+- **Speed on our server:** in the check, before the change above, 45 a second (70 letters) and 10 a second (408 letters), with 4 threads. If the change brings there what it brought here, that becomes about 120 and 20: calculated, to be measured (`vectorsCheck.speedOnly`, [runbook](../runbooks/analysis.md)).
+- **What that would mean,** with 4 threads (calculated):
+
+  | | Before | With about 120 a second |
+  |---|---|---|
+  | The busiest day so far: 3.5 million new comment texts | 22 hours | about 8 hours |
+  | 20 million old comment texts, once | about 5 days | about 2 days |
+  | 2 million old posts, once | about 2.6 days | about 1.3 days |
+
+  8 threads would make it faster, but not twice as fast if the machine has no 8 cores free.
 - **A text's vector isn't quite the same every time:** the 8-bit ranges are taken over the texts that run together, so one text alone and among others is 0.98 alike (middle value; the least of 512 was 0.95). The figures below include that.
 
 ## Contract event (proposal, `analysis.text_vectors.v1`)
 
-Key: hash, piece, model. Fields: `text_hash`, `piece` (0 for a whole text), `from` and `to` (letters, for a piece), `model`, `dims`, `vector` (bytes, 32-bit numbers; ClickHouse shortens them to its column's type), `made_at`. No text, no item ID, no account.
+One record for each vector. Key: `text_hash`, `piece`, `dims`, `model`.
+
+| Field | What |
+|---|---|
+| `text_hash` | 16 bytes, as ClickHouse gave it (`sipHash128(text)`, a column of its own on `posts`, `comments` and the picture and video results). We send it back unchanged and never compute it, so both sides can't differ. |
+| `piece`, `pieces` | 0 and 1 for a whole text; for a long one, which piece and of how many. |
+| `from`, `to` | a piece's place in the text, in letters; empty for a whole text. |
+| `model` | `bge-m3-int8`. |
+| `dims` | 1,024 (posts, pictures, videos) or 512 (comments). |
+| `vector` | `dims` bytes: each value in 8 bits, by the vector's own largest. Cosine similarity needs no scale. |
+| `made_at` | when it was made. |
+
+No text, no item ID, no account.
+
+**Two tables in ClickHouse,** one for each length, both ordered by `text_hash, piece`. A text that is both a post and a comment gets one vector in each; the job looks for what is missing in each table by itself.
+
+**A limit of ClickHouse 26.8** (tried on 27 December): its vector index takes 32-bit, 64-bit or BFloat16 values only, not 8-bit ones. Without an index, comparing one vector of 512 values with 300,000 others takes 0.3 seconds with 2 threads, so about 20 seconds with 20 million. That is enough for reports and groups. If a page of the portal ever has to search all comments at once, a BFloat16 column with an index can be derived from the same vectors (twice the bytes, and the index wants memory).
 
 **Erasure:** when the last item with a text is erased, its vector goes too. That is a step in ClickHouse.
 
@@ -47,7 +83,7 @@ About 22.5 million different texts once, and about 3.6 million a day (5 million 
 
 16 bits a value take twice that and find nothing more (below).
 
-- **Length** (the platform's proposal, if the check doesn't speak against it): 1,024 values for posts and for the text from pictures and videos, 512 for comments. A vector of 1,024 cut to its first 512 can be compared with a comment's. That is about 13 GB once and 0.7 TB a year, as nearly all texts are comments.
+- **Length** (the platform's proposal; the check confirms it): 1,024 values for posts and for the text from pictures and videos, 512 for comments. A vector of 1,024 cut to its first 512 can be compared with a comment's. That is about 13 GB once and 0.7 TB a year, as nearly all texts are comments.
 - **Price:** none but the server's time. (OpenAI's would have been about $75 once and $8 a day.)
 
 ## The test before anything big
@@ -83,7 +119,22 @@ Two models' vectors can't be compared, so a later change means making all of the
 - 1,500 questions in each, at most 5 of one page. Many comments say nothing about their post, so that set's figures will be low for both; only the difference counts.
 - **It prints counts only:** how often the right one comes first and in the first 10, at 1,024 and 512 values, the difference with its 95% range, and our server's speed. No vector is kept.
 - **It pays** OpenAI about $0.30 by estimate, at most $0.50, inside the day's budget and on its bill.
-- **Decides:** if BGE-M3 is not clearly worse, it is the model. OpenAI is ahead on `halves` in the public set, so our own halves are the ones to look at.
+
+### The check's result
+
+27 December, 17:09, on our server; 9,140 texts, $0.257 paid. How often the right one comes first, and in the first 10, in %:
+
+| Set | Values | OpenAI large | BGE-M3 in 8 bits | Ours, points more (95%) |
+|---|---|---|---|---|
+| A picture's text, its post | 1,024 | 59.7 / 75.6 | 58.7 / 73.7 | −1.0 (−2.8 to +0.8) |
+| | 512 | 58.7 / 74.7 | 58.5 / 72.1 | −0.2 (−1.9 to +1.6) |
+| A comment, its post | 1,024 | 9.4 / 21.1 | 6.7 / 15.2 | −2.7 (−3.9 to −1.5) |
+| | 512 | 8.8 / 20.1 | 5.9 / 13.9 | −2.9 (−4.1 to −1.5) |
+| First half of a post, its second | 1,024 | 60.9 / 84.5 | 55.6 / 78.3 | −5.3 (−7.7 to −3.0) |
+| | 512 | 60.5 / 83.0 | 54.6 / 78.5 | −5.9 (−8.3 to −3.6) |
+
+- No difference shown for the text in pictures. OpenAI is really ahead for comments and halves, on halves by less than in the public set.
+- **512 instead of 1,024 costs our model little:** 0.2, 0.8 and 1.0 points. So 512 is right for comments, where the bytes are. Posts, pictures and videos are few, so they keep 1,024.
 
 **OpenAI's lengths** (the platform, 27 December; the same public sets):
 
@@ -99,7 +150,7 @@ Two models' vectors can't be compared, so a later change means making all of the
 
 ## Order of work
 
-1. The check with our own texts, before the later parts of `comments-kept.md`: everything about vectors waits for it.
+1. The check with our own texts: done. Then the speed alone, with 4 and with 8 threads (platform).
 2. The contract event, the table and the hash columns (platform).
 3. The job here, and the server in the chart for good.
 4. Trial with pictures and videos (about 0.4 million texts), then posts, then comments.

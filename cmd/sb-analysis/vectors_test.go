@@ -196,6 +196,25 @@ func TestVectorsCheck(t *testing.T) {
 	if err := c.run(ctx, a, &b); err == nil || !strings.Contains(err.Error(), "budget") {
 		t.Errorf("no room in the day's budget: %v", err)
 	}
+	// The speed alone: our own server only, no key and no bill.
+	delete(a.Cfg.Analysis.Providers, "openai")
+	var sp strings.Builder
+	s := vectorSpeed{url: ours.URL, texts: 30, batch: 7, wait: time.Second}
+	if err := s.run(ctx, a, &sp); err != nil {
+		t.Fatal(err)
+	}
+	if out := sp.String(); !strings.Contains(out, "comments: 30 (") || !strings.Contains(out, "posts: 10 (") || strings.Count(out, "a second") != 4 {
+		t.Errorf("the speed:\n%s", out)
+	}
+	for _, it := range items {
+		if strings.Contains(sp.String(), strings.Fields(it.Text)[0]) || strings.Contains(sp.String(), it.ContentID) {
+			t.Fatalf("a text or an ID is printed:\n%s", sp.String())
+		}
+	}
+	broken.Store(true)
+	if err := s.run(ctx, a, &sp); err == nil || !strings.Contains(err.Error(), "our own server") {
+		t.Errorf("our own server fails: %v", err)
+	}
 	if asked.Load() != before {
 		t.Errorf("the outside model was asked %d times more", asked.Load()-before)
 	}

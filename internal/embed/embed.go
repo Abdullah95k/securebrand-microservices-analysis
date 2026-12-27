@@ -11,11 +11,13 @@ package embed
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -52,7 +54,9 @@ func (c *Client) Embed(ctx context.Context, texts []string) ([][]float32, int, e
 }
 
 func (c *Client) embed(ctx context.Context, texts []string) ([][]float32, error) {
-	body, err := json.Marshal(map[string]any{"inputs": texts, "normalize": true, "truncate": true})
+	// Our own server then answers with bytes; text-embeddings-inference
+	// doesn't know the field and answers with numbers.
+	body, err := json.Marshal(map[string]any{"inputs": texts, "normalize": true, "truncate": true, "encoding_format": "base64"})
 	if err != nil {
 		return nil, err
 	}
@@ -77,14 +81,39 @@ func (c *Client) embed(ctx context.Context, texts []string) ([][]float32, error)
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("embed: status %d: %s", resp.StatusCode, strings.TrimSpace(string(b[:min(len(b), 300)])))
 	}
-	var out [][]float32
-	if err := json.Unmarshal(b, &out); err != nil {
+	var got []vector
+	if err := json.Unmarshal(b, &got); err != nil {
 		return nil, fmt.Errorf("embed: answer: %w", err)
 	}
-	if len(out) != len(texts) {
-		return nil, fmt.Errorf("embed: %d vectors for %d texts", len(out), len(texts))
+	if len(got) != len(texts) {
+		return nil, fmt.Errorf("embed: %d vectors for %d texts", len(got), len(texts))
+	}
+	out := make([][]float32, len(got))
+	for i, v := range got {
+		out[i] = v
 	}
 	return out, nil
+}
+
+// vector is a list of numbers, or their 32-bit form, little-endian, in base64.
+type vector []float32
+
+func (v *vector) UnmarshalJSON(b []byte) error {
+	if len(b) == 0 || b[0] != '"' {
+		return json.Unmarshal(b, (*[]float32)(v))
+	}
+	var raw []byte
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	if len(raw)%4 != 0 {
+		return fmt.Errorf("a vector of %d bytes", len(raw))
+	}
+	*v = make(vector, len(raw)/4)
+	for i := range *v {
+		(*v)[i] = math.Float32frombits(binary.LittleEndian.Uint32(raw[4*i:]))
+	}
+	return nil
 }
 
 // OpenAI calls an OpenAI-compatible /embeddings endpoint (owner D-094:

@@ -445,6 +445,9 @@ vectorsCheck:
     repository: ""         # the platform's build of the target
     tag: ""                # "" = the chart's appVersion
     pullPolicy: IfNotPresent
+  # Only measure how many of our texts the server takes in a second: no outside
+  # model, no cost. Its own args: "--texts", "3000", "--batch", "512".
+  speedOnly: false
   # For example "--questions", "1500", "--texts", "4000", "--max-usd", "0.5".
   args: []
   activeDeadlineSeconds: 10800
@@ -452,12 +455,13 @@ vectorsCheck:
     requests: {cpu: 50m, memory: 256Mi}
     limits: {cpu: "1", memory: 1Gi}
   # Little requested and much allowed: when the machine is busy, whoever
-  # requested more goes first.
+  # requested more goes first. threads and limits.cpu go together: 8 need 3Gi
+  # with the longest texts, 4 need 2Gi.
   server:
     threads: 4
     resources:
       requests: {cpu: 100m, memory: 1536Mi}
-      limits: {cpu: "4", memory: 2Gi}
+      limits: {cpu: "4", memory: 3Gi}
 
 podSecurityContext:
   runAsNonRoot: true
