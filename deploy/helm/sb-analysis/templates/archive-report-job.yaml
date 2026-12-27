@@ -13,13 +13,15 @@ Postgres. topic-ids ("sb-analysis topics compare": how far readings differ
 when a request lists the topic IDs less often) reads no ClickHouse: it makes
 paid calls, inside the day's budget, and stores only what they cost.
 topics-rest ("sb-analysis topics rest": how many topics of the list few texts
-carry) reads Postgres alone and changes nothing. Read-only in ClickHouse,
+carry) and comments-stored ("sb-analysis comments stored": what is kept about
+comments and how much of it is used later) read Postgres alone and change
+nothing. Read-only in ClickHouse,
 counts only, never a name or a text. Each run is a reviewed change that sets archiveReport.run to a new value: the Job's name, so a finished Job
 is never changed. Old Jobs are kept, not pruned (their logs hold the counts,
 also in Loki). */}}
-{{- $commands := dict "entity-names" (list "entities" "names" "--archive") "tracked-names" (list "tracked-names" "report" "--archive") "past-readings" (list "past-readings" "copy") "past-topics" (list "past-readings" "topics") "topic-ids" (list "topics" "compare") "topics-rest" (list "topics" "rest") }}
+{{- $commands := dict "entity-names" (list "entities" "names" "--archive") "tracked-names" (list "tracked-names" "report" "--archive") "past-readings" (list "past-readings" "copy") "past-topics" (list "past-readings" "topics") "topic-ids" (list "topics" "compare") "topics-rest" (list "topics" "rest") "comments-stored" (list "comments" "stored") }}
 {{- $command := get $commands .Values.archiveReport.report }}
-{{- if not $command }}{{ fail "archiveReport.report is entity-names, tracked-names, past-readings, past-topics, topic-ids or topics-rest" }}{{ end }}
+{{- if not $command }}{{ fail "archiveReport.report is entity-names, tracked-names, past-readings, past-topics, topic-ids, topics-rest or comments-stored" }}{{ end }}
 apiVersion: batch/v1
 kind: Job
 metadata:

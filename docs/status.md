@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 27 December 2026, 08:00 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 27 December 2026, 14:45 (Iraq time).*
 
 ## Where it stands
 
@@ -1499,7 +1499,12 @@
 - **27 Dec, 04:15 Iraq time: two requests stored at the same time no longer stop each other** (#210, merged 04:19 as `24b4d41`, live since 05:58). 5 of the 2,159 results of 01:47 met a deadlock and were stored 10 minutes later; none was lost. Both requests marked the same days for the daily totals, in another order. The days are now marked last, each once and in order.
 - **27 Dec, 06:01 Iraq time: face models compared again without HyperFace: today's model stays.** AuraFace finds more of the same person's pictures at 1 mistake in 1,000 (58% against 50%) and in 10,000 (43% against 37%), and shows no clear difference at 1 in 100,000 (28% against 27%). Our live setting is about 1 in 22,000. The groups come out almost the same, and a switch would mean computing about 229,000 faces again.
   - **What decides:** from 9 January a person reads 200 groups. If more than 2 faces in 100 are somebody else's, the rules get stricter first, and only then another model is looked at.
-- **27 Dec, 08:00 Iraq time: held comments in about half the disk** (in review, off by default). Our database grew from 44.3 to 54.1 GB in 6 hours, mostly by TikTok comments held unread: 18.2 GB, about 12 million. The record of each was kept with its empty fields and with those its row has as columns.
+- **27 Dec, 08:00 Iraq time: held comments in about half the disk** (#211, merged 08:16 as `dc017a3`, live tonight at 23:50; off by default). Our database grew from 44.3 to 54.1 GB in 6 hours, mostly by TikTok comments held unread: 18.2 GB, about 12 million. The record of each was kept with its empty fields and with those its row has as columns.
   - **`analysis.comments.short_holds`** keeps new ones short: about 790 bytes instead of 1,540, indexes included (measured on 150,000 made-up TikTok comments). One sent again with nothing new isn't written again. Nothing stored is changed or deleted by it.
   - **When:** from 29 December, when the master switches it on (the owner's D-150: nothing about the disk before). Rewriting what is stored already needs the owner's yes, and no job for it is built.
   - **Not built:** leaving comments without a like out of the ranking index. A post that gets another ID finds its comments by the same index, so it would need a second one, to save at most about 1.5 GB.
+- **27 Dec, 14:24 Iraq time: the AI database is to keep only what is waiting** (the owner's words, through the master). A comment that doesn't go to the AI is deleted here once ClickHouse has it, one that does after the AI is done; it must hold up to reading all comments. **Nothing is deleted before the owner's own yes in this session.**
+  - **The design** was sent at about 14:40 and is in [`docs/design/comments-kept.md`](design/comments-kept.md): about 79 GB at 10 % of the comments and 155 at 100 %, instead of 37 GB more every day. At 100 % the AI's price is the limit, not the disk.
+  - **Asked of the platform:** a ClickHouse login for the live pods with a higher row limit, the network rule, a daily copy of two tables instead of a weekly one, and the free disk.
+  - **For the owner:** the embeddings cost $10 and 7 to 8 GB a day, and nothing reads them yet. Our advice is to stop making them for comments.
+  - **First step** (in review; no migration): a count that only reads, `sb-analysis comments stored` ([runbook](runbooks/analysis.md)).
