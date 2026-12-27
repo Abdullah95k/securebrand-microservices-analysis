@@ -4,7 +4,7 @@
 
 **Asked by the owner** (27 Dec): vectors for everything: posts, comments, and the text the AI makes from images and videos.
 
-**The model** (the owner's D-154, 27 Dec): our own, BGE-M3 on our own server, in place of OpenAI's, if the check with our own texts confirms it. It ran on 27 December ([result](#the-checks-result)): as good for the text in pictures, a little behind for comments and for halves of posts. **The model is open again since that evening:** the owner wants a better and a faster one. The platform compares newer models on the public texts; the best two or three then get this check. What follows holds for any model, but its figures, and the lengths of 1,024 and 512, are BGE-M3's.
+**The model** (the owner's D-154, 27 Dec): our own, BGE-M3 on our own server, in place of OpenAI's, if the check with our own texts confirms it. It ran on 27 December ([result](#the-checks-result)): as good for the text in pictures, a little behind for comments and for halves of posts. That evening the owner asked for a better and a faster one, and at 19:40 chose **Qwen3-Embedding-8B at DeepInfra**, an outside service, if the check with our own texts confirms it ([figures](#an-outside-model)). Until then nothing is decided for good. What follows holds for any model, but its figures, the lengths of 1,024 and 512, and "no text leaves the cluster" are BGE-M3's.
 
 **Today** (`analysis.embed`): only posts and comments the AI has read get one, from their own text, 1,024 values, one text at a time at the full price, kept in PostgreSQL (5.7 KB each with the index). Comments not read, and the text from pictures and videos, get none. Nothing reads the vectors yet.
 
@@ -142,6 +142,22 @@ Two models' vectors can't be compared, so a later change means making all of the
 - The platform measured all but our own file, which was measured here, twice. Our rows are with 8 bits a value; the platform's are partly with 32, which makes at most half a point.
 - **OpenAI against BGE-M3 in 8 bits,** search by search: 8.0 points more on `halves` (3.9 to 12.1), 2.8 fewer on `questions` (0.1 to 5.4), none on the short ones (1.6 either way).
 - Harrier loses much more when it is cut, and is slower.
+
+### An outside model
+
+Qwen3-Embedding-8B (Alibaba, Apache 2.0) is too large for our CPUs; DeepInfra runs it for $0.01 a million tokens. On the public texts (measured by the platform, 27 December, 8 bits a value, no instruction before searches), how often the right one comes first, in %:
+
+| Model | Values | `halves` | `questions` | short |
+|---|---|---|---|---|
+| Qwen3-Embedding-8B | 1,024 | 82.9 | 92.0 | 97.8 |
+| | 256 | 79.0 | 89.4 | 97.2 |
+| OpenAI large | 1,024 | 76.5 | 77.4 | 96.1 |
+| Arctic L v2 | 1,024 | 72.0 | 80.3 | 96.7 |
+
+- **At 256 values it is still ahead of all others at 1,024,** so its vectors might need a quarter of the disk.
+- **What it would cost** by its price: about $10 once for everything older (1,005 million tokens) and about $1 on a busy day (109 million).
+- **What it changes:** our texts go to one more company, and when it is down, texts wait. BGE-M3 can't fill in, because two models' vectors can't be compared.
+- **Built for the check** (off): the instruction before searches, requests side by side, and errors that never hold a text ([runbook](../runbooks/analysis.md#vectors-our-own-model-d-154)). The job that makes all vectors comes after the check.
 
 **The check with our own texts** (`sb-analysis vectors check`; the chart's `vectorsCheck`, off). Both models get the same texts of ours. In each set what is right is known, so nobody has to judge:
 

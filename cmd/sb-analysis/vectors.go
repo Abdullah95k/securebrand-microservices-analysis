@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 	"unicode"
@@ -75,6 +76,8 @@ type vectorCheck struct {
 	oursOnly         bool
 	values           lengths
 	provider, model  string
+	queryPrefix      string
+	batch, atOnce    int
 	maxUSD           float64
 	wait             time.Duration
 }
@@ -102,6 +105,7 @@ func vectorsCmd(args []string) error {
 	}
 	if len(args) == 0 || args[0] != "check" {
 		return errors.New("usage: sb-analysis vectors check --url http://localhost:8080 [--url ...] [--ours-only] [--values 1024,512] [--questions 1500] [--texts 4000] [--max-usd 0.5]\n" +
+			"           [--provider openai] [--model text-embedding-3-large] [--query-prefix ...] [--batch 128] [--at-once 1]\n" +
 			"       sb-analysis vectors speed --url http://localhost:8080 [--texts 3000] [--batch 512]")
 	}
 	fs := flag.NewFlagSet("vectors check", flag.ExitOnError)
@@ -113,6 +117,9 @@ func vectorsCmd(args []string) error {
 	fs.Var(&c.values, "values", "how many values of a vector are kept, each compared by itself")
 	fs.StringVar(&c.provider, "provider", "openai", "the outside model's provider in analysis.providers")
 	fs.StringVar(&c.model, "model", "text-embedding-3-large", "the outside model")
+	fs.StringVar(&c.queryPrefix, "query-prefix", "", "what the outside model wants in front of a search, as its page says; texts to be found go without it")
+	fs.IntVar(&c.batch, "batch", 128, "texts in a request to the outside model")
+	fs.IntVar(&c.atOnce, "at-once", 1, "requests to the outside model side by side")
 	fs.Float64Var(&c.maxUSD, "max-usd", 0.5, "refuse to start, or stop, above this cost")
 	fs.DurationVar(&c.wait, "wait", 10*time.Minute, "wait so long for our own server to start")
 	return withApp("vectors", args[1:], fs, func(ctx context.Context, a *app.App) error { return c.run(ctx, a, os.Stdout) })
@@ -133,6 +140,9 @@ func (c *vectorCheck) run(ctx context.Context, a *app.App, w io.Writer) error {
 		}
 		return compareVectors(w, sets, ours, c.values)
 	}
+	if c.batch < 1 || c.atOnce < 1 {
+		return errors.New("--batch and --at-once are above 0")
+	}
 	pc, ok := a.Cfg.Analysis.Providers[c.provider]
 	if !ok || pc.APIKey == "" {
 		return fmt.Errorf("provider %q isn't set up, or has no key", c.provider)
@@ -145,15 +155,22 @@ func (c *vectorCheck) run(ctx context.Context, a *app.App, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	texts, n := distinctTexts(sets)
-	// About 0.71 tokens a letter in our texts (27 December), so a little over.
-	cost := func(letters int) float64 {
-		return pricing.Cost(c.model, provider.Usage{InputTokens: letters * 4 / 5}, false)
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConnsPerHost = c.atOnce
+	client := embed.OpenAI{BaseURL: pc.BaseURL, APIKey: pc.APIKey, Model: c.model, Dims: slices.Max(c.values),
+		HTTP: &http.Client{Timeout: 2 * time.Minute, Transport: transport}}
+	b := &bill{store: a.Store, pricing: pricing, provider: c.provider, model: c.model, maxUSD: c.maxUSD}
+	outside := asked{name: c.model, from: c.model, stored: &paid{b, client}, batch: c.batch, atOnce: c.atOnce}
+	if c.queryPrefix != "" {
+		client.Prefix = c.queryPrefix
+		outside.searches = &paid{b, client}
 	}
-	est := cost(n)
-	_, _ = fmt.Fprintf(w, "%d texts, %d letters: about $%.2f with %s\n", len(texts), n, est, c.model)
+	stored, searches := outside.texts(sets)
+	n := letters(stored) + letters(searches) + len(searches)*utf8.RuneCountInString(c.queryPrefix)
+	est := b.cost(n)
+	_, _ = fmt.Fprintf(w, "%d texts, %d letters: about $%.3f with %s\n", len(stored)+len(searches), n, est, c.model)
 	if est > c.maxUSD {
-		return fmt.Errorf("about $%.2f, above --max-usd %.2f: fewer texts, or a higher limit", est, c.maxUSD)
+		return fmt.Errorf("about $%.3f, above --max-usd %.2f: fewer texts, or a higher limit", est, c.maxUSD)
 	}
 	if ok, err := a.Pipeline.Budget.Allow(ctx, core.RouteEmbed, est, false); err != nil {
 		return err
@@ -166,68 +183,195 @@ func (c *vectorCheck) run(ctx context.Context, a *app.App, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	vecs := map[string][]float32{}
-	outside := &embed.OpenAI{BaseURL: pc.BaseURL, APIKey: pc.APIKey, Model: c.model, Dims: slices.Max(c.values), HTTP: &http.Client{Timeout: 2 * time.Minute}}
-	var paid float64
-	if err := eachBatch(ctx, texts, 128, func(ts []string) error {
-		n := 0
-		for _, t := range ts {
-			n += utf8.RuneCountInString(t)
-		}
-		if paid+cost(n) > c.maxUSD {
-			return errStop{fmt.Errorf("$%.2f paid, and the next request would go above --max-usd %.2f", paid, c.maxUSD)}
-		}
-		start := time.Now()
-		v, tokens, err := outside.Embed(ctx, ts)
-		if err != nil {
-			return err
-		}
-		usd := pricing.Cost(c.model, provider.Usage{InputTokens: tokens}, false)
-		paid += usd
-		if err := a.Store.RecordCall(context.WithoutCancel(ctx), store.RequestRow{ID: uuid.New(), Route: core.RouteEmbed, Lane: core.LaneRealtime,
-			Provider: c.provider, Model: c.model, ContentIDs: []string{}, EstCostUSD: cost(n)},
-			store.RequestOutcome{Usage: [4]int{tokens, 0, 0, 0}, CostUSD: usd, LatencyMS: int(time.Since(start).Milliseconds())}); err != nil {
-			return errStop{err}
-		}
-		return keep(vecs, ts, v)
-	}); err != nil {
-		return fmt.Errorf("%s: %w", c.model, err)
+	theirs, err := outside.ask(ctx, w, sets)
+	if err != nil {
+		return err
 	}
-	_, _ = fmt.Fprintf(w, "%s: $%.3f paid\n", c.model, paid)
-	return compareVectors(w, sets, append([]rated{{c.model, vecs, vecs}}, ours...), c.values)
+	_, _ = fmt.Fprintf(w, "%s: $%.3f paid; its vectors have %d values and a length of %.4f to %.4f\n", c.model, b.usd, slices.Max(c.values), b.shortest, b.longest)
+	asBytes := client
+	asBytes.Prefix, asBytes.Bytes = "", true
+	_, _ = fmt.Fprintf(w, "%s: vectors as bytes (base64): %s\n", c.model, tryBytes(ctx, &paid{b, asBytes}, stored[:min(8, len(stored))], theirs.texts))
+	return compareVectors(w, sets, append([]rated{theirs}, ours...), c.values)
+}
+
+// tryBytes asks for the vectors of a few texts again, as bytes, and says
+// whether they are the ones that came as numbers.
+func tryBytes(ctx context.Context, e embed.Embedder, texts []string, have map[string][]float32) string {
+	vecs, _, err := e.Embed(ctx, texts)
+	if err != nil {
+		return "no, " + err.Error()
+	}
+	for i, t := range texts {
+		var dot float64
+		for k, x := range vecs[i] {
+			dot += float64(x) * float64(have[t][k])
+		}
+		if dot < 0.999*norm(vecs[i])*norm(have[t]) {
+			return "yes, but not the same ones"
+		}
+	}
+	return "yes, the same ones"
+}
+
+// bill is what the outside model was asked in the check, by any number of
+// requests side by side: the money, inside maxUSD, and how it answered.
+type bill struct {
+	store           *store.Store
+	pricing         provider.Pricing
+	provider, model string
+	maxUSD          float64
+
+	mu                sync.Mutex
+	usd, underWay     float64 // paid, and set aside for requests not answered yet
+	shortest, longest float64 // length of a vector
+	part              answers
+}
+
+// answers are how the outside model answered a part of the texts.
+type answers struct {
+	tokens, refused, failed int
+	took                    []time.Duration
+}
+
+// cost of texts of so many letters: about 0.71 tokens a letter in our texts
+// (27 December), so a little over.
+func (b *bill) cost(letters int) float64 {
+	return b.pricing.Cost(b.model, provider.Usage{InputTokens: letters * 4 / 5}, false)
+}
+
+// paid asks the outside model for vectors, on the bill.
+type paid struct {
+	bill   *bill
+	client embed.OpenAI
+}
+
+func (p *paid) Embed(ctx context.Context, texts []string) ([][]float32, int, error) {
+	b := p.bill
+	est := b.cost(letters(texts) + len(texts)*utf8.RuneCountInString(p.client.Prefix))
+	b.mu.Lock()
+	if b.usd+b.underWay+est > b.maxUSD {
+		defer b.mu.Unlock()
+		return nil, 0, errStop{fmt.Errorf("$%.3f paid, and the next request could go above --max-usd %.2f", b.usd, b.maxUSD)}
+	}
+	b.underWay += est
+	b.mu.Unlock()
+
+	start := time.Now()
+	vecs, tokens, err := p.client.Embed(ctx, texts)
+	took := time.Since(start)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.underWay -= est
+	b.part.took = append(b.part.took, took)
+	if err != nil {
+		var se *embed.StatusError
+		switch {
+		case !errors.As(err, &se):
+			b.part.failed++
+		case se.Status == http.StatusTooManyRequests:
+			b.part.refused++
+		case se.Status/100 == 4 && se.Status != http.StatusRequestTimeout:
+			return nil, 0, errStop{err} // a wrong key or request stays wrong
+		default:
+			b.part.failed++
+		}
+		return nil, 0, err
+	}
+	usd := b.pricing.Cost(b.model, provider.Usage{InputTokens: tokens}, false)
+	b.usd += usd
+	b.part.tokens += tokens
+	if err := b.store.RecordCall(context.WithoutCancel(ctx), store.RequestRow{ID: uuid.New(), Route: core.RouteEmbed, Lane: core.LaneRealtime,
+		Provider: b.provider, Model: b.model, ContentIDs: []string{}, EstCostUSD: est},
+		store.RequestOutcome{Usage: [4]int{tokens, 0, 0, 0}, CostUSD: usd, LatencyMS: int(took.Milliseconds())}); err != nil {
+		return nil, 0, errStop{err}
+	}
+	for _, v := range vecs {
+		if len(v) != p.client.Dims {
+			return nil, 0, errStop{fmt.Errorf("a vector of %d values, asked for %d", len(v), p.client.Dims)}
+		}
+		n := norm(v)
+		if b.longest == 0 || n < b.shortest {
+			b.shortest = n
+		}
+		b.longest = max(b.longest, n)
+	}
+	return vecs, tokens, nil
+}
+
+// said tells how the part's requests were answered and begins the next part.
+func (b *bill) said(took time.Duration) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	p := b.part
+	b.part = answers{}
+	slices.Sort(p.took)
+	return fmt.Sprintf(", %.0f tokens a second; %d requests, %d refused as too many (429), %d failed otherwise; an answer took %.2f s in the middle, %.2f s at most",
+		float64(p.tokens)/took.Seconds(), len(p.took), p.refused, p.failed, p.took[len(p.took)/2].Seconds(), p.took[len(p.took)-1].Seconds())
+}
+
+func norm(v []float32) float64 {
+	var sum float64
+	for _, x := range v {
+		sum += float64(x) * float64(x)
+	}
+	return math.Sqrt(sum)
 }
 
 // askOurs asks each of our own servers for the sets' texts, one server after
 // the other, and prints how fast each was.
 func (c *vectorCheck) askOurs(ctx context.Context, w io.Writer, sets []eval.SearchSet) ([]rated, error) {
-	all, _ := distinctTexts(sets)
-	stored, _ := distinctTexts(only(sets, true))
-	questions, _ := distinctTexts(only(sets, false))
 	var out []rated
 	for _, url := range c.urls {
 		h, err := waitHealthy(ctx, url, c.wait)
 		if err != nil {
 			return nil, err
 		}
-		m := rated{name: cmp.Or(h.Model, "our own")}
-		client := &embed.Client{URL: url, HTTP: &http.Client{Timeout: 5 * time.Minute}}
-		if !h.Queries {
-			if m.texts, err = askSorted(ctx, w, client, m.name, all); err != nil {
-				return nil, err
-			}
-			m.questions = m.texts
-		} else {
-			if m.texts, err = askSorted(ctx, w, client, m.name, stored); err != nil {
-				return nil, err
-			}
-			client.Queries = true
-			if m.questions, err = askSorted(ctx, w, client, m.name+", as searches", questions); err != nil {
-				return nil, err
-			}
+		client := embed.Client{URL: url, HTTP: &http.Client{Timeout: 5 * time.Minute}}
+		k := asked{name: cmp.Or(h.Model, "our own"), stored: &client, batch: vectorBatch, atOnce: 1}
+		k.from = "our own server, " + k.name
+		if h.Queries {
+			searches := client
+			searches.Queries = true
+			k.searches = &searches
+		}
+		m, err := k.ask(ctx, w, sets)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, m)
 	}
 	return out, nil
+}
+
+// asked is a model to be asked for vectors, and how.
+type asked struct {
+	name, from    string         // from: whose error it is
+	stored        embed.Embedder // the texts to be found
+	searches      embed.Embedder // the questions; nil: as the texts
+	batch, atOnce int            // texts in a request, requests side by side
+}
+
+// texts are the texts to ask for: those to be found and the questions, or
+// all of them together if the model treats them alike.
+func (k asked) texts(sets []eval.SearchSet) (stored, searches []string) {
+	if k.searches == nil {
+		return distinctTexts(sets), nil
+	}
+	return distinctTexts(only(sets, true)), distinctTexts(only(sets, false))
+}
+
+func (k asked) ask(ctx context.Context, w io.Writer, sets []eval.SearchSet) (rated, error) {
+	m := rated{name: k.name}
+	stored, searches := k.texts(sets)
+	var err error
+	if m.texts, err = k.sorted(ctx, w, k.stored, k.name, stored); err != nil {
+		return m, err
+	}
+	m.questions = m.texts
+	if k.searches != nil {
+		m.questions, err = k.sorted(ctx, w, k.searches, k.name+", as searches", searches)
+	}
+	return m, err
 }
 
 // only leaves the texts to be found, or the questions, in the sets.
@@ -243,10 +387,11 @@ func only(sets []eval.SearchSet, texts bool) []eval.SearchSet {
 	return out
 }
 
-// askSorted asks for the texts' vectors as the job that makes them all will,
+// sorted asks for the texts' vectors as the job that makes them all will,
 // sorted by length, and prints the speed for short and for longer ones.
-func askSorted(ctx context.Context, w io.Writer, client *embed.Client, name string, texts []string) (map[string][]float32, error) {
+func (k asked) sorted(ctx context.Context, w io.Writer, e embed.Embedder, name string, texts []string) (map[string][]float32, error) {
 	vecs := map[string][]float32{}
+	var mu sync.Mutex
 	texts = byLength(texts)
 	short := sort.Search(len(texts), func(i int) bool { return utf8.RuneCountInString(texts[i]) > 100 })
 	for _, part := range []struct {
@@ -257,16 +402,23 @@ func askSorted(ctx context.Context, w io.Writer, client *embed.Client, name stri
 			continue
 		}
 		start := time.Now()
-		if err := eachBatch(ctx, part.texts, vectorBatch, func(ts []string) error {
-			v, _, err := client.Embed(ctx, ts)
+		if err := eachBatch(ctx, part.texts, k.batch, k.atOnce, func(ts []string) error {
+			v, _, err := e.Embed(ctx, ts)
 			if err != nil {
 				return err
 			}
+			mu.Lock()
+			defer mu.Unlock()
 			return keep(vecs, ts, v)
 		}); err != nil {
-			return nil, fmt.Errorf("our own server, %s: %w", name, err)
+			return nil, fmt.Errorf("%s: %w", k.from, err)
 		}
-		_, _ = fmt.Fprintf(w, "%s, texts %s: %s\n", name, part.name, pace(part.texts, time.Since(start)))
+		took := time.Since(start)
+		more := ""
+		if p, ok := e.(*paid); ok {
+			more = p.bill.said(took)
+		}
+		_, _ = fmt.Fprintf(w, "%s, texts %s: %s%s\n", name, part.name, pace(part.texts, took), more)
 	}
 	return vecs, nil
 }
@@ -280,11 +432,15 @@ func byLength(texts []string) []string {
 
 // pace says how many texts, how long and how fast.
 func pace(texts []string, took time.Duration) string {
-	n := 0
+	return fmt.Sprintf("%d (%d letters each on average), %.1f a second", len(texts), letters(texts)/len(texts), float64(len(texts))/took.Seconds())
+}
+
+// letters counts the letters of all the texts.
+func letters(texts []string) (n int) {
 	for _, t := range texts {
 		n += utf8.RuneCountInString(t)
 	}
-	return fmt.Sprintf("%d (%d letters each on average), %.1f a second", len(texts), n/len(texts), float64(len(texts))/took.Seconds())
+	return n
 }
 
 // vectorSpeed is "vectors speed": how many of our texts our own server takes
@@ -338,7 +494,7 @@ func (c *vectorSpeed) measure(ctx context.Context, w io.Writer, ours *embed.Clie
 	// By length, as the job sends a page of them: texts of one length go
 	// through the model together.
 	start := time.Now()
-	if err := eachBatch(ctx, byLength(texts), c.batch, func(ts []string) error {
+	if err := eachBatch(ctx, byLength(texts), c.batch, 1, func(ts []string) error {
 		_, _, err := ours.Embed(ctx, ts)
 		return err
 	}); err != nil {
@@ -510,46 +666,62 @@ func halve(s string) (string, string) {
 	return string(r[:mid]), string(r[mid:])
 }
 
-// distinctTexts gives every text of the sets once, and their letters in all.
-func distinctTexts(sets []eval.SearchSet) (texts []string, letters int) {
+// distinctTexts gives every text of the sets once.
+func distinctTexts(sets []eval.SearchSet) (texts []string) {
 	seen := map[string]bool{}
 	for _, s := range sets {
 		for _, t := range slices.Concat(s.Questions, s.Texts) {
 			if !seen[t] {
 				seen[t] = true
 				texts = append(texts, t)
-				letters += utf8.RuneCountInString(t)
 			}
 		}
 	}
-	return texts, letters
+	return texts
 }
 
 // errStop is an error that trying again doesn't help.
 type errStop struct{ error }
 
-// eachBatch gives the texts to do in batches, and a failed one up to five
-// times.
-func eachBatch(ctx context.Context, texts []string, size int, do func([]string) error) error {
+// eachBatch gives the texts to do in batches, atOnce of them side by side,
+// and a failed one up to five times. After an error no further batch begins;
+// those under way end first, since they may be paid for.
+func eachBatch(ctx context.Context, texts []string, size, atOnce int, do func([]string) error) error {
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	slots := make(chan struct{}, atOnce)
+	var wg sync.WaitGroup
 	for part := range slices.Chunk(texts, size) {
-		var err error
-		for try := range 5 {
-			if try > 0 {
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-time.After(retryAfter << try):
-				}
+		slots <- struct{}{}
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			if err := again(ctx, part, do); err != nil {
+				stop(err)
 			}
-			if err = do(part); err == nil || errors.As(err, new(errStop)) {
-				break
+		})
+	}
+	wg.Wait()
+	return context.Cause(ctx)
+}
+
+// again gives the texts to do up to five times, until it succeeds.
+func again(ctx context.Context, texts []string, do func([]string) error) (err error) {
+	for try := range 5 {
+		if try > 0 {
+			select {
+			case <-ctx.Done():
+				return err
+			case <-time.After(retryAfter << try):
 			}
 		}
-		if err != nil {
-			return err
+		if err = do(texts); err == nil || errors.As(err, new(errStop)) {
+			break
 		}
 	}
-	return nil
+	return err
 }
 
 // retryAfter is half the first wait before a request is tried again; each

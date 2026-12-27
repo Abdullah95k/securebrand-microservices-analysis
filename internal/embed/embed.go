@@ -133,11 +133,26 @@ type OpenAI struct {
 	Model   string
 	Dims    int
 	HTTP    *http.Client
+	// Prefix goes in front of every text: the instruction some models want
+	// before a search, and not before a text that is kept.
+	Prefix string
+	// Bytes asks for the values as bytes, a third to a quarter of the size.
+	Bytes bool
 }
 
 // Embed asks for the vectors of texts; it returns the tokens billed.
 func (c *OpenAI) Embed(ctx context.Context, texts []string) ([][]float32, int, error) {
 	in := map[string]any{"model": c.Model, "input": texts, "encoding_format": "float"}
+	if c.Bytes {
+		in["encoding_format"] = "base64"
+	}
+	if c.Prefix != "" {
+		with := make([]string, len(texts))
+		for i, t := range texts {
+			with[i] = c.Prefix + t
+		}
+		in["input"] = with
+	}
 	if c.Dims > 0 {
 		in["dimensions"] = c.Dims
 	}
@@ -167,22 +182,12 @@ func (c *OpenAI) Embed(ctx context.Context, texts []string) ([][]float32, int, e
 		return nil, 0, fmt.Errorf("embed: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		var e struct {
-			Error struct {
-				Message string `json:"message"`
-				Type    string `json:"type"`
-			} `json:"error"`
-		}
-		msg := strings.TrimSpace(string(b[:min(len(b), 300)]))
-		if json.Unmarshal(b, &e) == nil && e.Error.Message != "" {
-			msg = e.Error.Type + ": " + e.Error.Message[:min(len(e.Error.Message), 300)]
-		}
-		return nil, 0, fmt.Errorf("embed: status %d: %s", resp.StatusCode, msg)
+		return nil, 0, &StatusError{Status: resp.StatusCode, Code: errorCode(b)}
 	}
 	var out struct {
 		Data []struct {
-			Index     int       `json:"index"`
-			Embedding []float32 `json:"embedding"`
+			Index     int    `json:"index"`
+			Embedding vector `json:"embedding"`
 		} `json:"data"`
 		Usage struct {
 			PromptTokens int `json:"prompt_tokens"`
@@ -205,6 +210,51 @@ func (c *OpenAI) Embed(ctx context.Context, texts []string) ([][]float32, int, e
 		}
 	}
 	return vecs, max(out.Usage.TotalTokens, out.Usage.PromptTokens), nil
+}
+
+// StatusError is an outside API's answer other than 200. It keeps the status
+// and a code from errorCodes, and nothing else of the answer: an API may
+// repeat the texts it was sent, and an error is logged.
+type StatusError struct {
+	Status int
+	Code   string
+}
+
+func (e *StatusError) Error() string {
+	if e.Code == "" {
+		return fmt.Sprintf("embed: status %d", e.Status)
+	}
+	return fmt.Sprintf("embed: status %d (%s)", e.Status, e.Code)
+}
+
+// errorCodes are the codes and types let through from an error's answer:
+// OpenAI's, and those of a request that FastAPI refuses.
+var errorCodes = map[string]bool{
+	"insufficient_quota": true, "billing_hard_limit_reached": true, "rate_limit_exceeded": true, "requests": true, "tokens": true,
+	"invalid_api_key": true, "authentication_error": true, "permission_error": true, "model_not_found": true,
+	"invalid_request_error": true, "context_length_exceeded": true, "string_above_max_length": true, "array_above_max_length": true,
+	"server_error": true, "engine_overloaded": true, "missing": true, "value_error": true, "string_too_long": true, "too_long": true,
+	"literal_error": true, "extra_forbidden": true, "json_invalid": true,
+}
+
+// errorCode finds a known code in an error's answer, "" for none.
+func errorCode(body []byte) string {
+	// Each on its own, and what doesn't fit is left out: the answers of
+	// different APIs have different shapes.
+	var e struct{ Error struct{ Code, Type any } }
+	_ = json.Unmarshal(body, &e)
+	var d struct{ Detail []struct{ Type any } }
+	_ = json.Unmarshal(body, &d)
+	found := []any{e.Error.Code, e.Error.Type}
+	for _, x := range d.Detail {
+		found = append(found, x.Type)
+	}
+	for _, v := range found {
+		if s, ok := v.(string); ok && errorCodes[s] {
+			return s
+		}
+	}
+	return ""
 }
 
 // Worker embeds queued items: it claims a batch, sends their texts, and
