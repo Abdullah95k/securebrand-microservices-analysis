@@ -832,6 +832,8 @@ type AnalysisComments struct {
 	Ranks CommentRanks `koanf:"ranks"`
 	// ReadLeaves: the comments that were read leave as well.
 	ReadLeaves ReadLeaves `koanf:"read_leaves"`
+	// ReadBack: older comments that a higher share takes in are read.
+	ReadBack ReadBack `koanf:"read_back"`
 	// AlwaysBrand: a comment that names a tracked registry entity (own
 	// brand, competitor or watch list), or a keyword of the owner's list
 	// tied to one (its group or spelling resolves to it) or one of its
@@ -849,6 +851,21 @@ type AnalysisComments struct {
 	// ranked again.
 	RankEvery time.Duration `koanf:"rank_every"`
 }
+
+// ReadBack has older comments read after the share of comments read went up:
+// those the sample takes in now and that were never read, from ClickHouse. It
+// costs what reading them costs, within the day's budget.
+type ReadBack struct {
+	// Since is the day (2027-01-31) back to which they are looked for, by
+	// when they were seen; "" is off. Once for each share and day.
+	Since string `koanf:"since"`
+	// Below: it goes on only while fewer comments than that wait for their
+	// reading.
+	Below int `koanf:"below"`
+}
+
+// Day is Since as a time.
+func (r ReadBack) Day() (time.Time, error) { return time.Parse(time.DateOnly, r.Since) }
 
 // ReadLeaves lets comments leave that were read, with their readings, once every
 // AI route is done with them. pieces.keep and pieces.rows_per_hour count here
@@ -890,11 +907,23 @@ type CommentPieces struct {
 	// looked up right before; those it doesn't have move to the newest piece.
 	// One among its post's top ones later is fetched from there.
 	Drop bool `koanf:"drop"`
+	// OldList is the list from before the pieces, their first one.
+	OldList OldHolds `koanf:"old_list"`
 	// Keep is how long after its end a piece stays; with the keyword
 	// discovery on, also until its day has been counted.
 	Keep time.Duration `koanf:"keep"`
 	// RowsPerHour is the most rows this may read in ClickHouse in an hour.
 	RowsPerHour uint64 `koanf:"rows_per_hour"`
+}
+
+// OldHolds lets the comments held before the pieces go as well.
+type OldHolds struct {
+	// Check looks the whole list up in ClickHouse once and counts what it has
+	// of it, in turns of a few minutes.
+	Check bool `koanf:"check"`
+	// Drop: it goes as a piece does, looked up right before, once a piece after
+	// it has gone.
+	Drop bool `koanf:"drop"`
 }
 
 // AnalysisBackpressure caps the analysis queue's depth.
@@ -1382,9 +1411,18 @@ func (a *Analysis) Validate() error {
 	if p := a.Comments.Pieces; p.Check && !p.Enabled || p.Drop && !p.Check || p.Check && (p.Keep < time.Hour || p.RowsPerHour < 1_000_000) {
 		errs = append(errs, errors.New("analysis.comments.pieces: check needs enabled, a keep of at least 1h and rows_per_hour of at least 1000000; drop needs check"))
 	}
+	if p := a.Comments.Pieces; p.OldList.Check && !p.Check || p.OldList.Drop && (!p.OldList.Check || !p.Drop) {
+		errs = append(errs, errors.New("analysis.comments.pieces.old_list: check needs pieces.check; drop needs its own check and pieces.drop"))
+	}
 	if r := a.Comments.ReadLeaves; r.Check && !a.Comments.Pieces.Check || r.Drop && (!r.Check || !a.Comments.Pieces.Drop || !a.Audience.Enabled) {
 		errs = append(errs, errors.New("analysis.comments.read_leaves: check needs pieces.check; drop needs check, pieces.drop and analysis.audience.enabled "+
 			"(what is still needed of a comment that has left is kept there)"))
+	}
+	if r := a.Comments.ReadBack; r.Since != "" {
+		if _, err := r.Day(); err != nil || !a.Comments.Pieces.Check || r.Below <= 0 || int64(r.Below) >= a.Backpressure.MaxQueue {
+			errs = append(errs, fmt.Errorf("analysis.comments.read_back: since must be a day such as 2027-01-31 (it is %q), below above 0 and below backpressure.max_queue, and it needs pieces.check",
+				r.Since))
+		}
 	}
 	if a.Grouping.MaxItems <= 0 || a.Grouping.MaxChars <= 0 {
 		errs = append(errs, errors.New("analysis.grouping.max_items and max_chars must be > 0"))

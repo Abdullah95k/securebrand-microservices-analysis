@@ -245,13 +245,18 @@ A comment stored before (or by an older version) keeps its stored reason, or non
 
   Without `drop` each piece is looked up once and stays. The counts are in `analysis.comment_hold_pieces`, in `sb_analysis_held_comments_checked_total` and in the log.
 - **`drop`:** a piece is looked up and then dropped whole. The comments that are `other` or `missing` first move to the newest piece, so they are looked up again with that one. If they are more than 5% of the piece (and more than 1,000), nothing moves and nothing goes: ClickHouse is behind or something is wrong, and it is looked up again 3 hours later.
-  - The first piece, the list from before the pieces, is never touched by this.
+  - The first piece, the list from before the pieces, isn't touched by this: see "The old list".
   - Dropping waits at most 3 seconds for the table and tries three times; otherwise the next run does it. If a run stops halfway, the next one finishes it. A piece with more comments in it than were looked up goes back into the table.
   - Kept from a dropped piece: that a comment was deleted (its rank's score is -1), the time of comments whose picture still waits, and how many were left out, by platform.
 - **One that climbs later:** a comment among its post's top ones that isn't here any more goes on the list `analysis.comment_fetches`. Every 15 minutes it is fetched from ClickHouse by its ID, up to 90 days back, and read as `top`. Not found: tried again after 10 minutes, 1, 6, 24 and 72 hours, then no more.
 - **Rows read:** at most `rows_per_hour` (600 million) an hour, both together. When they are used up, the next hour goes on where it stopped.
 - **Turning it on:** first `check` alone for a day. `other` and `missing` should be close to 0. Then `drop`, only after the platform's daily copy of ClickHouse has been read back.
 - **Turning `drop` off** stops the dropping. What has gone is in ClickHouse alone and doesn't come back by itself.
+- **The old list** (`pieces.old_list.check` and `.drop`, both off by default): the comments held before the pieces, all in `comment_holds_first`.
+  - **`check`** needs `pieces.check`. It looks the whole list up once, in runs of 5 minutes and within `rows_per_hour`, and only counts. That takes hours. The log says how far it is (`looked up in ClickHouse so far`); a restart begins again. Its counts are the row of `analysis.comment_hold_pieces` with the year 1.
+  - **`drop`** needs its own `check` and `pieces.drop`. It begins once a piece after the old list has gone, looks the whole list up again and drops it whole, by the same rule as a piece: what ClickHouse lacks moves to the newest piece, and with more than 5% or more than 500,000 of them nothing goes. Then it is looked up again a day later. While somebody reads the table it waits and tries again each minute, without another lookup.
+  - Its disk is free at once. Turn it on last, and only after the platform's daily copy has been read back.
+  - After it has gone, leave both on or off: there is nothing left to do.
 - **Tracked names:** their search among the held comments (30 days back) finds only those still here. Before `tracked_names.apply` goes on with `drop`, that search has to read ClickHouse.
 - **Alert `AnalysisHeldPieceStays`:** a piece is still here a day and a half after its time (its end and `keep`; up to about 19 hours are normal, as the nightly count comes first). Look at the rollup role's log: `it stays` gives the counts, `loop=comment-pieces-check` the error (login, network, a query over its limits). If there is neither, the keyword discovery hasn't counted that day (`analysis.keyword_discovery_days`). Nothing is lost; the database grows until it is solved.
 
@@ -270,6 +275,16 @@ A comment stored before (or by an older version) keeps its stored reason, or non
 - **Turning `drop` off** stops it at once. What has gone is in ClickHouse alone and doesn't come back by itself.
 - **The first passes** have everything read since December before them. Rows come free for new ones, but the tables don't shrink by themselves: PostgreSQL gives disk back only from their end. `REPACK` would ([A shorter ranking](#a-shorter-ranking)), as a decision of its own.
 - **Alert `AnalysisReadCommentsStay`:** the last whole pass began a day and a half ago, or ClickHouse lacked more than 5% of the last 3 days' comments. The rollup role's log has the error (`loop=comments-read-check`: login, network, a query over its limits). Without one, look at the last passes: many `no_reading` means that results don't reach ClickHouse (the platform's writer of `analysis.result.v1`; the topic keeps 7 days), many `no_comment` the same for `content.comment.v1`. Nothing is lost here; the database grows until it is solved.
+
+## Reading older comments after the share went up
+
+`analysis.comments.read_back.since` ("", off by default; since 27 Dec; [design](../design/comments-kept.md)). When `sample_share` goes up, new comments are read at the higher share by themselves. This reads the older ones it takes in as well, from ClickHouse, since they have left the database. It needs `pieces.check` (the ClickHouse login and its `rows_per_hour`).
+
+- **Before the share changes:** tell the platform. The portal knows by the same rule which comments are in the sample (`InCommentSample` in the contract).
+- **What it reads:** comments with a text seen since the day `since` (such as `"2027-01-31"`), that the sample takes in now and that were never read. Left out are those that are here as read, those that have left as read, those with any reading in ClickHouse (also November's), and deleted ones. They are read as `sample`, behind the comments that are always read.
+- **What it costs:** what reading a comment costs, for each of them, out of the same daily amount as other old text. Going from 10% to 20% adds as many comments as were read of the sample since that day. It goes on only while fewer than `below` (100,000) comments wait for their reading, so live comments don't stand behind a long queue. With a queue that is always longer nothing happens.
+- **How far it is:** one row for each share and day in `analysis.comment_read_back`: the month and platform it is at, how many comments it looked at, and how many of them were `known`, `missing` or `read`. It goes from this month back to the one of `since`, 2,000 comments at a time, and goes on after a restart. With `done_at` set it is finished and doesn't run again. Another share or another day is a new search; what was read by then is left out.
+- **Turning it off:** `since: ""`. What was handed over is still read.
 
 ## A shorter ranking
 
@@ -1860,6 +1875,7 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 | `sb_analysis_items_ingested_total{outcome}` | new, edited, unchanged, skipped, deleted, redacted, suppressed; refiled (a post that took its real ID) and moved (a comment that changed post) |
 | `sb_analysis_comment_reads_total{platform,reason}` | new comments queued to be read, by reason: brand, hot, top, sample ([Reading the loud comments](#reading-the-loud-comments)) |
 | `sb_analysis_comments_left_out_total{platform}`, `sb_analysis_comments_holding` | comments of the sample held unread because the queue was full, and 1 while that happens ([Queue backlog](#queue-backlog)) |
+| `sb_analysis_comments_read_back_total{outcome}` | older comments the sample takes in since its share went up, looked for in ClickHouse: `known` (read before), `missing`, `read` ([Reading older comments](#reading-older-comments-after-the-share-went-up)) |
 | `sb_analysis_comment_ranks_trimmed_total` | rows below their post's best, or of posts nobody counted for long, taken out of the ranking ([A shorter ranking](#a-shorter-ranking)) |
 | `sb_analysis_comment_counts_total` | comment counts received without their text (partial comment records, `content.metrics.v1`) |
 | `sb_analysis_items_analyzed_total{route,model,outcome}` | written, stale (edited meanwhile), duplicate |

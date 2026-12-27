@@ -193,6 +193,7 @@ var (
 	AnalysisHeldChecked   = analysisCounter("held_comments_checked_total", "Held comments looked up in the platform's ClickHouse, by what it has: same (this very text), newer (a later record of it), other (another text), missing.", "outcome")
 	AnalysisHeldDropped   = analysisCounter("held_comments_dropped_total", "Held comments dropped here, ClickHouse having them (analysis.comments.pieces.drop).")
 	AnalysisHeldPieceLate = analysisGauge("held_piece_late_seconds", "How long ago the oldest piece of held comments was over by more than analysis.comments.pieces.keep (0: none waits, or drop is off). Up to about 19 hours are normal with the keyword discovery on, whose nightly count comes first.")
+	AnalysisReadBack      = analysisCounter("comments_read_back_total", "Older comments the sample takes in since its share went up, looked for in ClickHouse, by outcome (known: read before, missing: gone from there in between, read: handed to the reading).", "outcome")
 	AnalysisHeldFetched   = analysisCounter("held_comments_fetched_total", "Comments among their post's top ones that weren't here any more, looked up in ClickHouse to be read, by outcome (found, missing: tried again later).", "outcome")
 
 	// Comments that were read leaving for ClickHouse (analysis.comments.read_leaves).

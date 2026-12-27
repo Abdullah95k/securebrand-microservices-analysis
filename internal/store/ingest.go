@@ -373,7 +373,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 					read = core.ReadBrand
 					pl.Priority = core.PriorityBackground
 					byNames.counts.read(pl.ReadNames, true)
-				case it.ReadAs != "":
+				case it.ReadAs != "" && (it.ReadAs != core.ReadSample || !inSample || leftOut):
 					continue // no longer to be read
 				case inSample && byName:
 					read = core.ReadBrand // read either way: no part of the day's limit

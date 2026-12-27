@@ -42,6 +42,7 @@ Measured on 27 Dec, 13:00 to 14:23: the database grows by about 37 GB a day. Row
 - **The daily totals** are sums, rebuilt from the readings here. So a removed reading's share is added to a table of carried totals (`rollup_…_daily_left`) in the same transaction, and a rebuilt day is the carried totals plus what is still here. Merging two topics or names, or erasing an account, changes the carried totals too.
 - **How the read ones leave** (`analysis.comments.read_leaves`): in passes over all comments that were read, 5,000 in one transaction. A pass begins when the keyword discovery has counted another day, or 12 hours after the last. It goes on where it stopped, also after a restart. A comment that is edited, read again or deleted between the lookup and the deletion stays for the next pass. Built and off ([runbook](../runbooks/analysis.md#read-comments-leave-for-clickhouse)). In a test 3,800 left in a second; reading every comment needs about 190.
 - **One that climbs later** is fetched by its ID. Not found yet: it is tried again after 10 minutes, 1, 6, 24 and 72 hours.
+- **When the share goes up** (`analysis.comments.read_back`): new comments are read at the higher share at once. Older ones that it takes in are looked for in ClickHouse, month by month and in the table's own order, so each part of the table is read once. The rule is the sample's own, computed there (tested to give the same comments). Those never read come back and are read within the day's money. Built and off ([runbook](../runbooks/analysis.md#reading-older-comments-after-the-share-went-up)).
 - **Other readers of `comment_holds`:** a new tracked name reads ClickHouse (names are matched here and never sent in a query); keyword discovery reads the pieces. The commenter counts come from `audience_comments`, "left out" from the daily counts, and a picture's time is stored with its job.
 - **A post that gets another ID** takes along its comments in `comment_ranks`. The others need nothing: they come under the new ID with their next counts.
 
@@ -60,9 +61,9 @@ A lookup reads at least 8,192 rows for each ID and part of the table, as that is
 1. The count `sb-analysis comments stored` ([runbook](../runbooks/analysis.md)): how long after their text comments set aside are still read, and how much of the ranking is ever used. It decides the 6 hours and the 100.
 2. The lookup `sb-analysis comments archived` (the same runbook): whether ClickHouse has the comments set aside with the same text, and how soon. It changes nothing. The pieces use the same lookup as their proof.
 3. `analysis.comments.short_holds` on (29 December). The new table uses the same short record.
-4. Built and switched off: the table in pieces; their proof and dropping, with fetching by ID; removing what was read, with the carried totals; the shorter ranking; reading older comments back when the share goes up.
+4. Built and switched off (27 Dec): the table in pieces; their proof and dropping, with fetching by ID; removing what was read, with the carried totals; the shorter ranking; the old list's way out (6); reading older comments back when the share goes up. Not built yet: the search for a new tracked name in ClickHouse. It is needed only before `tracked_names.apply` goes on with `pieces.drop`; both are off.
 5. After the pilot has started (about 7 January), one at a time, the first of them comparing only for a day.
-6. Last, the old list, by then the first piece: its IDs are proven in ClickHouse, then it is dropped, which gives its disk back at once.
+6. Last, the old list, by then the first piece (`pieces.old_list`): its IDs are proven in ClickHouse by the same rule as a piece's, then it is dropped, which gives its disk back at once. It goes only after a piece has gone.
 
 ## What is lost
 

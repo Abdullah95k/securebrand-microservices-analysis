@@ -65,8 +65,16 @@ type holdPlace struct {
 // holdPieceOf is when the piece of a time starts.
 func holdPieceOf(t time.Time) time.Time { return t.UTC().Truncate(holdPiece) }
 
+// HoldsFirst stands for the first piece, the list from before the table was in
+// pieces, where a piece is named by its start. In analysis.comment_hold_pieces
+// it is the year 1.
+var HoldsFirst time.Time
+
 // holdPieceName is the table of the piece a time is in.
 func holdPieceName(t time.Time) string {
+	if t.Equal(HoldsFirst) {
+		return holdsFirst
+	}
 	return "comment_holds_p" + holdPieceOf(t).Format("2006010215")
 }
 

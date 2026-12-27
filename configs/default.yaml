@@ -237,10 +237,16 @@ analysis:
     # there. It needs that login (the chart's clickhouse.secret).
     # drop: a piece goes once ClickHouse is proven to have its comments; those
     # it doesn't have stay. It needs check.
+    # old_list: the same for the list from before the pieces, their first one.
+    # check looks all of it up, in turns of 5 minutes (it takes hours), and
+    # counts; drop lets it go, once a piece after it has gone.
     pieces:
       enabled: false
       check: false
       drop: false
+      old_list:
+        check: false
+        drop: false
       keep: 6h
       rows_per_hour: 600000000
     # Comments that were read, and their readings, leave as well, once every AI
@@ -254,6 +260,15 @@ analysis:
     read_leaves:
       check: false
       drop: false
+    # After the share (sample_share) went up: older comments that it takes in
+    # now and that were never read are looked for in ClickHouse, back to the day
+    # since ("2027-01-31", by when they were seen; "" = off), once for each
+    # share, and read as part of the sample. It costs what reading them costs,
+    # within the day's budget, and goes on only while fewer than below comments
+    # wait. It needs pieces.check.
+    read_back:
+      since: ""
+      below: 100000
     # The ranking behind always_top: how many comments of a post keep their
     # counts, its best (0 = every comment; at least always_top, 100 leaves room
     # for deleted ones). The others' go, and one without a like or reply gets no

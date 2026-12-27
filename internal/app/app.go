@@ -635,7 +635,7 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 				})
 			}
 			if p := cfg.Comments.Pieces; p.Check {
-				job := &holds.Job{Store: a.Store, Open: openArchive, Keep: p.Keep, Drop: p.Drop, DropRead: cfg.Comments.ReadLeaves.Drop,
+				job := &holds.Job{Store: a.Store, Open: openArchive, Keep: p.Keep, Drop: p.Drop, DropOld: p.OldList.Drop, DropRead: cfg.Comments.ReadLeaves.Drop,
 					Rows: p.RowsPerHour, Plan: a.Pipeline.Plan, Counted: cfg.Keywords.File != "" && cfg.Keywords.Discover.Enabled, Now: time.Now}
 				fns = append(fns, func(ctx context.Context) error {
 					return Every(ctx, "comment-pieces-check", 10*time.Minute, job.Check)
@@ -643,6 +643,21 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 				if p.Drop {
 					fns = append(fns, func(ctx context.Context) error {
 						return Every(ctx, "comment-fetches", 15*time.Minute, job.Fetch)
+					})
+				}
+				if rb := cfg.Comments.ReadBack; rb.Since != "" {
+					since, err := rb.Day()
+					if err != nil {
+						return nil, fmt.Errorf("analysis.comments.read_back.since: %w", err)
+					}
+					job.BackSince, job.BackBelow = since, rb.Below
+					fns = append(fns, func(ctx context.Context) error {
+						return Every(ctx, "comments-read-back", time.Minute, job.Back)
+					})
+				}
+				if p.OldList.Check {
+					fns = append(fns, func(ctx context.Context) error {
+						return Every(ctx, "comments-old-list", time.Minute, job.Old)
 					})
 				}
 				if cfg.Comments.ReadLeaves.Check {

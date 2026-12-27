@@ -17,8 +17,9 @@ import (
 // (analysis.comments.pieces): its comments are looked up in the platform's
 // ClickHouse (PieceComments), those it doesn't have move to the newest piece
 // (MoveHeld), and the piece goes as a whole (DropPiece). The list from before
-// the pieces isn't one of them. Nothing is written to an older piece but what
-// became of a comment, so what was looked up is what goes.
+// the pieces (HoldsFirst) goes the same way, but last and only when asked for
+// (FirstPiece). Nothing is written to an older piece but what became of a
+// comment, so what was looked up is what goes.
 
 // rankDeleted is the score of a deleted comment whose text isn't here: no
 // ranking takes it, and it isn't fetched. Only the comment itself coming again
@@ -105,6 +106,28 @@ func (s *Store) EndedPieces(ctx context.Context, before time.Time, counted bool)
 		}
 	}
 	return kept, nil
+}
+
+// FirstPiece gives the list from before the pieces, nil when it isn't there (the
+// table isn't in pieces, or it has gone). ready: a piece after it has gone. Then
+// the days it holds comments of are counted, as that piece waited for its own,
+// and going by the lookup has worked.
+func (s *Store) FirstPiece(ctx context.Context) (p *EndedPiece, ready bool, err error) {
+	var checked *time.Time
+	err = s.DB.QueryRow(ctx, `SELECT (SELECT checked_at FROM analysis.comment_hold_pieces WHERE piece = $1),
+			EXISTS (SELECT 1 FROM analysis.comment_hold_pieces WHERE piece > $1 AND dropped_at IS NOT NULL)
+		FROM pg_inherits WHERE inhparent = '`+holdsTable+`'::regclass AND inhrelid = to_regclass('analysis.`+holdsFirst+`')`, HoldsFirst).Scan(&checked, &ready)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("held comments: %w", err)
+	}
+	p = &EndedPiece{Start: HoldsFirst}
+	if checked != nil {
+		p.Checked = *checked
+	}
+	return p, ready, nil
 }
 
 // PieceComments gives up to n comments of a piece, by ID, from after an ID on.
@@ -213,13 +236,16 @@ func (s *Store) finishDrop(ctx context.Context, piece time.Time) (n int64, err e
 	name := "analysis." + holdPieceName(piece)
 	changed := false
 	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM `+name+`), (SELECT count(*) FROM `+name+`) > same + newer
-			FROM analysis.comment_hold_pieces WHERE piece = $1 FOR UPDATE`, piece).Scan(&n, &changed); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT c.n, c.n > k.same + k.newer FROM analysis.comment_hold_pieces k,
+			(SELECT count(*) AS n FROM `+name+`) c WHERE k.piece = $1 FOR UPDATE OF k`, piece).Scan(&n, &changed); err != nil {
 			return err
 		}
 		if changed {
-			if _, err := tx.Exec(ctx, fmt.Sprintf(`ALTER TABLE %s ATTACH PARTITION %s FOR VALUES FROM ('%s') TO ('%s')`, holdsTable, name,
-				piece.UTC().Format(time.RFC3339), piece.UTC().Add(holdPiece).Format(time.RFC3339))); err != nil {
+			bounds := fmt.Sprintf("('%s') TO ('%s')", piece.UTC().Format(time.RFC3339), piece.UTC().Add(holdPiece).Format(time.RFC3339))
+			if piece.Equal(HoldsFirst) {
+				bounds = "(MINVALUE) TO ('" + holdsFirstUntil + "')"
+			}
+			if _, err := tx.Exec(ctx, "ALTER TABLE "+holdsTable+" ATTACH PARTITION "+name+" FOR VALUES FROM "+bounds); err != nil {
 				return err
 			}
 			_, err := tx.Exec(ctx, `UPDATE analysis.comment_hold_pieces SET detached_at = NULL WHERE piece = $1`, piece)
@@ -284,10 +310,11 @@ func (s *Store) DueFetches(ctx context.Context, n int) ([]string, error) {
 	return ids, nil
 }
 
-// ReadFetched stores comments fetched from ClickHouse to be read as top ones
-// (through Ingest, with plan), under the post their counts name, which can
-// have another ID than when ClickHouse got them, and takes them off the list.
-func (s *Store) ReadFetched(ctx context.Context, items []*core.Item, plan Planner) (read map[string]map[string]int, err error) {
+// ReadFetched stores comments fetched from ClickHouse to be read as top ones or
+// as part of the sample (through Ingest, with plan), under the post their counts
+// name, which can have another ID than when ClickHouse got them, and takes them
+// off the list.
+func (s *Store) ReadFetched(ctx context.Context, items []*core.Item, as string, plan Planner) (read map[string]map[string]int, err error) {
 	read = map[string]map[string]int{}
 	ids := make([]string, len(items))
 	for i, it := range items {
@@ -309,7 +336,7 @@ func (s *Store) ReadFetched(ctx context.Context, items []*core.Item, plan Planne
 			}
 			it.ThreadID = p
 		}
-		it.ReadAs = core.ReadTop
+		it.ReadAs = as
 	}
 	for _, group := range groupByPlatform(items) {
 		st, err := s.Ingest(ctx, group, plan)

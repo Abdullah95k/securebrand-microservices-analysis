@@ -142,8 +142,9 @@ type Item struct {
 	// likes (else the reactions' total) plus its replies (CommentCounts).
 	Counted bool
 	Score   int64
-	// ReadAs is set by the ranking job on a held comment that climbed into
-	// its post's top comments (ReadTop); never decoded.
+	// ReadAs is set on a held comment that climbed into its post's top
+	// comments (ReadTop), or an older one the sample takes in since its share
+	// went up (ReadSample); never decoded.
 	ReadAs string
 	// ReadReason is why a stored item was read (content_items.read_reason:
 	// ReadPost, ReadBrand, ReadHot, ReadTop, ReadSample; empty when read

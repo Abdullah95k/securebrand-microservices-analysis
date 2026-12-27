@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ type clickHouse struct {
 	readings map[string]archive.StoredReadings
 	rows     uint64 // each ID asked for costs so many
 	asked    int
+	pages    int // of SampledComments
 	windows  []archive.Window
 }
 
@@ -65,8 +67,24 @@ func (c *clickHouse) CommentsByID(_ context.Context, ids []string, w archive.Win
 	return out, nil
 }
 
+// SampledComments gives the IDs ClickHouse has the records of, all in one month.
+func (c *clickHouse) SampledComments(_ context.Context, month time.Time, w archive.Window, platform, after string, share float64, n int, read *atomic.Uint64) ([]string, error) {
+	read.Add(c.rows)
+	var ids []string
+	for id, it := range c.items {
+		at := it.ObservedAt
+		if core.PlatformCode(id) == platform && id > after && core.InSample(id, share) && at.Year() == month.Year() && at.Month() == month.Month() &&
+			!at.Before(w.From) && at.Before(w.Until) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	c.pages++
+	return ids[:min(n, len(ids))], nil
+}
+
 // bench is a store with its comments held in pieces, and a job whose clock the
-// test sets.
+// test sets. What is held before is in the first piece, the old list.
 type bench struct {
 	*testing.T
 	s   *store.Store
@@ -76,7 +94,7 @@ type bench struct {
 	now time.Time
 }
 
-func newBench(t *testing.T) *bench {
+func newBench(t *testing.T, before ...func(*bench)) *bench {
 	db := testenv.Postgres(t)
 	ctx := context.Background()
 	if err := store.Migrate(ctx, db); err != nil {
@@ -94,6 +112,9 @@ func newBench(t *testing.T) *bench {
 	b.now = b.at.Add(12 * time.Hour)
 	b.job = &Job{Store: s, Keep: 6 * time.Hour, Rows: 1000, Plan: b.plan, Now: func() time.Time { return b.now },
 		Open: func(context.Context) (Archive, error) { return b.ch, nil }}
+	for _, f := range before {
+		f(b)
+	}
 	if _, err := s.HoldPieces(ctx, b.at); err != nil {
 		t.Fatal(err)
 	}
@@ -373,4 +394,101 @@ func TestMissingTogether(t *testing.T) {
 	b.run(b.job.Check)
 	b.want("held", b.ids(heldIDs), "[fb:comment:000 fb:comment:001 fb:comment:002 fb:comment:003]")
 	b.want("looked up", b.ids(checks), "[100/96/0/0/4/4/96]")
+}
+
+// oldHeld holds n comments as they were held before the pieces, whole, and
+// ClickHouse has them.
+func oldHeld(n int) func(*bench) {
+	return func(b *bench) {
+		b.s.ShortHolds = false
+		for i := range n {
+			it := b.item(fmt.Sprintf("fb:comment:%d", i), fmt.Sprintf("تعليق %d", i))
+			b.ingest(it)
+			b.ch.texts[it.ContentID] = archive.NewStoredTexts(it.Version, it.Text)
+		}
+		b.s.ShortHolds = true
+	}
+}
+
+const oldList = `SELECT count(*) FROM pg_class WHERE oid = to_regclass('analysis.comment_holds_first')`
+
+// TestOldList: the list from before the pieces is looked up and only counted
+// at first; it goes last, after a piece, and what ClickHouse lacks stays.
+func TestOldList(t *testing.T) {
+	b := newBench(t, oldHeld(4))
+	b.job.Drop, b.s.HoldsGo = true, true
+	gone := b.item("fb:comment:1", "")
+	gone.Status, gone.ObservedAt = core.StatusDeleted, b.at.Add(time.Minute)
+	b.ingest(gone)
+	delete(b.ch.texts, "fb:comment:3")
+	it := b.item("fb:comment:9", "نص")
+	b.ingest(it)
+	b.ch.texts[it.ContentID] = archive.NewStoredTexts(it.Version, it.Text)
+
+	b.run(b.job.Old)
+	b.want("only counted", b.ids(checks), "[4/3/0/0/1/0/-1]")
+	b.run(b.job.Old)
+	b.job.DropOld = true
+	b.now = b.now.Add(25 * time.Hour)
+	b.run(b.job.Old)
+	b.want("no piece has gone yet", b.ids(checks), "[4/3/0/0/1/0/-1]")
+	if b.ch.asked != 4 {
+		t.Fatalf("asked for %d", b.ch.asked)
+	}
+
+	b.run(b.job.Check)
+	b.want("the piece", b.ids(checks), "[4/3/0/0/1/0/-1 1/1/0/0/0/0/1]")
+	b.want("the old list is there", b.ids(heldIDs), "[fb:comment:0 fb:comment:1 fb:comment:2 fb:comment:3]")
+	b.run(b.job.Old)
+	b.want("gone", b.ids(checks), "[4/3/0/0/1/1/3 1/1/0/0/0/0/1]")
+	b.want("held", b.ids(heldIDs), "[fb:comment:3]")
+	b.want("the deleted one's rank", b.ids(`SELECT content_id FROM analysis.comment_ranks WHERE score < 0`), "[fb:comment:1]")
+	b.want("its table", b.ids(oldList), "[0]")
+	if _, err := b.s.HoldPieces(context.Background(), b.now); err != nil {
+		t.Fatal(err)
+	}
+	asked := b.ch.asked
+	b.run(b.job.Old)
+	if b.want("its table later", b.ids(oldList), "[0]"); b.ch.asked != asked {
+		t.Fatal("asked again")
+	}
+}
+
+// TestOldListInTurns: a run stops when the hour's rows are used up and the next
+// goes on there; while the table is in use the list waits without being looked
+// up again.
+func TestOldListInTurns(t *testing.T) {
+	defer func(n int, p []time.Duration) { batch, dropPauses = n, p }(batch, dropPauses)
+	batch, dropPauses = 2, []time.Duration{0}
+	b := newBench(t, oldHeld(5))
+	b.job.Drop, b.job.DropOld, b.job.Rows, b.s.HoldsGo = true, true, 4, true
+	b.exec(`INSERT INTO analysis.comment_hold_pieces (piece, checked_at, comments, same, newer, other, missing, dropped_at, dropped)
+		VALUES ($1, now(), 0, 0, 0, 0, 0, now(), 0)`, b.at)
+	b.now = b.now.Truncate(time.Hour)
+	b.run(b.job.Old)
+	b.run(b.job.Old)
+	if b.ch.asked != 4 {
+		t.Fatalf("asked for %d in the first hour", b.ch.asked)
+	}
+	ctx := context.Background()
+	tx, err := b.s.DB.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT count(*) FROM analysis.comment_holds`); err != nil {
+		t.Fatal(err)
+	}
+	b.now = b.now.Add(time.Hour)
+	b.run(b.job.Old)
+	b.want("in use", b.ids(oldList), "[1]")
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b.run(b.job.Old)
+	b.want("gone", b.ids(checks), "[5/5/0/0/0/0/5 0/0/0/0/0/0/0]")
+	b.want("held", b.ids(heldIDs), "[]")
+	if b.ch.asked != 5 {
+		t.Fatalf("asked for %d in all", b.ch.asked)
+	}
 }
