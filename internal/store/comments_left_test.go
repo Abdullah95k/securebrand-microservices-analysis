@@ -483,17 +483,17 @@ func TestReadOnceThoughItLeft(t *testing.T) {
 	}
 
 	// The short memory goes after two weeks.
-	for days, want := range map[int]string{13: "0 2", 16: "2 0"} {
-		n, err := s.ForgetLeft(ctx, time.Now().AddDate(0, 0, days), 10)
+	for _, x := range []struct {
+		days int
+		want string
+	}{{13, "0 2"}, {16, "2 0"}} { // in this order: the second forgets them
+		n, err := s.ForgetLeft(ctx, time.Now().AddDate(0, 0, x.days), 10)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := fmt.Sprint(n, " ", count(t, s, `SELECT count(*) FROM analysis.comments_left`)); days == 13 && got != want {
-			t.Errorf("after %d days: %s, want %s", days, got, want)
+		if got := fmt.Sprint(n, " ", count(t, s, `SELECT count(*) FROM analysis.comments_left`)); got != x.want {
+			t.Errorf("after %d days: %s, want %s", x.days, got, x.want)
 		}
-	}
-	if n := count(t, s, `SELECT count(*) FROM analysis.comments_left`); n != 0 {
-		t.Errorf("%d are still remembered after 16 days", n)
 	}
 }
 
