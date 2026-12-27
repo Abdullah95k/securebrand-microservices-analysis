@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 27 December 2026, 04:15 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 27 December 2026, 08:00 (Iraq time).*
 
 ## Where it stands
 
@@ -1494,6 +1494,12 @@
 - **27 Dec, 04:15 Iraq time: face models compared on our own faces, first run** (the master's; 20,263 stored crops, about 36 million pairs of two people). Nothing live changes.
   - **HyperFace is out.** It finds 0.4 in 100 of one person's pairs at 1 mistake in 1,000, where today's model finds 50. Two faces of one picture pass its line 110 times as often as two accounts' faces (today's model: 11 times). So it seems to go by how a picture looks, not by who is on it.
   - **AuraFace finds somewhat more than today's model** on pages' own pictures: 58 against 50 in 100 at 1 mistake in 1,000 (3 to 13 more), mostly on small faces. At 1 in 10,000, about as strict as the live line, it is 37 against 34, and the range includes no difference. Grouped by today's rules, the sample comes out nearly the same. It takes 10 times as long a face, and four times the room.
-  - **The strict figures aren't final.** A pair that every model takes for one person is no mistake, and HyperFace never agreed: only 43 pairs were left out. So public figures shown by many accounts counted as mistakes of the others. `faces compare --without <model>` (in review) leaves a model out, and the same sample is measured again.
+  - **The strict figures aren't final.** A pair that every model takes for one person is no mistake, and HyperFace never agreed: only 43 pairs were left out. So public figures shown by many accounts counted as mistakes of the others. `faces compare --without <model>` (#210) leaves a model out, and the same sample is measured again.
   - **So far no reason to change the live model.** The owner decides after the second measurement, with about ten named people.
-- **27 Dec, 04:15 Iraq time: two requests stored at the same time no longer stop each other** (in review). 5 of the 2,159 results of 01:47 met a deadlock and were stored 10 minutes later; none was lost. Both requests marked the same days for the daily totals, in another order. The days are now marked last, each once and in order.
+- **27 Dec, 04:15 Iraq time: two requests stored at the same time no longer stop each other** (#210, merged 04:19 as `24b4d41`, live since 05:58). 5 of the 2,159 results of 01:47 met a deadlock and were stored 10 minutes later; none was lost. Both requests marked the same days for the daily totals, in another order. The days are now marked last, each once and in order.
+- **27 Dec, 06:01 Iraq time: face models compared again without HyperFace: today's model stays.** AuraFace finds more of the same person's pictures at 1 mistake in 1,000 (58% against 50%) and in 10,000 (43% against 37%), and shows no clear difference at 1 in 100,000 (28% against 27%). Our live setting is about 1 in 22,000. The groups come out almost the same, and a switch would mean computing about 229,000 faces again.
+  - **What decides:** from 9 January a person reads 200 groups. If more than 2 faces in 100 are somebody else's, the rules get stricter first, and only then another model is looked at.
+- **27 Dec, 08:00 Iraq time: held comments in about half the disk** (in review, off by default). Our database grew from 44.3 to 54.1 GB in 6 hours, mostly by TikTok comments held unread: 18.2 GB, about 12 million. The record of each was kept with its empty fields and with those its row has as columns.
+  - **`analysis.comments.short_holds`** keeps new ones short: about 790 bytes instead of 1,540, indexes included (measured on 150,000 made-up TikTok comments). One sent again with nothing new isn't written again. Nothing stored is changed or deleted by it.
+  - **When:** from 29 December, when the master switches it on (the owner's D-150: nothing about the disk before). Rewriting what is stored already needs the owner's yes, and no job for it is built.
+  - **Not built:** leaving comments without a like out of the ranking index. A post that gets another ID finds its comments by the same index, so it would need a second one, to save at most about 1.5 GB.

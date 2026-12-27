@@ -629,7 +629,7 @@ func replaceHolds(ctx context.Context, tx pgx.Tx, reps map[string]string) (int64
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	rows, err := tx.Query(ctx, `SELECT content_id, item FROM analysis.comment_holds h
+	rows, err := tx.Query(ctx, `SELECT content_id, `+heldItem+` FROM analysis.comment_holds h
 		WHERE source_id = ANY($1) OR author_key = ANY($2) OR `+holdNames+`
 		FOR UPDATE`, ids, bytesOf(ids))
 	if err != nil {
@@ -648,8 +648,8 @@ func replaceHolds(ctx context.Context, tx pgx.Tx, reps map[string]string) (int64
 		return 0, err
 	}
 	for _, h := range holds {
-		var it core.Item
-		if err := json.Unmarshal(h.item, &it); err != nil {
+		it, err := readHold(h.item)
+		if err != nil {
 			return 0, fmt.Errorf("held comment: %w", err)
 		}
 		for _, id := range append(it.AccountIDs(), string(it.AuthorKey)) {
@@ -657,7 +657,7 @@ func replaceHolds(ctx context.Context, tx pgx.Tx, reps map[string]string) (int64
 				it.ReplaceAccount(id, rep)
 			}
 		}
-		rec, err := json.Marshal(&it)
+		rec, err := json.Marshal(it)
 		if err != nil {
 			return 0, err
 		}

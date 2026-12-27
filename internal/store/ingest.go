@@ -374,7 +374,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 						byNames.counts.add(pl.Names, true)
 					}
 					if s.CommentTop > 0 && it.ThreadID != "" {
-						if err := queueHold(b, it, leftOut); err != nil {
+						if err := queueHold(b, it, leftOut, s.ShortHolds); err != nil {
 							return err
 						}
 						if byName && now.Sub(it.CreatedAt) < time.Duration(s.NamesHeldDays)*24*time.Hour {

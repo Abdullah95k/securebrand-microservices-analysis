@@ -59,6 +59,7 @@ func TestEraseEveryIDOfAPerson(t *testing.T) {
 	s := facesStore(t)
 	s.ErasureKey = []byte(strings.Repeat("k", 32))
 	s.AudienceEdges, s.CommentShare, s.CommentTop, s.ErasureMode = true, 1, 3, config.ErasureRecord
+	s.ShortHolds = true
 	ctx := context.Background()
 	at := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
 	ingest := func(items ...*core.Item) {

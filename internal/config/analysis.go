@@ -821,6 +821,11 @@ type AnalysisComments struct {
 	// that counts ("loud": at least one like or reply).
 	AlwaysTop   int   `koanf:"always_top"`
 	TopMinScore int64 `koanf:"top_min_score"`
+	// ShortHolds: a held comment's record is kept without its empty fields
+	// and those its row has as columns, in about half the space, and one
+	// sent again with nothing new isn't written again. Off, it is kept
+	// whole. Both are read either way, by this version and later ones.
+	ShortHolds bool `koanf:"short_holds"`
 	// AlwaysBrand: a comment that names a tracked registry entity (own
 	// brand, competitor or watch list), or a keyword of the owner's list
 	// tied to one (its group or spelling resolves to it) or one of its

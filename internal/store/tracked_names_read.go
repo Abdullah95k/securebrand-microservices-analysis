@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -540,7 +539,7 @@ func (s *Store) ReadHeldNames(ctx context.Context, now time.Time, f *NameFinder,
 		if err != nil || len(ids) == 0 {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT item FROM analysis.comment_holds h WHERE content_id = ANY($1) AND status = 'visible' AND read_at IS NULL`, ids)
+		rows, err := tx.Query(ctx, `SELECT `+heldItem+` FROM analysis.comment_holds h WHERE content_id = ANY($1) AND status = 'visible' AND read_at IS NULL`, ids)
 		if err != nil {
 			return err
 		}
@@ -550,8 +549,7 @@ func (s *Store) ReadHeldNames(ctx context.Context, now time.Time, f *NameFinder,
 		}
 		items := make([]*core.Item, len(recs))
 		for i, rec := range recs {
-			items[i] = &core.Item{}
-			if err := json.Unmarshal(rec, items[i]); err != nil {
+			if items[i], err = readHold(rec); err != nil {
 				return errors.New("a held comment can't be read") // never its text
 			}
 			items[i].ReadAs = core.ReadBrand

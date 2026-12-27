@@ -222,6 +222,10 @@ analysis:
     sample_share: 1
     always_top: 50
     top_min_score: 1
+    # Held comments kept without empty and doubled fields: about half the
+    # disk. A version from before this setting can't read those, so turn it
+    # on once every pod has it.
+    short_holds: false
     always_brand: true
     sample_budget_share: 0.8
     metrics_topic: false

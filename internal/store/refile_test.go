@@ -74,6 +74,7 @@ func TestRefiledPost(t *testing.T) {
 		VALUES ($1, $2, 'facebook', $3, $4, $5, 1, $2, $6)`, held.ContentID, at, filed, held.SourceID, held.AuthorKey, rec); err != nil {
 		t.Fatal(err)
 	}
+	hold(t, s, refileItem("fb:comment:20", core.KindComment, filed, "محفوظ", at), false, true) // its record is short
 	if _, err := s.UpsertCommentCounts(ctx, []core.CommentCounts{{ContentID: c1.ContentID, PostID: filed, Platform: "facebook", Score: 7, ObservedAt: at}}); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +107,7 @@ func TestRefiledPost(t *testing.T) {
 		`SELECT count(*) FROM analysis.analyses WHERE content_id = '` + realID + `' AND is_current AND version = 2`:                           1,
 		`SELECT count(*) FROM analysis.analysis_queue WHERE content_id = '` + realID + `'`:                                                    0,
 		`SELECT count(*) FROM analysis.analysis_queue WHERE content_id = 'fb:comment:12' AND thread_id = '` + realID + `'`:                    1,
-		`SELECT count(*) FROM analysis.comment_holds WHERE post_id = '` + realID + `' AND item->>'ParentID' = '` + realID + `'`:               1,
+		`SELECT count(*) FROM analysis.comment_holds WHERE post_id = '` + realID + `' AND item->>'ParentID' = '` + realID + `'`:               2,
 		`SELECT count(*) FROM analysis.comment_ranks WHERE post_id = '` + realID + `' AND score = 7`:                                          1,
 		`SELECT count(*) FROM analysis.media_analyses WHERE owner_content_id = '` + realID + `'`:                                              1,
 		`SELECT count(*) FROM analysis.provider_requests WHERE content_ids = ARRAY['fb:post:1', '` + realID + `']`:                            1,
@@ -162,6 +163,7 @@ func TestRefiledComments(t *testing.T) {
 	s := testStore(t)
 	testenv.VersionsFromOne(t, s.DB)
 	s.CommentTop = 5
+	s.ShortHolds = true
 	ctx := context.Background()
 	const filed, realID = "fb:post:777002", "fb:post:9201"
 	at := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
@@ -192,10 +194,10 @@ func TestRefiledComments(t *testing.T) {
 	check := func(when string) {
 		t.Helper()
 		for q, want := range map[string]int{
-			`SELECT count(*) FROM analysis.content_items WHERE thread_id = $1 AND parent_id = $1`:       1,
-			`SELECT count(*) FROM analysis.comment_holds WHERE post_id = $1 AND item->>'ThreadID' = $1`: 1,
-			`SELECT count(*) FROM analysis.comment_ranks WHERE post_id = $1`:                            1,
-			`SELECT count(*) FROM analysis.comment_rank_todo WHERE post_id = $1`:                        1,
+			`SELECT count(*) FROM analysis.content_items WHERE thread_id = $1 AND parent_id = $1`:                       1,
+			`SELECT count(*) FROM analysis.comment_holds h WHERE post_id = $1 AND (` + heldItem + `)->>'ThreadID' = $1`: 1,
+			`SELECT count(*) FROM analysis.comment_ranks WHERE post_id = $1`:                                            1,
+			`SELECT count(*) FROM analysis.comment_rank_todo WHERE post_id = $1`:                                        1,
 		} {
 			if n := count(t, s, q, realID); n != want {
 				t.Errorf("%s: %s: %d, want %d", when, q, n, want)

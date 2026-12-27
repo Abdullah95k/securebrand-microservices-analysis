@@ -239,7 +239,7 @@ func movePost(ctx context.Context, tx pgx.Tx, old, to string) (movedPost, error)
 	}{
 		{nil, `UPDATE analysis.analysis_queue SET thread_id = $2 WHERE thread_id = $1`},
 		{&out.held, `UPDATE analysis.comment_holds SET post_id = $2, updated_at = now(), item = item || jsonb_build_object('ThreadID', $2::text,
-				'ParentID', CASE WHEN item->>'ParentID' = $1 THEN $2 ELSE item->>'ParentID' END)
+				'ParentID', CASE WHEN item->>'ParentID' = $1 THEN $2 ELSE coalesce(item->>'ParentID', $2) END)
 			WHERE post_id = $1`},
 		{nil, `UPDATE analysis.comment_ranks SET post_id = $2 WHERE post_id = $1`},
 		{nil, `WITH d AS (DELETE FROM analysis.comment_rank_todo WHERE post_id = $1 RETURNING since)
