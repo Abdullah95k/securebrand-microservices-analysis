@@ -145,8 +145,7 @@ type EmbedJob struct {
 // ClaimEmbeds leases up to limit queued items with their stored text: the
 // new ones first, the longest waiting of them first, then the old ones
 // (embed_queue.old), the newest published first; with skipOld no old one,
-// which then waits in the queue until that is off again; with
-// EmbedSkipComments no comment in the same way. An item without
+// which then waits in the queue until that is off again. An item without
 // text any more (redacted, or gone) comes back with an empty Text:
 // DropEmbeds removes it.
 func (s *Store) ClaimEmbeds(ctx context.Context, limit int, lease time.Duration, skipOld bool) ([]EmbedJob, error) {
@@ -161,20 +160,11 @@ func (s *Store) ClaimEmbeds(ctx context.Context, limit int, lease time.Duration,
 	return append(out, old...), err
 }
 
-// embedKinds leaves the comments out of a look at the queue when they get no
-// embedding, by the indexes of migration 00074.
-func (s *Store) embedKinds() string {
-	if s.EmbedSkipComments {
-		return ` AND content_id NOT LIKE '%:comment:%'`
-	}
-	return ""
-}
-
 func (s *Store) claimEmbeds(ctx context.Context, which, order string, limit int, lease time.Duration) ([]EmbedJob, error) {
 	rows, err := s.DB.Query(ctx, `
 		WITH c AS (
 			SELECT content_id FROM analysis.embed_queue
-			WHERE `+which+s.embedKinds()+` AND (lease_until IS NULL OR lease_until < now())
+			WHERE `+which+` AND (lease_until IS NULL OR lease_until < now())
 			ORDER BY `+order+` LIMIT $1 FOR UPDATE SKIP LOCKED),
 		q AS (
 			UPDATE analysis.embed_queue e SET lease_until = now() + make_interval(secs => $2), tries = e.tries + 1
@@ -274,11 +264,10 @@ func (s *Store) ReleaseEmbeds(ctx context.Context, ids []string, delay time.Dura
 }
 
 // EmbedQueue counts the items waiting to be embedded: the new ones and the
-// old ones (embed_queue.old), without the comments when they get none
-// (EmbedSkipComments).
+// old ones (embed_queue.old).
 func (s *Store) EmbedQueue(ctx context.Context) (fresh, old int64, err error) {
-	err = s.DB.QueryRow(ctx, `SELECT (SELECT count(*) FROM analysis.embed_queue WHERE NOT old`+s.embedKinds()+`),
-		(SELECT count(*) FROM analysis.embed_queue WHERE old`+s.embedKinds()+`)`).Scan(&fresh, &old)
+	err = s.DB.QueryRow(ctx, `SELECT (SELECT count(*) FROM analysis.embed_queue WHERE NOT old),
+		(SELECT count(*) FROM analysis.embed_queue WHERE old)`).Scan(&fresh, &old)
 	return fresh, old, err
 }
 

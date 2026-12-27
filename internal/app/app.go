@@ -89,7 +89,7 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	if n := cfg.Analysis.Names; n.Apply {
 		st.NamesLimit, st.NamesHeldDays = n.DailyLimit, n.HeldDays
 	}
-	st.EmbedEnabled, st.EmbedSkipComments = cfg.Analysis.Embed.Enabled, cfg.Analysis.Embed.SkipComments
+	st.EmbedEnabled = cfg.Analysis.Embed.Enabled
 	st.HistoryAfter = cfg.Analysis.History.After
 	st.NewestFirst, st.OldFirst = cfg.Analysis.History.NewestFirst, cfg.Analysis.History.FirstWithin
 	st.KeywordOutcomes = cfg.Analysis.Keywords.Discover.Actions.Outcomes

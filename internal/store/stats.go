@@ -138,9 +138,6 @@ type OldLine struct{ DailyUSD, TotalUSD, Today, Spent float64 }
 type EmbedsWaiting struct {
 	New, Old int64
 	SkipOld  bool
-	// SkipComments: comments get none (analysis.embed.skip_comments) and
-	// aren't in the counts.
-	SkipComments bool
 }
 
 // PlatformCounts counts, per platform, what came in and what came out since t.

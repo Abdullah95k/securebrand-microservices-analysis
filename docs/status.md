@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 27 December 2026, 14:55 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 27 December 2026, 14:45 (Iraq time).*
 
 ## Where it stands
 
@@ -1505,7 +1505,6 @@
   - **Not built:** leaving comments without a like out of the ranking index. A post that gets another ID finds its comments by the same index, so it would need a second one, to save at most about 1.5 GB.
 - **27 Dec, 14:24 Iraq time: the AI database is to keep only what is waiting** (the owner's words, through the master). A comment that doesn't go to the AI is deleted here once ClickHouse has it, one that does after the AI is done; it must hold up to reading all comments. **Nothing is deleted before the owner's own yes in this session.**
   - **The design** was sent at about 14:40 and is in [`docs/design/comments-kept.md`](design/comments-kept.md): about 79 GB at 10 % of the comments and 155 at 100 %, instead of 37 GB more every day. At 100 % the AI's price is the limit, not the disk.
-  - **Agreed with the platform** (14:49): a ClickHouse login of their own for the live pods and the network rule about 29 December; a daily copy of the two tables, read back once, before any reading or the old list is deleted. 1,225 GB of disk are free, so nothing has to come earlier.
+  - **Asked of the platform:** a ClickHouse login for the live pods with a higher row limit, the network rule, a daily copy of two tables instead of a weekly one, and the free disk.
   - **For the owner:** the embeddings cost $10 and 7 to 8 GB a day, and nothing reads them yet. Our advice is to stop making them for comments.
-    - The switch for it is `analysis.embed.skip_comments` (in review, off by default; migration 00074, two small indexes): posts only, what is made already stays. It goes on only after the owner's yes.
-  - **First step** (#212, merged 14:53 as `2c1d0ad`; no migration): a count that only reads, `sb-analysis comments stored` ([runbook](runbooks/analysis.md)).
+  - **First step** (in review; no migration): a count that only reads, `sb-analysis comments stored` ([runbook](runbooks/analysis.md)).

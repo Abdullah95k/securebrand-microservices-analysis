@@ -104,10 +104,6 @@ type AnalysisEmbed struct {
 	// stay in analysis.embed_queue, marked old, so they can be found, and
 	// are embedded, behind the new ones, once this is off again.
 	SkipOld bool `koanf:"skip_old"`
-	// SkipComments makes no more embeddings for comments and replies, only
-	// for posts. Those waiting in analysis.embed_queue stay there; one
-	// analysed meanwhile isn't queued.
-	SkipComments bool `koanf:"skip_comments"`
 	// Batch is how many texts go in one request; MaxChars cuts a text
 	// (the server also truncates to the model's 8192 tokens).
 	Batch    int `koanf:"batch"`
