@@ -29,8 +29,9 @@ func (s *Store) SomeHeld(ctx context.Context, n int, ages []time.Duration, each 
 		// Pages holding about 20 times the rows wanted, so they don't all
 		// come from a few minutes.
 		var percent float64
-		if err := tx.QueryRow(ctx, `SELECT CASE WHEN reltuples > 0 THEN least(100, 2000.0 * $1::int / reltuples) ELSE 100 END::float8
-			FROM pg_class WHERE oid = 'analysis.comment_holds'::regclass`, n).Scan(&percent); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT CASE WHEN sum(reltuples) > 0 THEN least(100, 2000.0 * $1::int / sum(reltuples)) ELSE 100 END::float8
+			FROM pg_class WHERE reltuples > 0 AND (oid = 'analysis.comment_holds'::regclass AND relkind = 'r'
+				OR oid IN (SELECT relid FROM pg_partition_tree('analysis.comment_holds') WHERE isleaf))`, n).Scan(&percent); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `WITH picked AS (

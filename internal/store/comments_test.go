@@ -37,8 +37,9 @@ func counted(it *core.Item, score int64) *core.Item {
 // sample comment there to top, and reads a held comment again ranked
 // when its counts climb, from content.metrics.v1. A deleted held comment
 // is never read; an erased author's held comments go.
-func TestCommentReading(t *testing.T) {
-	s := testStore(t)
+func TestCommentReading(t *testing.T) { bothHolds(t, testCommentReading) }
+
+func testCommentReading(t *testing.T, s *Store) {
 	ctx := context.Background()
 	s.CommentShare, s.CommentTop = 0.10, 3
 	s.ShortHolds = true
@@ -232,8 +233,9 @@ func TestClaimLiveOnly(t *testing.T) {
 // the sample is held unread and counted once; a brand comment is queued as
 // ever. Left out, it is read when it reaches its post's top, or when it
 // comes again with room, and then no longer counts.
-func TestCommentsLeftOut(t *testing.T) {
-	s := testStore(t)
+func TestCommentsLeftOut(t *testing.T) { bothHolds(t, testCommentsLeftOut) }
+
+func testCommentsLeftOut(t *testing.T, s *Store) {
 	ctx := context.Background()
 	s.CommentShare, s.CommentTop = 0.10, 1
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)

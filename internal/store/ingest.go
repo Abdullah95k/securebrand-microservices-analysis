@@ -190,6 +190,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 		var adopt []*core.Item
 		var moved []itemKey
 		now := time.Now().UTC()
+		var holds holdPlace // where comments are held, once one is
 		share := s.commentShare()
 		type dayPlatform struct {
 			day      string
@@ -374,7 +375,12 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 						byNames.counts.add(pl.Names, true)
 					}
 					if s.CommentTop > 0 && it.ThreadID != "" {
-						if err := queueHold(b, it, leftOut, s.ShortHolds); err != nil {
+						if holds.table == "" {
+							if holds, err = holdsPlace(ctx, tx, now, ids); err != nil {
+								return err
+							}
+						}
+						if err := queueHold(b, it, leftOut, s.ShortHolds, holds); err != nil {
 							return err
 						}
 						if byName && now.Sub(it.CreatedAt) < time.Duration(s.NamesHeldDays)*24*time.Hour {

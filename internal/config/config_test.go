@@ -913,3 +913,27 @@ func TestHistoryLine(t *testing.T) {
 		t.Fatal("a negative amount was accepted")
 	}
 }
+
+// analysis.comments.pieces: off by default; on, it needs the comments held
+// (always_top) and their short records.
+func TestCommentPieces(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Analysis.Comments.Pieces.Enabled {
+		t.Fatal("on by default")
+	}
+	for _, x := range []struct {
+		top   int
+		short bool
+		ok    bool
+	}{{50, true, true}, {50, false, false}, {0, true, false}} {
+		cc := *c
+		cc.Analysis.Comments.Pieces.Enabled = true
+		cc.Analysis.Comments.AlwaysTop, cc.Analysis.Comments.ShortHolds = x.top, x.short
+		if err := cc.Validate(); (err == nil) != x.ok {
+			t.Errorf("%+v: %v", x, err)
+		}
+	}
+}
