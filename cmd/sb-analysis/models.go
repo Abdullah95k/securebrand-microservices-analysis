@@ -17,18 +17,20 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/app"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/eval"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/media"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/s3x"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider/openaicompat"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/taxonomy"
 )
 
-const modelsUsage = `usage: sb-analysis models ask --run r --models "MODEL[@EFFORT][:TEXTS],..." [--comments 600] [--posts 400] [--max-usd 15]
+const modelsUsage = `usage: sb-analysis models ask --run r --models "MODEL[@EFFORT][:TEXTS],..." [--comments 600] [--posts 400 | --pictures 300] [--max-usd 15]
        sb-analysis models report --run r
        sb-analysis models sheet --run r --models "MODEL,MODEL" [--texts 200] > models-sheet.html
        sb-analysis models score --run r --models "MODEL,MODEL" [--texts 200] "CODE 1A 2= 3B 4x"`
 
-// modelsCmd has other models read texts that today's model reads too, and
+// modelsCmd has other models read what today's model reads too, and
 // shows how they did. ask makes paid calls, up to a limit of its own over
 // all runs. Counts only, except sheet: it prints texts, as the reader's
 // page, and only on standard output.
@@ -51,8 +53,9 @@ func modelsCmd(args []string) error {
 		fs.StringVar(&c.provider, "provider", "deepinfra", "where the other models are (analysis.providers, an openai_compat one)")
 		fs.IntVar(&c.comments, "comments", 600, "comments a new run reads, the same number from each platform")
 		fs.IntVar(&c.posts, "posts", 400, "posts a new run reads, the same number from each platform")
+		fs.IntVar(&c.pictures, "pictures", 0, "pictures a new run reads instead of texts, the same number from each platform")
 		fs.IntVar(&c.perPost, "per-post", 20, "at most this many comments of one post")
-		fs.IntVar(&c.days, "days", 3, "texts published in the last days")
+		fs.IntVar(&c.days, "days", 3, "texts published, or pictures announced, in the last days")
 		fs.Uint64Var(&c.seed, "seed", 1, "another seed draws other texts")
 		fs.Float64Var(&c.maxUSD, "max-usd", 15, "what all runs together may cost")
 		fs.Float64Var(&c.temperature, "temperature", 0.2, "the other models' temperature")
@@ -67,7 +70,16 @@ func modelsCmd(args []string) error {
 			if err := a.RefreshEntities(ctx); err != nil {
 				return err
 			}
-			return c.ask(ctx, a.Pipeline, os.Stdout)
+			var files media.Objects
+			if c.pictures > 0 {
+				s := a.Cfg.S3
+				s3, err := s3x.Open(ctx, s.Endpoint, s.AccessKey, s.SecretKey, s.Region, s.UseSSL)
+				if err != nil {
+					return err
+				}
+				files = media.MinioObjects{Client: s3}
+			}
+			return c.ask(ctx, a.Pipeline, files, os.Stdout)
 		})
 	case "report":
 		open := openStore(fs, args[1:])
@@ -118,13 +130,14 @@ func modelsCmd(args []string) error {
 type modelsAsk struct {
 	run, models, provider string
 	comments, posts       int
+	pictures              int
 	perPost, days         int
 	seed                  uint64
 	maxUSD, temperature   float64
 }
 
-func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, w io.Writer) error {
-	if c.perPost < 1 || c.days < 1 || c.maxUSD <= 0 || c.comments < 0 || c.posts < 0 {
+func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Objects, w io.Writer) error {
+	if c.perPost < 1 || c.days < 1 || c.maxUSD <= 0 || c.comments < 0 || c.posts < 0 || c.pictures < 0 {
 		return errors.New("--per-post, --days and --max-usd must be above 0")
 	}
 	ways := []pipeline.ModelWay{{Model: pipeline.TrialToday}}
@@ -145,12 +158,31 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, w io.Writer) e
 	if !ok || pc.Kind != "openai_compat" || pc.BaseURL == "" {
 		return fmt.Errorf("provider %q isn't set up, or isn't an openai_compat one", c.provider)
 	}
-	t := &pipeline.ModelTrial{P: p, Run: c.run, MaxUSD: c.maxUSD, Temperature: c.temperature,
+	t := &pipeline.ModelTrial{P: p, Run: c.run, MaxUSD: c.maxUSD, Temperature: c.temperature, Pictures: c.pictures > 0,
 		// Its own connection: a model that fails here must not close the way
 		// for what production asks the same provider.
 		Others: openaicompat.New(openaicompat.Config{BaseURL: pc.BaseURL, APIKey: pc.APIKey, Timeout: 10 * time.Minute, MaxRetries: 2, OldMaxTokens: true})}
 	each := func(n int) int { return (n + len(trialPlatforms) - 1) / len(trialPlatforms) }
-	plan, err := t.Plan(ctx, pipeline.TrialSample{Comments: each(c.comments), Posts: each(c.posts), PerPost: c.perPost, Since: time.Now().AddDate(0, 0, -c.days), Seed: c.seed})
+	since := time.Now().AddDate(0, 0, -c.days)
+	texts, err := p.Store.TrialTexts(ctx, c.run)
+	if err != nil {
+		return err
+	}
+	pictures, err := p.Store.TrialPictures(ctx, c.run)
+	if err != nil {
+		return err
+	}
+	if t.Pictures && len(texts) > 0 || !t.Pictures && len(pictures) > 0 {
+		return fmt.Errorf("run %q is one of the other kind: texts and pictures each need a --run of their own", c.run)
+	}
+	var plan []pipeline.TrialQuestion
+	gone := 0
+	if t.Pictures {
+		plan, gone, err = (&media.Worker{P: p, Objects: files, Cfg: p.Cfg.Media}).TrialPictures(ctx, c.run,
+			media.TrialSample{Each: each(c.pictures), Since: since, Seed: c.seed})
+	} else {
+		plan, err = t.Plan(ctx, pipeline.TrialSample{Comments: each(c.comments), Posts: each(c.posts), PerPost: c.perPost, Since: since, Seed: c.seed})
+	}
 	if err != nil {
 		return err
 	}
@@ -163,6 +195,9 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, w io.Writer) e
 	}
 	o := &ew{w: w}
 	o.printf("expected cost: at most about $%.2f; all runs so far: $%.2f of $%.2f\n", usd, spent, c.maxUSD)
+	if t.Pictures {
+		o.printf("%d pictures to ask about; %d others passed over, their files gone or unreadable\n", len(plan), gone)
+	}
 	if o.err != nil {
 		return o.err
 	}

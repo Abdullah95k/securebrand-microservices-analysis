@@ -844,7 +844,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 		}
 		imageData = buf.Bytes()
 	}
-	ownerAt, postText, postTags := owner.CreatedAt, owner.Text, owner.Tags
+	ownerAt := owner.CreatedAt
 	if ownerAt.IsZero() {
 		ownerAt = time.Now().UTC()
 	}
@@ -933,7 +933,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 	if transcript != "" {
 		spoken = len(transcript)
 	}
-	price := w.P.Pricing.Estimate(rc.Model, len(system), len(postText)+spoken, len(images), 250, batch)
+	price := w.P.Pricing.Estimate(rc.Model, len(system), len(owner.Text)+spoken, len(images), 250, batch)
 	if batch {
 		price = w.batchPrice(ctx, route, price)
 	}
@@ -1004,33 +1004,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 			return nil, provider.Request{}, fmt.Errorf("transcribe: %w", err)
 		}
 	}
-	mask := func(s string) string {
-		if w.P.Cfg.Privacy.MaskPII {
-			return textnorm.MaskPII(s)
-		}
-		return s
-	}
-	// The owner's text leaves as the text analysis sends it: tagged people
-	// hidden, then cut, then contact details masked.
-	ownerText := w.P.Outbound(postText, postTags, 1000)
-	reg := w.P.Entities()
-	hintText := postText + " " + j.AltText
-	var hints []prompt.Hint
-	for _, m := range reg.Find(hintText) {
-		hints = append(hints, prompt.Hint{ID: m.EntityID, Name: m.Name, Ambiguous: m.Ambiguous})
-	}
-	req := provider.Request{
-		ID:         uuid.NewString(),
-		Model:      rc.Model,
-		System:     system,
-		User:       prompt.MediaUser(prompt.MediaAbout(j.Role), ownerText, hints, mask(transcript), len(images)),
-		Images:     images,
-		Schema:     schema,
-		SchemaName: "media",
-		MaxTokens:  rc.MaxTokens,
-		Effort:     rc.Effort,
-		Thinking:   rc.Thinking,
-	}
+	req := w.request(rc, j, owner, system, schema, transcript, images)
 	if batch {
 		return nil, provider.Request{}, w.addToBatch(ctx, j, rc, req, price, codes)
 	}
@@ -1071,18 +1045,54 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 			RequestID: req.ID}}, req, nil
 }
 
+// request asks a route's model about a file: its images, with its post's text
+// and, for a video, what is said in it.
+func (w *Worker) request(rc config.Route, j core.MediaJob, owner store.Owner, system string, schema map[string]any, transcript string, images []provider.Image) provider.Request {
+	if w.P.Cfg.Privacy.MaskPII {
+		transcript = textnorm.MaskPII(transcript)
+	}
+	// The owner's text leaves as the text analysis sends it: tagged people
+	// hidden, then cut, then contact details masked.
+	ownerText := w.P.Outbound(owner.Text, owner.Tags, 1000)
+	var hints []prompt.Hint
+	for _, m := range w.P.Entities().Find(owner.Text + " " + j.AltText) {
+		hints = append(hints, prompt.Hint{ID: m.EntityID, Name: m.Name, Ambiguous: m.Ambiguous})
+	}
+	return provider.Request{
+		ID:         uuid.NewString(),
+		Model:      rc.Model,
+		System:     system,
+		User:       prompt.MediaUser(prompt.MediaAbout(j.Role), ownerText, hints, transcript, len(images)),
+		Images:     images,
+		Schema:     schema,
+		SchemaName: "media",
+		MaxTokens:  rc.MaxTokens,
+		Effort:     rc.Effort,
+		Thinking:   rc.Thinking,
+	}
+}
+
 // described reads the model's answer about a file, with the QR codes found in
 // it here.
 func (w *Worker) described(j core.MediaJob, route, answer string, codes []core.QRCode) (core.MediaResult, error) {
-	mr, problems, err := prompt.ParseMedia(answer, w.P.Taxonomy(), w.P.Entities())
+	mr, problems, err := w.reading(j, answer)
 	if err != nil {
 		return mr, err
 	}
-	ownCards(j, &mr)
 	countCards(route, &mr, problems.Dropped)
 	mr.QRCodes = codes
-	mr.Topics = pipelineTopics(mr.Topics, mr.Entities)
 	return mr, nil
+}
+
+// reading checks a model's answer about a file.
+func (w *Worker) reading(j core.MediaJob, answer string) (core.MediaResult, prompt.Problems, error) {
+	mr, problems, err := prompt.ParseMedia(answer, w.P.Taxonomy(), w.P.Entities())
+	if err != nil {
+		return mr, problems, err
+	}
+	ownCards(j, &mr)
+	mr.Topics = pipelineTopics(mr.Topics, mr.Entities)
+	return mr, problems, nil
 }
 
 var errBudget = errors.New("media: daily budget reached")

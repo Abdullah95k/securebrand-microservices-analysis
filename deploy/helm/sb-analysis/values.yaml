@@ -381,8 +381,8 @@ dialectTrain:
 # args are ["--comments", "400", "--posts", "100", "--max-usd", "1"].
 # With ["--pages", "--posts", "500", "--max-usd", "0.8"] it asks instead how far
 # long posts' readings change under another page's name (the same place).
-# models has other models read texts beside today's (the runbook's "Other
-# models beside today's"): paid calls, at most --max-usd over all its runs, not
+# models has other models read texts or pictures beside today's (the runbook's
+# "Other models beside today's"): paid calls, at most --max-usd over all its runs, not
 # part of the day's budget; args name the run and the models.
 # topics-rest counts the topics of the list that few texts carry (the
 # runbook's "Topics that rest"); it reads our Postgres alone, args: [].

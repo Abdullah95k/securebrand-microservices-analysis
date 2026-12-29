@@ -540,13 +540,17 @@ archiveReport.args: ["--run", "try", "--comments", "12", "--posts", "8", "--mode
 - **`--comments`, `--posts`, `--days`:** how many texts a new run draws, the same number from each platform, among those the AI read and that were published in the last days.
 - **The money:** `--max-usd` (15) is for **all runs together** and stops the test by itself. It isn't part of the day's budget. What a request cost is DeepInfra's own figure.
 - **A model that can't keep to the schema:** when none of its first three requests gives an answer in it, they stay in the report as its result, and it is asked again as `MODEL (free)`: any JSON, with the schema in the instructions.
-- **Where it is kept:** `analysis.model_trial_texts`, `model_trial_requests` and `model_trial_readings`, without the texts themselves. An erased post leaves them too. The tables can be emptied once the choice is made.
+- **Pictures** instead of texts, in a run of their own: `--run pictures --pictures 300`, with models that take pictures.
+  - It draws pictures of posts and comments announced in the last days, read already or still waiting, the same number from each platform. Videos and accounts' own pictures are left out, and so is a picture whose file is gone by now: the log counts them.
+  - Today's model reads them twice here as well. The live worker, its queue and the acknowledgements aren't touched.
+- **Where it is kept:** `analysis.model_trial_texts`, `model_trial_pictures`, `model_trial_requests`, `model_trial_readings` and `model_trial_picture_readings`, without the texts and pictures themselves. An erased post or picture leaves them too. The tables can be emptied once the choice is made.
 
 **Reading the report** (at the end of the Job's log; again with `sb-analysis models report --run try`). Counts only.
 
 - **First table:** what each model answered. `no answer` is the network or the server, asked again when the run goes on. `rejected`: the server doesn't take such a request; the reason stands below.
 - **Second table:** tokens, time and cost. **`of it thinking` should be 0:** if not, the model thinks although it was told not to, which costs time and money.
 - **Third table:** how often a model says the same as today's model. Compare each column with `[2]`, today's model asked again. `all a client sees first` counts mood, topics and known names together.
+- **For pictures** the last tables count what today's model found: `words of the writing 5,120: 81.0%, +640` means that today's model read 5,120 words, the other one read 81 % of them too, and 640 words that today's didn't.
 - **Agreement isn't quality.** Where a model differs, it may be the one that is right. That takes a person:
 
 ```bash

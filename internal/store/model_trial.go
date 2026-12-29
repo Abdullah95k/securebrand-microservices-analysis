@@ -146,9 +146,18 @@ func (s *Store) TrialItems(ctx context.Context, texts []TrialText) (map[string]c
 	return items, nil
 }
 
-// SaveTrialRequest keeps a request and the readings it gave, in place of an
-// earlier try of the same request.
-func (s *Store) SaveTrialRequest(ctx context.Context, run string, r TrialRequest, readings map[string]core.Result) error {
+// SaveTrialRequest keeps a request and the readings it gave (of texts, or of
+// pictures), in place of an earlier try of the same request.
+func (s *Store) SaveTrialRequest(ctx context.Context, run string, r TrialRequest, readings map[string]any, pictures bool) error {
+	// Not for a text or picture erased meanwhile.
+	insert := `INSERT INTO analysis.model_trial_readings (run, way, pass, content_id, result)
+		SELECT run, $2, $3, content_id, $5 FROM analysis.model_trial_texts WHERE run = $1 AND content_id = $4
+		ON CONFLICT (run, way, pass, content_id) DO UPDATE SET result = excluded.result`
+	if pictures {
+		insert = `INSERT INTO analysis.model_trial_picture_readings (run, way, pass, media_id, result)
+			SELECT run, $2, $3, media_id, $5 FROM analysis.model_trial_pictures WHERE run = $1 AND media_id = $4
+			ON CONFLICT (run, way, pass, media_id) DO UPDATE SET result = excluded.result`
+	}
 	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO analysis.model_trial_requests (run, way, pass, request, model, outcome, error, texts, answered,
 				invalid_topics, input_tokens, cached_tokens, output_tokens, thinking_tokens, latency_ms, cost_usd)
@@ -167,10 +176,7 @@ func (s *Store) SaveTrialRequest(ctx context.Context, run string, r TrialRequest
 			if err != nil {
 				return err
 			}
-			// Not for a text erased meanwhile.
-			if _, err := tx.Exec(ctx, `INSERT INTO analysis.model_trial_readings (run, way, pass, content_id, result)
-				SELECT run, $2, $3, content_id, $5 FROM analysis.model_trial_texts WHERE run = $1 AND content_id = $4
-				ON CONFLICT (run, way, pass, content_id) DO UPDATE SET result = excluded.result`, run, r.Way, r.Pass, id, b); err != nil {
+			if _, err := tx.Exec(ctx, insert, run, r.Way, r.Pass, id, b); err != nil {
 				return err
 			}
 		}
@@ -208,4 +214,80 @@ func (s *Store) TrialReadings(ctx context.Context, run string) ([]TrialReading, 
 func (s *Store) TrialSpend(ctx context.Context) (usd float64, err error) {
 	err = s.DB.QueryRow(ctx, `SELECT coalesce(sum(cost_usd), 0) FROM analysis.model_trial_requests`).Scan(&usd)
 	return usd, err
+}
+
+// TrialPicture is one picture of a trial: its request in the run, and the
+// file's job.
+type TrialPicture struct {
+	Request int
+	Job     core.MediaJob
+}
+
+// TrialPictureReading is a model's reading of one picture.
+type TrialPictureReading struct {
+	Way     string
+	Pass    int
+	MediaID string
+	Result  core.MediaResult
+}
+
+// trialPictureSQL: the pictures of posts and comments (m), not videos nor an
+// account's own pictures.
+const trialPictureSQL = `m.state IN ('done', 'pending') AND m.kind NOT IN ('video', 'reel', 'comment_video')
+	AND coalesce(m.role, '') NOT IN ('profile_picture', 'banner') AND m.kind NOT IN ('profile_pic', 'banner')`
+
+// SampleTrialPictures draws up to n pictures of each platform at random among
+// those announced since a time, read already or still waiting: the same ones
+// for the same seed, as long as no more arrive. Read-only.
+func (s *Store) SampleTrialPictures(ctx context.Context, since time.Time, n int, seed uint64) ([]core.MediaJob, error) {
+	rows, err := s.DB.Query(ctx, `SELECT `+mediaJobColumns+` FROM (
+			SELECT m.media_id, row_number() OVER (PARTITION BY m.platform ORDER BY md5(m.media_id || $3), m.media_id) AS nth
+			FROM analysis.media_jobs m WHERE m.received_at >= $1 AND `+trialPictureSQL+`
+		) d JOIN analysis.media_jobs m USING (media_id) WHERE d.nth <= $2 ORDER BY m.platform, d.nth`, since, n, strconv.FormatUint(seed, 10))
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (core.MediaJob, error) { return scanMediaJob(r) })
+}
+
+// SaveTrialPictures keeps the pictures of a new run.
+func (s *Store) SaveTrialPictures(ctx context.Context, run string, ps []TrialPicture) error {
+	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		for _, p := range ps {
+			// Not one erased meanwhile.
+			if _, err := tx.Exec(ctx, `INSERT INTO analysis.model_trial_pictures (run, media_id, request)
+				SELECT $1, media_id, $3 FROM analysis.media_jobs WHERE media_id = $2`, run, p.Job.MediaID, p.Request); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// TrialPictures lists a run's pictures in the order of their requests.
+func (s *Store) TrialPictures(ctx context.Context, run string) ([]TrialPicture, error) {
+	rows, err := s.DB.Query(ctx, `SELECT `+mediaJobColumns+`, p.request FROM analysis.model_trial_pictures p
+		JOIN analysis.media_jobs m USING (media_id) WHERE p.run = $1 ORDER BY p.request`, run)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (p TrialPicture, err error) {
+		p.Job, err = scanMediaJob(r, &p.Request)
+		return p, err
+	})
+}
+
+// TrialPictureReadings lists a run's readings of pictures.
+func (s *Store) TrialPictureReadings(ctx context.Context, run string) ([]TrialPictureReading, error) {
+	rows, err := s.DB.Query(ctx, `SELECT way, pass, media_id, result FROM analysis.model_trial_picture_readings WHERE run = $1`, run)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (t TrialPictureReading, err error) {
+		var b []byte
+		if err = r.Scan(&t.Way, &t.Pass, &t.MediaID, &b); err != nil {
+			return t, err
+		}
+		return t, json.Unmarshal(b, &t.Result)
+	})
 }

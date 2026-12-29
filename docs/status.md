@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 29 December 2026, 11:15 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 29 December 2026, 11:30 (Iraq time).*
 
 ## Where it stands
 
@@ -1581,3 +1581,10 @@
   - **The command is built** (`sb-analysis models`, migration 00083, three new tables that hold no text; [runbook](runbooks/analysis.md#other-models-beside-todays)). The platform starts it as a Job: first 20 texts, then all.
   - **Agreement with today's model isn't quality.** So a page shows 200 texts that two models read differently, without names, for somebody who knows Iraqi.
   - **Pictures** follow as a second step.
+- **29 Dec, 11:10 Iraq time: the wrong page names did no harm that shows** (test by the platform: 500 long posts read three times, $0.30).
+  - 459 of them had gone out under another page's name. With their own page's name the mood changes in 14 % of them; read twice the same way it changes in 16 %, by chance alone. Topics and names show nothing either.
+  - Of eleven measures only the intent is just above chance (7.5 % against 5.2 %), which can itself be chance. **Both sessions advise not to read anything again.**
+  - **Short posts** move: an hour after they changed to the posts' way, about 3,500 of the last 24 hours still waited, before that 6,200.
+  - **Disk** (11:05, the platform): our database has 118 GB, the largest table is the list of comments set aside (53 GB). The disk has 861 GB of 1,888 free. How fast it grows is counted tomorrow.
+- **29 Dec, 11:19 Iraq time: the comparison of models is ready for texts** (#232, `fc9d43c`, migration 00083). The platform starts with 20 texts.
+  - **Pictures are built too** (`sb-analysis models ask --pictures 300`, migration 00084, two more tables without pictures): today's model twice, and the four open models that take pictures. Compared are the mood, whether people are in it, the words of the writing, logos, names and topics. It counts towards the same $15.
