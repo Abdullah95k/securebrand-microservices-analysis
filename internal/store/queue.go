@@ -427,6 +427,12 @@ func (s *Store) claimBy(ctx context.Context, col, lane, route string, keys []str
 	if col != "thread_id" && col != "source_id" {
 		return nil, fmt.Errorf("claim by %q", col)
 	}
+	due := `not_before <= now()`
+	if s.CompanyWait > 0 {
+		// A post's comments go together: one whose wait is over brings those
+		// still waiting for company.
+		due = `(not_before <= now() OR ` + waitsForCompanySQL + `)`
+	}
 	const place = `(old_order + CASE WHEN created_at < $9 THEN 3 ELSE 0 END)`
 	order := `priority, enqueued_at`
 	if s.NewestFirst {
@@ -440,7 +446,7 @@ func (s *Store) claimBy(ctx context.Context, col, lane, route string, keys []str
 			CROSS JOIN LATERAL (
 				SELECT content_id, route FROM analysis.analysis_queue
 				WHERE `+col+` = t.key AND route = $2 AND lane = $1 AND NOT `+itemFaultSQL+`
-				  AND not_before <= now() AND (lease_until IS NULL OR lease_until < now()) AND priority BETWEEN $10 AND $7
+				  AND `+due+` AND (lease_until IS NULL OR lease_until < now()) AND priority BETWEEN $10 AND $7
 				  AND (priority < 3 OR $8::int >= 7 OR old_order > 0 AND `+place+` <= $8::int)
 				ORDER BY `+order+`
 				LIMIT t.room FOR UPDATE SKIP LOCKED) x
@@ -469,6 +475,42 @@ func (s *Store) claimBy(ctx context.Context, col, lane, route string, keys []str
 		return nil, err
 	}
 	return s.loadClaimed(ctx, out)
+}
+
+// waitForCompany is how long a new entry waits for others of its post
+// (CompanyWait): only a comment read as one of the top or of the sample, on
+// the batch lane and not of history, whose requests are full anyway.
+func (s *Store) waitForCompany(it *core.Item, p Plan, read string) time.Duration {
+	if it.Kind == core.KindPost || it.ThreadID == "" || read != core.ReadTop && read != core.ReadSample ||
+		p.Lane != core.LaneBatch || p.Priority != core.PriorityNormal && p.Priority != core.PriorityBackground {
+		return 0
+	}
+	return s.CompanyWait
+}
+
+// waitsForCompanySQL: an entry never claimed yet that isn't due waits for
+// others of its post, not after a failure.
+const waitsForCompanySQL = `attempts = 0 AND last_error IS NULL AND lease_until IS NULL AND not_before > now()`
+
+// FullThreads ends the wait (CompanyWait) of the comments of every post that
+// has enough of them waiting to fill a request, size of them: more company
+// makes it no cheaper.
+func (s *Store) FullThreads(ctx context.Context, route string, size int) (int, error) {
+	tag, err := s.DB.Exec(ctx, `
+		WITH w AS MATERIALIZED (
+			SELECT content_id, thread_id FROM analysis.analysis_queue
+			WHERE lane = $1 AND route = $2 AND priority IN ($3, $4) AND thread_id <> content_id AND `+waitsForCompanySQL+`),
+		c AS (
+			SELECT q.content_id, q.route FROM analysis.analysis_queue q
+			JOIN w ON w.content_id = q.content_id
+			WHERE q.route = $2 AND w.thread_id IN (SELECT thread_id FROM w GROUP BY thread_id HAVING count(*) >= $5)
+			FOR UPDATE OF q SKIP LOCKED)
+		UPDATE analysis.analysis_queue q SET not_before = now() FROM c WHERE q.content_id = c.content_id AND q.route = c.route`,
+		core.LaneBatch, route, core.PriorityNormal, core.PriorityBackground, size)
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
 }
 
 // postRoutes are the routes a post's first reading waits on, by its length

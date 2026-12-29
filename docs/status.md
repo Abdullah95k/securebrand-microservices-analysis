@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 29 December 2026, 09:19 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 29 December 2026, 09:43 (Iraq time).*
 
 ## Where it stands
 
@@ -1563,3 +1563,10 @@
   - **Fault 2: a video waited, and was paid for, twice.** It came with its title (comments' route), then with its description (posts' route), and stayed on both. An edited post now leaves its other route, and the entries from before are taken out.
   - **The cheaper way for short posts:** `grouping.post_short_chars: 0` sends them to the posts' route, where a platform's posts share a request: by estimate about $0.65 a day instead of $2.40, and no comment stands before them. Those waiting move along by themselves. Proposed to the platform with the amounts post $1.50 and comments $3.10 (together $4.60, as today). Only with this version: before it, short posts would have got wrong page names as well.
   - **Not decided:** the daily amount for new comments. It depends on how full the requests are; a count for the top 50, 20 and 10 of a post is with the platform.
+- **29 Dec, 09:43 Iraq time: what new comments cost, and how often posts had the wrong page.**
+  - **The fix for both faults** (#230) was merged at 09:42 as `e274edc`; no migration. One older test was corrected with it: it failed on a slow machine.
+  - **The page name** (count from the platform): of 13,336 long posts read in 24 hours, 9,048 (68 %) went out under another page's name. What that did to the readings isn't known. A test is ready: `sb-analysis topics compare --pages` reads 500 posts three times for about $0.40 and stores no reading ([runbook](runbooks/analysis.md#a-shorter-request)). The platform starts it once the version with the fix is live. Whether posts are read again is the owner's decision, after that.
+  - **New comments** (count from the platform): 138,939 a day with the top 50 of each post and the sample. By the price formula $10.03 a day if each post is read once an hour, $9.33 every 6 hours. With the top 20 it is $8.22 and $7.61, with the top 10 $7.17 and $6.63.
+  - **Comments can wait for company** (`batch.comments_wait`, off by default, no migration): a new comment waits up to that long, so a request carries more of a post's comments. Not the hot list, not comments that name a brand.
+  - **The daily amount** goes to the owner through the platform. Both sessions recommend $15 a day with the top 50.
+  - **Old comments of the sample** (968,000): $46 holds only if the requests are full. One comment in 10 leaves few per post, so it may be about double. A count is with the platform.

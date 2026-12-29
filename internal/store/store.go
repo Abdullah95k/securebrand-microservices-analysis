@@ -92,6 +92,9 @@ type Store struct {
 	// PostsFirst is analysis.batch.posts_first: a batch claim of the comment
 	// route takes the new short posts waiting before any comment.
 	PostsFirst bool
+	// CompanyWait is analysis.batch.comments_wait: how long a new comment of
+	// the top or the sample waits for others of its post (0: none does).
+	CompanyWait time.Duration
 	// EmbedEnabled is analysis.embed.enabled: analysed posts and comments
 	// are queued in analysis.embed_queue for the embed role.
 	EmbedEnabled bool

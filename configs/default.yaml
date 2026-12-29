@@ -103,6 +103,11 @@ analysis:
     # route, from the comments' amount. true: they go before the comments
     # waiting there; false: all in one line.
     posts_first: false
+    # New comments wait up to this long for others of their post, so a request
+    # carries more of them and costs less a comment. Not those of the hot list
+    # or naming a brand, nor those of a post with enough for a full request.
+    # 0: none waits. At most 12h.
+    comments_wait: 0s
     submit_lease: 15m      # claimed items are leased this long until their batch is sent...
     lease: 26h             # ...then this long: > the providers' 24h batch window
     fallback_after: 12h

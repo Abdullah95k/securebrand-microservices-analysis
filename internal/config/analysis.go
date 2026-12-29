@@ -691,6 +691,12 @@ type BatchLane struct {
 	// sent before the comments waiting there (the owner's order: every
 	// post first).
 	PostsFirst bool `koanf:"posts_first"`
+	// CommentsWait: a new comment read because it is among its post's top
+	// ones or in the sample waits up to this long for others of its post, so
+	// a request carries more of them (0: none waits). Comments of hot
+	// accounts and those naming a brand go at once, and so does a post's
+	// whole lot once it fills a request (grouping.max_items).
+	CommentsWait time.Duration `koanf:"comments_wait"`
 	// SubmitLease is how long claimed items stay leased while their
 	// batch is built and sent: a process that dies or fails before sending
 	// gives them back within it.
@@ -1645,6 +1651,9 @@ func (a *Analysis) Validate() error {
 	if b := a.Media.Batch; b.Enabled && (b.MaxRequests < 1 || b.MaxRequests > 10000 || b.MaxBytes < 1<<20 || b.MaxBytes > 200<<20 ||
 		b.MaxWait <= 0 || b.MaxWait+MediaBatchSending > a.Batch.SubmitLease || b.MaxOpen < 1) {
 		errs = append(errs, fmt.Errorf("analysis.media.batch needs max_requests from 1 to 10000, max_bytes from 1 MiB to 200 MiB, max_wait over 0 and at least %s below analysis.batch.submit_lease, and max_open >= 1 when enabled", MediaBatchSending))
+	}
+	if w := a.Batch.CommentsWait; w < 0 || w > 12*time.Hour {
+		errs = append(errs, fmt.Errorf("analysis.batch.comments_wait %s: want 0 to 12h", w))
 	}
 	if a.Media.RecentFirst < 0 || a.Media.DeadlineWithin < 0 || a.Media.DeadlineShare < 0 || a.Media.DeadlineShare > 1 {
 		errs = append(errs, errors.New("analysis.media.recent_first and deadline_within must be >= 0, deadline_share from 0 to 1"))

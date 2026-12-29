@@ -437,6 +437,11 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 	if err != nil {
 		return err
 	}
+	if route == core.RouteComment && p.Cfg.Batch.CommentsWait > 0 {
+		if _, err := p.Store.FullThreads(ctx, route, p.Cfg.Grouping.MaxItems); err != nil {
+			return err
+		}
+	}
 	claimed, err := p.Store.ClaimShared(ctx, core.LaneBatch, route, min(size, p.Cfg.Batch.MaxItems), p.submitLease(), p.Cfg.Batch.RecentFirst)
 	if err != nil {
 		return err
