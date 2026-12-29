@@ -38,15 +38,5 @@ func (s *Store) SampleTexts(ctx context.Context, route string, since time.Time, 
 	}); err != nil {
 		return nil, err
 	}
-	found, err := s.LoadItems(ctx, ats, ids)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]core.Item, 0, len(ids))
-	for _, id := range ids {
-		if it, ok := found[id]; ok {
-			out = append(out, it)
-		}
-	}
-	return out, nil
+	return s.itemsInOrder(ctx, ats, ids)
 }

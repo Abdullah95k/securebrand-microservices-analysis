@@ -31,7 +31,7 @@ func TestSpeechSheet(t *testing.T) {
 	if n, err := writeSpeechSheet(&b, run, cs); err != nil || n != 3 {
 		t.Fatal(n, err)
 	}
-	page := b.String()
+	page := regexp.MustCompile(`sha256-[^"]+`).ReplaceAllString(b.String(), "") // any letters may stand in it
 	if !strings.HasPrefix(page, "<!doctype html>") {
 		t.Error("something before the page")
 	}
@@ -58,7 +58,8 @@ func TestSpeechSheet(t *testing.T) {
 	if _, err := writeSpeechSheet(&gone, run, cs[:1]); err != nil || strings.Contains(gone.String(), "<a ") || strings.Contains(gone.String(), "erased") {
 		t.Errorf("a link to a post that is gone (%v)", err)
 	}
-	if n, err := writeSpeechSheet(&b, run, cs[3:]); err == nil || n != 0 || b.String() != page {
+	length := b.Len()
+	if n, err := writeSpeechSheet(&b, run, cs[3:]); err == nil || n != 0 || b.Len() != length {
 		t.Errorf("a page without pairs: %d %v", n, err)
 	}
 }

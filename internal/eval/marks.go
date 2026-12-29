@@ -128,16 +128,37 @@ func WriteMarks(w io.Writer, second, first string, pairs []TextPair, last int, m
 		fmt.Fprintf(&b, "%-32s %6d %6d %6d\n", r.name, r.n(all), r.n(long), r.n(loud))
 	}
 	b.WriteString("(long: over a minute; loud: music or noise behind the speech, told from the sound, right about 7 times in 10)\n\n")
-	b.WriteString(verdict(all))
+	b.WriteString(verdict(all, "wrote the better text", "videos"))
+	b.WriteString("The groups are too small to decide on by themselves.\n")
 	b.WriteString(byAccount(all, accounts))
 	_, err := io.WriteString(w, b.String())
 	return err
 }
 
-// verdict puts the marks in words. Only the pairs where one text was better
-// say which model is; the question is whether as many could have gone one
-// way by luck (a sign test).
-func verdict(x wins) string {
+// WriteReadingMarks says the same of two models' readings of texts, where
+// they differ. last: see WriteMarks.
+func WriteReadingMarks(w io.Writer, second string, pairs []TextPair, last int, marks map[int]Mark) error {
+	var all wins
+	for n := range marks {
+		if n > last {
+			return fmt.Errorf("there is no text %d: the last one is %d (is this line from another page?)", n, last)
+		}
+	}
+	for _, p := range pairs {
+		if m, ok := marks[p.Place]; ok {
+			all.add(p, m)
+		}
+	}
+	_, err := fmt.Fprintf(w, "%s beside today's model: %d of %d texts marked\n  %d better, %d today's better, %d as good as each other, %d both wrong\n%s\n",
+		second, all.total(), len(pairs), all.second, all.first, all.same, all.bad, verdict(all, "gave the better reading", "texts"))
+	return err
+}
+
+// verdict puts the marks in words. did is what the better model did, what
+// the things marked. Only the pairs where one was better say which model is;
+// the question is whether as many could have gone one way by luck (a sign
+// test).
+func verdict(x wins, did, what string) string {
 	n, k := x.second+x.first, max(x.second, x.first)
 	if x.total() == 0 {
 		return "Nothing to decide on: no pair is marked.\n"
@@ -150,20 +171,19 @@ func verdict(x wins) string {
 		if x.first > x.second {
 			who = "today's model"
 		}
-		fmt.Fprintf(&b, "Enough to decide: %s wrote the better text in %d of the %d pairs where one was better. Two equally good models would differ that much less than once in 20 such tests.\n", who, k, n)
+		fmt.Fprintf(&b, "Enough to decide: %s %s in %d of the %d pairs where one was better. Two equally good models would differ that much less than once in 20 such tests.\n", who, did, k, n)
 	case need > n:
-		fmt.Fprintf(&b, "Not enough to say which is better: one text was better in only %d pairs, too few whichever way they go.\n", n)
+		fmt.Fprintf(&b, "Not enough to say which is better: one was better in only %d pairs, too few whichever way they go.\n", n)
 	default:
 		fmt.Fprintf(&b, "Not enough to say which is better: of the %d pairs where one was better, the leading model has %d, and it takes %d to rule out luck.\n", n, k, need)
 	}
 	if n > 0 {
 		lo, hi := shareRange(x.second, n)
-		fmt.Fprintf(&b, "On all such videos the new model would be the better one in %.0f%% to %.0f%% of the pairs that differ (95 of 100 such ranges hold the true share).\n", lo*100, hi*100)
+		fmt.Fprintf(&b, "On all such %s the new model would be the better one in %.0f%% to %.0f%% of the pairs that differ (95 of 100 such ranges hold the true share).\n", what, lo*100, hi*100)
 	}
 	if x.bad*4 >= x.total() {
-		fmt.Fprintf(&b, "Mind that both were useless in %d of %d: neither is good enough for those videos.\n", x.bad, x.total())
+		fmt.Fprintf(&b, "Mind that both were useless in %d of %d: neither is good enough for those %s.\n", x.bad, x.total(), what)
 	}
-	b.WriteString("The groups are too small to decide on by themselves.\n")
 	return b.String()
 }
 

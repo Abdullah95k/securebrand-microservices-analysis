@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{{.Policy}}">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>أيّ القراءتين أصحّ؟</title>
+<style>{{.Style}}</style>
+</head>
+<body>
+<main>
+<h1>أيّ القراءتين أصحّ؟</h1>
+<p>برنامجان قرآ كل نص وكتبا ما فهماه منه. الصفحة لا تذكر أيّهما كتب A وأيّهما كتب B.</p>
+<ol>
+<li>اقرأ النص كما يفهمه العراقي. إن كان تعليقًا فتحته بداية المنشور الذي كُتب عليه.</li>
+<li>اختر القراءة الأقرب إلى المقصود فعلًا: الشعور أولًا، ثم الموضوع، ثم الأسماء.</li>
+<li>في النهاية انسخ السطر من أسفل الصفحة وأرسله. ليس فيه أيّ نص.</li>
+<li>احذف هذا الملف بعد ذلك، ولا ترسله إلى أحد: فيه كلام أشخاص.</li>
+</ol>
+{{range .Texts}}<section data-place="{{.Place}}">
+<header><h2>{{.Place}}</h2><span>{{.Kind}}{{if .Site}}، {{.Site}}{{end}}</span>{{if .Page}}<span dir="auto">{{.Page}}</span>{{end}}{{if .Link}}<a href="{{.Link}}" target="_blank" rel="noopener noreferrer">افتح المنشور</a>{{end}}</header>
+<blockquote dir="auto">{{.Text}}</blockquote>
+{{if .Post}}<details open><summary>المنشور</summary><p dir="auto">{{.Post}}</p></details>{{end}}
+<div class="texts">
+<div class="text"><h3>A</h3>{{template "reading" .A}}</div>
+<div class="text"><h3>B</h3>{{template "reading" .B}}</div>
+</div>
+<fieldset><legend>رأيك في النص {{.Place}}</legend>
+<label><input type="radio" name="p{{.Place}}" value="A"><span>A أصحّ</span></label>
+<label><input type="radio" name="p{{.Place}}" value="B"><span>B أصحّ</span></label>
+<label><input type="radio" name="p{{.Place}}" value="="><span>متساويتان</span></label>
+<label><input type="radio" name="p{{.Place}}" value="x"><span>كلتاهما خطأ</span></label>
+</fieldset>
+</section>
+{{end}}</main>
+<footer><div>
+<p id="state" role="status" data-key="{{.Key}}" data-code="{{.Key}}"></p>
+<input id="line" dir="ltr" readonly aria-label="السطر الذي تنسخه">
+<button id="copy" type="button">انسخ السطر</button>
+</div></footer>
+<script>{{.Script}}</script>
+</body>
+</html>
+{{define "reading"}}<dl>
+<dt>الشعور</dt><dd>{{.Mood}}{{range .Flags}}، {{.}}{{end}}</dd>
+<dt>الموضوع</dt><dd>{{range $i, $t := .Topics}}{{if $i}}، {{end}}<bdi>{{$t}}</bdi>{{else}}<span class="none">لا شيء</span>{{end}}</dd>
+<dt>الأسماء</dt><dd>{{range $i, $n := .Names}}{{if $i}}، {{end}}<bdi>{{$n.Name}}</bdi>{{with $n.Mood}} ({{.}}){{end}}{{else}}<span class="none">لا شيء</span>{{end}}</dd>
+<dt>الغرض</dt><dd>{{.Intent}}</dd>
+</dl>{{end}}

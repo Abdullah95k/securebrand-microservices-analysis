@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 29 December 2026, 09:43 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 29 December 2026, 11:15 (Iraq time).*
 
 ## Where it stands
 
@@ -1570,3 +1570,14 @@
   - **Comments can wait for company** (`batch.comments_wait`, off by default, no migration): a new comment waits up to that long, so a request carries more of a post's comments. Not the hot list, not comments that name a brand.
   - **The daily amount** goes to the owner through the platform. Both sessions recommend $15 a day with the top 50.
   - **Old comments of the sample** (968,000): $46 holds only if the requests are full. One comment in 10 leaves few per post, so it may be about double. A count is with the platform.
+- **29 Dec, 10:49 Iraq time: $15 a day for new texts is live** (the owner's D-166, 10:15: "Ok do it"; done by the platform).
+  - **The amounts:** comments $9.50, posts $1.50, pictures $2, videos $1.30. New comments wait up to 6 hours for company (`comments_wait`, #231, merged 09:54 as `8173b9e`). On 31 December the platform counts the first full day's cost and whether new comments older than 12 hours still wait.
+  - **Every post goes the posts' way** since about 10:06 (`e274edc`): 328,531 waiting short posts moved along. The order that keeps new posts moving (`16fd9b1`) has been live since 09:27.
+  - **$27 once for old posts is on hold,** because a server of our own could read them at no extra cost.
+  - **What older comments would cost** (counts from the platform): the sample's 968,923 about $81, all others (5.3 million) about $316. Nobody has asked for either.
+  - **Long posts with a current reading:** 215,130 read here since 23 December, 63,657 taken over. Whether any are read again depends on the test of the page names, whose result isn't here yet, and is the owner's decision.
+- **29 Dec, 10:45 Iraq time: open models are compared with today's** (the owner's yes, through the platform: "Yes i want you to test"). It prepares the decision about a graphics server of our own.
+  - **How:** about 1,000 recent texts of all four platforms, read twice by today's model and once by nine open models at DeepInfra. At most $15 in all, not part of the daily budget. No other company gets texts for it.
+  - **The command is built** (`sb-analysis models`, migration 00083, three new tables that hold no text; [runbook](runbooks/analysis.md#other-models-beside-todays)). The platform starts it as a Job: first 20 texts, then all.
+  - **Agreement with today's model isn't quality.** So a page shows 200 texts that two models read differently, without names, for somebody who knows Iraqi.
+  - **Pictures** follow as a second step.

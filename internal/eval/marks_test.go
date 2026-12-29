@@ -91,7 +91,7 @@ func TestWriteMarks(t *testing.T) {
 		{say(18, 4, 6, 2), []string{"30 pairs marked\n", "Enough to decide: the new model wrote the better text in 18 of the 22", "\nnew model better                     18      8      0\n"}},
 		{say(3, 20, 7, 0), []string{"Enough to decide: today's model wrote the better text in 20 of the 23"}},
 		{say(12, 8, 2, 8), []string{"has 12, and it takes 15 to rule out luck", "both were useless in 8 of 30"}},
-		{say(4, 1, 15, 0), []string{"20 pairs marked, 10 not", "one text was better in only 5 pairs"}},
+		{say(4, 1, 15, 0), []string{"20 pairs marked, 10 not", "one was better in only 5 pairs"}},
 		{map[int]Mark{31: MarkA}, []string{"0 pairs marked, 30 not; 1 marks left out", "no pair is marked"}},
 	} {
 		got := text(c.m)

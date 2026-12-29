@@ -121,6 +121,8 @@ func TestErasePersonalAccountPost(t *testing.T) {
 		{`INSERT INTO analysis.past_readings (content_id, input_hash, source, source_version, route, lane, provider, model, prompt_version,
 			taxonomy_version, schema_version, fallback, analyzed_at, result) VALUES ($1, 'h', 'archive', 1, 'post', 'batch', 'p', 'm', 'p5', 't', 's5',
 			false, now(), '{}')`, []any{filed}},
+		{`INSERT INTO analysis.model_trial_texts (run, content_id, created_at, place, route, request) VALUES ('t', $1, now(), 1, 'post', 1)`, []any{filed}},
+		{`INSERT INTO analysis.model_trial_readings (run, way, pass, content_id, result) VALUES ('t', 'today', 1, $1, '{}')`, []any{filed}},
 	} {
 		if _, err := s.DB.Exec(ctx, q.sql, q.args...); err != nil {
 			t.Fatal(err)

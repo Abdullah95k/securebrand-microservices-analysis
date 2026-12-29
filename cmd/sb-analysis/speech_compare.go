@@ -90,10 +90,30 @@ func speechCompareCmd(args []string) error {
 //go:embed speech_sheet.html
 var speechSheetHTML string
 
-//go:embed speech_sheet.js
-var speechSheetJS string
+// The style and the script of the pages for a reader (also models_sheet.html).
+//
+//go:embed sheet.css
+var sheetCSS string
+
+//go:embed sheet.js
+var sheetJS string
 
 var speechSheet = template.Must(template.New("sheet").Parse(speechSheetHTML))
+
+// writeSheet fills a reader's page: one file that needs nothing from the
+// network. Only our script may run on it, whatever a text holds.
+func writeSheet(w io.Writer, page *template.Template, values map[string]any) error {
+	sum := sha256.Sum256([]byte(sheetJS))
+	values["Policy"] = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+	values["Script"] = template.JS(sheetJS)  // #nosec G203 -- our own file
+	values["Style"] = template.CSS(sheetCSS) // #nosec G203 -- our own file
+	var b strings.Builder
+	if err := page.Execute(&b, values); err != nil {
+		return err
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
 
 type speechSheetPair struct {
 	Place              int
@@ -122,17 +142,7 @@ func writeSpeechSheet(w io.Writer, run store.SpeechRun, cs []store.SpeechCompari
 	if len(pairs) == 0 {
 		return 0, errors.New("no video has both texts yet: no page made")
 	}
-	// Only this script may run on the page, whatever a text holds.
-	sum := sha256.Sum256([]byte(speechSheetJS))
-	policy := "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
-	var b strings.Builder
-	if err := speechSheet.Execute(&b, map[string]any{
-		"Pairs": pairs, "Policy": policy, "Key": run.StartedAt.Unix(), "Script": template.JS(speechSheetJS), // #nosec G203 -- our own file
-	}); err != nil {
-		return 0, err
-	}
-	_, err = io.WriteString(w, b.String())
-	return len(pairs), err
+	return len(pairs), writeSheet(w, speechSheet, map[string]any{"Pairs": pairs, "Key": run.StartedAt.Unix()})
 }
 
 // printSpeechReport prints how far the comparison is and how fast both
