@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
@@ -150,6 +151,44 @@ func Moods(pairs []TrialPair) []Finding {
 		signals = append(signals, signal{m, func(r *core.Result) bool { return r.Sentiment == m }})
 	}
 	return findings(pairs, signals)
+}
+
+// Given counts the topics and names that the readings give, each once a text:
+// whether a model gives fewer, or others.
+func Given(pairs []TrialPair) []Finding {
+	lists := []struct {
+		name string
+		of   func(*core.Result) []string
+	}{
+		{"topics", func(r *core.Result) []string { return r.Topics }},
+		{"topics' areas", func(r *core.Result) []string { return strings.Split(areas(r), sep) }},
+		{"names", nameKeys},
+		{"names on our list", knownNames},
+	}
+	out := make([]Finding, len(lists))
+	for i, l := range lists {
+		out[i].Name = l.name
+		for _, p := range pairs {
+			in := map[string]bool{}
+			for _, k := range l.of(p.Today) {
+				in[k] = true
+			}
+			delete(in, "")
+			out[i].Today += len(in)
+			seen := map[string]bool{"": true}
+			for _, k := range l.of(p.Other) {
+				switch {
+				case seen[k]:
+				case in[k]:
+					out[i].Both++
+				default:
+					out[i].Only++
+				}
+				seen[k] = true
+			}
+		}
+	}
+	return out
 }
 
 // Findings counts the rare signals in the pairs.

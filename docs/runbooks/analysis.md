@@ -548,10 +548,11 @@ archiveReport.args: ["--run", "try", "--comments", "12", "--posts", "8", "--mode
 
 **Reading the report** (at the end of the Job's log; again with `sb-analysis models report --run try`). Counts only.
 
-- **First table:** what each model answered. `no answer` is the network or the server, asked again when the run goes on. `rejected`: the server doesn't take such a request; the reason stands below.
+- **First table:** what each model answered. `no answer` is the network or the server, asked again when the run goes on. `cut short`: the answer reached the limit of 16,000 tokens, mostly because the model repeated itself; its tokens stand in the second table. `rejected`: the server doesn't take such a request; the reason stands below.
 - **Second table:** tokens, time and cost. **`of it thinking` should be 0:** if not, the model thinks although it was told not to, which costs time and money.
 - **Third table:** how often a model says the same as today's model. Compare each column with `[2]`, today's model asked again. `all a client sees first` counts mood, topics and known names together.
 - **"Mixed"** is the mood that models use most differently. `mood, where neither says mixed` leaves those texts out, and the table `each mood` shows who says which: `negative 400: 360, +25` means that today's model said it 400 times, the other one 360 of these times too, and 25 times where today's didn't.
+- **`topics and names, all texts together`** shows whether a model gives fewer or others: `topics 1,500: 900, +400` means that today's model gave 1,500 topics, the other one 900 of these too and 400 that today's didn't, so 1,300 in all.
 - **For pictures** the last tables count what today's model found: `words of the writing 5,120: 81.0%, +640` means that today's model read 5,120 words, the other one read 81 % of them too, and 640 words that today's didn't.
 - **Agreement isn't quality.** Where a model differs, it may be the one that is right. That takes a person:
 
