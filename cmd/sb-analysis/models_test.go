@@ -175,8 +175,6 @@ func TestModels(t *testing.T) {
 		"own/loose@nothink 3 0 3 0 0 0 0", fmt.Sprintf("own/loose@nothink (free) %d %d", groups, groups),
 		"own/strict-no 3 0 0 0 0 3 0", fmt.Sprintf("own/strict-no (free) %d %d", groups, groups),
 		`failed at last with: provider: status 422`,
-		// DeepInfra's own figure for the cost; thinking it shows but doesn't count.
-		fmt.Sprintf("%d %d %d %d 0.0 0.0 $%.3f $", 600*groups, 400*groups, 100*groups, 4*groups, 0.01*float64(groups)),
 		"mood 100.0 ± 0.0 0.0 ± 0.0", "intent 100.0 ± 0.0 100.0 ± 0.0", "spam 0: 0, +0",
 		"mood, where neither says mixed 100.0 ± 0.0 0.0 ± 0.0", "mixed 0: 0, +0",
 		fmt.Sprintf("own/single@none+single %d %d 0 0 0 0 0 24 24 0", groups, groups),
@@ -184,6 +182,11 @@ func TestModels(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, b.String())
 		}
+	}
+	// DeepInfra's own figure for the cost; thinking it shows but doesn't count.
+	// The seconds are this machine's.
+	if cost := fmt.Sprintf(`%d %d %d %d \d+\.\d \d+\.\d \$%.3f \$`, 600*groups, 400*groups, 100*groups, 4*groups, 0.01*float64(groups)); !regexp.MustCompile(cost).MatchString(out) {
+		t.Errorf("no %s in:\n%s", cost, b.String())
 	}
 	for _, row := range []string{"spam", "advertising"} { // only own/single, the last one, says so
 		if !regexp.MustCompile(row + `( 0: 0, \+0)+ 0: 0, \+24`).MatchString(out) {
