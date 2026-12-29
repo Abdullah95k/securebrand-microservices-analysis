@@ -329,6 +329,12 @@ func (s *Store) ReadFetched(ctx context.Context, items []*core.Item, as string, 
 		}
 		it.ReadAs = as
 	}
+	if as == core.ReadTop {
+		// Without room their posts are ranked, and they are fetched, again.
+		if items, _, err = s.setTopsAside(ctx, items, func(it *core.Item) string { return it.ThreadID }, plan); err != nil {
+			return nil, fmt.Errorf("comments fetched: %w", err)
+		}
+	}
 	for _, group := range groupByPlatform(items) {
 		st, err := s.Ingest(ctx, group, plan)
 		if err != nil {

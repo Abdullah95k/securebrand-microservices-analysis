@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 29 December 2026, 08:40 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 29 December 2026, 08:50 (Iraq time).*
 
 ## Where it stands
 
@@ -1545,7 +1545,12 @@
   - **The words for it are in the documentation** (#226, merged 01:11 as `790c0ee`; documentation only).
 - **29 Dec, 08:20 Iraq time: two days of running, from the platform.**
   - **All older texts have their vectors:** $8.23 in all, none failed. The job's limit is $1.50 a day again.
-  - **Reading stood still from 03:49 to 04:06.** The media reader was restarted during the nightly copy of the database, and its start wanted a table for itself that the copy was reading; everybody else waited behind it. Nothing was lost. **Being corrected:** a start looks first and changes nothing that is there, gives up a wait after 3 seconds, and answers the liveness probe meanwhile ([runbook](runbooks/analysis.md)). Until that version is live, nothing restarts the analysis between 03:15 and 04:15.
+  - **Reading stood still from 03:49 to 04:06.** The media reader was restarted during the nightly copy of the database, and its start wanted a table for itself that the copy was reading; everybody else waited behind it. Nothing was lost. **Being corrected:** a start looks first and changes nothing that is there, gives up a wait after 3 seconds, and answers the liveness probe meanwhile (#227, merged 08:44 as `ae7768b`; no migration; [runbook](runbooks/analysis.md)). Until that version is live, nothing restarts the analysis between 03:15 and 04:15.
   - **The speech model:** no errors; 1.7 % of the pieces stopped at the text limit and 7.3 % of the videos had a transcript cut short. Its server was killed for its memory once; the setting that prevents it is now in our chart.
-  - **The list of texts waiting for the AI** passed 3 million, and posts stopped with it for about 10 hours. Posts now go on until 8 million; 6.67 million waited at 08:07, about 50,000 more every hour. Two settings follow so that new posts never stop for it and old comments stop filling it.
+  - **The list of texts waiting for the AI** passed 3 million, and posts stopped with it for about 10 hours. Posts now go on until 8 million; 6.67 million waited at 08:07, about 50,000 more every hour. Two settings follow so that new posts never stop for it and old comments stop filling it (next entry).
   - **The database** grew by about 12 GiB in 8 hours on 28 December. The shorter form of the comments set aside (`short_holds`) goes on today. Our advice (08:24) is not to bring the deletions forward: there is room for about a month.
+- **29 Dec, 08:29 Iraq time: what filled the list, and what is being done** (figures from the platform).
+  - **In 24 hours 2.6 million comments went on the list as their post's most liked:** TikTok 2,202,873, Facebook 220,169, YouTube 167,350, Instagram 5,180. TikTok's is one first load of old posts, complete since 03:20. From the 1-in-10 sample came 51,619.
+  - **New comments have waited since about 10:55 on 28 December:** $2.60 a day for comments doesn't cover them. The sample alone needs about $3.10 a day by our estimate; how much the most liked ones of new posts need is being counted. The amount is the owner's decision, with that count.
+  - **Short posts wait in the same line:** a post of up to 280 characters is read on the comments' route, from the same $2.60 and in the same order as the most liked comments. Longer posts are read within about 7 minutes. How many short posts wait, and since when, is being counted; if it is many, they get a place before the comments.
+  - **Two settings, off by default** (migrations 00080 and 00081, both only add; [runbook](runbooks/analysis.md)): `backpressure.max_waiting_posts` stops new posts only when that many **posts** wait, however many comments do. With `backpressure.hold_old_top` old posts' most liked comments stay set aside while the list is over its limit, and their posts are ranked again once there is room. Suggested: 1,000,000 posts (going on at 900,000), and the second one on. Nothing is deleted by either.

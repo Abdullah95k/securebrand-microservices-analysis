@@ -333,6 +333,15 @@ analysis:
     # at max_queue_posts all of the sample; both are counted. Comments always
     # read are queued as ever. Needs comments.always_top.
     hold_comments: false
+    # Posts wait in Kafka by the number of posts waiting here, however many
+    # comments do (0 = by max_queue_posts). max_queue_posts then holds back
+    # comments only: all of the sample, and the ranking. Needs hold_comments.
+    max_waiting_posts: 0
+    resume_waiting_posts: 0
+    # true: from max_queue on the old comments (history) among a post's top
+    # ones stay held too, and their post is ranked again once the queue is
+    # down to resume_queue. Nothing is dropped. Needs hold_comments.
+    hold_old_top: false
     check_every: 5s
   rate_limit:
     key_prefix: "sb-analysis:rl:"

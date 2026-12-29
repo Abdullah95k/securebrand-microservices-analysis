@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -90,6 +91,9 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	st.CommentTop = cfg.Analysis.Comments.AlwaysTop
 	st.ShortHolds = cfg.Analysis.Comments.ShortHolds
 	st.HoldsGo = cfg.Analysis.Comments.Pieces.Drop
+	if cfg.Analysis.Backpressure.HoldOldTop {
+		st.OldTopsWait = oldTopsWait(st, cfg.Analysis.Backpressure)
+	}
 	st.RankKeep, st.RankMin = cfg.Analysis.Comments.Ranks.Keep, cfg.Analysis.Comments.TopMinScore
 	st.ReadGoes = cfg.Analysis.Comments.ReadLeaves.Check
 	if n := cfg.Analysis.Names; n.Apply {
@@ -233,11 +237,15 @@ func (a *App) RankComments(ctx context.Context) error {
 			return nil
 		}
 	}
-	var posts, read, raised, resent, fetch int
+	var posts, read, raised, resent, fetch, waits int
 	for range rankPasses {
 		run, err := a.Store.RankComments(ctx, c.AlwaysTop, c.TopMinScore, rankPosts, a.Pipeline.Plan)
 		posts, raised, resent, fetch = posts+run.Posts, raised+run.Raised, resent+run.Resent, fetch+run.Fetch
 		ametrics.RanksTrimmed.WithLabelValues().Add(float64(run.Trimmed))
+		for platform, n := range run.Waits {
+			waits += n
+			ametrics.CommentTopsWait.WithLabelValues(platform).Add(float64(n))
+		}
 		for platform, reasons := range run.Read {
 			for reason, n := range reasons {
 				read += n
@@ -253,10 +261,48 @@ func (a *App) RankComments(ctx context.Context) error {
 			break
 		}
 	}
-	if read > 0 || raised > 0 || resent > 0 || fetch > 0 {
-		slog.Info("analysis: comments ranked", "posts", posts, "read", read, "sample_raised", raised, "sample_sent_again", resent, "to_fetch", fetch)
+	if read > 0 || raised > 0 || resent > 0 || fetch > 0 || waits > 0 {
+		slog.Info("analysis: comments ranked", "posts", posts, "read", read, "sample_raised", raised, "sample_sent_again", resent, "to_fetch", fetch,
+			"old_waiting_for_room", waits)
+	}
+	// With room, the posts whose old top comments had none are ranked again,
+	// on the next tick (also those from before the setting went off).
+	if wait := a.Store.OldTopsWait; wait == nil || !wait(ctx) {
+		n, err := a.Store.RankLater(ctx, laterPosts)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			slog.Info("analysis: room again for old posts' top comments", "posts", n)
+		}
 	}
 	return nil
+}
+
+// laterPosts is how many posts come back to the ranking at a time: at most 50
+// comments of each, so the queue passes its limit by 100,000 at the most.
+const laterPosts = 2000
+
+// oldTopsWait is whether the queue is too full for old posts' top comments:
+// from max_queue on, until it is down to resume_queue. The ranking and the
+// fetching job both ask, so one at a time.
+func oldTopsWait(st *store.Store, bp config.AnalysisBackpressure) func(context.Context) bool {
+	var mu sync.Mutex
+	gate := &ingest.Gate{Max: bp.MaxQueue, Resume: bp.ResumeQueue, Every: bp.CheckEvery, Depth: st.QueueDepth}
+	return func(ctx context.Context) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return gate.Full(ctx)
+	}
+}
+
+// postsWaiting counts the posts waiting for analysis.
+func (a *App) postsWaiting(ctx context.Context) (int64, error) {
+	n, err := a.Store.PostsWaiting(ctx)
+	if err == nil {
+		ametrics.PostsWaiting.Set(float64(n))
+	}
+	return n, err
 }
 
 // trimPosts is how many posts one step of the ranking's trimming takes.
@@ -344,9 +390,13 @@ func (a *App) Components(ctx context.Context, roles []string) ([]func(context.Co
 			// Both gates read one count of the queue per check.
 			depth := ingest.SharedDepth(a.Store.QueueDepth, bp.CheckEvery/2)
 			gate := &ingest.Gate{Max: bp.MaxQueue, Resume: bp.ResumeQueue, Every: bp.CheckEvery, Depth: depth}
-			var postGate *ingest.Gate
+			var postGate, sampleGate *ingest.Gate
 			if bp.MaxQueuePosts > 0 {
 				postGate = &ingest.Gate{Max: bp.MaxQueuePosts, Resume: bp.ResumeQueuePosts, Every: bp.CheckEvery, Depth: depth}
+			}
+			if bp.MaxWaitingPosts > 0 {
+				sampleGate = postGate
+				postGate = &ingest.Gate{Max: bp.MaxWaitingPosts, Resume: bp.ResumeWaitingPosts, Every: bp.CheckEvery, Depth: a.postsWaiting}
 			}
 			if cfg.Dialect.Enabled {
 				lctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -373,7 +423,8 @@ func (a *App) Components(ctx context.Context, roles []string) ([]func(context.Co
 				past = a.Pipeline.TakePast
 			}
 			c, err := ingest.New(ingest.Config{Kafka: a.Kafka, Group: cfg.ConsumerGroup, Decoder: dec,
-				Store: a.Store, Plan: a.Pipeline.Plan, Media: cfg.Media.Enabled, Consumer: cfg.Media.Consumer, Gate: gate, PostGate: postGate, HoldComments: bp.HoldComments,
+				Store: a.Store, Plan: a.Pipeline.Plan, Media: cfg.Media.Enabled, Consumer: cfg.Media.Consumer, Gate: gate, PostGate: postGate,
+				HoldComments: bp.HoldComments, SampleGate: sampleGate,
 				Location: lists, Past: past})
 			if err != nil {
 				return nil, err

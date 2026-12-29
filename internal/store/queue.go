@@ -1062,6 +1062,14 @@ func (s *Store) DeadLetterCount(ctx context.Context) (int64, error) {
 	return n, err
 }
 
+// PostsWaiting counts the posts among them, by their own index
+// (analysis_queue_posts_idx). One that waits on two routes counts twice.
+func (s *Store) PostsWaiting(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.analysis_queue WHERE thread_id IS NULL OR thread_id = content_id`).Scan(&n)
+	return n, err
+}
+
 // QueueDepth counts the items waiting for analysis (all lanes and routes).
 func (s *Store) QueueDepth(ctx context.Context) (int64, error) {
 	var n int64

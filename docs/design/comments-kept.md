@@ -18,7 +18,7 @@ Measured on 27 Dec, 13:00 to 14:23: the database grows by about 37 GB a day. Row
 
 - **It stops growing with the comments, at any share.** These are calculations from the measured row sizes, not measurements. Posts, their pictures and videos and the accounts stay for good, so those still add to it.
 - **The day's fullest** is just before the nightly keyword count, as nothing leaves before its day was counted. A comment held unread takes about 1 KB until then, one that was read about 3.1 KB: at 10 % up to about 13 GB and 6 GB, at 100 % nothing and up to about 57 GB. The memory of what was read is in it too (about 1 GB and 9 GB). If all comments are to be read one day and that is too much, the count can be fed from the short record, or run every few hours; neither is built.
-- **More comments waiting than the money reads** can't grow it without end: `analysis.backpressure` holds the queue at 3 million, about 9 GB.
+- **More comments waiting than the money reads** can't grow it without end: `analysis.backpressure` holds the queue at 3 million, about 9 GB. Until 29 December the top comments of old posts were outside that limit (one platform's first load alone put 2.2 million in the queue in a day); with `hold_old_top` they stay set aside too.
 - **Not in the new size:** `audience_comments`, the comment network (107 bytes for every comment, 35 days: up to 62 GB at any share), and the vectors made until now, which move to ClickHouse ([`text-vectors.md`](text-vectors.md)).
 
 ## What stays, and for how long

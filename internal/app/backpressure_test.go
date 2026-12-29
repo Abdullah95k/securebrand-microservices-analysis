@@ -17,6 +17,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ametrics"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/app"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ingest"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/kafka"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/testenv"
@@ -249,4 +250,205 @@ func TestBackpressureHoldsComments(t *testing.T) {
 	})
 	send(200, old)
 	waitFor(t, ctx, func() bool { return stored(200) == 1 && leftOut(200) == 0 })
+}
+
+// With analysis.backpressure.max_waiting_posts posts wait in Kafka by the
+// number of posts waiting here: a list full of comments doesn't stop them, and
+// then holds back comments only.
+func TestPostsWaitByTheirOwnNumber(t *testing.T) {
+	db := testenv.Postgres(t)
+	brokers := testenv.Kafka(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Kafka.TopicPrefix = testenv.TopicPrefix()
+	cfg.Analysis.ConsumerGroup = fmt.Sprintf("sb-analysis-bw-%d", rand.Int64N(1<<30))
+	// The settings themselves, through the app's own wiring.
+	bp := &cfg.Analysis.Backpressure
+	bp.MaxQueue, bp.ResumeQueue, bp.MaxQueuePosts, bp.ResumeQueuePosts = 3, 1, 6, 2
+	bp.HoldComments, bp.MaxWaitingPosts, bp.ResumeWaitingPosts, bp.CheckEvery = true, 4, 1, 50*time.Millisecond
+	cfg.Analysis.Comments.SampleShare, cfg.Analysis.Comments.AlwaysTop = 1, 50
+	ametrics.IngestPaused.Set(0)
+	ametrics.IngestPostsPaused.Set(0)
+	ametrics.CommentsHolding.Set(0)
+	kc := kafka.ClientConfig{Brokers: brokers, ClientID: "bw", TopicPrefix: cfg.Kafka.TopicPrefix}
+	a, err := app.New(ctx, cfg, db, kc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Prepare(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	prod, err := kafka.NewProducer(kc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prod.Close()
+	now := time.Now().UTC().Add(-time.Hour)
+	obs := &fbv1.Observation{ObservedAt: timestamppb.New(now)}
+	comment := func(id int64) {
+		t.Helper()
+		rec, err := prod.Record(topics.Comment, "1", &fbv1.Comment{Obs: obs, CommentId: id, PostId: 1, PageId: 9, PostCreatedAt: timestamppb.New(now),
+			CreatedAt: timestamppb.New(now), Text: fmt.Sprintf("تعليق رقم %d عن الخدمة", id), Author: &fbv1.Author{AuthorKey: []byte(fmt.Sprintf("a%d", id))}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := prod.ProduceSync(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	post := func(id int64) {
+		t.Helper()
+		rec, err := prod.Record(topics.Post, fmt.Sprint(id), &fbv1.Post{Obs: obs, PostId: id, PageId: 9, CreatedAt: timestamppb.New(now),
+			Text: fmt.Sprintf("منشور جديد رقم %d عن العروض", id)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := prod.ProduceSync(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	parts, err := a.Components(ctx, []string{"ingest"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx, stop := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	for _, f := range parts {
+		wg.Add(1)
+		go func() { defer wg.Done(); _ = f(runCtx) }()
+	}
+	defer func() { stop(); wg.Wait() }()
+	comments := func() int {
+		return count(t, a, `SELECT count(*) FROM analysis.analysis_queue WHERE thread_id <> content_id`)
+	}
+	posts := func() int { return count(t, a, `SELECT count(*) FROM analysis.content_items WHERE kind = 'post'`) }
+	leftOut := func(id int64) bool {
+		return count(t, a, fmt.Sprintf(`SELECT count(*) FROM analysis.comment_holds WHERE content_id = 'fb:comment:%d' AND left_out AND read_at IS NULL`, id)) == 1
+	}
+
+	// Comments alone fill the list past max_queue_posts: from there they are
+	// held, and posts still come in.
+	id := int64(100)
+	for ; !leftOut(id - 1); id++ {
+		if id > 160 {
+			t.Fatal("no comment was ever held")
+		}
+		comment(id)
+		waitFor(t, ctx, func() bool {
+			return leftOut(id) || count(t, a, fmt.Sprintf(`SELECT count(*) FROM analysis.content_items WHERE content_id = 'fb:comment:%d'`, id)) == 1
+		})
+	}
+	if n := comments(); n < 6 {
+		t.Fatalf("comments held at %d in the list, want from 6 on", n)
+	}
+	post(2)
+	waitFor(t, ctx, func() bool { return posts() == 1 })
+	if testutil.ToFloat64(ametrics.IngestPostsPaused) != 0 {
+		t.Fatal("posts wait although only one is here")
+	}
+	// Four posts waiting here: the next ones wait in Kafka.
+	for pid := int64(3); testutil.ToFloat64(ametrics.IngestPostsPaused) == 0; pid++ {
+		if pid > 40 {
+			t.Fatal("posts never paused at their own limit")
+		}
+		post(pid)
+		time.Sleep(300 * time.Millisecond)
+	}
+	if n, err := a.Store.PostsWaiting(ctx); err != nil || n < 4 {
+		t.Fatalf("paused with %d posts waiting (%v), want from 4 on", n, err)
+	}
+	before := posts()
+	post(50)
+	time.Sleep(time.Second)
+	if got := posts(); got != before {
+		t.Fatalf("posts came in at their limit: %d, were %d", got, before)
+	}
+	// The posts are read, the comments not: posts go on, comments stay held.
+	if _, err := db.Exec(ctx, `DELETE FROM analysis.analysis_queue WHERE thread_id = content_id OR thread_id IS NULL`); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, ctx, func() bool { return posts() == before+1 && testutil.ToFloat64(ametrics.IngestPostsPaused) == 0 })
+	comment(900)
+	waitFor(t, ctx, func() bool { return leftOut(900) })
+}
+
+// With analysis.backpressure.hold_old_top the ranking leaves old posts' top
+// comments held from max_queue on, and reads them once the list is down to
+// resume_queue.
+func TestRankingWaitsForRoom(t *testing.T) {
+	db := testenv.Postgres(t)
+	brokers := testenv.Kafka(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Kafka.TopicPrefix = testenv.TopicPrefix()
+	bp := &cfg.Analysis.Backpressure
+	bp.MaxQueue, bp.ResumeQueue, bp.HoldComments, bp.HoldOldTop, bp.CheckEvery = 3, 1, true, true, time.Nanosecond
+	cfg.Analysis.Comments.SampleShare, cfg.Analysis.Comments.AlwaysTop = 0.000001, 50
+	a, err := app.New(ctx, cfg, db, kafka.ClientConfig{Brokers: brokers, ClientID: "bo", TopicPrefix: cfg.Kafka.TopicPrefix})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Prepare(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	item := func(kind, id, thread string, at time.Time) *core.Item {
+		return &core.Item{ContentID: id, Platform: "facebook", Kind: kind, SourceID: "fb:page:9", ThreadID: thread, ParentID: thread, AuthorKey: []byte(id),
+			CreatedAt: at, ObservedAt: now, Text: "نص " + id, Status: core.StatusVisible, Counted: kind != core.KindPost, Score: 5}
+	}
+	var items []*core.Item
+	for i := range 3 {
+		id := fmt.Sprintf("fb:post:%d", i+1)
+		items = append(items, item(core.KindPost, id, id, now.Add(-time.Hour)))
+	}
+	items = append(items, item(core.KindComment, "fb:comment:1", "fb:post:1", now.Add(-time.Hour)), item(core.KindComment, "fb:comment:2", "fb:post:77", now.AddDate(0, -2, 0)))
+	if st, err := a.Store.Ingest(ctx, items, a.Pipeline.Plan); err != nil || st.New != 3 || st.NotSampled != 2 {
+		t.Fatalf("%+v %v", st, err)
+	}
+	read := func(id string) int {
+		return count(t, a, fmt.Sprintf(`SELECT count(*) FROM analysis.content_items WHERE content_id = '%s' AND read_reason = 'top'`, id))
+	}
+	waits := testutil.ToFloat64(ametrics.CommentTopsWait.WithLabelValues("facebook"))
+	for range 2 {
+		if err := a.RankComments(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if read("fb:comment:1") != 1 || read("fb:comment:2") != 0 {
+		t.Fatalf("a full list: new read %d, old read %d; want the new one only", read("fb:comment:1"), read("fb:comment:2"))
+	}
+	if n := testutil.ToFloat64(ametrics.CommentTopsWait.WithLabelValues("facebook")) - waits; n != 1 {
+		t.Fatalf("%v counted as waiting, want 1", n)
+	}
+	// Under the limit, but not down to resume_queue: still waiting.
+	if _, err := db.Exec(ctx, `DELETE FROM analysis.analysis_queue WHERE content_id IN ('fb:post:1', 'fb:post:2')`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := a.RankComments(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if read("fb:comment:2") != 0 {
+		t.Fatal("read before the list was down to resume_queue")
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM analysis.analysis_queue`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // the first tick brings the post back, the second ranks it
+		if err := a.RankComments(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if read("fb:comment:2") != 1 || count(t, a, `SELECT count(*) FROM analysis.comment_rank_later`) != 0 {
+		t.Fatal("with room again the old post's top comment wasn't read")
+	}
 }

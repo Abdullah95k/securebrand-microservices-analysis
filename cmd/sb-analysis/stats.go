@@ -49,6 +49,9 @@ func statsCmd(args []string) error {
 		if r.LeftOut, err = a.Store.CommentsLeftOut(ctx); err != nil {
 			return err
 		}
+		if r.TopsWait, err = a.Store.PostsLater(ctx); err != nil {
+			return err
+		}
 		if r.MediaDue, r.MediaLost, err = a.Store.MediaDeadlines(ctx, from, a.Cfg.Analysis.History.After); err != nil {
 			return err
 		}
@@ -353,6 +356,9 @@ func printRequests(b *strings.Builder, r store.PlatformReport) {
 	}
 	if len(r.LeftOut) > 0 {
 		fmt.Fprintf(b, "left out so far because the queue was full, by platform: %s (comments of the sample, held unread; they can still be read)\n", countsByCount(r.LeftOut))
+	}
+	if r.TopsWait > 0 {
+		fmt.Fprintf(b, "old posts whose top comments wait for room in the queue: %d (held unread; read once there is room)\n", r.TopsWait)
 	}
 }
 

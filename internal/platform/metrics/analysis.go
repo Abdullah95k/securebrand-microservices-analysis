@@ -27,7 +27,9 @@ var (
 	AnalysisIngestPaused      = analysisGauge("ingest_paused", "1 while new comments wait in Kafka because the analysis queue is full (analysis.backpressure); posts keep flowing.")
 	AnalysisCommentsHolding   = analysisGauge("comments_holding", "1 while the analysis queue is full and old comments of the sample are held unread instead of queued (analysis.backpressure.hold_comments).")
 	AnalysisCommentsLeftOut   = analysisCounter("comments_left_out_total", "Comments of the sample held unread because the queue was full, by platform; one sent again counts again (sb-analysis stats counts each once).", "platform")
-	AnalysisIngestPostsPaused = analysisGauge("ingest_posts_paused", "1 while new posts wait in Kafka too, the queue being at its much higher post cap (analysis.backpressure.max_queue_posts).")
+	AnalysisIngestPostsPaused = analysisGauge("ingest_posts_paused", "1 while new posts wait in Kafka too, the queue being at its much higher post cap (analysis.backpressure.max_queue_posts), or max_waiting_posts posts waiting here.")
+	AnalysisCommentTopsWait   = analysisCounter("comment_tops_waiting_total", "Old comments among their post's top ones left unread because the queue was full (analysis.backpressure.hold_old_top), by platform; counted each time the post is ranked.", "platform")
+	AnalysisPostsWaiting      = analysisGauge("posts_waiting", "Posts waiting for analysis, whatever their route (set with analysis.backpressure.max_waiting_posts).")
 
 	// Analysis.
 	AnalysisAnalyzed     = analysisCounter("items_analyzed_total", "Items with a stored analysis, by route, model and outcome (written, stale, duplicate).", "route", "model", "outcome")

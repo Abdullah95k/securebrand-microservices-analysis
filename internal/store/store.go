@@ -65,6 +65,10 @@ type Store struct {
 	// been: its rank says that it was deleted, the comment network that it
 	// came before, and one among its post's top ones is fetched.
 	HoldsGo bool
+	// OldTopsWait, when set (analysis.backpressure.hold_old_top), reports
+	// whether the queue is too full for old comments that only their place
+	// among their post's top ones would have read (setTopsAside).
+	OldTopsWait func(context.Context) bool
 
 	// ReadGoes is analysis.comments.read_leaves: comments that were read
 	// leave, or have left, once ClickHouse is proven to have them and their

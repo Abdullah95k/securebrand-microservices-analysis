@@ -82,6 +82,10 @@ func TestRefiledPost(t *testing.T) {
 		VALUES (gen_random_uuid(), 'post', 'batch', 'p', 'm', 2, ARRAY['fb:post:1', $1], 'submitted')`, filed); err != nil {
 		t.Fatal(err)
 	}
+	// Its old top comments wait for room (setTopsAside).
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.comment_rank_later (post_id) VALUES ($1)`, filed); err != nil {
+		t.Fatal(err)
+	}
 
 	// The other post isn't it, and leaves it alone.
 	if st, err := s.Ingest(ctx, []*core.Item{other}, plan); err != nil || st.New != 1 || st.Refiled != 0 {
@@ -109,6 +113,7 @@ func TestRefiledPost(t *testing.T) {
 		`SELECT count(*) FROM analysis.analysis_queue WHERE content_id = 'fb:comment:12' AND thread_id = '` + realID + `'`:                    1,
 		`SELECT count(*) FROM analysis.comment_holds WHERE post_id = '` + realID + `' AND item->>'ParentID' = '` + realID + `'`:               2,
 		`SELECT count(*) FROM analysis.comment_ranks WHERE post_id = '` + realID + `' AND score = 7`:                                          1,
+		`SELECT count(*) FROM analysis.comment_rank_later WHERE post_id = '` + realID + `'`:                                                   1,
 		`SELECT count(*) FROM analysis.media_analyses WHERE owner_content_id = '` + realID + `'`:                                              1,
 		`SELECT count(*) FROM analysis.provider_requests WHERE content_ids = ARRAY['fb:post:1', '` + realID + `']`:                            1,
 		`SELECT count(DISTINCT content_id) FROM analysis.entity_mentions WHERE content_id IN ('` + realID + `', '` + filed + `') AND ord = 0`: 1,

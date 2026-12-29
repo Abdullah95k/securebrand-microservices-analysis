@@ -244,6 +244,8 @@ func movePost(ctx context.Context, tx pgx.Tx, old, to string) (movedPost, error)
 		{nil, `UPDATE analysis.comment_ranks SET post_id = $2 WHERE post_id = $1`},
 		{nil, `WITH d AS (DELETE FROM analysis.comment_rank_todo WHERE post_id = $1 RETURNING since)
 			INSERT INTO analysis.comment_rank_todo (post_id, since) SELECT $2, since FROM d ON CONFLICT (post_id) DO NOTHING`},
+		{nil, `WITH d AS (DELETE FROM analysis.comment_rank_later WHERE post_id = $1 RETURNING since)
+			INSERT INTO analysis.comment_rank_later (post_id, since) SELECT $2, since FROM d ON CONFLICT (post_id) DO NOTHING`},
 		{&out.files, `UPDATE analysis.media_jobs SET owner_content_id = $2 WHERE owner_content_id = $1`},
 		{nil, `UPDATE analysis.face_media SET owner_content_id = $2 WHERE owner_content_id = $1`},
 	} {

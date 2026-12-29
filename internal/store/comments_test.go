@@ -3,8 +3,11 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 )
@@ -296,4 +299,174 @@ func testCommentsLeftOut(t *testing.T, s *Store) {
 		t.Fatalf("with room: %+v, want it read by the sample", st)
 	}
 	leftOut(0)
+}
+
+// analysis.backpressure.hold_old_top: while the queue has no room, a held
+// comment that is history stays held although it is among its post's top ones.
+// Its post waits on a list of its own and is ranked again once there is room.
+// New comments, and those naming a brand, are read as ever; nothing goes.
+func TestOldTopsWait(t *testing.T) { bothHolds(t, testOldTopsWait) }
+
+func testOldTopsWait(t *testing.T, s *Store) {
+	ctx := context.Background()
+	s.CommentShare, s.CommentTop = 0.10, 3
+	full := true
+	s.OldTopsWait = func(context.Context) bool { return full }
+	now := time.Now().UTC().Truncate(time.Second)
+	fresh, old := now.Add(-time.Hour), now.AddDate(0, 0, -30)
+	planned := func(it *core.Item) Plan {
+		p := plan(it)
+		if now.Sub(it.CreatedAt) > 72*time.Hour {
+			p.Priority = core.PriorityHistory
+		}
+		if it.Text == "زين العراق" {
+			p.Read = core.ReadBrand
+		}
+		return p
+	}
+	ids, _ := outOfSample("fb:comment:w", 0.10, 3)
+	isNew, isOld, brand := ids[0], ids[1], ids[2]
+	on := func(id, text, post string, at time.Time) *core.Item {
+		it := counted(comment(id, text, at, "u"+id), 5)
+		it.ThreadID, it.ParentID = post, post
+		return it
+	}
+	// The brand's comment is held first, its text then says nothing.
+	for _, it := range []*core.Item{on(isNew, "تعليق جديد", "fb:post:1", fresh), on(isOld, "تعليق قديم", "fb:post:2", old), on(brand, "تعليق", "fb:post:3", old)} {
+		if st, err := s.Ingest(ctx, []*core.Item{it}, planned); err != nil || st.NotSampled != 1 {
+			t.Fatalf("held: %+v %v", st, err)
+		}
+	}
+	read := func(id string) int {
+		return count(t, s, `SELECT count(*) FROM analysis.content_items WHERE content_id = $1 AND read_reason = 'top'`, id)
+	}
+	lists := func(when string, todo, later int) {
+		t.Helper()
+		a, b := count(t, s, `SELECT count(*) FROM analysis.comment_rank_todo`), count(t, s, `SELECT count(*) FROM analysis.comment_rank_later`)
+		if a != todo || b != later {
+			t.Fatalf("%s: %d posts to rank and %d waiting, want %d and %d", when, a, b, todo, later)
+		}
+	}
+	rank := func() RankRun {
+		t.Helper()
+		run, err := s.RankComments(ctx, 3, 1, 100, planned)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	run := rank()
+	if run.Posts != 3 || run.Waits["facebook"] != 2 || run.Read["facebook"][core.ReadTop] != 1 {
+		t.Fatalf("no room: %+v, want one read and two waiting", run)
+	}
+	if read(isNew) != 1 || read(isOld) != 0 {
+		t.Fatalf("no room: new read %d, old read %d", read(isNew), read(isOld))
+	}
+	lists("no room", 0, 2)
+	if n, err := s.PostsLater(ctx); err != nil || n != 2 {
+		t.Fatalf("%d posts counted as waiting (%v), want 2", n, err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.comment_holds WHERE status = 'visible' AND read_at IS NULL`); n != 2 {
+		t.Fatalf("%d comments held, want both old ones", n)
+	}
+	// Counted anew, the post is ranked again: it still waits, once.
+	counts := func(id, post string, score int64) {
+		t.Helper()
+		if _, err := s.UpsertCommentCounts(ctx, []core.CommentCounts{{ContentID: id, PostID: post, Platform: "facebook", Score: score, ObservedAt: now}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	counts(isOld, "fb:post:2", 9)
+	if run := rank(); run.Posts != 1 || run.Waits["facebook"] != 1 {
+		t.Fatalf("ranked again without room: %+v", run)
+	}
+	lists("ranked again", 0, 2)
+
+	// One fetched from ClickHouse waits the same way, and leaves the list of
+	// those to fetch; as part of the sample it doesn't.
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.comment_fetches (content_id) VALUES ('fb:comment:far')`); err != nil {
+		t.Fatal(err)
+	}
+	far := on("fb:comment:far", "من الأرشيف", "fb:post:4", old)
+	if got, err := s.ReadFetched(ctx, []*core.Item{far}, core.ReadTop, planned); err != nil || len(got) != 0 {
+		t.Fatalf("fetched without room: %v %v", got, err)
+	}
+	lists("fetched", 0, 3)
+	if n := count(t, s, `SELECT count(*) FROM analysis.comment_fetches`); n != 0 || read(far.ContentID) != 0 {
+		t.Fatalf("fetched without room: %d to fetch, read %d", n, read(far.ContentID))
+	}
+
+	// One that names a brand by now is read whatever the room.
+	if _, err := s.RankLater(ctx, 100); err != nil {
+		t.Fatal(err)
+	}
+	lists("back", 3, 0)
+	named := func(it *core.Item) Plan {
+		p := planned(it)
+		if it.ContentID == brand {
+			p.Read = core.ReadBrand
+		}
+		return p
+	}
+	if run, err := s.RankComments(ctx, 3, 1, 100, named); err != nil || run.Waits["facebook"] != 1 || run.Read["facebook"][core.ReadBrand] != 1 {
+		t.Fatalf("a brand's comment: %+v %v", run, err)
+	}
+	lists("a brand's comment read", 0, 1)
+
+	// Room: the posts come back, a few at a time, and the old one is read,
+	// behind everything.
+	full = false
+	if n, err := s.RankLater(ctx, 1); err != nil || n != 1 {
+		t.Fatalf("back on the list: %d %v", n, err)
+	}
+	if run := rank(); len(run.Waits) != 0 || run.Read["facebook"][core.ReadTop] != 1 || read(isOld) != 1 {
+		t.Fatalf("with room: %+v", run)
+	}
+	if p := count(t, s, `SELECT priority FROM analysis.analysis_queue WHERE content_id = $1`, isOld); p != core.PriorityHistory {
+		t.Fatalf("read at priority %d, want history", p)
+	}
+	lists("with room", 0, 0)
+	if n, err := s.RankLater(ctx, 100); err != nil || n != 0 {
+		t.Fatalf("an empty list: %d %v", n, err)
+	}
+}
+
+// PostsWaiting counts the posts in the queue, not the comments.
+func TestPostsWaiting(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	post := func(id, thread string) *core.Item {
+		return &core.Item{ContentID: id, Platform: "facebook", Kind: core.KindPost, SourceID: "fb:page:1", ThreadID: thread, CreatedAt: at, ObservedAt: at,
+			Text: "منشور " + id, Status: core.StatusVisible}
+	}
+	items := []*core.Item{post("fb:post:1", "fb:post:1"), post("fb:post:2", ""), comment("fb:comment:1", "تعليق", at, "a"), comment("fb:comment:2", "تعليق", at, "b"),
+		comment("fb:comment:3", "تعليق", at, "c")}
+	if st, err := s.Ingest(ctx, items, plan); err != nil || st.New != 5 {
+		t.Fatalf("%+v %v", st, err)
+	}
+	all, err := s.QueueDepth(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.PostsWaiting(ctx); err != nil || n != 2 || all != 5 {
+		t.Fatalf("%d posts of %d waiting (%v), want 2 of 5", n, all, err)
+	}
+	// Their index answers it.
+	var plan string
+	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SET LOCAL enable_seqscan = off`); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `EXPLAIN SELECT count(*) FROM analysis.analysis_queue WHERE thread_id IS NULL OR thread_id = content_id`)
+		if err != nil {
+			return err
+		}
+		lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		plan = strings.Join(lines, "\n")
+		return err
+	})
+	if err != nil || !strings.Contains(plan, "analysis_queue_posts_idx") {
+		t.Fatalf("not by the posts' index (%v):\n%s", err, plan)
+	}
 }
