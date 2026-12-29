@@ -12,7 +12,8 @@ comes back into the topic list). Those two write, each to analysis's own
 Postgres. topic-ids ("sb-analysis topics compare": how far readings differ
 when a request lists the topic IDs less often) reads no ClickHouse: it makes
 paid calls, inside the day's budget, and stores only what they cost. models
-("sb-analysis models ask": other models beside today's on the same texts)
+("sb-analysis models ask": other models beside today's on the same texts or
+pictures)
 reads no ClickHouse either: paid calls up to a limit of its own, and what the
 models read stays in tables of its own.
 topics-rest ("sb-analysis topics rest": how many topics of the list few texts

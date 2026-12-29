@@ -12,7 +12,6 @@ import (
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ametrics"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
-	"github.com/abdullah95k/securebrand-microservices-analysis/internal/prompt"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
@@ -95,13 +94,11 @@ func (w *Worker) secondReading(ctx context.Context, j core.MediaJob, r *store.Me
 	case resp.Truncated:
 		m.Outcome = store.CompareCutShort
 	default:
-		res, _, err := prompt.ParseMedia(resp.Text, w.P.Taxonomy(), w.P.Entities())
+		res, _, err := w.reading(j, resp.Text)
 		if err != nil {
 			m.Outcome = store.CompareInvalid
 			break
 		}
-		ownCards(j, &res)
-		res.Topics = pipelineTopics(res.Topics, res.Entities)
 		m.Outcome, m.Result = store.CompareOK, &res
 	}
 	saved, err := w.P.Store.SaveMediaComparison(ctx, m, c.MaxImages)

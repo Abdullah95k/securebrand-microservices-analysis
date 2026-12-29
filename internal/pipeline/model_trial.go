@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -30,10 +31,17 @@ const (
 	// can answer in the schema at all.
 	trialProbes = 3
 	// trialWait is the longest wait for one answer, further tries included.
-	trialWait = 12 * time.Minute
+	trialWait = 10 * time.Minute
+	// trialGiveUp is after how many failed requests a model is left out for
+	// now, and trialTime after how long: one that hangs holds nobody up.
+	trialGiveUp = 5
+	trialTime   = 75 * time.Minute
 	// trialOut is the answer expected for a text, in tokens, on the high side.
 	trialOut = 200
 )
+
+// errTrialGiveUp ends one model's requests, not the others'.
+var errTrialGiveUp = errors.New("left out for now")
 
 // ModelWay is one model on trial, and how it is asked.
 type ModelWay struct {
@@ -87,16 +95,18 @@ func (w ModelWay) Name() string {
 	return n
 }
 
-// ModelTrial has several models read the same texts, today's twice. The
-// requests are production's own, grouped and masked the same way, and the
-// answers go through the same checks. What the models read is kept in the
-// trial's tables alone. What it costs isn't part of the day's budget: the
+// ModelTrial has several models read the same texts or pictures, today's
+// twice. The requests are production's own, grouped and masked the same way,
+// and the answers go through the same checks. What the models read is kept in
+// the trial's tables alone. What it costs isn't part of the day's budget: the
 // trial has its own limit, over all its runs.
 type ModelTrial struct {
 	P *Pipeline
 	// Others answers for every model but today's.
 	Others provider.Provider
 	Run    string
+	// Pictures: the run reads pictures, not texts.
+	Pictures bool
 	// MaxUSD ends the trial once all runs together have cost this much.
 	MaxUSD      float64
 	Temperature float64
@@ -117,15 +127,27 @@ type TrialSample struct {
 	Seed            uint64
 }
 
-// trialGroup is one request's texts.
-type trialGroup struct {
-	group
-	request int
+// TrialQuestion is one request of a trial: some texts, or one picture.
+type TrialQuestion struct {
+	Request int // its number in the run
+	Route   string
+	// Size is how many texts (or the one picture) it asks about, Out the
+	// answer expected for all of them, in tokens, on the high side.
+	Size, Out int
+	// Build makes the request for a model, as production does.
+	Build func(ctx context.Context, model string) (provider.Request, error)
+	// Loose is the schema that stands in the instructions when none is
+	// enforced.
+	Loose map[string]any
+	// Check reads an answer as production does. It returns the readings by
+	// content or media ID (none: not what was asked for), and how many
+	// topics weren't on the list.
+	Check func(answer string) (readings map[string]any, dropped int)
 }
 
 // Plan draws the run's texts, or finds those it has, and returns them as
 // requests, without the texts that are gone since.
-func (t *ModelTrial) Plan(ctx context.Context, c TrialSample) ([]trialGroup, error) {
+func (t *ModelTrial) Plan(ctx context.Context, c TrialSample) ([]TrialQuestion, error) {
 	texts, err := t.P.Store.TrialTexts(ctx, t.Run)
 	if err != nil {
 		return nil, err
@@ -148,19 +170,51 @@ func (t *ModelTrial) Plan(ctx context.Context, c TrialSample) ([]trialGroup, err
 	if err != nil {
 		return nil, err
 	}
-	var out []trialGroup
-	for _, x := range texts {
-		it, ok := items[x.ContentID]
-		if !ok {
-			continue
+	var out []TrialQuestion
+	for i := 0; i < len(texts); {
+		g, request := group{route: texts[i].Route}, texts[i].Request
+		for ; i < len(texts) && texts[i].Request == request; i++ {
+			if it, ok := items[texts[i].ContentID]; ok {
+				g.items = append(g.items, it)
+			}
 		}
-		if n := len(out); n == 0 || out[n-1].request != x.Request {
-			out = append(out, trialGroup{group: group{route: x.Route}, request: x.Request})
+		if len(g.items) > 0 {
+			out = append(out, t.question(g, request))
 		}
-		g := &out[len(out)-1]
-		g.items = append(g.items, it)
 	}
 	return out, nil
+}
+
+// question asks about a request's texts.
+func (t *ModelTrial) question(g group, request int) TrialQuestion {
+	hashes := make([][]byte, len(g.items))
+	for i := range g.items {
+		hashes[i] = g.items[i].InputHash()
+	}
+	var want []int // the places an answer is asked for
+	for i, lead := range leaders(g.route, g.items, hashes) {
+		if lead == i {
+			want = append(want, i)
+		}
+	}
+	return TrialQuestion{Request: request, Route: g.route, Size: len(want), Out: trialOut * len(want),
+		Build: func(ctx context.Context, model string) (provider.Request, error) {
+			b, err := t.P.build(ctx, g, model)
+			return b.req, err
+		},
+		// The topic IDs stand in the instructions already.
+		Loose: prompt.TextSchema(t.P.Taxonomy(), g.route == core.RoutePost, prompt.TopicIDsNone),
+		Check: func(answer string) (map[string]any, int) {
+			got, _, probs, err := prompt.ParseText(answer, want, t.P.Taxonomy(), t.P.Entities())
+			if err != nil {
+				return nil, 0
+			}
+			out := map[string]any{}
+			for i, res := range got {
+				out[g.items[i].ContentID] = res
+			}
+			return out, probs.InvalidTopics
+		}}
 }
 
 // draw picks the texts and packs them as the routes do. The requests are
@@ -207,17 +261,17 @@ func (t *ModelTrial) draw(ctx context.Context, c TrialSample) ([]store.TrialText
 }
 
 // some are the first requests that hold n texts together (0: all).
-func some(groups []trialGroup, n int) []trialGroup {
+func some(qs []TrialQuestion, n int) []TrialQuestion {
 	if n <= 0 {
-		return groups
+		return qs
 	}
 	texts := 0
-	for i, g := range groups {
-		if texts += len(g.items); texts >= n {
-			return groups[:i+1]
+	for i, q := range qs {
+		if texts += q.Size; texts >= n {
+			return qs[:i+1]
 		}
 	}
-	return groups
+	return qs
 }
 
 // passes is how often a way reads the texts: today's model twice, to see how
@@ -231,22 +285,22 @@ func (w ModelWay) passes() int {
 
 // Expected is what the requests not yet answered will cost, without help
 // from a server's cache, and what every run has cost so far.
-func (t *ModelTrial) Expected(ctx context.Context, ways []ModelWay, groups []trialGroup) (usd, spent float64, err error) {
+func (t *ModelTrial) Expected(ctx context.Context, ways []ModelWay, qs []TrialQuestion) (usd, spent float64, err error) {
 	done, err := t.answered(ctx)
 	if err != nil {
 		return 0, 0, err
 	}
 	for _, w := range ways {
 		for pass := 1; pass <= w.passes(); pass++ {
-			for _, g := range some(groups, w.Texts) {
-				if _, ok := done[trialKey{w.Name(), pass, g.request}]; ok {
+			for _, q := range some(qs, w.Texts) {
+				if _, ok := done[trialKey{w.Name(), pass, q.Request}]; ok {
 					continue
 				}
-				req, _, err := t.request(ctx, w, g)
+				req, err := t.request(ctx, w, q)
 				if err != nil {
 					return 0, 0, err
 				}
-				usd += t.expected(req, len(g.items))
+				usd += t.expected(req, q.Out)
 			}
 		}
 	}
@@ -254,9 +308,9 @@ func (t *ModelTrial) Expected(ctx context.Context, ways []ModelWay, groups []tri
 	return usd, spent, err
 }
 
-func (t *ModelTrial) expected(req provider.Request, texts int) float64 {
+func (t *ModelTrial) expected(req provider.Request, out int) float64 {
 	schema, _ := json.Marshal(req.Schema)
-	return t.P.Pricing.Estimate(req.Model, len(req.System)+len(schema), len(req.User), 0, trialOut*texts, false).MissUSD
+	return t.P.Pricing.Estimate(req.Model, len(req.System)+len(schema), len(req.User), len(req.Images), out, false).MissUSD
 }
 
 type trialKey struct {
@@ -282,7 +336,7 @@ func (t *ModelTrial) answered(ctx context.Context) (map[trialKey]string, error) 
 // Ask has every model read the requests, all models side by side. It goes on
 // where a run stopped. It returns ErrTrialSpent when the money is used up;
 // what was answered until then is kept.
-func (t *ModelTrial) Ask(ctx context.Context, ways []ModelWay, groups []trialGroup) error {
+func (t *ModelTrial) Ask(ctx context.Context, ways []ModelWay, qs []TrialQuestion) error {
 	var err error
 	if t.spent, err = t.P.Store.TrialSpend(ctx); err != nil {
 		return err
@@ -296,7 +350,7 @@ func (t *ModelTrial) Ask(ctx context.Context, ways []ModelWay, groups []trialGro
 	for i, w := range ways {
 		wg.Go(func() {
 			for pass := 1; pass <= w.passes() && errs[i] == nil; pass++ {
-				errs[i] = t.read(ctx, w, pass, some(groups, w.Texts), done)
+				errs[i] = t.read(ctx, w, pass, some(qs, w.Texts), done)
 			}
 		})
 	}
@@ -307,20 +361,28 @@ func (t *ModelTrial) Ask(ctx context.Context, ways []ModelWay, groups []trialGro
 // read has one model read the requests once. A model that can't give its
 // first answers in the schema is asked without it from then on: that it
 // can't is a result, and stays in the report.
-func (t *ModelTrial) read(ctx context.Context, w ModelWay, pass int, groups []trialGroup, done map[trialKey]string) error {
-	outcomes := make([]string, len(groups))
+func (t *ModelTrial) read(ctx context.Context, w ModelWay, pass int, qs []TrialQuestion, done map[trialKey]string) error {
+	outcomes := make([]string, len(qs))
+	until := time.Now().Add(trialTime)
+	var failed atomic.Int64
 	ask := func(i int) error {
-		o, ok := done[trialKey{w.Name(), pass, groups[i].request}]
+		o, ok := done[trialKey{w.Name(), pass, qs[i].Request}]
 		if !ok {
+			if failed.Load() >= trialGiveUp || time.Now().After(until) {
+				return errTrialGiveUp
+			}
 			var err error
-			if o, err = t.ask(ctx, w, pass, groups[i]); err != nil {
+			if o, err = t.ask(ctx, w, pass, qs[i]); err != nil {
 				return err
+			}
+			if o == store.TrialError {
+				failed.Add(1)
 			}
 		}
 		outcomes[i] = o
 		return nil
 	}
-	first := min(trialProbes, len(groups))
+	first := min(trialProbes, len(qs))
 	if err := sideBySide(first, ask); err != nil {
 		return err
 	}
@@ -332,13 +394,18 @@ func (t *ModelTrial) read(ctx context.Context, w ModelWay, pass int, groups []tr
 		case !w.Free:
 			slog.Warn("analysis: a model on trial can't answer in the schema, asked without it", "model", w.Name(), "outcomes", outcomes[:first])
 			w.Free = true
-			return t.read(ctx, w, pass, groups, done)
+			return t.read(ctx, w, pass, qs, done)
 		default:
 			slog.Warn("analysis: a model on trial can't answer without the schema either", "model", w.Name(), "outcomes", outcomes[:first])
 			return nil
 		}
 	}
-	return sideBySide(len(groups)-first, func(i int) error { return ask(first + i) })
+	err := sideBySide(len(qs)-first, func(i int) error { return ask(first + i) })
+	if errors.Is(err, errTrialGiveUp) && !errors.Is(err, ErrTrialSpent) && ctx.Err() == nil {
+		slog.Warn("analysis: a model on trial fails too often or takes too long, left out for now", "model", w.Name(), "failed", failed.Load())
+		return nil
+	}
+	return err
 }
 
 // sideBySide runs fn for 0 to n-1, several at once, and stops at an error.
@@ -363,38 +430,30 @@ func sideBySide(n int, fn func(int) error) error {
 	return errors.Join(errs...)
 }
 
-// request builds a request as production does, for the way's model. want are
-// the places an answer is asked for.
-func (t *ModelTrial) request(ctx context.Context, w ModelWay, g trialGroup) (req provider.Request, want []int, err error) {
+// request builds a request as production does, for the way's model.
+func (t *ModelTrial) request(ctx context.Context, w ModelWay, q TrialQuestion) (provider.Request, error) {
 	model := w.Model
 	if model == TrialToday {
-		model = t.P.Cfg.Routes[g.route].Model
+		model = t.P.Cfg.Routes[q.Route].Model
 	}
-	b, err := t.P.build(ctx, g.group, model)
+	req, err := q.Build(ctx, model)
 	if err != nil {
-		return req, nil, err
+		return req, err
 	}
-	for i, lead := range leaders(g.route, g.items, b.hashes) {
-		if lead == i {
-			want = append(want, i)
-		}
-	}
-	req = b.req
 	req.ID = uuid.NewString()
 	if w.Model == TrialToday {
-		return req, want, nil
+		return req, nil
 	}
 	req.Effort, req.Thinking, req.NoThink, req.Temperature = w.Effort, "", w.NoThink, &t.Temperature
 	if w.Free {
-		// The topic IDs stand in the instructions already.
-		schema, err := json.Marshal(prompt.TextSchema(t.P.Taxonomy(), g.route == core.RoutePost, prompt.TopicIDsNone))
+		schema, err := json.Marshal(q.Loose)
 		if err != nil {
-			return req, nil, err
+			return req, err
 		}
 		req.System += "\n\nAnswer with one JSON object and nothing else. It follows this JSON schema:\n" + string(schema)
 		req.Schema, req.JSONObject = nil, true
 	}
-	return req, want, nil
+	return req, nil
 }
 
 // take sets the money for a request aside, if there is enough.
@@ -409,16 +468,16 @@ func (t *ModelTrial) take(usd float64) bool {
 }
 
 // ask sends one request and keeps what came of it.
-func (t *ModelTrial) ask(ctx context.Context, w ModelWay, pass int, g trialGroup) (string, error) {
-	req, want, err := t.request(ctx, w, g)
+func (t *ModelTrial) ask(ctx context.Context, w ModelWay, pass int, q TrialQuestion) (string, error) {
+	req, err := t.request(ctx, w, q)
 	if err != nil {
 		return "", err
 	}
-	aside := t.expected(req, len(g.items))
+	aside := t.expected(req, q.Out)
 	if !t.take(aside) {
 		return "", ErrTrialSpent
 	}
-	r := store.TrialRequest{Way: w.Name(), Pass: pass, Request: g.request, Model: req.Model, Texts: len(want)}
+	r := store.TrialRequest{Way: w.Name(), Pass: pass, Request: q.Request, Model: req.Model, Texts: q.Size}
 	defer func() {
 		t.mu.Lock()
 		t.spent += r.CostUSD - aside
@@ -429,7 +488,7 @@ func (t *ModelTrial) ask(ctx context.Context, w ModelWay, pass int, g trialGroup
 	start := time.Now()
 	var resp *provider.Response
 	if w.Model == TrialToday {
-		resp, err = t.P.Providers.Complete(actx, t.P.Cfg.Routes[g.route].Provider, req)
+		resp, err = t.P.Providers.Complete(actx, t.P.Cfg.Routes[q.Route].Provider, req)
 	} else {
 		resp, err = t.Others.Complete(actx, req)
 	}
@@ -437,7 +496,7 @@ func (t *ModelTrial) ask(ctx context.Context, w ModelWay, pass int, g trialGroup
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
-	readings := map[string]core.Result{}
+	var readings map[string]any
 	if err != nil {
 		r.Outcome, r.Error = store.TrialError, trialReason(err)
 		if pe := (*provider.Error)(nil); errors.As(err, &pe) && slices.Contains([]int{400, 413, 422}, pe.Status) {
@@ -449,9 +508,20 @@ func (t *ModelTrial) ask(ctx context.Context, w ModelWay, pass int, g trialGroup
 		if r.CostUSD = resp.CostUSD; r.CostUSD == 0 {
 			r.CostUSD = t.P.Pricing.Cost(req.Model, resp.Usage, false)
 		}
-		r.Outcome = t.parse(resp, want, g, &r, readings)
+		switch {
+		case resp.Refused:
+			r.Outcome = store.TrialRefused
+		case resp.Truncated:
+			r.Outcome = store.TrialCutShort
+		default:
+			readings, r.InvalidTopics = q.Check(resp.Text)
+			r.Answered, r.Outcome = len(readings), store.TrialOK
+			if len(readings) == 0 {
+				r.Outcome = store.TrialInvalid
+			}
+		}
 	}
-	return r.Outcome, t.P.Store.SaveTrialRequest(ctx, t.Run, r, readings)
+	return r.Outcome, t.P.Store.SaveTrialRequest(ctx, t.Run, r, readings, t.Pictures)
 }
 
 // trialReason is why a request failed, without the request: some servers
@@ -465,23 +535,4 @@ func trialReason(err error) string {
 		return r
 	}, why)
 	return why[:min(len(why), 200)]
-}
-
-// parse checks an answer as production does and fills in the readings.
-func (t *ModelTrial) parse(resp *provider.Response, want []int, g trialGroup, r *store.TrialRequest, readings map[string]core.Result) string {
-	switch {
-	case resp.Refused:
-		return store.TrialRefused
-	case resp.Truncated:
-		return store.TrialCutShort
-	}
-	got, _, probs, err := prompt.ParseText(resp.Text, want, t.P.Taxonomy(), t.P.Entities())
-	if err != nil || len(got) == 0 {
-		return store.TrialInvalid
-	}
-	r.Answered, r.InvalidTopics = len(got), probs.InvalidTopics
-	for i, res := range got {
-		readings[g.items[i].ContentID] = res
-	}
-	return store.TrialOK
 }
