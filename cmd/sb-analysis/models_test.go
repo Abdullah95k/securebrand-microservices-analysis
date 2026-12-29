@@ -325,7 +325,12 @@ func TestModelsPictures(t *testing.T) {
 		}
 		mu.Lock()
 		asked[req.Model+" "+req.Format.Type]++
+		tired := req.Model == "own/tires" && asked[req.Model+" "+req.Format.Type] > 3
 		mu.Unlock()
+		if tired {
+			http.Error(w, "no", 404)
+			return
+		}
 		text := `{"ocr":"خصم كبير","desc":"x","people":2,"sent":"positive","conf":80,"topics":["other"],"flags":[]}`
 		if req.Model == "own/loose" && req.Format.Type == "json_schema" {
 			text = "A bridge."
@@ -334,7 +339,7 @@ func TestModelsPictures(t *testing.T) {
 			"usage": map[string]any{"prompt_tokens": 1000, "completion_tokens": 50, "estimated_cost": 0.01}})
 	}))
 	defer srv.Close()
-	p, today, _ := trialPipeline(t, srv.URL, "own/good", "own/loose")
+	p, today, _ := trialPipeline(t, srv.URL, "own/good", "own/loose", "own/tires")
 	today.Media = func(provider.Request) string {
 		return `{"ocr":"خصم كبير جدا اليوم","desc":"x","people":3,"sent":"negative","conf":80,"topics":["other"],"flags":[]}`
 	}
@@ -424,6 +429,26 @@ func TestModelsPictures(t *testing.T) {
 	texts.pictures, texts.posts = 0, 4
 	if err := texts.ask(ctx, p, nil, io.Discard); err == nil || !strings.Contains(err.Error(), "the other kind") {
 		t.Errorf("a run of both kinds: %v", err)
+	}
+	// A model that stops answering is left out for now; the others go on.
+	jobs = jobs[:0]
+	for i := range 24 {
+		jobs = append(jobs, &core.MediaJob{MediaID: fmt.Sprintf("fb:media:more%d", i), OwnerContentID: posts[0].ContentID, Platform: "facebook",
+			SourceID: "fb:page:1", Kind: "photo", Bucket: "b", Key: "k", DeleteAfter: time.Now().Add(72 * time.Hour), AckFormat: core.AckFB})
+	}
+	if _, err := st.InsertMediaJobs(ctx, jobs, "analysis"); err != nil {
+		t.Fatal(err)
+	}
+	more := c
+	more.run, more.models = "p2", "own/tires,own/good"
+	if err := more.ask(ctx, p, pictureFiles{img.Bytes()}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if n := asked["own/tires json_schema"]; n < 3+5 || n > 3+5+3 {
+		t.Errorf("a model that stopped answering was asked %d times", n)
+	}
+	if n := asked["own/good json_schema"]; n <= 8+3+5+3 {
+		t.Errorf("the other model was asked %d times", n)
 	}
 	// An erased picture leaves the test too.
 	if _, err := st.DB.Exec(ctx, `DELETE FROM analysis.media_jobs WHERE media_id = 'fb:media:0'`); err != nil {

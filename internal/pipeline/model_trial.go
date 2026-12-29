@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -30,10 +31,17 @@ const (
 	// can answer in the schema at all.
 	trialProbes = 3
 	// trialWait is the longest wait for one answer, further tries included.
-	trialWait = 12 * time.Minute
+	trialWait = 10 * time.Minute
+	// trialGiveUp is after how many failed requests a model is left out for
+	// now, and trialTime after how long: one that hangs holds nobody up.
+	trialGiveUp = 5
+	trialTime   = 75 * time.Minute
 	// trialOut is the answer expected for a text, in tokens, on the high side.
 	trialOut = 200
 )
+
+// errTrialGiveUp ends one model's requests, not the others'.
+var errTrialGiveUp = errors.New("left out for now")
 
 // ModelWay is one model on trial, and how it is asked.
 type ModelWay struct {
@@ -355,12 +363,20 @@ func (t *ModelTrial) Ask(ctx context.Context, ways []ModelWay, qs []TrialQuestio
 // can't is a result, and stays in the report.
 func (t *ModelTrial) read(ctx context.Context, w ModelWay, pass int, qs []TrialQuestion, done map[trialKey]string) error {
 	outcomes := make([]string, len(qs))
+	until := time.Now().Add(trialTime)
+	var failed atomic.Int64
 	ask := func(i int) error {
 		o, ok := done[trialKey{w.Name(), pass, qs[i].Request}]
 		if !ok {
+			if failed.Load() >= trialGiveUp || time.Now().After(until) {
+				return errTrialGiveUp
+			}
 			var err error
 			if o, err = t.ask(ctx, w, pass, qs[i]); err != nil {
 				return err
+			}
+			if o == store.TrialError {
+				failed.Add(1)
 			}
 		}
 		outcomes[i] = o
@@ -384,7 +400,12 @@ func (t *ModelTrial) read(ctx context.Context, w ModelWay, pass int, qs []TrialQ
 			return nil
 		}
 	}
-	return sideBySide(len(qs)-first, func(i int) error { return ask(first + i) })
+	err := sideBySide(len(qs)-first, func(i int) error { return ask(first + i) })
+	if errors.Is(err, errTrialGiveUp) && !errors.Is(err, ErrTrialSpent) && ctx.Err() == nil {
+		slog.Warn("analysis: a model on trial fails too often or takes too long, left out for now", "model", w.Name(), "failed", failed.Load())
+		return nil
+	}
+	return err
 }
 
 // sideBySide runs fn for 0 to n-1, several at once, and stops at an error.

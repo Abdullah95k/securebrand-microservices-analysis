@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 29 December 2026, 11:30 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 29 December 2026, 11:40 (Iraq time).*
 
 ## Where it stands
 
@@ -1588,3 +1588,7 @@
   - **Disk** (11:05, the platform): our database has 118 GB, the largest table is the list of comments set aside (53 GB). The disk has 861 GB of 1,888 free. How fast it grows is counted tomorrow.
 - **29 Dec, 11:19 Iraq time: the comparison of models is ready for texts** (#232, `fc9d43c`, migration 00083). The platform starts with 20 texts.
   - **Pictures are built too** (`sb-analysis models ask --pictures 300`, migration 00084, two more tables without pictures): today's model twice, and the four open models that take pictures. Compared are the mood, whether people are in it, the words of the writing, logos, names and topics. It counts towards the same $15.
+- **29 Dec, 11:33 Iraq time: first round on public texts** (by the platform: 3,000 Iraqi Facebook comments whose mood people had marked).
+  - Gemma 4 26B gets the mood right in 83.8 %, today's model in 80.4 %. That difference is more than chance. gpt-oss 120B (83.9 %), Kimi K2.6, Qwen3.8 27B and Gemma 4 31B are above today's model too.
+  - It says nothing about topics, names, intent, emotion and pictures, or about our long instructions with 478 topics. That is what the comparison on our own texts is for.
+  - Two models hung for minutes at DeepInfra. So each model now has its own limits in our command: it is left out for now after 5 failed requests or 75 minutes, and the others go on.

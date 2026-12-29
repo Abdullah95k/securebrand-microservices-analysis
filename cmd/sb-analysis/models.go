@@ -161,7 +161,7 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 	t := &pipeline.ModelTrial{P: p, Run: c.run, MaxUSD: c.maxUSD, Temperature: c.temperature, Pictures: c.pictures > 0,
 		// Its own connection: a model that fails here must not close the way
 		// for what production asks the same provider.
-		Others: openaicompat.New(openaicompat.Config{BaseURL: pc.BaseURL, APIKey: pc.APIKey, Timeout: 10 * time.Minute, MaxRetries: 2, OldMaxTokens: true})}
+		Others: openaicompat.New(openaicompat.Config{BaseURL: pc.BaseURL, APIKey: pc.APIKey, Timeout: 5 * time.Minute, MaxRetries: 2, OldMaxTokens: true})}
 	each := func(n int) int { return (n + len(trialPlatforms) - 1) / len(trialPlatforms) }
 	since := time.Now().AddDate(0, 0, -c.days)
 	texts, err := p.Store.TrialTexts(ctx, c.run)

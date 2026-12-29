@@ -536,6 +536,7 @@ archiveReport.args: ["--run", "try", "--comments", "12", "--posts", "8", "--mode
 ```
 
 - **`--run` names the test.** The same name goes on with the same texts: what is answered isn't asked or paid again, a model added later reads the same texts, and a run that broke off goes on (with a new `archiveReport.run`, as always). A new name draws new texts.
+- **A model that hangs** holds nobody up: 10 minutes for one answer, and after 5 failed requests or 75 minutes it is left out for now, with a line in the log. The next Job of the same `--run` asks it for what is missing.
 - **`--models`:** each as `MODEL[@EFFORT][:TEXTS]`, with commas between them. The effort goes along as `reasoning_effort`: `none` turns thinking off at DeepInfra where the model allows it, `low` is the least gpt-oss has. `nothink` says it in the chat template instead (`enable_thinking: false`). `:300` lets a dear model read only so many texts. Each model needs a price in `analysis.pricing`.
 - **`--comments`, `--posts`, `--days`:** how many texts a new run draws, the same number from each platform, among those the AI read and that were published in the last days.
 - **The money:** `--max-usd` (15) is for **all runs together** and stops the test by itself. It isn't part of the day's budget. What a request cost is DeepInfra's own figure.
