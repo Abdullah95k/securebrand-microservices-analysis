@@ -300,8 +300,10 @@ func TestPostsWaitByTheirOwnNumber(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	sent := 0 // posts, all of which come in at last
 	post := func(id int64) {
 		t.Helper()
+		sent++
 		rec, err := prod.Record(topics.Post, fmt.Sprint(id), &fbv1.Post{Obs: obs, PostId: id, PageId: 9, CreatedAt: timestamppb.New(now),
 			Text: fmt.Sprintf("منشور جديد رقم %d عن العروض", id)})
 		if err != nil {
@@ -371,7 +373,7 @@ func TestPostsWaitByTheirOwnNumber(t *testing.T) {
 	if _, err := db.Exec(ctx, `DELETE FROM analysis.analysis_queue WHERE thread_id = content_id OR thread_id IS NULL`); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, ctx, func() bool { return posts() == before+1 && testutil.ToFloat64(ametrics.IngestPostsPaused) == 0 })
+	waitFor(t, ctx, func() bool { return posts() == sent && testutil.ToFloat64(ametrics.IngestPostsPaused) == 0 })
 	comment(900)
 	waitFor(t, ctx, func() bool { return leftOut(900) })
 }
