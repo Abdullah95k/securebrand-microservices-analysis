@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 29 December 2026, 13:35 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 29 December 2026, 14:25 (Iraq time).*
 
 ## Where it stands
 
@@ -1609,3 +1609,10 @@
 - **29 Dec, 13:28 Iraq time: one more round is agreed,** with Qwen3.8 27B and Gemma 4 26B on the same texts, at most $2. They are asked for each label on its own (`+single`), and an answer has a limit by its number of texts. Production's instructions stay as they are.
   - **Good enough, fixed beforehand:** at least 72 of the 116 advertising texts and 39 of the 79 spam texts, at most 50 and 20 that only they find, and at least one topic in common in 75 %.
   - Only a model that passes gets the page for a reader. If none does, the texts stay with today's model, and the $27 for old posts goes back to the owner: it was waiting for the server.
+- **29 Dec, 13:41 Iraq time: the second round's way of asking is merged** (#235, `5341c55`, no migration).
+- **29 Dec, 13:50 Iraq time: the trial with pictures works** (by the platform: 9 pictures, four models; all runs so far $2.42 of $15). Nine say nothing about quality. The 300 wait: they are only read if a model passes for the texts, and then by that model. A server for pictures and videos alone could save at most about $100 a month.
+- **29 Dec, 14:14 Iraq time: the open models give fewer topics, and more names** (from the stored readings, free).
+  - **Topics:** for the same texts Qwen3.8 27B gives 80 % as many as today's model, Gemma 4 26B 65 %. Of those they give, 63 and 60 % are today's model's too; today's model asked again reaches 69 %. So they leave topics out more than they choose others.
+  - **Names:** both give 30 % more than today's model. Most of the extra ones are on our list, which each request hints at.
+  - So the second round's instructions get one sentence each: look for a second topic, and don't list a name only because of a hint. Production's stay as they are.
+  - **Good enough, one mark more:** at most 1,700 topics in all (today's model: 1,465), so that nobody passes by naming many.

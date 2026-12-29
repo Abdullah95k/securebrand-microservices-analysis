@@ -10,10 +10,17 @@ import (
 // Open models fill in every field that must be answered, but leave the list
 // of flags empty where today's model finds something ("usually none"). For
 // them a trial can ask for each signal and for the kind of advertising on its
-// own. Production asks for the list, which costs less.
+// own. They also stop at the first topic more often, and list names only
+// because a hint does; a sentence each speaks to that. Production asks for the
+// list, which costs less.
 
-// singleChanges turn the instructions' list of flags into questions.
+// singleChanges turn the instructions' list of flags into questions, and add
+// the sentences on topics and names.
 var singleChanges = [][2]string{
+	{"copy its id exactly; otherwise id is \"\".\n",
+		"copy its id exactly; otherwise id is \"\". A hint alone is no reason to list an entity: list it only when the item itself names or clearly means it, not because it is the page or stands in the context.\n"},
+	{"Most items have one to three; at most 10;",
+		"Most items have one to three: after the first, go through the areas once more and add every other topic that the item says something about; at most 10;"},
 	{"label the intended meaning and add the sarcasm flag.", "label the intended meaning and answer sarcasm with true."},
 	{"- flags: list only what applies, usually none ([]).\n  Signals:\n", "- Check every item for each of these, and answer each with true or false:\n"},
 	{"  Advertising (mainly posts; for comments use spam), at most one:\n",
