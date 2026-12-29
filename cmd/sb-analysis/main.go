@@ -179,7 +179,7 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
                  decided before then, from ClickHouse, against today's list, and what the longer list costs; --apply
                  brings them back; counts only
                  | report: how many are held and how many were taken (read-only)
-  models         ask --run r --models "MODEL[@EFFORT][:TEXTS],..." [--comments 600] [--posts 400] [--max-usd 15] | report --run r
+  models         ask --run r --models "MODEL[@EFFORT][+single][:TEXTS],..." [--comments 600] [--posts 400] [--max-usd 15] | report --run r
                  | sheet --run r --models "MODEL,MODEL" [--texts 200] | score ... "CODE 1A 2= 3B 4x": other models beside today's
                  on the same texts. ask makes paid calls, up to a limit of its own over all runs, and keeps the readings in
                  tables of its own; report prints counts only; sheet prints the page on which a person marks the better
