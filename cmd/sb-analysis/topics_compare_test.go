@@ -9,6 +9,7 @@ import (
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider/fake"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider/registry"
@@ -50,7 +51,8 @@ func TestTopicsCompare(t *testing.T) {
 			ParentID: fmt.Sprintf("fb:post:%d", i%2), AuthorKey: []byte{byte(i)}, CreatedAt: at, ObservedAt: at, Text: fmt.Sprintf("الكهرباء مقطوعة %d", i), Status: core.StatusVisible, Version: 1}
 		if i >= 4 { // long posts
 			it.Kind, it.ContentID, it.ParentID = core.KindPost, it.ThreadID, ""
-			it.Text = strings.Repeat("خبر طويل عن الكهرباء في بغداد. ", 40)
+			it.Text = strings.Repeat("خبر طويل عن الكهرباء في بغداد وعن شبكتنا. ", 40)
+			it.SourceID, it.SourceName = fmt.Sprintf("fb:page:%d", i), []string{"Asiacell Iraq", "أخبار بغداد"}[i-4]
 		}
 		items = append(items, it)
 	}
@@ -82,6 +84,28 @@ func TestTopicsCompare(t *testing.T) {
 			t.Errorf("%q is in:\n%s", no, b.String())
 		}
 	}
+	// --pages: the two long posts share a request; the second is of another
+	// page, and only it is compared.
+	p.SetEntities(entities.New([]entities.Entity{{ID: "asiacell", Name: "Asiacell", Type: "brand"}}, []entities.Alias{{Alias: "Asiacell", EntityID: "asiacell"}}, nil))
+	c.pages = true
+	b.Reset()
+	if err := c.run(ctx, p, &b); err != nil {
+		t.Fatal(err)
+	}
+	out = strings.Join(strings.Fields(b.String()), " ")
+	for _, want := range []string{"long posts: 2 texts, each read 3 times 1 of them are of another page than their request's first",
+		"reading 1 (all): 0 of 1 name a brand", "reading 3 (first page for all): 1 of 1 name a brand",
+		`how often "first page for all" differs from "all"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, b.String())
+		}
+	}
+	for _, no := range []string{"comments (and", "Asiacell", "asiacell", "fb:"} {
+		if strings.Contains(out, no) {
+			t.Errorf("%q is in:\n%s", no, b.String())
+		}
+	}
+	c.pages = false
 	c.maxUSD = 0.0001
 	if err := c.run(ctx, p, &b); err == nil || !strings.Contains(err.Error(), "above --max-usd") {
 		t.Errorf("above its limit: %v", err)

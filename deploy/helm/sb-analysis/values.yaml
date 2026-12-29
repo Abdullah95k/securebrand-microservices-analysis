@@ -379,6 +379,8 @@ dialectTrain:
 # several ways and counts how far the readings differ (the runbook's "A
 # shorter request"). Paid calls, at most --max-usd of the day's budget; its
 # args are ["--comments", "400", "--posts", "100", "--max-usd", "1"].
+# With ["--pages", "--posts", "500", "--max-usd", "0.8"] it asks instead how far
+# long posts' readings change under another page's name (the same place).
 # topics-rest counts the topics of the list that few texts carry (the
 # runbook's "Topics that rest"); it reads our Postgres alone, args: [].
 # comments-stored counts what is kept about comments (the runbook's "What is

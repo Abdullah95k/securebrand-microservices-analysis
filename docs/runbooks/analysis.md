@@ -103,6 +103,11 @@ Credentials come from the platform's secrets (`platform-credentials`, `ai-provid
   - **To see it:** `analysis.analysis_queue_live_posts_idx` (migration 00082) holds the new posts waiting; the route's oldest item (`sb_analysis_queue_oldest_seconds`) can still be a comment.
 - **Short posts on the posts' route** (`grouping.post_short_chars: 0`; the default stays 280; since 29 Dec): every post then goes to the posts' route and is paid from its amount, where new posts come before old ones and no comment stands before them. A platform's posts share a request there whatever their page, so a short post costs much less than on the comments' route, where a page's few posts often go alone. Raise the posts' amount (`routes.post.daily_usd`) by what the short ones need when setting it.
   - **Those waiting already move too:** at start and then every hour, posts longer than `post_short_chars` that wait on the comments' route go to the posts' route and keep their place in the line, old ones as well. The log says `analysis: posts brought to the posts' route`. Setting 280 again sends only later posts back to the comments' route.
+- **Comments wait for company** (`batch.comments_wait`, `0s` = off by default, at most 12h; since 29 Dec): a round goes out every 10 minutes and takes what is there, so with enough money most requests carry only a few comments of a post, and each request has a fixed price of its own (about $0.000185, against $0.000042 a comment). With `6h`, a new comment waits up to 6 hours; the first of a post whose wait is over takes the others along, those that came later too.
+  - **Who doesn't wait:** comments of the hot list, comments that name a brand, old comments, posts, and edited ones. A post's comments also go as soon as 40 of them wait (`grouping.max_items`): the request is full then.
+  - **What it costs in time:** a comment's reading comes up to that much later. A client's page is spared only if it is on the hot list.
+  - **Switching off:** comments that wait already keep their time, so the last ones go within the old waiting time.
+  - **It isn't a backlog:** the route's oldest item (`sb_analysis_queue_oldest_seconds`) and the number waiting go up by design. The alarm starts at 30 hours.
 - **Each post names its own page** (since 29 Dec): a request of the posts' route holds posts of several pages. Until then it named only the first post's page, so the others were read as if that page had published them. Now each post carries its page and what the registry finds in the page's name; with posts of one page alone, the page stands once above them. The accuracy check (`sb-eval`) had the same fault and is corrected too. The instructions are the same, so the prompt's version stays `p5`.
 - **A post waits on one route** (since 29 Dec): the length of its text picks the route. A YouTube video comes first with its title alone (short) and then with its description (long). It then stood on both routes and was read, and paid for, twice. An edited post now leaves its other route. The hourly step above also takes out the double entries from before, and those of posts read with this text already.
 - **A round fills its threads** (since 11 Nov; the platform agreed): after claiming the oldest `batch.max_items` items, a round also claims each claimed thread's other waiting comments, up to `grouping.max_items` (40) a thread and `batch.top_up_items` (10,000) in all. The platforms' threads take turns (since 25 Dec).
@@ -1860,6 +1865,17 @@ archiveReport.args: ["--comments", "400", "--posts", "100", "--max-usd", "1"]
 - **The other tables:** how often the readings differ, by topics, mood, names and so on. `the two` is how often two readings the same way differ (the noise), `this way` how often the shorter way differs from those two. **`ABOVE THE NOISE`** means that the difference is larger than chance explains.
 - **`topics` counts any difference:** one topic more or less is one. `no topic in common` is the stricter count: the two readings share none. The areas have the same two lines.
 - **One line above the noise out of 44 can be chance** (about one in 40 is, for equal ways). Run it again with `"--seed", "2"`, which draws other texts: a real difference shows again.
+- **Another question, the same Job: how much did the wrong page name change?** Until 29 December a request of long posts named only its first post's page. With `--pages`, long posts are read three times: twice each under its own page, once all under the first one's.
+
+  ```yaml
+  archiveReport.enabled: "true"
+  archiveReport.run: "6"
+  archiveReport.report: topic-ids
+  archiveReport.args: ["--pages", "--posts", "500", "--days", "3", "--max-usd", "0.8"]
+  ```
+
+  - It counts only the posts that aren't of their request's first page, in the same tables. For `first page for all`, `ABOVE THE NOISE` means that the wrong page name changed the readings.
+  - `name a brand found in the first page's name` is the most direct figure: how often a post was read as naming a brand that only stands in the other page's name. Compare reading 3 with readings 1 and 2.
 - **Then set** `analysis.topics.schema_ids`. The first requests after the change write the prompt's cache once more (a few cents). To go back: `all`.
 
 ## Bots: flagged authors

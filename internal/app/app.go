@@ -103,6 +103,7 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	st.HistoryAfter = cfg.Analysis.History.After
 	st.NewestFirst, st.OldFirst = cfg.Analysis.History.NewestFirst, cfg.Analysis.History.FirstWithin
 	st.PostsFirst = cfg.Analysis.Batch.PostsFirst
+	st.CompanyWait = cfg.Analysis.Batch.CommentsWait
 	st.KeywordOutcomes = cfg.Analysis.Keywords.Discover.Actions.Outcomes
 	st.AudienceEdges = cfg.Analysis.Audience.Enabled
 	st.AudienceKeepDays = cfg.Analysis.Audience.KeepDays

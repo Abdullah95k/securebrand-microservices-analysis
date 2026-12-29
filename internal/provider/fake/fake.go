@@ -108,11 +108,25 @@ type item struct {
 	I     int    `json:"i"`
 	Kind  string `json:"kind"`
 	Text  string `json:"text"`
-	Hints []struct {
-		ID        string `json:"id"`
-		Name      string `json:"name"`
-		Ambiguous bool   `json:"ambiguous"`
-	} `json:"hints"`
+	Hints []hint `json:"hints"`
+	Page  []hint `json:"page_hints"`
+}
+
+type hint struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Ambiguous bool   `json:"ambiguous"`
+}
+
+// pageHints are what the registry found in the name of the page the whole
+// request belongs to.
+func pageHints(user string) (out []hint) {
+	_, rest, ok := strings.Cut(user, "\npage_hints: ")
+	if ok {
+		line, _, _ := strings.Cut(rest, "\n")
+		_ = json.Unmarshal([]byte(line), &out)
+	}
+	return out
 }
 
 var (
@@ -164,6 +178,12 @@ func (p *Provider) textAnswer(req provider.Request) string {
 				continue
 			}
 			ents = append(ents, map[string]any{"name": h.Name, "type": "brand", "id": h.ID, "sent": sent, "score": score, "aspect": "general"})
+		}
+		// Like the model: a page speaking of "our network" means its own brand.
+		if strings.Contains(it.Text, "شبكتنا") {
+			for _, h := range append(it.Page, pageHints(req.User)...) {
+				ents = append(ents, map[string]any{"name": h.Name, "type": "brand", "id": h.ID, "sent": sent, "score": score, "aspect": "general"})
+			}
 		}
 		lng := "ar-iq"
 		if norm == "" {

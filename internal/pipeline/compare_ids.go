@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -23,15 +24,31 @@ const RouteCompare = "topics_compare"
 // comparers is how many requests of a comparison run at once.
 const comparers = 4
 
-// TopicIDsTrial reads the same texts several times, each time with one way of
-// listing the topic IDs in the schema (analysis.topics.schema_ids). The
+// Way is one way of asking for the same readings.
+type Way struct {
+	// IDs is how the schema lists the topic IDs (analysis.topics.schema_ids).
+	IDs prompt.TopicIDs
+	// FirstPage names the first text's page for the whole request, as the
+	// posts' route did until 29 December 2026.
+	FirstPage bool
+}
+
+func (w Way) String() string {
+	if w.FirstPage {
+		return "first page for all"
+	}
+	return string(w.IDs)
+}
+
+// TopicIDsTrial reads the same texts several times, each time asked another
+// Way. The
 // requests are production's own, grouped and masked the same way; the answers
 // go through the same checks. Nothing is stored but what the requests cost.
 type TopicIDsTrial struct {
 	P *Pipeline
 	// Ways are asked one after the other. The same way twice measures how
 	// far two equal readings differ.
-	Ways []prompt.TopicIDs
+	Ways []Way
 	// MaxUSD ends the trial once it has cost this much.
 	MaxUSD float64
 	mu     sync.Mutex
@@ -44,11 +61,15 @@ type TopicIDsTrial struct {
 type TrialText struct {
 	Request int
 	Results []*core.Result
+	// OtherPage: the first text of its request is of another page; Brands
+	// are what the registry finds in that page's name.
+	OtherPage bool
+	Brands    []string
 }
 
 // TrialWay is what one way of asking took.
 type TrialWay struct {
-	Way              prompt.TopicIDs
+	Way              Way
 	Requests, Failed int
 	Usage            provider.Usage
 	USD              float64
@@ -86,8 +107,17 @@ func (t *TopicIDsTrial) Run(ctx context.Context, route string, items []core.Item
 	var texts []TrialText
 	for i, g := range groups {
 		first[i] = len(texts)
-		for range g.items {
-			texts = append(texts, TrialText{Request: i, Results: make([]*core.Result, len(t.Ways))})
+		lead := g.items[0]
+		var brands []string
+		for _, m := range t.P.Entities().Find(lead.SourceName) {
+			brands = append(brands, m.EntityID)
+		}
+		for _, it := range g.items {
+			x := TrialText{Request: i, Results: make([]*core.Result, len(t.Ways))}
+			if it.SourceID != lead.SourceID {
+				x.OtherPage, x.Brands = true, brands
+			}
+			texts = append(texts, x)
 		}
 	}
 	ways := make([]TrialWay, len(t.Ways))
@@ -155,6 +185,15 @@ func (t *TopicIDsTrial) each(n int, fn func(int) error) error {
 	return <-errs
 }
 
+// underFirstPage is a group with every text under its first one's page.
+func underFirstPage(g group) group {
+	g.items = slices.Clone(g.items)
+	for i := range g.items {
+		g.items[i].SourceID, g.items[i].SourceName = g.items[0].SourceID, g.items[0].SourceName
+	}
+	return g
+}
+
 // ask sends one request the given way and returns its readings by the texts'
 // places. A request that fails is counted; only a spent limit ends the trial.
 func (t *TopicIDsTrial) ask(ctx context.Context, g group, w *TrialWay) (map[int]core.Result, error) {
@@ -165,13 +204,16 @@ func (t *TopicIDsTrial) ask(ctx context.Context, g group, w *TrialWay) (map[int]
 		return nil, fmt.Errorf("stopped: the comparison has cost $%.2f, its limit is $%.2f", spent, t.MaxUSD)
 	}
 	rc := t.P.Cfg.Routes[g.route]
+	if w.Way.FirstPage {
+		g = underFirstPage(g)
+	}
 	b, err := t.P.build(ctx, g, rc.Model)
 	if err != nil {
 		return nil, err
 	}
 	b.req.ID = uuid.NewString()
 	// As build chooses it, with the way's IDs.
-	b.req.Schema = prompt.TextSchema(t.P.Taxonomy(), g.route == core.RoutePost || allPosts(g.items) && g.route != core.RouteComment, w.Way)
+	b.req.Schema = prompt.TextSchema(t.P.Taxonomy(), g.route == core.RoutePost || allPosts(g.items) && g.route != core.RouteComment, w.Way.IDs)
 	start := time.Now()
 	resp, err := t.P.Providers.Complete(ctx, rc.Provider, b.req)
 	if ctx.Err() != nil {

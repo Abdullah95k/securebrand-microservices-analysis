@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"slices"
 	"text/tabwriter"
 	"time"
 
@@ -21,11 +22,16 @@ import (
 // topic IDs in the request (analysis.topics.schema_ids), today's twice, and
 // prints how far the readings differ. It makes paid calls, inside the day's
 // budget; it stores no reading and publishes nothing. Counts only.
+//
+// With --pages it asks something else of long posts: how far their readings
+// change when the request names one page for all of them, as the posts' route
+// did until 29 December 2026.
 type topicsCompare struct {
 	comments, posts int
 	perPost, days   int
 	seed            uint64
 	maxUSD          float64
+	pages           bool
 }
 
 func topicsCompareCmd(args []string) error {
@@ -37,6 +43,7 @@ func topicsCompareCmd(args []string) error {
 	fs.IntVar(&c.days, "days", 3, "texts published in the last days")
 	fs.Uint64Var(&c.seed, "seed", 1, "another seed draws other texts")
 	fs.Float64Var(&c.maxUSD, "max-usd", 1, "refuse to start, or stop, above this cost")
+	fs.BoolVar(&c.pages, "pages", false, "compare long posts under their own page with the same under their request's first page (--comments is ignored)")
 	return withApp("topics", args, fs, func(ctx context.Context, a *app.App) error {
 		if err := a.RefreshTaxonomy(ctx); err != nil {
 			return err
@@ -49,13 +56,22 @@ func topicsCompareCmd(args []string) error {
 }
 
 // compareWays: the first two are today's way, for the noise.
-var compareWays = []prompt.TopicIDs{prompt.TopicIDsAll, prompt.TopicIDsAll, prompt.TopicIDsTopics, prompt.TopicIDsNone}
+var compareWays = []pipeline.Way{{IDs: prompt.TopicIDsAll}, {IDs: prompt.TopicIDsAll}, {IDs: prompt.TopicIDsTopics}, {IDs: prompt.TopicIDsNone}}
+
+// pageWays: the first two name each post's own page, for the noise.
+func pageWays(p *pipeline.Pipeline) []pipeline.Way {
+	ids := prompt.TopicIDs(p.Cfg.Topics.SchemaIDs)
+	return []pipeline.Way{{IDs: ids}, {IDs: ids}, {IDs: ids, FirstPage: true}}
+}
 
 func (c topicsCompare) run(ctx context.Context, p *pipeline.Pipeline, w io.Writer) error {
 	if c.perPost < 1 || c.days < 1 || c.maxUSD <= 0 {
 		return errors.New("--per-post, --days and --max-usd must be above 0")
 	}
 	trial := &pipeline.TopicIDsTrial{P: p, Ways: compareWays, MaxUSD: c.maxUSD}
+	if c.pages {
+		c.comments, trial.Ways = 0, pageWays(p)
+	}
 	routes := []struct {
 		name, label string
 		n           int
@@ -96,6 +112,11 @@ func (c topicsCompare) run(ctx context.Context, p *pipeline.Pipeline, w io.Write
 			return err
 		}
 		o.printf("\n%s: %d texts, each read %d times\n", r.label, len(texts), len(ways))
+		if c.pages {
+			texts = slices.DeleteFunc(texts, func(x pipeline.TrialText) bool { return !x.OtherPage })
+			o.printf("%d of them are of another page than their request's first. Below, these alone\n", len(texts))
+			printPageBrands(o, texts, ways)
+		}
 		if err := printWays(o, texts, ways); err != nil {
 			return err
 		}
@@ -103,11 +124,30 @@ func (c topicsCompare) run(ctx context.Context, p *pipeline.Pipeline, w io.Write
 	return o.err
 }
 
+// printPageBrands prints how many texts were read as naming a brand that stands in
+// the name of their request's first page, which isn't theirs.
+func printPageBrands(o *ew, texts []pipeline.TrialText, ways []pipeline.TrialWay) {
+	for i, w := range ways {
+		var could, named int
+		for _, x := range texts {
+			r := x.Results[i]
+			if r == nil || len(x.Brands) == 0 {
+				continue
+			}
+			could++
+			if slices.ContainsFunc(r.Entities, func(e core.Entity) bool { return slices.Contains(x.Brands, e.ID) }) {
+				named++
+			}
+		}
+		o.printf("reading %d (%s): %d of %d name a brand found in the first page's name\n", i+1, w.Way, named, could)
+	}
+}
+
 // printWays prints what each way took and gave, then how far it differs.
 func printWays(o *ew, texts []pipeline.TrialText, ways []pipeline.TrialWay) error {
 	tw := tabwriter.NewWriter(o.w, 2, 4, 2, ' ', 0)
 	t := &ew{w: tw}
-	t.printf("schema_ids\trequests\tfailed\ttexts read\ttopics\tnot on the list\tproposals\tunknown parent\tfixed part, tokens\tcost\n")
+	t.printf("way\trequests\tfailed\ttexts read\ttopics\tnot on the list\tproposals\tunknown parent\tfixed part, tokens\tcost\n")
 	for i, w := range ways {
 		var read, topics, proposals int
 		for _, x := range texts {

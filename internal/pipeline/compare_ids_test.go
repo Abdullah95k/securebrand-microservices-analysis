@@ -65,7 +65,7 @@ func TestTopicIDsTrial(t *testing.T) {
 	if few, err := e.s.SampleTexts(ctx, core.RouteComment, since, 100, 2, 1); err != nil || len(few) != 2 {
 		t.Fatalf("%d texts of one post, want 2 at most: %v", len(few), err)
 	}
-	ways := []prompt.TopicIDs{prompt.TopicIDsAll, prompt.TopicIDsAll, prompt.TopicIDsTopics, prompt.TopicIDsNone}
+	ways := []pipeline.Way{{IDs: prompt.TopicIDsAll}, {IDs: prompt.TopicIDsAll}, {IDs: prompt.TopicIDsTopics}, {IDs: prompt.TopicIDsNone}}
 	trial := &pipeline.TopicIDsTrial{P: e.p, Ways: ways, MaxUSD: 1000}
 	if est, err := trial.Estimate(ctx, core.RouteComment, items); err != nil || est <= 0 {
 		t.Fatalf("estimate %v: %v", est, err)
