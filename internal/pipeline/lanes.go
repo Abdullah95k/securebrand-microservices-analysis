@@ -127,11 +127,35 @@ func (p *Pipeline) RunBatch(ctx context.Context) error {
 			}
 		}
 	}
-	wg.Add(2)
+	wg.Add(3)
+	go loop("posts to their route", time.Hour, p.PostsToTheirRoute)
 	go loop("batch submit", p.Cfg.Batch.SubmitEvery, p.SubmitBatches)
 	go loop("batch poll", p.Cfg.Batch.PollEvery, p.PollBatches)
 	wg.Wait()
 	return nil
+}
+
+// movePosts is how many posts one step of PostsToTheirRoute takes.
+const movePosts = 2000
+
+// PostsToTheirRoute brings the posts waiting on the comments' route that are
+// longer than grouping.post_short_chars to the posts' route, step by step
+// until none is left.
+func (p *Pipeline) PostsToTheirRoute(ctx context.Context) error {
+	if rc, ok := p.Cfg.Routes[core.RoutePost]; !ok || !rc.On() {
+		return nil
+	}
+	var moved, done int
+	for {
+		m, d, err := p.Store.PostsToTheirRoute(ctx, p.Cfg.Grouping.PostShortChars, movePosts)
+		moved, done = moved+m, done+d
+		if err != nil || m+d < movePosts {
+			if moved+done > 0 {
+				slog.Info("analysis: posts brought to the posts' route", "moved", moved, "read_already", done)
+			}
+			return err
+		}
+	}
 }
 
 // SubmitBatches claims batch-lane items per route and sends them through

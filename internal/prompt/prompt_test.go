@@ -122,6 +122,29 @@ func TestTextUser(t *testing.T) {
 	}
 }
 
+// A request with several pages' posts names each one's own page; with one
+// page's, the page stands once, in the context.
+func TestTextUserPages(t *testing.T) {
+	asia := ItemInput{I: 0, Kind: "post", Text: "عرض", ReplyTo: -1, Page: "Asiacell", PageHints: []Hint{{ID: "asiacell", Name: "Asiacell"}}}
+	zain := ItemInput{I: 1, Kind: "post", Text: "عرض", ReplyTo: -1, Page: "Zain"}
+	u := TextUser(Context{}, []ItemInput{asia, zain})
+	if strings.Contains(u, "<context>") || !strings.Contains(u, `{"i":0,"kind":"post","page":"Asiacell","page_hints":[{"id":"asiacell","name":"Asiacell"}],"text"`) ||
+		!strings.Contains(u, `{"i":1,"kind":"post","page":"Zain","text"`) {
+		t.Errorf("two pages:\n%s", u)
+	}
+	again := asia
+	again.I = 1
+	u = TextUser(Context{}, []ItemInput{asia, again})
+	if strings.Count(u, "page: Asiacell") != 1 || strings.Count(u, "page_hints: ") != 1 || strings.Contains(u, `"page"`) {
+		t.Errorf("one page:\n%s", u)
+	}
+	// A post whose page has no name says nothing, not another's.
+	zain.Page = ""
+	if u = TextUser(Context{}, []ItemInput{asia, zain}); strings.Contains(u, "<context>") || !strings.Contains(u, `{"i":1,"kind":"post","text"`) {
+		t.Errorf("a page without a name:\n%s", u)
+	}
+}
+
 const good = `{"items":[
  {"i":0,"lng":"ar-iq","sent":"negative","score":-80,"conf":90,
   "ents":[{"name":"اسيا سيل","type":"brand","id":"","sent":"negative","score":-90,"aspect":"network"},

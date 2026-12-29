@@ -471,6 +471,42 @@ func (s *Store) claimBy(ctx context.Context, col, lane, route string, keys []str
 	return s.loadClaimed(ctx, out)
 }
 
+// postRoutes are the routes a post's first reading waits on, by its length
+// (core.RouteFor), as an SQL array.
+const postRoutes = `ARRAY['` + core.RouteComment + `', '` + core.RoutePost + `']`
+
+// PostsToTheirRoute takes up to limit posts of more than shortChars
+// characters off the comments' route, where they no longer belong: they came
+// first with a shorter text (until 29 December such a post stayed there, and
+// waited on the posts' route too), or grouping.post_short_chars went down
+// since. moved ones wait on the posts' route from now on, in the same place;
+// done ones have been read with this text already and wait no more. An entry
+// a request carries stays with it.
+func (s *Store) PostsToTheirRoute(ctx context.Context, shortChars, limit int) (moved, done int, err error) {
+	err = s.DB.QueryRow(ctx, `
+		WITH w AS (
+			SELECT q.content_id, q.route, i.state = 'analyzed' AND i.analyzed_hash IS NOT DISTINCT FROM i.text_hash AS was_read
+			FROM analysis.analysis_queue q
+			JOIN analysis.content_index i ON i.content_id = q.content_id
+			JOIN analysis.content_items c ON c.created_at = i.created_at AND c.content_id = i.content_id
+			WHERE q.route = $3 AND (q.thread_id IS NULL OR q.thread_id = q.content_id) AND q.reason IN ('new', 'edit')
+			  AND q.request_id IS NULL AND (q.lease_until IS NULL OR q.lease_until < now())
+			  AND c.kind = 'post' AND char_length(c.text) > $1
+			LIMIT $2 FOR UPDATE OF q SKIP LOCKED),
+		gone AS (
+			DELETE FROM analysis.analysis_queue q USING w WHERE q.content_id = w.content_id AND q.route = w.route
+			RETURNING q.*, w.was_read),
+		put AS (
+			INSERT INTO analysis.analysis_queue (content_id, route, created_at, thread_id, lane, priority, reason, enqueued_at, not_before,
+				attempts, last_error, old_order)
+			SELECT content_id, $4, created_at, thread_id, lane, priority, reason, enqueued_at, not_before, attempts, last_error, old_order
+			FROM gone WHERE NOT was_read
+			ON CONFLICT (content_id, route) DO UPDATE SET priority = LEAST(analysis.analysis_queue.priority, EXCLUDED.priority))
+		SELECT count(*) FILTER (WHERE NOT was_read), count(*) FILTER (WHERE was_read) FROM gone`,
+		shortChars, limit, core.RouteComment, core.RoutePost).Scan(&moved, &done)
+	return moved, done, err
+}
+
 // QueueSource is the page a queue entry carries: a short post's (a post on
 // the comment route, grouped by page), so ClaimPages can find it; nil for
 // every other entry.

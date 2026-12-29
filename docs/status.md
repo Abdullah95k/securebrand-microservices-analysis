@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 29 December 2026, 09:08 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 29 December 2026, 09:19 (Iraq time).*
 
 ## Where it stands
 
@@ -1557,3 +1557,9 @@
 - **29 Dec, 09:00 Iraq time: the shorter form is on, and new short posts can go first.**
   - **`short_holds` has been live since 08:48.** From now on no version older than `dc017a3` may run.
   - **New short posts before comments** (`batch.posts_first`, off by default; migration 00082, one small index; [runbook](runbooks/analysis.md)): the platform asked to have it ready. It changes the order inside the $2.60 a day, not the amount, and follows the owner's order (every post first). It goes on if the count shows that short posts wait. The comments then get what the posts leave.
+- **29 Dec, 09:19 Iraq time: short posts do wait, and two faults in how posts are read.**
+  - **The count** (from the platform): of 10,738 new short posts in 24 hours, 6,216 still waited behind the comments. #229 (posts first on the comments' route) was merged at 09:15 as `c0fb81e`, off by default. It is no longer the first choice: posts taken first mostly go one to a request, about $2.40 a day of the route's $2.60.
+  - **Fault 1: long posts were read under another page's name.** A request of the posts' route holds posts of several pages and named only the first one's. That was so from the start (7 November). Now each post names its own page. How many readings it concerns, and what it did to them, isn't known yet; a count is with the platform. Reading any of them again would cost money, so that is the owner's decision.
+  - **Fault 2: a video waited, and was paid for, twice.** It came with its title (comments' route), then with its description (posts' route), and stayed on both. An edited post now leaves its other route, and the entries from before are taken out.
+  - **The cheaper way for short posts:** `grouping.post_short_chars: 0` sends them to the posts' route, where a platform's posts share a request: by estimate about $0.65 a day instead of $2.40, and no comment stands before them. Those waiting move along by themselves. Proposed to the platform with the amounts post $1.50 and comments $3.10 (together $4.60, as today). Only with this version: before it, short posts would have got wrong page names as well.
+  - **Not decided:** the daily amount for new comments. It depends on how full the requests are; a count for the top 50, 20 and 10 of a post is with the platform.

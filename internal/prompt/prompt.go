@@ -214,20 +214,41 @@ type ItemInput struct {
 	// ParentText is the parent comment's text when it is not in the request.
 	ParentText string `json:"-"`
 	Hints      []Hint `json:"-"`
+	// Page is the page that published the item, PageHints its registry
+	// matches, for a request that holds several pages' posts. When all are
+	// one page's, it stands once, in the context.
+	Page      string `json:"-"`
+	PageHints []Hint `json:"-"`
 }
 
 type itemJSON struct {
 	I          int    `json:"i"`
 	Kind       string `json:"kind"`
+	Page       string `json:"page,omitempty"`
+	PageHints  []Hint `json:"page_hints,omitempty"`
 	Text       string `json:"text"`
 	ReplyTo    *int   `json:"reply_to,omitempty"`
 	ParentText string `json:"parent_text,omitempty"`
 	Hints      []Hint `json:"hints,omitempty"`
 }
 
+// onePage reports whether every item is of the first one's page.
+func onePage(items []ItemInput) bool {
+	for _, it := range items {
+		if it.Page != items[0].Page {
+			return false
+		}
+	}
+	return len(items) > 0
+}
+
 // TextUser renders the user message of a text request.
 func TextUser(c Context, items []ItemInput) string {
 	var b strings.Builder
+	own := c.Page == "" && !onePage(items)
+	if c.Page == "" && !own && len(items) > 0 {
+		c.Page, c.PageHints = items[0].Page, items[0].PageHints
+	}
 	if c.Page != "" || c.Post != "" {
 		b.WriteString("<context>\n")
 		if c.Page != "" {
@@ -251,6 +272,9 @@ func TextUser(c Context, items []ItemInput) string {
 	out := make([]itemJSON, len(items))
 	for k, it := range items {
 		j := itemJSON{I: it.I, Kind: it.Kind, Text: it.Text, ParentText: it.ParentText, Hints: it.Hints}
+		if own {
+			j.Page, j.PageHints = it.Page, it.PageHints
+		}
 		if it.ReplyTo >= 0 && it.ReplyTo != it.I {
 			r := it.ReplyTo
 			j.ReplyTo = &r

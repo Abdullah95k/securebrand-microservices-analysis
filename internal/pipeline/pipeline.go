@@ -478,14 +478,12 @@ func (p *Pipeline) build(ctx context.Context, g group, model string) (built, err
 	} else {
 		for i, it := range g.items {
 			if lead[i] == i {
-				inputs = append(inputs, prompt.ItemInput{I: i, Kind: it.Kind, Text: p.Outbound(it.Text, it.RemoveSpans, 0), ReplyTo: -1, Hints: hints(reg.Find(it.Text))})
+				// A request holds several pages' posts: each names its own.
+				inputs = append(inputs, prompt.ItemInput{I: i, Kind: it.Kind, Text: p.Outbound(it.Text, it.RemoveSpans, 0), ReplyTo: -1,
+					Hints: hints(reg.Find(it.Text)), Page: it.SourceName, PageHints: hints(reg.Find(it.SourceName))})
 			}
 		}
-		page := ""
-		if len(g.items) > 0 {
-			page = g.items[0].SourceName
-		}
-		b.req.User = prompt.TextUser(prompt.Context{Page: page}, inputs)
+		b.req.User = prompt.TextUser(prompt.Context{}, inputs)
 		b.req.Schema, b.schemaChars = ts.postSchema, ts.postSchemaLen
 	}
 	b.prompted = len(inputs)
