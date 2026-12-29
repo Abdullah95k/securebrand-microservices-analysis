@@ -89,6 +89,9 @@ type Store struct {
 	HistoryAfter time.Duration
 	NewestFirst  bool
 	OldFirst     time.Duration
+	// PostsFirst is analysis.batch.posts_first: a batch claim of the comment
+	// route takes the new short posts waiting before any comment.
+	PostsFirst bool
 	// EmbedEnabled is analysis.embed.enabled: analysed posts and comments
 	// are queued in analysis.embed_queue for the embed role.
 	EmbedEnabled bool

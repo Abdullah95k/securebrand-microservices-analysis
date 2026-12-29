@@ -188,3 +188,37 @@ func TestOldPostsBeforeOldComments(t *testing.T) {
 		}
 	}
 }
+
+// TestNewPostsBeforeComments (batch.posts_first): a round's money goes to the
+// new short posts first, also when another platform's comments waited longer
+// and it has had less of the money today.
+func TestNewPostsBeforeComments(t *testing.T) {
+	for _, first := range []bool{true, false} {
+		e := setup(t, func(c *config.Analysis) {
+			smallRounds(0.02)(c)
+			c.Batch.PostsFirst = first
+		})
+		e.s.PostsFirst = first
+		waitingThreads(t, e, "tt", 60, 10, 30*time.Hour)
+		at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+		var posts []*core.Item
+		for i := range 60 {
+			posts = append(posts, &core.Item{ContentID: fmt.Sprintf("fb:post:%d", i), Platform: "facebook", Kind: core.KindPost,
+				SourceID: fmt.Sprintf("fb:page:%d", i/10), AuthorKey: []byte{byte(i)}, CreatedAt: at, ObservedAt: at,
+				Text: fmt.Sprintf("منشور قصير رقم %d", i), Status: core.StatusVisible, Version: 1})
+		}
+		e.ingest(t, posts...)
+		if err := e.s.RecordCall(context.Background(), store.RequestRow{ID: uuid.New(), Route: core.RouteComment, Lane: core.LaneBatch, Provider: "p", Model: "m",
+			ContentIDs: []string{"fb:comment:earlier"}}, store.RequestOutcome{CostUSD: 0.012}); err != nil {
+			t.Fatal(err)
+		}
+		round(t, e)
+		fb, tt := sent(t, e, "fb"), sent(t, e, "tt")
+		if first && (fb == 0 || tt != 0) {
+			t.Errorf("posts first: sent %d posts and %d comments, want posts only while the money lasts", fb, tt)
+		}
+		if !first && tt == 0 {
+			t.Errorf("switch off: sent %d posts and %d comments, want the platform with less money first", fb, tt)
+		}
+	}
+}

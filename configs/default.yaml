@@ -99,6 +99,10 @@ analysis:
     # backlog drains whenever fewer recent ones wait (0 = off). On since
     # 13 Nov (CLIENT-REQ-018, the owner confirmed to the master).
     recent_first: 48h
+    # New short posts (up to grouping.post_short_chars) are read on the comment
+    # route, from the comments' amount. true: they go before the comments
+    # waiting there; false: all in one line.
+    posts_first: false
     submit_lease: 15m      # claimed items are leased this long until their batch is sent...
     lease: 26h             # ...then this long: > the providers' 24h batch window
     fallback_after: 12h

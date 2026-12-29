@@ -17,7 +17,9 @@ import (
 //
 // Only requests of the same priority take turns: the comment sample and
 // history still go after every live item of every platform, and each
-// platform's own requests keep the order they were claimed in.
+// platform's own requests keep the order they were claimed in. With
+// batch.posts_first the new short posts of every platform go before the live
+// comments of any.
 type turns struct {
 	// waiting are the requests not handed out yet, by place in line and
 	// platform, each in claim order.
@@ -26,14 +28,18 @@ type turns struct {
 	spent map[string]float64
 }
 
-// place is where a request stands in line: its priority, and among old items
-// (history) their order while history.newest_first is on (store.Claimed.Old,
-// 0 otherwise).
-type place struct{ priority, old int }
+// place is where a request stands in line: its priority; behind is 1 for live
+// comments that let new posts go first (batch.posts_first), 0 otherwise; and
+// among old items (history) their order while history.newest_first is on
+// (store.Claimed.Old, 0 otherwise).
+type place struct{ priority, behind, old int }
 
 func (p place) before(q place) bool {
 	if p.priority != q.priority {
 		return p.priority < q.priority
+	}
+	if p.behind != q.behind {
+		return p.behind < q.behind
 	}
 	return p.old < q.old
 }
@@ -45,14 +51,18 @@ type turn struct {
 }
 
 // newTurns shares groups out by spent, the platforms' spend today on the
-// route (by platform code; nil: none).
-func newTurns(groups []group, spent map[string]float64) *turns {
+// route (by platform code; nil: none). postsFirst puts live comments behind
+// new posts.
+func newTurns(groups []group, spent map[string]float64, postsFirst bool) *turns {
 	t := &turns{waiting: map[place]map[string][]turn{}, spent: map[string]float64{}}
 	for code, usd := range spent {
 		t.spent[code] = usd
 	}
 	for i, g := range groups {
-		at := place{g.priority, g.old}
+		at := place{priority: g.priority, old: g.old}
+		if postsFirst && g.priority == core.PriorityNormal && !allPosts(g.items) {
+			at.behind = 1
+		}
 		if t.waiting[at] == nil {
 			t.waiting[at] = map[string][]turn{}
 		}
