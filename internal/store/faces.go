@@ -252,6 +252,36 @@ func facesTables() []facesPart {
 			)`),
 		relation("face_regroups_face", `CREATE INDEX IF NOT EXISTS face_regroups_face ON analysis.face_regroups (face_id)`),
 		relation("face_regroups_left", `CREATE INDEX IF NOT EXISTS face_regroups_left ON analysis.face_regroups (round, group_id) WHERE back_at IS NULL`),
+		// The clean-up of the groups linked to a named person (30 Dec,
+		// CleanFaces): whether a face is in the middle of its group (NULL:
+		// not looked at), the last round a group was cleaned by, and where
+		// each face was before, to put a round back.
+		columns("faces", []string{"middle"}, `ALTER TABLE analysis.faces ADD COLUMN IF NOT EXISTS middle boolean`),
+		columns("face_groups", []string{"cleaned"}, `ALTER TABLE analysis.face_groups ADD COLUMN IF NOT EXISTS cleaned integer NOT NULL DEFAULT 0`),
+		relation("face_cleanups", `CREATE TABLE IF NOT EXISTS analysis.face_cleanups (
+				round         integer NOT NULL,
+				face_id       bigint NOT NULL REFERENCES analysis.faces ON DELETE CASCADE,
+				person_id     bigint NOT NULL REFERENCES analysis.persons ON DELETE CASCADE, -- whose groups were cleaned
+				group_id      bigint REFERENCES analysis.face_groups, -- the group it left; NULL: one elsewhere, no longer their possible match
+				face_person   bigint,
+				match         text,
+				match_score   real,
+				group_score   real,
+				searchable    boolean NOT NULL,
+				link_entity   text,
+				link_rejected boolean NOT NULL,
+				released_at   timestamptz NOT NULL DEFAULT now(),
+				back_at       timestamptz,                    -- put back, or looked at and kept
+				kept          boolean NOT NULL DEFAULT false, -- not put back: a person's hand was on it since
+				PRIMARY KEY (round, face_id)
+			)`),
+		relation("face_cleanups_face", `CREATE INDEX IF NOT EXISTS face_cleanups_face ON analysis.face_cleanups (face_id)`),
+		relation("face_cleanups_person", `CREATE INDEX IF NOT EXISTS face_cleanups_person ON analysis.face_cleanups (person_id)`),
+		relation("face_cleanup_rounds", `CREATE TABLE IF NOT EXISTS analysis.face_cleanup_rounds (
+				round   integer PRIMARY KEY,
+				done_at timestamptz NOT NULL DEFAULT now(),
+				back_at timestamptz
+			)`),
 		// What a person took out, to never suggest it again: a face out
 		// of a group, or from a person. Filled by the actions; the
 		// ones from before the table are read once.

@@ -960,6 +960,8 @@ func (a *App) faceMatching(m config.FaceMatch) []func(context.Context) error {
 	}
 	again := &faceRegroup{store: a.Store, p: p, m: m, back: m.RegroupBack > 0}
 	again.pending.Store(m.RegroupBack > 0 || m.Regroup > 0)
+	clean := &faceClean{store: a.Store, p: p, m: m, check: m.CleanCheck, back: m.CleanBack > 0}
+	clean.pending.Store(m.CleanCheck || m.CleanBack > 0 || m.Clean > 0)
 	match := func(ctx context.Context) error {
 		return Every(ctx, "face-match", m.Every, func(ctx context.Context) error {
 			// Round after round while a whole batch was waiting.
@@ -979,11 +981,17 @@ func (a *App) faceMatching(m config.FaceMatch) []func(context.Context) error {
 			if err := waiting(); err != nil {
 				return err
 			}
-			if again.pending.Load() {
-				if err := again.step(ctx); err != nil {
+			if again.pending.Load() || clean.pending.Load() {
+				// The named people's groups after the others: what leaves
+				// them finds the groups as they are from then on.
+				step := again.step
+				if !again.pending.Load() {
+					step = clean.step
+				}
+				if err := step(ctx); err != nil {
 					return err
 				}
-				if !again.pending.Load() {
+				if !again.pending.Load() && !clean.pending.Load() {
 					// Suggestions for the groups as they are now.
 					return proposals(ctx)
 				}
@@ -1000,7 +1008,7 @@ func (a *App) faceMatching(m config.FaceMatch) []func(context.Context) error {
 	}
 	propose := func(ctx context.Context) error {
 		return Every(ctx, "face-proposals", m.ProposeEvery, func(ctx context.Context) error {
-			if again.pending.Load() {
+			if again.pending.Load() || clean.pending.Load() {
 				return nil // the groups are being taken apart; the matcher's loop looks once they're done
 			}
 			return proposals(ctx)
@@ -1010,6 +1018,9 @@ func (a *App) faceMatching(m config.FaceMatch) []func(context.Context) error {
 	// already, within seconds.
 	persons := func(ctx context.Context) error {
 		return Every(ctx, "face-persons", m.Every, func(ctx context.Context) error {
+			if clean.pending.Load() {
+				return nil // their standing faces are being chosen again
+			}
 			n, err := a.Store.ProposePersons(ctx, p)
 			if n > 0 {
 				ametrics.FaceProposals.WithLabelValues("possible_match").Add(float64(n))
@@ -1094,6 +1105,83 @@ func (r *faceRegroup) step(ctx context.Context) error {
 	}
 	r.pending.Store(false)
 	return nil
+}
+
+// faceClean takes the strangers out of the groups linked to a named person
+// (analysis.faces.match.clean), a person a step between two rounds of the
+// matcher, puts a round back (clean_back), or only counts what it would do
+// (clean_check). Its log lines name nobody: a person is their place in the
+// order of the numbers.
+type faceClean struct {
+	store       *store.Store
+	p           store.FaceMatchParams
+	m           config.FaceMatch
+	check, back bool        // still to do, before a round starts
+	pending     atomic.Bool // something is left to do, as far as this pod knows
+}
+
+func (c *faceClean) step(ctx context.Context) error {
+	if c.check {
+		people, err := c.store.CheckCleanFaces(ctx, c.p)
+		if err != nil {
+			return err
+		}
+		for _, n := range people {
+			slog.Info("analysis: a named person's faces, checked only", facesCleaned(n)...)
+		}
+		slog.Info("analysis: named people's faces checked, nothing changed", "people", len(people))
+		c.check = false
+	}
+	var st store.FaceCleanStats
+	var err error
+	round := c.m.Clean
+	switch {
+	case c.back:
+		round = c.m.CleanBack
+		st, err = c.store.PutCleanedBack(ctx, round)
+	case c.m.Clean > c.m.CleanBack:
+		st, err = c.store.CleanFaces(ctx, c.p, round)
+	default:
+		st.Done = true // the round asked for is the one put back, or none is
+	}
+	if err != nil || st.Busy {
+		return err
+	}
+	if n := st.Person; n != nil {
+		for what, faces := range map[string]int{"middle": n.Middle, "near": n.Near, "decided": n.Decided, "left": n.Leave,
+			"alone": n.FacesAlone, "unsuggested": st.Unsuggested} {
+			ametrics.FacesCleaned.WithLabelValues(what).Add(float64(faces))
+		}
+		slog.Info("analysis: a named person's faces cleaned up", append([]any{"round", round, "unsuggested", st.Unsuggested}, facesCleaned(*n)...)...)
+	}
+	if st.Back+st.Kept+st.Reopened > 0 {
+		ametrics.FacesCleaned.WithLabelValues("back").Add(float64(st.Back))
+		ametrics.FacesCleaned.WithLabelValues("kept").Add(float64(st.Kept))
+		slog.Info("analysis: a clean-up of a named person's faces put back", "round", round, "faces", st.Back, "kept", st.Kept,
+			"suggestions_reopened", st.Reopened)
+	}
+	if !st.Done {
+		return nil
+	}
+	if c.back {
+		slog.Info("analysis: named people's faces: the clean-up is put back", "round", round)
+		if c.back = false; c.m.Clean > c.m.CleanBack {
+			return nil // the next round follows
+		}
+	} else if c.m.Clean > c.m.CleanBack {
+		slog.Info("analysis: named people's faces cleaned up: nothing left to do", "round", round)
+	}
+	c.pending.Store(false)
+	return nil
+}
+
+// facesCleaned is a clean-up's counts for the log.
+func facesCleaned(n store.FaceCleanPerson) []any {
+	return []any{"person", n.No, "of", n.Of, "groups", n.Groups, "faces", n.Faces,
+		"cover_in_middle", n.CoverIn, "cover_near_it", n.CoverNear, "cover_outside", n.CoverOut, "no_middle", n.NoMiddle, "left_alone", n.FacesAlone,
+		"stay", n.Stay(), "in_middle", n.Middle, "near_it", n.Near, "decided_one_by_one", n.Decided,
+		"leave", n.Leave, "of_them_same_picture", n.SamePicture, "leaving_alike", n.AlikeText(),
+		"standing", n.Standing, "standing_gone", n.StandingGone, "suggestions", n.Suggestions, "suggestions_closing", n.Closing}
 }
 
 // countFaceMatches adds a matcher round to the metrics.

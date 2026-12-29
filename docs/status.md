@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 29 December 2026, 15:30 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 30 December 2026, 02:15 (Iraq time).*
 
 ## Where it stands
 
@@ -1632,3 +1632,22 @@
   - **What it doesn't say:** it measures how closely a model agrees with today's, not who is right. On the mood, against people, the open models were as good or slightly better (11:33).
   - **Look again** when a clearly newer open model is out, or when many times more comments are read. The command stays (`sb-analysis models ask`; $0.20 to $0.80 for each model and run).
   - **The $27 for old posts** waited only for this. It goes back to the owner through the platform.
+- **29 Dec, 15:36 Iraq time: the comparison's result is written down** (#237, `df87473`, documents only).
+- **29 Dec, 21:26 Iraq time: a small comment model of our own (D-172).** The owner wants specialised models again and marks the comments: mood, advertising or spam, insult, sarcasm, question or request.
+  - **Agreed (21:39):** a page in the staff console, built by the portal's session; 500 comments of the 1-in-10 sample, 125 a platform, 50 of them shown twice; IDs and marks only, in ClickHouse. The page shows neither today's reading nor the writer.
+  - The model learns from people's marks only, never from the paid AI's answers (O-25). Nothing starts before Friday, 1 January, 08:00.
+- **30 Dec, 00:38 Iraq time: a logo finder of our own is asked for** (the owner: brands in all media, like the faces). A test on free pictures ran here; nothing ran on the server.
+  - **Models:** OWLv2 base finds the places, SigLIP 2 base makes the fingerprint (both Apache 2.0), with a small table learned from free and made-up logos only.
+  - **Result:** the right name for 63 % of the logos placed in photos, one wrong name on 160 pictures, none on 118 real photos. About 15 core-seconds a picture and 2 GB, so about 10,000 pictures a day.
+  - **Agreed (01:43):** a test on at most 500 of our own pictures, on our own server; a brand is named from groups of what we already see, as with the faces.
+  - **Put down at 01:50, half built,** behind the next two points.
+- **30 Dec, 00:40 Iraq time: pictures and videos may cost $10 a day each from the platform's next release** (the owner; comments 9.5 and posts 1.5 as before). Which settings that needs is worked out next.
+- **30 Dec, 01:38 Iraq time: small pictures for the portal's cards are off** (asked for at 00:41, withdrawn by the owner). Nothing of it was built.
+- **30 Dec, 02:15 Iraq time: the groups of named people can be cleaned up** (the owner: a person named before the lines of 26 December has many other people's faces; asked for at 01:03; off by default, no migration).
+  - **Cause:** the regrouping left every group with a person's hand on it whole.
+  - **What it does:** each group linked to a named person keeps its middle, what is like it by today's lines, and what our team decided about one by one. The other faces leave the group and the person and are grouped again like new ones. A group whose middle isn't the face our team named it by is left alone and counted.
+  - The standing faces, which every suggestion comes from, are chosen again from the middle, and the suggestions that came from faces that left close.
+  - **Settings:** `analysis.faces.match.clean_check: true` counts only; `clean: 1` does it; `clean_back: 1` puts it back. Nothing is deleted. How to read the counts: the [runbook](runbooks/analysis.md).
+  - **Always on, so that it doesn't come back:** a new face joins a named person's group only if it is like that person's standing faces too.
+  - **Tried on a made-up group of the largest one's size** (6,301 faces, 150 of them strangers, 15,000 suggestions): all 150 left, and 7 of the 6,151 others. Counting takes about a second, doing it about 4.
+  - A test of ours that failed every night between 02:00 and 05:00 (it took the day in UTC) is fixed too.

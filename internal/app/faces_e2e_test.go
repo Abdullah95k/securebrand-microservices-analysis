@@ -97,6 +97,8 @@ func TestFacesEndToEnd(t *testing.T) {
 	// A round put back and the next one asked for: with nothing stored
 	// before, both end at once and the matcher goes on.
 	e.cfg.Analysis.Faces.Match.RegroupBack, e.cfg.Analysis.Faces.Match.Regroup = 1, 2
+	// The same for the clean-up of the named people's groups.
+	e.cfg.Analysis.Faces.Match.CleanCheck, e.cfg.Analysis.Faces.Match.CleanBack, e.cfg.Analysis.Faces.Match.Clean = true, 1, 2
 	e.cfg.Analysis.Faces.Actions.Enabled = true
 	e.cfg.Analysis.Faces.Actions.ConsumerGroup = fmt.Sprintf("analysis-face-actions-%d", rand.Int64N(1<<30))
 	crops := &bucket{objs: map[string][]byte{}}
@@ -200,5 +202,8 @@ func TestFacesEndToEnd(t *testing.T) {
 	}
 	if n := count(t, a, `SELECT count(*) FROM analysis.persons WHERE 'person:' || person_id = '`+person+`' AND person_ref = '`+ref+`'`); n != 1 {
 		t.Fatalf("the person %q doesn't keep the portal's reference", person)
+	}
+	if n := count(t, a, `SELECT count(*) FROM analysis.face_cleanup_rounds WHERE round = 1 AND back_at IS NOT NULL OR round = 2 AND back_at IS NULL`); n != 2 {
+		t.Fatalf("%d of the 2 clean-up steps asked for ended", n)
 	}
 }

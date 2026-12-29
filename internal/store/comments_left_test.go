@@ -622,7 +622,7 @@ func TestEraseAfterTheyLeft(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	s.CommentShare, s.AudienceEdges, s.AudienceKeepDays, s.ErasureKey = 1, true, 35, []byte(strings.Repeat("k", 32))
-	at := time.Now().UTC().Add(-2 * time.Hour)
+	at := time.Now().In(s.Loc).Add(-2 * time.Hour) // the days counted are the client's, not UTC's
 	const page, writer = "tt:account:9", "tt:account:5"
 	for i := range 3 {
 		it := erItem(fmt.Sprintf("tt:comment:%d", i), core.KindComment, page, writer, at)

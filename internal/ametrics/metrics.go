@@ -77,6 +77,7 @@ var (
 	FacesSamePicture  = metrics.AnalysisFacesSamePicture
 	FacesRegrouped    = metrics.AnalysisFacesRegrouped
 	FacesRegroupLeft  = metrics.AnalysisFacesRegroupLeft
+	FacesCleaned      = metrics.AnalysisFacesCleaned
 	FacesPublished    = metrics.AnalysisFacesPublished
 	FacePublishQueue  = metrics.AnalysisFacePublishQueue
 	KeywordRuns       = metrics.AnalysisKeywordRuns
