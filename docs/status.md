@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 29 December 2026, 12:35 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 29 December 2026, 13:35 (Iraq time).*
 
 ## Where it stands
 
@@ -1598,3 +1598,14 @@
   - Four answers of three models (Qwen3.5 9B, Qwen4 35B, Kimi K2.6) ran up to the limit of 16,000 tokens, most likely in a loop. How often that happens is counted in the full run.
   - With only 20 texts the rest is a hint. The open models choose at least one of today's topics in 30 to 80 % of the texts, today's model asked again in 95 %. On the mood they agree with it in 73 to 95 %.
   - **Next:** about 1,000 texts with five models (Gemma 4 26B and 31B, Qwen4 35B, Qwen3.8 27B, gpt-oss 120B), then the pictures. The report also counts how many topics and names each model gives, from the readings that are stored.
+- **29 Dec, 12:36 Iraq time: the models' report counts topics and names** (#234, `3c2b53f`, no migration), from the readings that are stored.
+- **29 Dec, 13:19 Iraq time: the full run is through** (by the platform: 964 of our own texts, five open models, $2.09; all runs so far $2.37 of $15).
+  - **None of the five can replace today's model with today's instructions.** Both sessions advise not to order a server for the texts yet.
+  - **Mood:** the same as today's model in 76 to 80 % of the texts, today's model asked again in 90 %. The opposite is as rare as with today's model (1 to 2 %); the open models say "neutral" more often.
+  - **Topics:** at least one in common in 70 % (Qwen3.8 27B), 64 % (Qwen4 35B), 61 % and 59 % (Gemma 4 31B and 26B) and 41 % (gpt-oss 120B), today's model again in 80 %. Most of that gap is there already at the topic's area.
+  - **Labels:** of 116 advertising texts Qwen3.8 finds 56, the Gemmas and gpt-oss 0 to 17, today's model again 96. Spam is found even less. These labels sit in one optional list, where our instructions say "usually none".
+  - **Answers without end:** 7 and 8 of 167 requests at the two Qwens, a third and nearly half of all they wrote.
+  - **Money:** at DeepInfra the open models save nothing against today's batches (about $0.09 per 1,000 texts). A server of our own could save at most about $330 a month.
+- **29 Dec, 13:28 Iraq time: one more round is agreed,** with Qwen3.8 27B and Gemma 4 26B on the same texts, at most $2. They are asked for each label on its own (`+single`), and an answer has a limit by its number of texts. Production's instructions stay as they are.
+  - **Good enough, fixed beforehand:** at least 72 of the 116 advertising texts and 39 of the 79 spam texts, at most 50 and 20 that only they find, and at least one topic in common in 75 %.
+  - Only a model that passes gets the page for a reader. If none does, the texts stay with today's model, and the $27 for old posts goes back to the owner: it was waiting for the server.

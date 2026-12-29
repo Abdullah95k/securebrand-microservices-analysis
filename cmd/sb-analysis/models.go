@@ -25,7 +25,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/taxonomy"
 )
 
-const modelsUsage = `usage: sb-analysis models ask --run r --models "MODEL[@EFFORT][:TEXTS],..." [--comments 600] [--posts 400 | --pictures 300] [--max-usd 15]
+const modelsUsage = `usage: sb-analysis models ask --run r --models "MODEL[@EFFORT][+single][:TEXTS],..." [--comments 600] [--posts 400 | --pictures 300] [--max-usd 15]
        sb-analysis models report --run r
        sb-analysis models sheet --run r --models "MODEL,MODEL" [--texts 200] > models-sheet.html
        sb-analysis models score --run r --models "MODEL,MODEL" [--texts 200] "CODE 1A 2= 3B 4x"`
@@ -49,7 +49,7 @@ func modelsCmd(args []string) error {
 	switch args[0] {
 	case "ask":
 		var c modelsAsk
-		fs.StringVar(&c.models, "models", "", `the other models, comma-separated: MODEL[@EFFORT][:TEXTS]; the effort goes along as reasoning_effort, "nothink" says it in the chat template; TEXTS: only so many`)
+		fs.StringVar(&c.models, "models", "", `the other models, comma-separated: MODEL[@EFFORT][+single][:TEXTS]; the effort goes along as reasoning_effort, "nothink" says it in the chat template; +single asks for each label on its own; TEXTS: only so many`)
 		fs.StringVar(&c.provider, "provider", "deepinfra", "where the other models are (analysis.providers, an openai_compat one)")
 		fs.IntVar(&c.comments, "comments", 600, "comments a new run reads, the same number from each platform")
 		fs.IntVar(&c.posts, "posts", 400, "posts a new run reads, the same number from each platform")
@@ -145,6 +145,9 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 		way, err := pipeline.ParseModelWay(s)
 		if err != nil {
 			return err
+		}
+		if way.Single && c.pictures > 0 {
+			return fmt.Errorf("%s: +single is for texts", way.Name())
 		}
 		if !p.Pricing.Known(way.Model) {
 			return fmt.Errorf("no price for %q in analysis.pricing", way.Model)

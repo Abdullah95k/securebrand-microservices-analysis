@@ -33,7 +33,8 @@ import (
 // openModels stands in for the server of the open models. "own/good" reads
 // like today's model, but calls every text negative; "own/loose" gives JSON
 // only when no schema is enforced; "own/strict-no" is refused the schema and
-// repeats what it was sent; "own/down" has no server.
+// repeats what it was sent; "own/single" is asked for each label on its own;
+// "own/down" has no server.
 type openModels struct {
 	t    *testing.T
 	mu   sync.Mutex
@@ -64,6 +65,12 @@ func (o *openModels) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(422)
 		_, _ = fmt.Fprintf(w, `{"detail":[{"msg":"schema not supported, الكهرباء","input":%q}]}`, user)
 		return
+	case model == "own/single":
+		// Asked for each label on its own, it finds the advertising.
+		if !strings.Contains(string(b), `"spam":{"type":"boolean"}`) || !strings.Contains(system, "answer each with true or false") {
+			o.t.Error("not asked for each label on its own")
+		}
+		text = strings.ReplaceAll(text, `"flags":[]`, `"cs":false,"sarcasm":false,"spam":true,"hate":false,"threat":false,"harass":false,"urgent":false,"ad":"ad_own","flags":[]`)
 	case model == "own/loose" && enforced:
 		text = "I think that"
 	}
@@ -114,7 +121,7 @@ func TestModels(t *testing.T) {
 	models := &openModels{t: t, seen: map[string][]map[string]any{}}
 	srv := httptest.NewServer(models)
 	defer srv.Close()
-	p, today, tax := trialPipeline(t, srv.URL, "own/good", "own/loose", "own/strict-no", "own/down")
+	p, today, tax := trialPipeline(t, srv.URL, "own/good", "own/loose", "own/strict-no", "own/single", "own/down")
 	st, db, ctx := p.Store, p.Store.DB, context.Background()
 	at := time.Now().Add(-3 * time.Hour)
 	var items []*core.Item
@@ -151,7 +158,7 @@ func TestModels(t *testing.T) {
 	booked := count(`SELECT count(*) FROM analysis.provider_requests`)
 	asked := today.Calls()
 
-	c := modelsAsk{run: "t1", models: "own/good@none, own/loose@nothink,own/strict-no,own/down,own/good@low:4", provider: "deepinfra",
+	c := modelsAsk{run: "t1", models: "own/good@none, own/loose@nothink,own/strict-no,own/down,own/good@low:4,own/single@none+single", provider: "deepinfra",
 		comments: 48, posts: 32, perPost: 20, days: 3, seed: 1, maxUSD: 15, temperature: 0.2}
 	var b strings.Builder
 	if err := c.ask(ctx, p, nil, &b); err != nil {
@@ -172,9 +179,15 @@ func TestModels(t *testing.T) {
 		fmt.Sprintf("%d %d %d %d 0.0 0.0 $%.3f $", 600*groups, 400*groups, 100*groups, 4*groups, 0.01*float64(groups)),
 		"mood 100.0 ± 0.0 0.0 ± 0.0", "intent 100.0 ± 0.0 100.0 ± 0.0", "spam 0: 0, +0",
 		"mood, where neither says mixed 100.0 ± 0.0 0.0 ± 0.0", "mixed 0: 0, +0",
+		fmt.Sprintf("own/single@none+single %d %d 0 0 0 0 0 24 24 0", groups, groups),
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, b.String())
+		}
+	}
+	for _, row := range []string{"spam", "advertising"} { // only own/single, the last one, says so
+		if !regexp.MustCompile(row + `( 0: 0, \+0)+ 0: 0, \+24`).MatchString(out) {
+			t.Errorf("%s isn't found by the model asked for each label on its own:\n%s", row, b.String())
 		}
 	}
 	for _, no := range []string{"الكهرباء", "شكرا", "بغداد", ":comment:", ":post:", "secret"} {
@@ -186,6 +199,11 @@ func TestModels(t *testing.T) {
 	good := models.seen["own/good"][0]
 	if good["max_tokens"] != float64(16000) || good["max_completion_tokens"] != nil || good["temperature"] != 0.2 || good["chat_template_kwargs"] != nil {
 		t.Errorf("asked with %v, %v, %v", good["max_tokens"], good["temperature"], good["chat_template_kwargs"])
+	}
+	for _, r := range models.seen["own/single"] {
+		if n := r["max_tokens"].(float64); n < 2600 || n > 16000 || n == 16000 && groups > 3 {
+			t.Errorf("asked for each label on its own with max_tokens %v", n)
+		}
 	}
 	efforts := map[any]int{}
 	for _, r := range models.seen["own/good"] {
@@ -481,6 +499,7 @@ func TestModelsSheetWords(t *testing.T) {
 func TestParseModelWay(t *testing.T) {
 	for in, want := range map[string]string{
 		"a/B-1.5": "a/B-1.5 0", " a/B@none:300 ": "a/B@none 300", "a/B@nothink": "a/B@nothink 0",
+		"a/B@none+single:300": "a/B@none+single 300", "a/B+single": "a/B+single 0", "+single": "",
 		"": "", "today": "", "a/B:x": "", "a/B:0": "",
 	} {
 		w, err := pipeline.ParseModelWay(in)

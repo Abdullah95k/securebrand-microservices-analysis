@@ -38,6 +38,10 @@ const (
 	trialTime   = 75 * time.Minute
 	// trialOut is the answer expected for a text, in tokens, on the high side.
 	trialOut = 200
+	// singleOut and singleOutText limit an answer that is asked for one by
+	// one (ModelWay.Single), in tokens: so many, and so many a text. A
+	// model that repeats itself doesn't end before its limit.
+	singleOut, singleOutText = 2000, 600
 )
 
 // errTrialGiveUp ends one model's requests, not the others'.
@@ -52,6 +56,9 @@ type ModelWay struct {
 	// the other way to say that it shouldn't think, in the chat template.
 	Effort  string
 	NoThink bool
+	// Single asks for each signal and for the kind of advertising on its
+	// own, not for a list of what applies (prompt.SingleSchema).
+	Single bool
 	// Free asks without an enforced schema: the schema stands in the
 	// instructions.
 	Free bool
@@ -59,7 +66,7 @@ type ModelWay struct {
 	Texts int
 }
 
-// ParseModelWay reads MODEL[@EFFORT][:TEXTS], such as
+// ParseModelWay reads MODEL[@EFFORT][+single][:TEXTS], such as
 // "moonshotai/Kimi-K2.6@none:300". The effort "nothink" stands for NoThink.
 func ParseModelWay(s string) (ModelWay, error) {
 	w := ModelWay{}
@@ -70,12 +77,13 @@ func ParseModelWay(s string) (ModelWay, error) {
 			return w, fmt.Errorf("model %q: after the colon comes how many texts it reads", s)
 		}
 	}
+	name, w.Single = strings.CutSuffix(name, "+single")
 	w.Model, w.Effort, _ = strings.Cut(name, "@")
 	if w.Effort == "nothink" {
 		w.Effort, w.NoThink = "", true
 	}
 	if w.Model == "" || w.Model == TrialToday {
-		return w, fmt.Errorf("model %q: want MODEL[@EFFORT][:TEXTS]", s)
+		return w, fmt.Errorf("model %q: want MODEL[@EFFORT][+single][:TEXTS]", s)
 	}
 	return w, nil
 }
@@ -88,6 +96,9 @@ func (w ModelWay) Name() string {
 		n += "@nothink"
 	case w.Effort != "":
 		n += "@" + w.Effort
+	}
+	if w.Single {
+		n += "+single"
 	}
 	if w.Free {
 		n += " (free)"
@@ -445,8 +456,13 @@ func (t *ModelTrial) request(ctx context.Context, w ModelWay, q TrialQuestion) (
 		return req, nil
 	}
 	req.Effort, req.Thinking, req.NoThink, req.Temperature = w.Effort, "", w.NoThink, &t.Temperature
+	loose := q.Loose
+	if w.Single {
+		req.System, req.Schema, loose = prompt.SingleSystem(req.System), prompt.SingleSchema(req.Schema), prompt.SingleSchema(loose)
+		req.MaxTokens = min(req.MaxTokens, singleOut+singleOutText*q.Size)
+	}
 	if w.Free {
-		schema, err := json.Marshal(q.Loose)
+		schema, err := json.Marshal(loose)
 		if err != nil {
 			return req, err
 		}
@@ -514,7 +530,11 @@ func (t *ModelTrial) ask(ctx context.Context, w ModelWay, pass int, q TrialQuest
 		case resp.Truncated:
 			r.Outcome = store.TrialCutShort
 		default:
-			readings, r.InvalidTopics = q.Check(resp.Text)
+			answer := resp.Text
+			if w.Single {
+				answer = prompt.FromSingle(answer)
+			}
+			readings, r.InvalidTopics = q.Check(answer)
 			r.Answered, r.Outcome = len(readings), store.TrialOK
 			if len(readings) == 0 {
 				r.Outcome = store.TrialInvalid
