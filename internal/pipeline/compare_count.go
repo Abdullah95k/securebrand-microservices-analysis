@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
-	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
 )
 
 // trialFields are what two readings of a text are compared by: they differ
@@ -22,15 +21,7 @@ var trialFields = []struct {
 	{noArea, areas},
 	{"a topic proposed", func(r *core.Result) string { return yes(len(r.NewTopics) > 0) }},
 	{"mood", func(r *core.Result) string { return r.Sentiment }},
-	{"names", func(r *core.Result) string {
-		names := make([]string, len(r.Entities))
-		for i, e := range r.Entities {
-			if names[i] = e.ID; e.ID == "" {
-				names[i] = textnorm.Normalize(e.Name)
-			}
-		}
-		return joined(names)
-	}},
+	{"names", func(r *core.Result) string { return joined(nameKeys(r)) }},
 	{"intent", func(r *core.Result) string { return r.Intent }},
 	{"emotion", func(r *core.Result) string { return r.Emotion }},
 	{"toxicity", func(r *core.Result) string { return r.Toxicity }},

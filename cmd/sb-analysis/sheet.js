@@ -1,7 +1,7 @@
 (function () {
   var pairs = Array.prototype.slice.call(document.querySelectorAll("section"));
   var line = document.getElementById("line"), state = document.getElementById("state");
-  var key = "speech-marks-" + state.dataset.key, marks = {};
+  var key = "speech-marks-" + state.dataset.key, code = state.dataset.code, marks = {};
   // Only the marks are kept, so that a closed page can be gone on with.
   try { marks = JSON.parse(localStorage.getItem(key)) || {}; } catch (e) { marks = {}; }
   function show(note) {
@@ -10,7 +10,7 @@
       var m = marks[s.dataset.place];
       if (m) { out.push(s.dataset.place + m); s.dataset.done = ""; }
     });
-    line.value = out.join(" ");
+    line.value = (code && out.length ? code + " " : "") + out.join(" ");
     state.textContent = "اخترت في " + out.length + " من " + pairs.length + (note ? ". " + note : "");
   }
   pairs.forEach(function (s) {

@@ -86,6 +86,8 @@ func main() {
 		err = facesCmd(args)
 	case "dialect":
 		err = dialectCmd(args)
+	case "models":
+		err = modelsCmd(args)
 	case "media-compare":
 		err = mediaCompareCmd(args)
 	case "speech-compare":
@@ -112,7 +114,7 @@ func main() {
 	}
 }
 
-const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|tracked-names|past-readings|comments|media-compare|speech-compare] [flags]
+const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|tracked-names|past-readings|comments|models|media-compare|speech-compare] [flags]
   run            run the service (--roles ingest,pipeline,media,relay,rollup,embed,vectors; default all)
   migrate        apply the analysis migrations
   entities       import [--file f] | review [--min-seen n] | resolve --norm n --type t --action accept|merge|reject [--entity-id id] [--name n]
@@ -177,6 +179,11 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
                  decided before then, from ClickHouse, against today's list, and what the longer list costs; --apply
                  brings them back; counts only
                  | report: how many are held and how many were taken (read-only)
+  models         ask --run r --models "MODEL[@EFFORT][:TEXTS],..." [--comments 600] [--posts 400] [--max-usd 15] | report --run r
+                 | sheet --run r --models "MODEL,MODEL" [--texts 200] | score ... "CODE 1A 2= 3B 4x": other models beside today's
+                 on the same texts. ask makes paid calls, up to a limit of its own over all runs, and keeps the readings in
+                 tables of its own; report prints counts only; sheet prints the page on which a person marks the better
+                 reading (the only one with texts: > models-sheet.html, never in chats or git); score counts the marks
   media-compare  report [--model m]: how far a second model agrees with today's on the same images (D-108,
                  analysis.media.compare; read-only; counts and scores only)
   speech-compare report | sheet | score "1A 2= 3B 4x" [--model m]: a second speech model beside today's on the same videos

@@ -1,0 +1,298 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"math"
+	"slices"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
+)
+
+// trialPass is one reading of a trial's texts by one model.
+type trialPass struct {
+	way  string
+	pass int
+}
+
+func byWay(rs []store.TrialReading) map[trialPass]map[string]core.Result {
+	out := map[trialPass]map[string]core.Result{}
+	for _, r := range rs {
+		k := trialPass{r.Way, r.Pass}
+		if out[k] == nil {
+			out[k] = map[string]core.Result{}
+		}
+		out[k][r.ContentID] = r.Result
+	}
+	return out
+}
+
+// modelTotals is what a model's requests came to.
+type modelTotals struct {
+	model, reason                   string
+	requests, texts, read, dropped  int
+	outcomes                        map[string]int
+	input, cached, output, thinking int
+	usd                             float64
+	ms                              []int64 // of the answered requests
+}
+
+// writeModelReport prints how a trial's models did beside today's. Counts
+// only: never a text, a name or a topic.
+func writeModelReport(ctx context.Context, w io.Writer, st *store.Store, run string) error {
+	texts, err := st.TrialTexts(ctx, run)
+	if err != nil {
+		return err
+	}
+	requests, err := st.TrialRequests(ctx, run)
+	if err != nil {
+		return err
+	}
+	readings, err := st.TrialReadings(ctx, run)
+	if err != nil {
+		return err
+	}
+	spent, err := st.TrialSpend(ctx)
+	if err != nil {
+		return err
+	}
+	if len(texts) == 0 {
+		return fmt.Errorf("run %q has no texts", run)
+	}
+	by := byWay(readings)
+	var order []trialPass
+	totals := map[trialPass]*modelTotals{}
+	for _, r := range requests {
+		k := trialPass{r.Way, r.Pass}
+		t := totals[k]
+		if t == nil {
+			t = &modelTotals{model: r.Model, outcomes: map[string]int{}}
+			totals[k] = t
+			order = append(order, k)
+		}
+		t.requests++
+		t.outcomes[r.Outcome]++
+		t.texts += r.Texts
+		t.read += r.Answered
+		t.dropped += r.InvalidTopics
+		t.input += r.Input
+		t.cached += r.Cached
+		t.output += r.Output
+		t.thinking += r.Thinking
+		t.usd += r.CostUSD
+		if r.Outcome == store.TrialError || r.Outcome == store.TrialRejected {
+			t.reason = r.Error
+		} else {
+			t.ms = append(t.ms, r.LatencyMS)
+		}
+	}
+	o := &ew{w: w}
+	kinds := map[string]int{}
+	asked := map[int]bool{}
+	for _, x := range texts {
+		kinds[x.Route]++
+		kinds[platformName(x.ContentID)]++
+		asked[x.Request] = true
+	}
+	o.printf("run %s: %d texts in %d requests (%s)\n", run, len(texts), len(asked), counted(kinds))
+	o.printf("this run and all others so far: $%.2f\n\n", spent)
+	t := table(o)
+	t.printf("\tmodel\trequests\tok\tnot the JSON asked for\tcut short\trefused\trejected\tno answer\ttexts asked\tread\ttopics not on the list\t\n")
+	for i, k := range order {
+		x := totals[k]
+		t.printf("%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t\n", mark(i), passName(k, x), x.requests, x.outcomes[store.TrialOK], x.outcomes[store.TrialInvalid],
+			x.outcomes[store.TrialCutShort], x.outcomes[store.TrialRefused], x.outcomes[store.TrialRejected], x.outcomes[store.TrialError], x.texts, x.read, x.dropped)
+	}
+	t.end()
+	t = table(o)
+	t.printf("\n\ttokens in\tcached\tout\tof it thinking\tseconds, median\tslowest tenth\tcost\tper 1,000 texts read\t\n")
+	for i, k := range order {
+		x := totals[k]
+		per := "-"
+		if x.read > 0 {
+			per = fmt.Sprintf("$%.3f", 1000*x.usd/float64(x.read))
+		}
+		t.printf("%s\t%d\t%d\t%d\t%d\t%s\t%s\t$%.3f\t%s\t\n", mark(i), x.input, x.cached, x.output, x.thinking, seconds(x.ms, 0.5), seconds(x.ms, 0.9), x.usd, per)
+	}
+	t.end()
+	for i, k := range order {
+		if r := totals[k].reason; r != "" {
+			o.printf("%s failed at last with: %s\n", mark(i), r)
+		}
+	}
+	// Everything below is beside the first reading by today's model.
+	var cols []int
+	pairs := map[int][]pipeline.TrialPair{}
+	groups := map[string]map[int][]pipeline.TrialPair{}
+	first := by[trialPass{pipeline.TrialToday, 1}]
+	for i, k := range order {
+		if k == (trialPass{pipeline.TrialToday, 1}) || len(by[k]) == 0 {
+			continue
+		}
+		for _, x := range texts {
+			a, ok := first[x.ContentID]
+			b, too := by[k][x.ContentID]
+			if !ok || !too {
+				continue
+			}
+			p := pipeline.TrialPair{Request: x.Request, Today: &a, Other: &b}
+			pairs[i] = append(pairs[i], p)
+			for _, g := range []string{routeName(x.Route), platformName(x.ContentID)} {
+				if groups[g] == nil {
+					groups[g] = map[int][]pipeline.TrialPair{}
+				}
+				groups[g][i] = append(groups[g][i], p)
+			}
+		}
+		if len(pairs[i]) > 0 {
+			cols = append(cols, i)
+		}
+	}
+	if len(cols) == 0 {
+		o.printf("\nno text read by today's model and another one yet\n")
+		return o.err
+	}
+	head := func(t *reportTable, first string) {
+		t.printf("%s\t", first)
+		for _, i := range cols {
+			t.printf("%s\t", mark(i))
+		}
+		t.printf("\n")
+	}
+	row := func(t *reportTable, name string, cell func(i int) string) {
+		t.printf("%s\t", name)
+		for _, i := range cols {
+			t.printf("%s\t", cell(i))
+		}
+		t.printf("\n")
+	}
+	o.printf("\nthe same as today's model said the first time, in %% of the texts ± margin.\n%s is today's model again: more than it nobody can reach.\n", mark(cols[0]))
+	t = table(o)
+	head(t, "")
+	row(t, "texts", func(i int) string { return fmt.Sprint(len(pairs[i])) })
+	all := map[int][]pipeline.Agreement{}
+	for _, i := range cols {
+		all[i] = pipeline.Agreements(pairs[i])
+	}
+	for f, a := range all[cols[0]] {
+		row(t, a.Field, func(i int) string { return share(all[i][f]) })
+	}
+	t.end()
+	o.printf("\nthe mood alone, by kind and platform\n")
+	t = table(o)
+	head(t, "")
+	names := make([]string, 0, len(groups))
+	for g := range groups {
+		names = append(names, g)
+	}
+	slices.Sort(names)
+	for _, g := range names {
+		row(t, g, func(i int) string {
+			for _, a := range pipeline.Agreements(groups[g][i]) {
+				if a.Field == "mood" {
+					return share(a)
+				}
+			}
+			return "-"
+		})
+	}
+	t.end()
+	o.printf("\nwhat is seldom there: how often today's model found it, and of these the other one too, then how often only the other one did\n")
+	t = table(o)
+	head(t, "")
+	found := map[int][]pipeline.Finding{}
+	for _, i := range cols {
+		found[i] = pipeline.Findings(pairs[i])
+	}
+	for f, x := range found[cols[0]] {
+		row(t, x.Name, func(i int) string {
+			y := found[i][f]
+			return fmt.Sprintf("%d: %d, +%d", y.Today, y.Both, y.Only)
+		})
+	}
+	t.end()
+	return o.err
+}
+
+func mark(i int) string { return fmt.Sprintf("[%d]", i+1) }
+
+func passName(k trialPass, x *modelTotals) string {
+	switch {
+	case k.way != pipeline.TrialToday:
+		return k.way
+	case k.pass == 1:
+		return "today's, " + x.model
+	}
+	return "today's again"
+}
+
+func share(a pipeline.Agreement) string {
+	switch {
+	case a.Texts == 0:
+		return "-"
+	case math.IsInf(a.Margin, 0):
+		return fmt.Sprintf("%.0f", 100*a.Same)
+	}
+	return fmt.Sprintf("%.1f ± %.1f", 100*a.Same, 100*a.Margin)
+}
+
+// seconds is the time that a share q of the requests stayed under.
+func seconds(ms []int64, q float64) string {
+	if len(ms) == 0 {
+		return "-"
+	}
+	s := slices.Sorted(slices.Values(ms))
+	return fmt.Sprintf("%.1f", float64(s[int(q*float64(len(s)-1))])/1000)
+}
+
+func routeName(route string) string {
+	if route == core.RoutePost {
+		return "posts"
+	}
+	return "comments"
+}
+
+func platformName(contentID string) string {
+	code := core.PlatformCode(contentID)
+	for _, p := range trialPlatforms {
+		if p.code == code {
+			return p.name
+		}
+	}
+	return code
+}
+
+func counted(n map[string]int) string {
+	var out []string
+	for name, c := range n {
+		out = append(out, fmt.Sprintf("%s %d", name, c))
+	}
+	slices.Sort(out)
+	return strings.Join(out, ", ")
+}
+
+// reportTable is a table on its way into o.
+type reportTable struct {
+	ew
+	o  *ew
+	tw *tabwriter.Writer
+}
+
+func table(o *ew) *reportTable {
+	tw := tabwriter.NewWriter(o.w, 2, 4, 2, ' ', 0)
+	return &reportTable{ew: ew{w: tw}, o: o, tw: tw}
+}
+
+func (t *reportTable) end() {
+	if t.err == nil {
+		t.err = t.tw.Flush()
+	}
+	if t.o.err == nil {
+		t.o.err = t.err
+	}
+}

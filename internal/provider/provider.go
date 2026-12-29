@@ -34,6 +34,13 @@ type Request struct {
 	Effort string
 	// Thinking: off | adaptive.
 	Thinking string
+	// The rest is for openai_compat servers alone. Temperature: nil is the
+	// server's own. NoThink tells the model's chat template not to think, for
+	// a server where Effort can't. JSONObject asks for any JSON object when
+	// Schema is nil.
+	Temperature *float64
+	NoThink     bool
+	JSONObject  bool
 }
 
 // Usage is the provider-reported token usage.
@@ -62,6 +69,11 @@ type Response struct {
 	Truncated bool
 	Model     string
 	Latency   time.Duration
+	// ThinkingTokens is the part of the output the model thought in, and
+	// CostUSD what the provider says the request cost (0: it didn't say).
+	// openai_compat only.
+	ThinkingTokens int
+	CostUSD        float64
 }
 
 // Provider runs real-time requests.

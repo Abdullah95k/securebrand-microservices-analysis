@@ -33,6 +33,7 @@ type Provider struct {
 	http            *http.Client
 	maxRetries      int
 	transcribeModel string
+	oldMaxTokens    bool
 	// servers holds the free, reachable speech-to-text servers of a pool
 	// (BaseURLs), nil without one. A server that can't be reached is out
 	// of it until it accepts connections again.
@@ -59,7 +60,10 @@ type Config struct {
 	Timeout         time.Duration
 	MaxRetries      int
 	TranscribeModel string
-	HTTP            *http.Client
+	// OldMaxTokens sends the answer's limit as max_tokens, for servers that
+	// don't know max_completion_tokens.
+	OldMaxTokens bool
+	HTTP         *http.Client
 }
 
 // New creates the provider.
@@ -73,7 +77,7 @@ func New(cfg Config) *Provider {
 		hc = &http.Client{Timeout: t}
 	}
 	p := &Provider{name: cfg.Name, baseURL: strings.TrimRight(cfg.BaseURL, "/"), apiKey: cfg.APIKey, http: hc,
-		maxRetries: cfg.MaxRetries, transcribeModel: cfg.TranscribeModel}
+		maxRetries: cfg.MaxRetries, transcribeModel: cfg.TranscribeModel, oldMaxTokens: cfg.OldMaxTokens}
 	p.serverWait, p.probeEvery = cfg.ServerWait, cfg.ProbeEvery
 	if p.serverWait <= 0 {
 		p.serverWait = time.Minute
@@ -116,7 +120,10 @@ type chatRequest struct {
 	Messages            []message      `json:"messages"`
 	ResponseFormat      map[string]any `json:"response_format,omitempty"`
 	MaxCompletionTokens int            `json:"max_completion_tokens,omitempty"`
+	MaxTokens           int            `json:"max_tokens,omitempty"`
 	ReasoningEffort     string         `json:"reasoning_effort,omitempty"`
+	Temperature         *float64       `json:"temperature,omitempty"`
+	ChatTemplateKwargs  map[string]any `json:"chat_template_kwargs,omitempty"`
 }
 
 type chatResponse struct {
@@ -126,6 +133,9 @@ type chatResponse struct {
 		Message      struct {
 			Content *string `json:"content"`
 			Refusal *string `json:"refusal"`
+			// What the model thought, where the server passes it on.
+			ReasoningContent string `json:"reasoning_content"`
+			Reasoning        string `json:"reasoning"`
 		} `json:"message"`
 	} `json:"choices"`
 	Usage struct {
@@ -134,6 +144,10 @@ type chatResponse struct {
 		PromptTokensDetails struct {
 			CachedTokens int `json:"cached_tokens"`
 		} `json:"prompt_tokens_details"`
+		CompletionTokensDetails struct {
+			ReasoningTokens int `json:"reasoning_tokens"`
+		} `json:"completion_tokens_details"`
+		EstimatedCost float64 `json:"estimated_cost"` // DeepInfra's own figure, in USD
 	} `json:"usage"`
 }
 
@@ -153,6 +167,16 @@ func (p *Provider) Complete(ctx context.Context, req provider.Request) (*provide
 		},
 		MaxCompletionTokens: req.MaxTokens,
 		ReasoningEffort:     req.Effort,
+		Temperature:         req.Temperature,
+	}
+	if p.oldMaxTokens {
+		body.MaxCompletionTokens, body.MaxTokens = 0, req.MaxTokens
+	}
+	if req.NoThink {
+		body.ChatTemplateKwargs = map[string]any{"enable_thinking": false}
+	}
+	if req.Schema == nil && req.JSONObject {
+		body.ResponseFormat = map[string]any{"type": "json_object"}
 	}
 	if req.Schema != nil {
 		name := req.SchemaName
@@ -184,8 +208,15 @@ func (p *Provider) Complete(ctx context.Context, req provider.Request) (*provide
 			OutputTokens:    cr.Usage.CompletionTokens,
 			CacheReadTokens: cr.Usage.PromptTokensDetails.CachedTokens,
 		},
-		StopReason: ch.FinishReason,
-		Truncated:  ch.FinishReason == "length",
+		StopReason:     ch.FinishReason,
+		Truncated:      ch.FinishReason == "length",
+		ThinkingTokens: cr.Usage.CompletionTokensDetails.ReasoningTokens,
+		CostUSD:        cr.Usage.EstimatedCost,
+	}
+	if thought := ch.Message.ReasoningContent + ch.Message.Reasoning; r.ThinkingTokens == 0 && thought != "" {
+		// A server that shows the thinking but doesn't count it: about four
+		// bytes a token.
+		r.ThinkingTokens = max(1, len(thought)/4)
 	}
 	if ch.Message.Content != nil {
 		r.Text = *ch.Message.Content

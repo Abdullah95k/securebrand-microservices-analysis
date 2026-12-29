@@ -167,6 +167,7 @@ Credentials come from the platform's secrets (`platform-credentials`, `ai-provid
   3. then the other old comments (a post's top ones, those of hot accounts, those naming a brand).
   - **The last 30 days come first** (`analysis.history.first_within`, 720h): all three steps for what was published in them, then all three for what is older. `0`: no such first part.
 - **A line of its own for old text** (`analysis.history.line`, off by default; needs `history.newest_first`): money for old posts and comments beside the day's budget. `daily_usd` is the most it pays a day, `total_usd` the most in all; both must be above 0.
+  - **For posts alone:** set `history.first_within: 0s` with it. Otherwise the most liked comments of the last 30 days go before older posts and take the money.
   - **While it has money,** old text is paid from it alone, in the order above, and the day's budget is left to everything else. The line counts against no cap, so a day may cost `budget.daily_usd` and `history.line.daily_usd` together. Once the day's amount is spent, old text waits for the next day.
   - **It stops by itself** when the total is spent (less than 5 cents left). Old text then goes on within `history.budget_share`, as without the line. A higher `total_usd` goes on where it stopped: it is the total since the line was first used, not of a new round.
   - **The total is counted from the requests** the line paid (`provider_requests.old_line`, migration 00068), so a restart, a new day or switching it off and on loses nothing.
@@ -521,6 +522,44 @@ sb-analysis media-compare report
 - **`share`:** the model takes one image at a time, so a larger share only means more `busy`. A model that needs a minute an image reads 1,000 in about 17 hours.
 - **An erasure** that removes a picture's analysis removes its comparison too.
 - **A new prompt version** during the test starts a second report, since the two models must have had the same question.
+
+## Other models beside today's
+
+How well would open models read our texts, and what would they cost? `sb-analysis models` has several of them read the same texts as today's model, which reads twice to show the noise (the owner's yes of 29 December 2026, for models at DeepInfra). It is a test: nothing it reads is published, counted or used.
+
+```yaml
+archiveReport.enabled: "true"
+archiveReport.run: "models-1"
+archiveReport.report: models
+archiveReport.activeDeadlineSeconds: 10800
+archiveReport.args: ["--run", "try", "--comments", "12", "--posts", "8", "--models", "google/gemma-4-26B-A4B-it@none,openai/gpt-oss-20b@low"]
+```
+
+- **`--run` names the test.** The same name goes on with the same texts: what is answered isn't asked or paid again, a model added later reads the same texts, and a run that broke off goes on (with a new `archiveReport.run`, as always). A new name draws new texts.
+- **`--models`:** each as `MODEL[@EFFORT][:TEXTS]`, with commas between them. The effort goes along as `reasoning_effort`: `none` turns thinking off at DeepInfra where the model allows it, `low` is the least gpt-oss has. `nothink` says it in the chat template instead (`enable_thinking: false`). `:300` lets a dear model read only so many texts. Each model needs a price in `analysis.pricing`.
+- **`--comments`, `--posts`, `--days`:** how many texts a new run draws, the same number from each platform, among those the AI read and that were published in the last days.
+- **The money:** `--max-usd` (15) is for **all runs together** and stops the test by itself. It isn't part of the day's budget. What a request cost is DeepInfra's own figure.
+- **A model that can't keep to the schema:** when none of its first three requests gives an answer in it, they stay in the report as its result, and it is asked again as `MODEL (free)`: any JSON, with the schema in the instructions.
+- **Where it is kept:** `analysis.model_trial_texts`, `model_trial_requests` and `model_trial_readings`, without the texts themselves. An erased post leaves them too. The tables can be emptied once the choice is made.
+
+**Reading the report** (at the end of the Job's log; again with `sb-analysis models report --run try`). Counts only.
+
+- **First table:** what each model answered. `no answer` is the network or the server, asked again when the run goes on. `rejected`: the server doesn't take such a request; the reason stands below.
+- **Second table:** tokens, time and cost. **`of it thinking` should be 0:** if not, the model thinks although it was told not to, which costs time and money.
+- **Third table:** how often a model says the same as today's model. Compare each column with `[2]`, today's model asked again. `all a client sees first` counts mood, topics and known names together.
+- **Agreement isn't quality.** Where a model differs, it may be the one that is right. That takes a person:
+
+```bash
+sb-analysis models sheet --run full --models "google/gemma-4-26B-A4B-it@none,Qwen/Qwen4-35B-A3B@none" --texts 200 > models-sheet.html
+```
+
+- **The page** shows 200 texts that today's model and one of the two read differently, without saying which reading is whose. Somebody who knows Iraqi marks the better one and sends the line at the bottom.
+- **It holds what people wrote.** Keep it on that computer, out of chats and git, never print it in a Job, and delete it when the marks are sent.
+- **The marks,** with the same run, models and number of texts:
+
+```bash
+sb-analysis models score --run full --models "google/gemma-4-26B-A4B-it@none,Qwen/Qwen4-35B-A3B@none" --texts 200 "m1a2b3c 1A 2= 3B 4x"
+```
 
 ## Changing the speech model
 
