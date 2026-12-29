@@ -193,6 +193,38 @@ func TestOldPicturesInBatches(t *testing.T) {
 	e.state(t, "old3", "done")
 }
 
+// TestPicturesThatAreNoNewsInBatches: with media.batch.after the picture of a
+// post that old goes into a batch, and one without a post once it has waited
+// that long; news doesn't.
+func TestPicturesThatAreNoNewsInBatches(t *testing.T) {
+	e := newBatchEnv(t, func(c *config.Analysis) { c.Media.Batch.After = 6 * time.Hour })
+	ctx := context.Background()
+	e.announce(t, "", "new1", "alone1", "alone2")
+	if _, err := e.st.DB.Exec(ctx, `UPDATE analysis.media_jobs SET owner_content_id = 'tt:post:none' WHERE media_id LIKE 'alone%'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.DB.Exec(ctx, `UPDATE analysis.media_jobs SET received_at = now() - interval '7 hours' WHERE media_id = 'alone2'`); err != nil {
+		t.Fatal(err)
+	}
+	e.work(t, 3)
+	e.state(t, "new1", "done")
+	e.state(t, "alone1", "done")
+	if p, _ := e.batched(t); p != 1 {
+		t.Fatalf("%d pictures in a batch, want the one that has waited 7 hours", p)
+	}
+	// The same post once it is that old (it is an hour old now).
+	e.w.Cfg.Batch.After = 59 * time.Minute
+	e.announce(t, "", "new2")
+	e.work(t, 1)
+	if p, _ := e.batched(t); p != 2 {
+		t.Fatalf("%d pictures in a batch, want that of the post old enough too", p)
+	}
+	e.w.SendBatch(ctx, 0)
+	e.poll(t)
+	e.state(t, "alone2", "done")
+	e.state(t, "new2", "done")
+}
+
 // TestBatchSentWhenFull: a batch goes out by itself when it holds
 // max_requests pictures or max_bytes; its file leaves nothing behind. While
 // max_open are open, pictures wait without losing a try, but for one near its

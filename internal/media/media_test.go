@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -672,6 +674,124 @@ func TestWorkerSpeechToTextOneAtATime(t *testing.T) {
 		transcript == "" {
 		t.Fatalf("v2 transcript %q %v", transcript, err)
 	}
+}
+
+// TestSpeechSlotEndsWithTheSound: a video holds its place at the speech
+// server until its sound has been heard, not through the paid call: the next
+// video is heard meanwhile. With stt_ahead one more is made ready while the
+// server is busy, and waits its turn; a third is left alone.
+func TestSpeechSlotEndsWithTheSound(t *testing.T) {
+	b, err := os.ReadFile(testVideo(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ahead := range []int{0, 1} {
+		t.Run(fmt.Sprint("ahead ", ahead), func(t *testing.T) {
+			st, w, fp, objs := setupWith(t, func(c *config.Analysis) {
+				c.Media.Video.STTConcurrency, c.Media.Video.STTAhead, c.Media.Video.STTWait = 1, ahead, 20*time.Millisecond
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			fetched := make(chan string, 3)
+			w.Objects = fetching{objs, fetched}
+			var jobs []*core.MediaJob
+			for i, id := range []string{"v1", "v2", "v3"} {
+				objs["b/"+id] = b
+				j := job(id, "video")
+				j.DeleteAfter = time.Now().Add(time.Duration(24+i) * time.Hour)
+				jobs = append(jobs, j)
+			}
+			if _, err := st.InsertMediaJobs(ctx, jobs, "analysis"); err != nil {
+				t.Fatal(err)
+			}
+			hearing, heard := make(chan struct{}, 3), make(chan struct{}, 3)
+			paying, paid := make(chan struct{}, 3), make(chan struct{})
+			var now, most atomic.Int32
+			fp.Transcribing = func(ctx context.Context) error {
+				if n := now.Add(1); n > most.Load() {
+					most.Store(n)
+				}
+				defer now.Add(-1)
+				hearing <- struct{}{}
+				select {
+				case <-heard:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			fp.Fail = func(provider.Request) error {
+				paying <- struct{}{}
+				<-paid
+				return nil
+			}
+			wait := func(c chan struct{}, what string) {
+				t.Helper()
+				select {
+				case <-c:
+				case <-ctx.Done():
+					t.Fatal("never came to pass: " + what)
+				}
+			}
+			done := make(chan error, 3)
+			once := func() { _, err := w.Once(ctx); done <- err }
+			// A video has its place once its file is fetched.
+			ready := func(id string) {
+				t.Helper()
+				select {
+				case got := <-fetched:
+					if got != id {
+						t.Fatalf("%s fetched, want %s", got, id)
+					}
+				case <-ctx.Done():
+					t.Fatal(id + " is never made ready")
+				}
+			}
+			go once()
+			ready("v1")
+			wait(hearing, "v1 is heard")
+			if ahead == 1 {
+				go once()
+				ready("v2")
+			}
+			if n, err := w.Once(ctx); err != nil || n != 0 {
+				t.Fatalf("%d more taken while the server is busy: %v", n, err)
+			}
+			heard <- struct{}{}
+			wait(paying, "v1 at the paid call")
+			if ahead == 0 {
+				go once()
+				ready("v2")
+			}
+			wait(hearing, "v2 is heard while v1 is at the paid call")
+			heard <- struct{}{}
+			wait(paying, "v2 at the paid call")
+			close(paid)
+			for range 2 {
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+			}
+			var n int
+			if err := st.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.media_analyses WHERE transcript <> ''`).Scan(&n); err != nil || n != 2 {
+				t.Fatalf("%d of 2 videos have their transcript: %v", n, err)
+			}
+			if most.Load() != 1 {
+				t.Fatalf("%d videos heard at once by one server", most.Load())
+			}
+		})
+	}
+}
+
+// fetching is an object store that tells which files are fetched.
+type fetching struct {
+	objects
+	keys chan<- string
+}
+
+func (f fetching) Fetch(ctx context.Context, bucket, key string, max int64, dst io.Writer) (int64, error) {
+	f.keys <- key
+	return f.objects.Fetch(ctx, bucket, key, max, dst)
 }
 
 // counting is an object store that counts fetches.

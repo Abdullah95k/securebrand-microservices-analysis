@@ -80,6 +80,7 @@ hears some of the videos too, before a switch. */ -}}
 {{- end -}}
 {{- range $switch := list "speechServer" "speechCompare" -}}
 {{- with get $.Values $switch -}}
+{{- $server := . -}}
 {{- $entry := get $.Values.modelServers . -}}
 {{- if or (not $entry) (and (hasKey $entry "enabled") (not $entry.enabled)) -}}
 {{- fail (printf "%s %q must name a server under modelServers that is on" $switch .) -}}
@@ -99,7 +100,16 @@ comes back through the media queue's own retries. */ -}}
 {{- $split := int (ternary $entry.splitSeconds $.Values.modelServerDefaults.splitSeconds (hasKey $entry "splitSeconds")) -}}
 {{- if eq $switch "speechServer" -}}
 {{- $_ := set $video "stt_provider" . -}}
-{{- $_ := set $video "stt_concurrency" 1 -}}
+{{- $n := int (ternary $entry.replicas $.Values.modelServerDefaults.replicas (hasKey $entry "replicas")) -}}
+{{- $_ := set $video "stt_concurrency" $n -}}
+{{- if gt $n 1 -}}
+{{- /* As for Whisper: each server gets one video at a time (base_urls). */ -}}
+{{- $urls := list -}}
+{{- range $i := until $n -}}
+{{- $urls = append $urls (printf "http://%s-model-%s%s:8000/v1" (include "sba.fullname" $) $server (ternary "" (printf "-%d" $i) (eq $i 0))) -}}
+{{- end -}}
+{{- $_ := set $p "base_urls" $urls -}}
+{{- end -}}
 {{- if $split -}}{{- $_ := set $video "stt_split_seconds" $split -}}{{- end -}}
 {{- else -}}
 {{- $compare := default (dict) $video.compare -}}

@@ -473,6 +473,16 @@ jobs:
             grep -q "transcribe_model: ggml-org/${server#*=}\$" /tmp/speech.yaml
             ! grep -q 'stt_provider: whisper' /tmp/speech.yaml || exit 1
             grep -q 'name: sba-whisper-1$' /tmp/speech.yaml
+            ! grep -q "sba-model-$name-1" /tmp/speech.yaml || exit 1
+            # A second one: its own Deployment, volume and Service, and the
+            # workers know both.
+            helm template sba $c -f $c/values-production.yaml --set "modelServers.$name.enabled=true,modelServers.$name.replicas=2,speechServer=$name" > /tmp/speech-two.yaml
+            ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/speech-two.yaml
+            test "$(grep -c "^  name: sba-model-$name-1\$" /tmp/speech-two.yaml)" = 3
+            grep -q 'stt_concurrency: 2$' /tmp/speech-two.yaml
+            grep -A3 'base_urls:$' /tmp/speech-two.yaml | grep -q "^ *- http://sba-model-$name-1:8000/v1\$"
+            grep -A3 'base_urls:$' /tmp/speech-two.yaml | grep -q "^ *- http://sba-model-$name:8000/v1\$"
+            ! helm template sba $c -f $c/values-production.yaml --set "modelServers.$name.enabled=true,modelServers.$name.replicas=0" > /dev/null 2>&1 || { echo "accepted: no $name"; exit 1; }
             ! helm template sba $c -f $c/values-production.yaml --set "speechServer=$name" > /dev/null 2>&1 || { echo "accepted: $name while off"; exit 1; }
             # The check before the switch: Whisper still does the work, and
             # the other server hears some of the videos too.

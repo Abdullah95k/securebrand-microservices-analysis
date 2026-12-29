@@ -92,14 +92,25 @@ func (w *Worker) batcher(rc config.Route) (provider.FileBatcher, bool) {
 }
 
 // inBatch reports whether a file goes into a batch rather than in real time:
-// the picture of an old post or comment. While the provider's circuit is
-// open it goes the usual way, to wait or to the fallback.
+// the picture of an old post or comment, or of one that is no news any more
+// (media.batch.after). While the provider's circuit is open it goes the usual
+// way, to wait or to the fallback.
 func (w *Worker) inBatch(route string, rc config.Route, j core.MediaJob, owner store.Owner) bool {
-	if !w.Cfg.Batch.Enabled || route != core.RouteImage || j.BatchOff || !j.History && !w.isHistory(j, owner) {
+	if !w.Cfg.Batch.Enabled || route != core.RouteImage || j.BatchOff || !j.History && !w.isHistory(j, owner) && !w.noNews(j, owner) {
 		return false
 	}
 	_, ok := w.batcher(rc)
 	return ok && w.P.Providers.Available(rc.Provider)
+}
+
+// noNews reports whether a picture's post is media.batch.after old, or the
+// picture has waited that long when its post's time isn't known.
+func (w *Worker) noNews(j core.MediaJob, owner store.Owner) bool {
+	since := owner.Published()
+	if since.IsZero() {
+		since = j.ReceivedAt
+	}
+	return w.Cfg.Batch.After > 0 && !since.IsZero() && time.Since(since) >= w.Cfg.Batch.After
 }
 
 // batchWaits is why a picture can't go into a batch now, or nil.

@@ -1144,6 +1144,10 @@ type AnalysisMedia struct {
 // sent are collected whether it is enabled or not.
 type MediaBatch struct {
 	Enabled bool `koanf:"enabled"`
+	// After: a picture whose post is at least this old goes there too, and
+	// one without a post once it has waited this long. 0: only old posts'
+	// (history.after).
+	After time.Duration `koanf:"after"`
 	// A batch is filled in a file on the scratch disk, and sent when it holds
 	// MaxRequests pictures or MaxBytes, or MaxWait after its first one.
 	MaxRequests int           `koanf:"max_requests"`
@@ -1235,6 +1239,10 @@ type VideoConfig struct {
 	// back to the queue for STTRetryAfter (without counting a try), so
 	// images keep flowing and a slow speech-to-text server isn't flooded.
 	STTConcurrency int `koanf:"stt_concurrency"`
+	// STTAhead: videos made ready beside those (fetched, frames and faces
+	// taken), each in a media worker of its own, so that the next one's sound
+	// is there when a server is free. 0: a server waits meanwhile.
+	STTAhead int `koanf:"stt_ahead"`
 	// FramesOnlyWithin: a video that can't get a speech-to-text slot (all
 	// busy, or no server reachable) when its deadline is this near is
 	// analysed from its frames alone (transcript_source "none") rather than
@@ -1656,6 +1664,9 @@ func (a *Analysis) Validate() error {
 			errs = append(errs, errors.New("analysis.media.video.compare needs videos from 1 to 100, per_account at least 1, stop_after over 0 and at most 720h, timeout over 0 and at most 30m, and split_seconds 0 or from 20 to 35 when enabled"))
 		}
 	}
+	if d := a.Media.Batch.After; d < 0 {
+		errs = append(errs, fmt.Errorf("analysis.media.batch.after %s must be 0 (old posts' pictures only) or more", d))
+	}
 	if b := a.Media.Batch; b.Enabled && (b.MaxRequests < 1 || b.MaxRequests > 10000 || b.MaxBytes < 1<<20 || b.MaxBytes > 200<<20 ||
 		b.MaxWait <= 0 || b.MaxWait+MediaBatchSending > a.Batch.SubmitLease || b.MaxOpen < 1) {
 		errs = append(errs, fmt.Errorf("analysis.media.batch needs max_requests from 1 to 10000, max_bytes from 1 MiB to 200 MiB, max_wait over 0 and at least %s below analysis.batch.submit_lease, and max_open >= 1 when enabled", MediaBatchSending))
@@ -1677,6 +1688,9 @@ func (a *Analysis) Validate() error {
 	// a piece (speech.MaxTokens) is made for about half a minute.
 	if n := a.Media.Video.STTSplitSeconds; n != 0 && (n < 20 || n > 35) {
 		errs = append(errs, errors.New("analysis.media.video.stt_split_seconds must be 0 (off) or from 20 to 35"))
+	}
+	if n := a.Media.Video.STTAhead; n < 0 || n > 20 {
+		errs = append(errs, errors.New("analysis.media.video.stt_ahead must be 0 to 20"))
 	}
 	if a.Media.Video.Enabled && a.Media.Video.STTProvider != "" {
 		p, ok := a.Providers[a.Media.Video.STTProvider]

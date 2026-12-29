@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 30 December 2026, 02:15 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 30 December 2026, 02:45 (Iraq time).*
 
 ## Where it stands
 
@@ -1651,3 +1651,8 @@
   - **Always on, so that it doesn't come back:** a new face joins a named person's group only if it is like that person's standing faces too.
   - **Tried on a made-up group of the largest one's size** (6,301 faces, 150 of them strangers, 15,000 suggestions): all 150 left, and 7 of the 6,151 others. Counting takes about a second, doing it about 4.
   - A test of ours that failed every night between 02:00 and 05:00 (it took the day in UTC) is fixed too.
+  - **Merged at 02:37** (#238, `ccebf78`). Another test failed every night between 02:00 and 03:00 for a similar reason (its readings are dated an hour after their comments, on the next UTC day); the test is fixed, the code was right.
+- **30 Dec, 02:45 Iraq time: what $10 a day each for pictures and videos needs** (asked for at 00:40). Three values, all off by default, no migration.
+  - **A video costs $0.72 per 1,000, not $0.37.** Its speech is logged as a request of its own, without tokens, and `sb-analysis stats` counted it as one: "per request" was half. Corrected there. $10 buys about 14,000 videos a day, about 580 an hour; 270 an hour were read in the first hour with that money (the platform, 02:16).
+  - **What held them back: speech.** A video held the one speech server from before its download to after its paid answer. Now only while its sound is heard. `analysis.media.video.stt_ahead` (0) makes so many more ready meanwhile, and `modelServers.<name>.replicas` (1) runs the speech server more than once.
+  - **Pictures at half price once they are no news:** `analysis.media.batch.after` (`0s`). With `6h` a picture whose post is 6 hours old goes through the batch API. All 4,805 pictures of the last day went in real time at $0.63 per 1,000: only old posts' pictures (72 hours) could go into a batch, and none of those got a turn.
