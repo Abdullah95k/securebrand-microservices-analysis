@@ -657,7 +657,9 @@ type Grouping struct {
 	MaxChars int `koanf:"max_chars"`
 	// ContextChars truncates the thread's post text sent as context.
 	ContextChars int `koanf:"context_chars"`
-	// PostShortChars: posts up to this length use the comment route.
+	// PostShortChars: posts up to this length use the comment route (0:
+	// none, every post the post route). When it goes down, those waiting
+	// move along (Pipeline.PostsToTheirRoute).
 	PostShortChars int `koanf:"post_short_chars"`
 }
 

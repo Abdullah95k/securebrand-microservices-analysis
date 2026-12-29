@@ -113,18 +113,19 @@ func (r *Runner) groups(items []Item, cfg RunConfig) []group {
 		list := byCtx[k]
 		for start := 0; start < len(list); start += size {
 			chunk := list[start:min(start+size, len(list))]
-			c := prompt.Context{Page: chunk[0].Page}
+			var c prompt.Context
 			schema := postSchema
 			if chunk[0].Kind != core.KindPost {
 				c.Post = mask(textnorm.Truncate(chunk[0].Post, 1500))
 				schema = commentSchema
 			}
-			for _, h := range r.Entities.Find(c.Page) {
-				c.PageHints = append(c.PageHints, prompt.Hint{ID: h.EntityID, Name: h.Name, Ambiguous: h.Ambiguous})
-			}
 			inputs := make([]prompt.ItemInput, len(chunk))
 			for i, it := range chunk {
-				in := prompt.ItemInput{I: i, Kind: it.Kind, Text: mask(it.Text), ReplyTo: -1, ParentText: mask(textnorm.Truncate(it.Parent, 300))}
+				in := prompt.ItemInput{I: i, Kind: it.Kind, Text: mask(it.Text), ReplyTo: -1, ParentText: mask(textnorm.Truncate(it.Parent, 300)),
+					Page: it.Page}
+				for _, h := range r.Entities.Find(it.Page) {
+					in.PageHints = append(in.PageHints, prompt.Hint{ID: h.EntityID, Name: h.Name, Ambiguous: h.Ambiguous})
+				}
 				for _, h := range r.Entities.Find(it.Text) {
 					in.Hints = append(in.Hints, prompt.Hint{ID: h.EntityID, Name: h.Name, Ambiguous: h.Ambiguous})
 				}

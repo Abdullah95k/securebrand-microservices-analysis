@@ -73,7 +73,7 @@ analysis:
     max_items: 40          # items of one thread per request
     max_chars: 12000       # items' text per request
     context_chars: 1500    # post text sent as context
-    post_short_chars: 280  # shorter posts use the comment route
+    post_short_chars: 280  # posts up to this length use the comment route; 0: none, every post the post route
   batch:
     submit_every: 10m
     poll_every: 1m
