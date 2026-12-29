@@ -84,6 +84,9 @@ type faceGroupInfo struct {
 	Copies bool
 	// SamePicture: it holds another face of this face's own picture.
 	SamePicture bool
+	// Unlike: our team linked it to a person whose standing faces this face
+	// isn't like enough.
+	Unlike bool
 }
 
 // faceCopies is the likeness from which two faces are the same photo again
@@ -111,6 +114,10 @@ func copiesOf(g string) string {
 // group), and it takes in more and more (the owner, 26 Dec: groups mixed
 // far too often).
 //
+// A group linked to a person takes no face unlike that person's standing
+// faces (unlikePerson), whatever the group's own average says: some of
+// what it holds may be strangers' (the owner, 30 Dec).
+//
 // A group that holds another face of the same picture never qualifies;
 // samePicture says that one would have.
 func chooseFaceGroup(nb []faceNeighbour, groups map[int64]faceGroupInfo, p FaceMatchParams) (group int64, others []int64, samePicture bool) {
@@ -127,7 +134,7 @@ func chooseFaceGroup(nb []faceNeighbour, groups map[int64]faceGroupInfo, p FaceM
 	for g, c := range near {
 		info, live := groups[g]
 		switch {
-		case !live, info.Mean < p.JoinMean:
+		case !live, info.Unlike, info.Mean < p.JoinMean:
 			continue
 		case info.Faces == 1 || info.Copies:
 			if !one[g] {
@@ -310,6 +317,16 @@ func matchFace(ctx context.Context, tx pgx.Tx, p FaceMatchParams, f waitingFace,
 		if err := rows.Err(); err != nil {
 			return err
 		}
+		unlike, err := unlikePerson(ctx, tx, p, f, ids)
+		if err != nil {
+			return err
+		}
+		for _, g := range unlike {
+			if info, ok := groups[g]; ok {
+				info.Unlike = true
+				groups[g] = info
+			}
+		}
 	}
 	group, others, samePicture := chooseFaceGroup(nb, groups, p)
 	if group == 0 {
@@ -328,7 +345,13 @@ func matchFace(ctx context.Context, tx pgx.Tx, p FaceMatchParams, f waitingFace,
 		case slices.Contains(picture, g):
 			samePicture = true
 		default:
-			group, groups[g] = g, faceGroupInfo{Faces: 1, Mean: sim}
+			unlike, err := unlikePerson(ctx, tx, p, f, []int64{g})
+			if err != nil {
+				return err
+			}
+			if len(unlike) == 0 {
+				group, groups[g] = g, faceGroupInfo{Faces: 1, Mean: sim}
+			}
 		}
 	}
 	if samePicture {
@@ -410,6 +433,23 @@ func matchFace(ctx context.Context, tx pgx.Tx, p FaceMatchParams, f waitingFace,
 	_, err = tx.Exec(ctx, `UPDATE analysis.faces SET group_id = $2, person_id = $3, match = $4, match_score = $5, group_score = $6
 		WHERE face_id = $1`, id, group, personID, match, personScore, groupScore)
 	return err
+}
+
+// unlikePerson says which of these groups our team linked to a person the
+// face isn't like enough: JoinMean on average to their standing faces, and
+// Possible to the nearest. The group's own average isn't enough there, as
+// strangers in it pull it (the master, 30 Dec). A group linked to nobody, or
+// to somebody with no standing face of this face model, isn't one of them.
+func unlikePerson(ctx context.Context, tx pgx.Tx, p FaceMatchParams, f waitingFace, groups []int64) ([]int64, error) {
+	rows, err := tx.Query(ctx, `SELECT g.group_id FROM analysis.face_groups g CROSS JOIN LATERAL (
+			SELECT avg(1 - (r.vector <=> $1::halfvec)) AS mean, max(1 - (r.vector <=> $1::halfvec)) AS nearest FROM analysis.faces r
+			WHERE r.reference AND r.person_id = g.person_id AND r.embedder = $2 AND r.face_id <> $3) x
+		WHERE g.group_id = ANY($4) AND g.person_id IS NOT NULL AND g.link_entity IS NULL AND (x.mean < $5::real OR x.nearest < $6::real)`,
+		f.vector, f.embedder, f.id, groups, p.JoinMean, p.Possible)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
 }
 
 // proposeFace adds a proposal and says whether it is new: an open one for

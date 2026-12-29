@@ -276,6 +276,14 @@ type FaceMatch struct {
 	Regroup      int `koanf:"regroup"`
 	RegroupBack  int `koanf:"regroup_back"`
 	RegroupBatch int `koanf:"regroup_batch"`
+	// The clean-up of the groups linked to a named person (store.CleanFaces):
+	// CleanCheck counts at each start what it would do, and changes nothing.
+	// Clean does it: a round number, 0 for none; each number runs once.
+	// CleanBack puts that round back instead (and no round up to it is
+	// started).
+	CleanCheck bool `koanf:"clean_check"`
+	Clean      int  `koanf:"clean"`
+	CleanBack  int  `koanf:"clean_back"`
 	// Merge: two groups whose centres are this alike, and their faces
 	// JoinMean on average, are proposed for a merge (two groups of one face
 	// from JoinOne), never merged by themselves.
@@ -1552,9 +1560,9 @@ func (a *Analysis) Validate() error {
 	}
 	if m := a.Faces.Match; a.Faces.Enabled && (m.Possible <= 0 || m.Possible > m.Link || m.Link > 1 || m.Join <= 0 || m.Join > 1 ||
 		m.JoinOne < m.Join || m.JoinOne > 1 || m.JoinMean < 0 || m.JoinMean > 1 || m.JoinRise < 0 || m.JoinRise > 0.5 ||
-		m.Regroup < 0 || m.RegroupBack < 0 || m.RegroupBatch < 1 || m.RegroupBatch > 10000 || m.Merge <= 0 || m.Merge > 1 ||
+		m.Regroup < 0 || m.RegroupBack < 0 || m.Clean < 0 || m.CleanBack < 0 || m.RegroupBatch < 1 || m.RegroupBatch > 10000 || m.Merge <= 0 || m.Merge > 1 ||
 		m.Neighbours < 1 || m.Neighbours > 100 || m.SingleDays < 1 || m.Batch < 1 || m.Batch > 10000 || m.Every <= 0 || m.ProposeEvery <= 0) {
-		errs = append(errs, errors.New("analysis.faces.match needs 0 < possible <= link <= 1, join and merge above 0 up to 1, join_one from join up to 1, join_mean 0 to 1, join_rise 0 to 0.5, regroup and regroup_back >= 0, regroup_batch 1 to 10000, neighbours 1 to 100, single_days >= 1, batch 1 to 10000, every > 0 and propose_every > 0 when faces are enabled"))
+		errs = append(errs, errors.New("analysis.faces.match needs 0 < possible <= link <= 1, join and merge above 0 up to 1, join_one from join up to 1, join_mean 0 to 1, join_rise 0 to 0.5, regroup, regroup_back, clean and clean_back >= 0, regroup_batch 1 to 10000, neighbours 1 to 100, single_days >= 1, batch 1 to 10000, every > 0 and propose_every > 0 when faces are enabled"))
 	}
 	if k := a.Keywords; k.File != "" {
 		if _, ok := a.Providers[k.Route.Provider]; !ok {

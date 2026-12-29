@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1821,17 +1823,27 @@ func (s *Store) finishFaceAction(ctx context.Context, tx pgx.Tx, sc *faceScope, 
 			persons = addIDs(persons, ptrID(g.Person))
 		}
 	}
+	ch := diffFaces(before, after)
+	// A face a person decided about: what a clean-up said of its place in its
+	// old group no longer counts.
+	if len(ch.Faces) > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE analysis.faces SET middle = NULL WHERE middle IS NOT NULL AND face_id = ANY($1)`,
+			slices.Collect(maps.Keys(ch.Faces))); err != nil {
+			return nil, err
+		}
+	}
 	if err := refreshReferences(ctx, tx, persons); err != nil {
 		return nil, err
 	}
-	ch := diffFaces(before, after)
 	return &ch, nil
 }
 
 // refreshReferences sets the reference faces of these persons: their best
 // faceReferences faces linked or confirmed by our team, by quality, per
 // embedder. A face that is no longer linked is no longer one; an entity's
-// user's link, until confirmed, never makes one (the master, 20 Dec).
+// user's link, until confirmed, never makes one (the master, 20 Dec). Nor
+// does a face that a clean-up found outside the middle of its group, as long
+// as the person has another (standingFaces picks the same).
 func refreshReferences(ctx context.Context, tx pgx.Tx, persons []int64) error {
 	if _, err := tx.Exec(ctx, `UPDATE analysis.faces SET reference = false
 		WHERE reference AND (person_id IS NULL OR person_id = ANY($1) OR match IS DISTINCT FROM 'linked' OR link_entity IS NOT NULL)`,
@@ -1842,8 +1854,10 @@ func refreshReferences(ctx context.Context, tx pgx.Tx, persons []int64) error {
 		return nil
 	}
 	_, err := tx.Exec(ctx, `UPDATE analysis.faces SET reference = true WHERE face_id IN (
-		SELECT face_id FROM (SELECT face_id, row_number() OVER (PARTITION BY person_id, embedder ORDER BY quality DESC, face_id) AS n
-			FROM analysis.faces WHERE person_id = ANY($1) AND match = 'linked' AND link_entity IS NULL) x WHERE n <= $2)`, persons, faceReferences)
+		SELECT face_id FROM (SELECT face_id, middle, row_number() OVER (PARTITION BY person_id, embedder ORDER BY middle IS FALSE, quality DESC, face_id) AS n,
+				bool_or(middle IS NOT FALSE) OVER (PARTITION BY person_id, embedder) AS better
+			FROM analysis.faces WHERE person_id = ANY($1) AND match = 'linked' AND link_entity IS NULL) x
+		WHERE n <= $2 AND (middle IS NOT FALSE OR NOT better))`, persons, faceReferences)
 	if err != nil {
 		return fmt.Errorf("reference faces: %w", err)
 	}

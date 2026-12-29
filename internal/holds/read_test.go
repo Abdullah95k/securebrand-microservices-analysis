@@ -86,7 +86,10 @@ func TestReadCheckOnly(t *testing.T) {
 	b.want("looked up", b.ids(passes), "[0/0/0/0/0/0/0/t 5/3/1/1/5/2/0/t]")
 	b.want("still here", b.ids(readIDs), "[fb:comment:0 fb:comment:1 fb:comment:2 fb:comment:3 fb:comment:4]")
 	for i, w := range b.ch.windows {
-		if w.From.After(b.at) || !w.Until.After(b.now) {
+		// The comments are looked for since they were seen, their readings
+		// since they were made, an hour later: on the next day in the last
+		// hour of a UTC day.
+		if w.From.After(b.at.Add(time.Duration(i%2)*time.Hour)) || !w.Until.After(b.now) {
 			t.Errorf("question %d looked in %v", i, w)
 		}
 	}
