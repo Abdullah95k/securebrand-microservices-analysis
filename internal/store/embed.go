@@ -38,7 +38,7 @@ func (s *Store) EnsureEmbeddings(ctx context.Context, dims int, model string) er
 	if err := s.ensureVector(ctx); err != nil {
 		return err
 	}
-	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+	return s.change(ctx, "analysis.embeddings", func(tx pgx.Tx) error {
 		// One process at a time, so two starting roles don't race.
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('analysis.embeddings'))`); err != nil {
 			return err

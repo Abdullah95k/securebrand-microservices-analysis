@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,19 +59,117 @@ type StoredFace struct {
 }
 
 // EnsureFaces makes analysis.faces: the kept faces with their vectors
-// (pgvector's halfvec, 128 values). It is idempotent, and kept out of the
-// migrations so a database without pgvector still migrates (ErrNoVector
-// until a superuser adds it). The nearest-neighbour index comes with the
-// matching (F3).
+// (pgvector's halfvec, 128 values), and what belongs to them. It is kept out
+// of the migrations so a database without pgvector still migrates
+// (ErrNoVector until a superuser adds it). It runs at every start, so it
+// looks first and changes only what is missing: even an ALTER TABLE that
+// finds its columns there waits for everybody who reads the table (ddl.go).
 func (s *Store) EnsureFaces(ctx context.Context) error {
 	if err := s.ensureVector(ctx); err != nil {
 		return err
 	}
-	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+	if missing, err := facesMissing(ctx, s.DB); err != nil || len(missing) == 0 {
+		return err
+	}
+	return s.change(ctx, "analysis.faces", func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('analysis.faces'))`); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, fmt.Sprintf(`CREATE TABLE IF NOT EXISTS analysis.faces (
+		// Another process may have made it meanwhile.
+		missing, err := facesMissing(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for _, p := range missing {
+			if _, err := tx.Exec(ctx, p.sql); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// facesPart is a part of the faces' tables: the statement that makes it, and
+// whether it is there as this version wants it.
+type facesPart struct {
+	there func(*facesNow) bool
+	sql   string
+}
+
+// facesNow is what there is of the faces' tables.
+type facesNow struct {
+	relations map[string]bool   // tables and indexes
+	columns   map[string]bool   // "table.column"
+	functions map[string]string // a function's text by its name
+	triggers  map[string]string // "table.trigger": its triggerKind
+}
+
+func relation(name, sql string) facesPart {
+	return facesPart{func(n *facesNow) bool { return n.relations[name] }, sql}
+}
+
+func columns(table string, names []string, sql string) facesPart {
+	return facesPart{func(n *facesNow) bool {
+		return !slices.ContainsFunc(names, func(c string) bool { return !n.columns[table+"."+c] })
+	}, sql}
+}
+
+// triggerKind is what tells a statement trigger from another version of it:
+// pg_trigger's number for its event, its tables of changed rows, and the
+// function it runs.
+func triggerKind(event int16, before, after, fn string) string {
+	return fmt.Sprintf("%d old=%s new=%s %s", event, before, after, fn)
+}
+
+// facesMissing lists the parts that aren't there, in the order to make them.
+func facesMissing(ctx context.Context, q interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}) ([]facesPart, error) {
+	now := facesNow{map[string]bool{}, map[string]bool{}, map[string]string{}, map[string]string{}}
+	var table, name, text string
+	rows, err := q.Query(ctx, `SELECT c.relname, coalesce(a.attname, '') FROM pg_class c
+		LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+		WHERE c.relnamespace = 'analysis'::regnamespace AND c.relname LIKE 'face%'`)
+	if err == nil {
+		_, err = pgx.ForEachRow(rows, []any{&table, &name}, func() error {
+			now.relations[table], now.columns[table+"."+name] = true, true
+			return nil
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err = q.Query(ctx, `SELECT proname, prosrc FROM pg_proc WHERE pronamespace = 'analysis'::regnamespace AND proname LIKE 'face%'`)
+	if err == nil {
+		_, err = pgx.ForEachRow(rows, []any{&name, &text}, func() error {
+			now.functions[name] = text
+			return nil
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	var event int16
+	var before, after, fn string
+	rows, err = q.Query(ctx, `SELECT c.relname, t.tgname, t.tgtype, coalesce(t.tgoldtable, ''), coalesce(t.tgnewtable, ''), p.proname
+		FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_proc p ON p.oid = t.tgfoid
+		WHERE c.relnamespace = 'analysis'::regnamespace AND NOT t.tgisinternal AND t.tgname LIKE 'face%'`)
+	if err == nil {
+		_, err = pgx.ForEachRow(rows, []any{&table, &name, &event, &before, &after, &fn}, func() error {
+			now.triggers[table+"."+name] = triggerKind(event, before, after, fn)
+			return nil
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(append(facesTables(), facePublishTriggers()...), func(p facesPart) bool { return p.there(&now) }), nil
+}
+
+// facesTables are the tables with their columns and indexes.
+func facesTables() []facesPart {
+	return []facesPart{
+		relation("faces", fmt.Sprintf(`CREATE TABLE IF NOT EXISTS analysis.faces (
 			face_id    bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 			sha256     text NOT NULL REFERENCES analysis.face_files ON DELETE CASCADE,
 			frame_ms   bigint,             -- a video frame's time; NULL for an image
@@ -87,14 +186,10 @@ func (s *Store) EnsureFaces(ctx context.Context) error {
 			crop_key   text NOT NULL,      -- in analysis.faces.bucket
 			created_at timestamptz NOT NULL DEFAULT now(),
 			UNIQUE NULLS NOT DISTINCT (sha256, frame_ms, idx)
-		)`, FaceDims))
-		if err != nil {
-			return err
-		}
+		)`, FaceDims)),
 		// F3: the unknown groups ("Unknown person #N", N its group_id,
 		// never reused), and each face's group and person.
-		for _, q := range []string{
-			fmt.Sprintf(`CREATE TABLE IF NOT EXISTS analysis.face_groups (
+		relation("face_groups", fmt.Sprintf(`CREATE TABLE IF NOT EXISTS analysis.face_groups (
 				group_id      bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 				state         text NOT NULL DEFAULT 'open', -- open | linked | merged | not_faces
 				person_id     bigint REFERENCES analysis.persons,
@@ -109,40 +204,40 @@ func (s *Store) EnsureFaces(ctx context.Context) error {
 				last_seen_at  timestamptz NOT NULL DEFAULT now(),
 				changed_at    timestamptz NOT NULL DEFAULT now(),
 				proposed_at   timestamptz        -- the proposals job's last look
-			)`, FaceDims),
-			`ALTER TABLE analysis.faces
+			)`, FaceDims)),
+		columns("faces", []string{"group_id", "person_id", "match", "match_score", "group_score", "searchable", "reference"}, `ALTER TABLE analysis.faces
 				ADD COLUMN IF NOT EXISTS group_id bigint REFERENCES analysis.face_groups,
 				ADD COLUMN IF NOT EXISTS person_id bigint REFERENCES analysis.persons,
 				ADD COLUMN IF NOT EXISTS match text,          -- NULL: not matched yet; linked | possible | unknown | not_face
 				ADD COLUMN IF NOT EXISTS match_score real,    -- the similarity to its person (linked, possible)
 				ADD COLUMN IF NOT EXISTS group_score real,    -- the similarity to its group's centre when it joined
 				ADD COLUMN IF NOT EXISTS searchable boolean NOT NULL DEFAULT true,
-				ADD COLUMN IF NOT EXISTS reference boolean NOT NULL DEFAULT false`,
-			// F3b part 3 (the master, 20 Dec): a link an entity's user made
-			// counts in that entity's own view only, until our team
-			// confirms it; NULL: made or confirmed by our team.
-			// Our team rejected that link: it stays in the entity's view,
-			// marked "not confirmed by SecureBrand" (the master, 20 Dec).
-			`ALTER TABLE analysis.faces ADD COLUMN IF NOT EXISTS link_entity text,
-				ADD COLUMN IF NOT EXISTS link_rejected boolean NOT NULL DEFAULT false`,
-			`ALTER TABLE analysis.face_groups ADD COLUMN IF NOT EXISTS link_entity text,
-				ADD COLUMN IF NOT EXISTS link_rejected boolean NOT NULL DEFAULT false`,
-			`CREATE INDEX IF NOT EXISTS faces_unmatched ON analysis.faces (face_id) WHERE match IS NULL`,
-			`CREATE INDEX IF NOT EXISTS faces_group ON analysis.faces (group_id)`,
-			`CREATE INDEX IF NOT EXISTS faces_reference ON analysis.faces (embedder) WHERE reference`,
-			`CREATE INDEX IF NOT EXISTS faces_search ON analysis.faces USING hnsw (vector halfvec_cosine_ops) WHERE searchable AND group_id IS NOT NULL`,
-			`CREATE INDEX IF NOT EXISTS face_groups_centre ON analysis.face_groups USING hnsw (centre halfvec_cosine_ops) WHERE state IN ('open', 'linked')`,
-			`CREATE INDEX IF NOT EXISTS face_groups_changed ON analysis.face_groups (changed_at)`,
-			// F4: a person's faces (their reference faces and links).
-			`CREATE INDEX IF NOT EXISTS faces_person ON analysis.faces (person_id) WHERE person_id IS NOT NULL`,
-			// F4 part 2: a video face's frame, as the 0-based index among
-			// the frames checked (Face.frame); 0 for an image.
-			`ALTER TABLE analysis.faces ADD COLUMN IF NOT EXISTS frame integer NOT NULL DEFAULT 0`,
-			// Grouping the stored faces again (26 Dec, RegroupFaces): the
-			// last round a group was made in or taken apart by, and where
-			// each face was before, to put a round back.
-			`ALTER TABLE analysis.face_groups ADD COLUMN IF NOT EXISTS regrouped integer NOT NULL DEFAULT 0`,
-			`CREATE TABLE IF NOT EXISTS analysis.face_regroups (
+				ADD COLUMN IF NOT EXISTS reference boolean NOT NULL DEFAULT false`),
+		// F3b part 3 (the master, 20 Dec): a link an entity's user made
+		// counts in that entity's own view only, until our team
+		// confirms it; NULL: made or confirmed by our team.
+		// Our team rejected that link: it stays in the entity's view,
+		// marked "not confirmed by SecureBrand" (the master, 20 Dec).
+		columns("faces", []string{"link_entity", "link_rejected"}, `ALTER TABLE analysis.faces ADD COLUMN IF NOT EXISTS link_entity text,
+				ADD COLUMN IF NOT EXISTS link_rejected boolean NOT NULL DEFAULT false`),
+		columns("face_groups", []string{"link_entity", "link_rejected"}, `ALTER TABLE analysis.face_groups ADD COLUMN IF NOT EXISTS link_entity text,
+				ADD COLUMN IF NOT EXISTS link_rejected boolean NOT NULL DEFAULT false`),
+		relation("faces_unmatched", `CREATE INDEX IF NOT EXISTS faces_unmatched ON analysis.faces (face_id) WHERE match IS NULL`),
+		relation("faces_group", `CREATE INDEX IF NOT EXISTS faces_group ON analysis.faces (group_id)`),
+		relation("faces_reference", `CREATE INDEX IF NOT EXISTS faces_reference ON analysis.faces (embedder) WHERE reference`),
+		relation("faces_search", `CREATE INDEX IF NOT EXISTS faces_search ON analysis.faces USING hnsw (vector halfvec_cosine_ops) WHERE searchable AND group_id IS NOT NULL`),
+		relation("face_groups_centre", `CREATE INDEX IF NOT EXISTS face_groups_centre ON analysis.face_groups USING hnsw (centre halfvec_cosine_ops) WHERE state IN ('open', 'linked')`),
+		relation("face_groups_changed", `CREATE INDEX IF NOT EXISTS face_groups_changed ON analysis.face_groups (changed_at)`),
+		// F4: a person's faces (their reference faces and links).
+		relation("faces_person", `CREATE INDEX IF NOT EXISTS faces_person ON analysis.faces (person_id) WHERE person_id IS NOT NULL`),
+		// F4 part 2: a video face's frame, as the 0-based index among
+		// the frames checked (Face.frame); 0 for an image.
+		columns("faces", []string{"frame"}, `ALTER TABLE analysis.faces ADD COLUMN IF NOT EXISTS frame integer NOT NULL DEFAULT 0`),
+		// Grouping the stored faces again (26 Dec, RegroupFaces): the
+		// last round a group was made in or taken apart by, and where
+		// each face was before, to put a round back.
+		columns("face_groups", []string{"regrouped"}, `ALTER TABLE analysis.face_groups ADD COLUMN IF NOT EXISTS regrouped integer NOT NULL DEFAULT 0`),
+		relation("face_regroups", `CREATE TABLE IF NOT EXISTS analysis.face_regroups (
 				round       integer NOT NULL,
 				face_id     bigint NOT NULL REFERENCES analysis.faces ON DELETE CASCADE,
 				group_id    bigint NOT NULL REFERENCES analysis.face_groups,
@@ -154,32 +249,21 @@ func (s *Store) EnsureFaces(ctx context.Context) error {
 				back_at     timestamptz,                    -- put back, or looked at and kept
 				kept        boolean NOT NULL DEFAULT false, -- not put back: a person's hand was on it since
 				PRIMARY KEY (round, face_id)
-			)`,
-			`CREATE INDEX IF NOT EXISTS face_regroups_face ON analysis.face_regroups (face_id)`,
-			`CREATE INDEX IF NOT EXISTS face_regroups_left ON analysis.face_regroups (round, group_id) WHERE back_at IS NULL`,
-			// What a person took out, to never suggest it again: a face out
-			// of a group, or from a person. Filled by the actions; the
-			// ones from before the table are read once.
-			`CREATE TABLE IF NOT EXISTS analysis.face_taken_out (
+			)`),
+		relation("face_regroups_face", `CREATE INDEX IF NOT EXISTS face_regroups_face ON analysis.face_regroups (face_id)`),
+		relation("face_regroups_left", `CREATE INDEX IF NOT EXISTS face_regroups_left ON analysis.face_regroups (round, group_id) WHERE back_at IS NULL`),
+		// What a person took out, to never suggest it again: a face out
+		// of a group, or from a person. Filled by the actions; the
+		// ones from before the table are read once.
+		relation("face_taken_out", `CREATE TABLE IF NOT EXISTS analysis.face_taken_out (
 				face_id   bigint NOT NULL REFERENCES analysis.faces ON DELETE CASCADE,
 				group_id  bigint,
 				person_id bigint,
 				taken_at  timestamptz NOT NULL DEFAULT now(),
 				UNIQUE NULLS NOT DISTINCT (face_id, group_id, person_id)
-			)`,
-			keepTakenOut + takenOutBefore + takenOutRows,
-		} {
-			if _, err := tx.Exec(ctx, q); err != nil {
-				return err
-			}
-		}
-		for _, q := range facePublishTriggers() {
-			if _, err := tx.Exec(ctx, q); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+			);
+			`+keepTakenOut+takenOutBefore+takenOutRows),
+	}
 }
 
 // facePublishTriggers queue, in analysis.face_publish_queue, the key of
@@ -191,7 +275,7 @@ func (s *Store) EnsureFaces(ctx context.Context) error {
 // just become visible to readers). A media item is queued when it is
 // linked to its file or unlinked, when one of its faces changes (matched,
 // moved, marked, linked), and when its job comes, changes or goes.
-func facePublishTriggers() []string {
+func facePublishTriggers() []facesPart {
 	fns := map[string]string{
 		"persons": `IF TG_OP = 'DELETE' THEN
 				INSERT INTO analysis.face_publish_queue (topic, key) SELECT DISTINCT 'person', person_id::text FROM old_rows;
@@ -270,14 +354,16 @@ func facePublishTriggers() []string {
 					  AND EXISTS (SELECT 1 FROM analysis.face_media m WHERE m.media_id = n.media_id);
 			END IF;`,
 	}
-	var qs []string
+	var qs []facesPart
 	for _, table := range []string{"persons", "face_proposals", "face_groups", "faces", "face_media", "media_jobs"} {
-		fn := "analysis.face_publish_" + table
-		qs = append(qs, `CREATE OR REPLACE FUNCTION `+fn+`() RETURNS trigger LANGUAGE plpgsql AS $$
+		fn := "face_publish_" + table
+		text := `
 			BEGIN
-			`+fns[table]+`
+			` + fns[table] + `
 			RETURN NULL;
-			END $$`)
+			END `
+		qs = append(qs, facesPart{func(n *facesNow) bool { return n.functions[fn] == text },
+			`CREATE OR REPLACE FUNCTION analysis.` + fn + `() RETURNS trigger LANGUAGE plpgsql AS $$` + text + `$$`})
 		events := []string{"INSERT", "UPDATE", "DELETE"}
 		switch table {
 		case "faces":
@@ -287,10 +373,24 @@ func facePublishTriggers() []string {
 			events = []string{"INSERT", "DELETE"}
 		}
 		for _, ev := range events {
-			ref := map[string]string{"INSERT": "NEW TABLE AS new_rows", "UPDATE": "OLD TABLE AS old_rows NEW TABLE AS new_rows",
-				"DELETE": "OLD TABLE AS old_rows"}[ev]
-			qs = append(qs, fmt.Sprintf(`CREATE OR REPLACE TRIGGER face_publish_%s AFTER %s ON analysis.%s
-				REFERENCING %s FOR EACH STATEMENT EXECUTE FUNCTION %s()`, strings.ToLower(ev), ev, table, ref, fn))
+			event, before, after := int16(16), "old_rows", "new_rows"
+			switch ev {
+			case "INSERT":
+				event, before = 4, ""
+			case "DELETE":
+				event, after = 8, ""
+			}
+			var ref string
+			if before != "" {
+				ref = " OLD TABLE AS " + before
+			}
+			if after != "" {
+				ref += " NEW TABLE AS " + after
+			}
+			name := "face_publish_" + strings.ToLower(ev)
+			qs = append(qs, facesPart{func(n *facesNow) bool { return n.triggers[table+"."+name] == triggerKind(event, before, after, fn) },
+				fmt.Sprintf(`CREATE OR REPLACE TRIGGER %s AFTER %s ON analysis.%s
+				REFERENCING%s FOR EACH STATEMENT EXECUTE FUNCTION analysis.%s()`, name, ev, table, ref, fn)})
 		}
 	}
 	return qs

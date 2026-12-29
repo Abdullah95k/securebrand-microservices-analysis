@@ -124,7 +124,7 @@ const VersionTable = "public.analysis_goose_db_version"
 
 func provider(pool *pgxpool.Pool) (*goose.Provider, *sql.DB, error) {
 	db := stdlib.OpenDBFromPool(pool)
-	p, err := goose.NewProvider(goose.DialectPostgres, db, analysismigrations.FS, goose.WithTableName(VersionTable))
+	p, err := goose.NewProvider(goose.DialectPostgres, db, patientMigrations{analysismigrations.FS}, goose.WithTableName(VersionTable))
 	if err != nil {
 		_ = db.Close()
 		return nil, nil, fmt.Errorf("analysis store: goose: %w", err)
@@ -132,17 +132,20 @@ func provider(pool *pgxpool.Pool) (*goose.Provider, *sql.DB, error) {
 	return p, db, nil
 }
 
-// Migrate applies the analysis migrations.
+// Migrate applies the analysis migrations. One whose table is in use is
+// tried again later (patiently): each is a transaction of its own.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	p, db, err := provider(pool)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = db.Close() }()
-	if _, err := p.Up(ctx); err != nil {
-		return fmt.Errorf("analysis store: migrate: %w", err)
-	}
-	return nil
+	return patiently(ctx, "migrations", func() error {
+		if _, err := p.Up(ctx); err != nil {
+			return fmt.Errorf("analysis store: migrate: %w", err)
+		}
+		return nil
+	})
 }
 
 // MigrateDown rolls back one analysis migration.
@@ -189,7 +192,7 @@ func (s *Store) EnsureWindow(ctx context.Context, now time.Time, monthsBack, mon
 	for m := start; !m.After(monthStart(now).AddDate(0, monthsAhead, 0)); m = m.AddDate(0, 1, 0) {
 		ts = append(ts, m)
 	}
-	return s.EnsureMonths(ctx, ts...)
+	return patiently(ctx, "months", func() error { return s.EnsureMonths(ctx, ts...) })
 }
 
 // setLockTimeout ends a transaction's wait for a lock after 30 seconds
@@ -198,9 +201,13 @@ func (s *Store) EnsureWindow(ctx context.Context, now time.Time, monthsBack, mon
 // the transaction only, as PgBouncer's transaction pooling requires.
 const setLockTimeout = "SET LOCAL lock_timeout = '30s'"
 
+// createMonth makes a month's partitions. Each is made as a table of its own
+// and then attached, which waits for nobody who reads or writes the others;
+// CREATE TABLE ... PARTITION OF would wait for all of them, a nightly copy
+// included, with everybody else behind it.
 func (s *Store) createMonth(ctx context.Context, m time.Time) error {
 	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, setLockTimeout); err != nil {
+		if _, err := tx.Exec(ctx, ddlLockTimeout); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", partitionLock); err != nil {
@@ -215,7 +222,9 @@ func (s *Store) createMonth(ctx context.Context, m time.Time) error {
 			if exists {
 				continue
 			}
-			ddl := fmt.Sprintf("CREATE TABLE analysis.%s PARTITION OF analysis.%s FOR VALUES FROM ('%s') TO ('%s')",
+			ddl := fmt.Sprintf(`CREATE TABLE analysis.%[1]s (LIKE analysis.%[2]s INCLUDING DEFAULTS INCLUDING CONSTRAINTS INCLUDING GENERATED
+					INCLUDING STORAGE INCLUDING COMPRESSION);
+				ALTER TABLE analysis.%[2]s ATTACH PARTITION analysis.%[1]s FOR VALUES FROM ('%[3]s') TO ('%[4]s')`,
 				pgx.Identifier{name}.Sanitize(), pgx.Identifier{t}.Sanitize(),
 				m.Format(time.RFC3339), m.AddDate(0, 1, 0).Format(time.RFC3339))
 			if _, err := tx.Exec(ctx, ddl); err != nil {

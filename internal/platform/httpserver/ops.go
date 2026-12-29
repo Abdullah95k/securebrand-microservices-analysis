@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -23,6 +24,8 @@ type Ops struct {
 	addr   string
 	mu     sync.RWMutex
 	checks map[string]Check
+	// starting: alive, but not ready, whatever the checks say (Starting).
+	starting atomic.Bool
 
 	// The readiness checks run at most once per CheckEvery; probes in
 	// between get the last answer. The kubelet probes every 10 seconds, and
@@ -49,6 +52,14 @@ func (o *Ops) AddCheck(name string, c Check) {
 	o.mu.Unlock()
 }
 
+// Starting makes the service not ready until started is called. A start that
+// has to wait (for a table in use, say) is then left alone by the liveness
+// probe, and gets no traffic meanwhile.
+func (o *Ops) Starting() (started func()) {
+	o.starting.Store(true)
+	return func() { o.starting.Store(false) }
+}
+
 func (o *Ops) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.HandlerFor(metrics.Registry, promhttp.HandlerOpts{}))
@@ -68,6 +79,9 @@ func (o *Ops) Handler() http.Handler {
 // success: a pod not ready for a minute is better than a database pinged
 // every 10 seconds while it is full.
 func (o *Ops) ready(ctx context.Context) error {
+	if o.starting.Load() {
+		return errors.New("still starting") // not kept: ready as soon as it has started
+	}
 	o.cache.Lock()
 	defer o.cache.Unlock()
 	now := o.now()

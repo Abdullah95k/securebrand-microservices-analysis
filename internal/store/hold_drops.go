@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 )
@@ -192,7 +191,7 @@ func (s *Store) DropPiece(ctx context.Context, piece time.Time) (dropped int64, 
 		}
 		return err
 	})
-	if e := new(pgconn.PgError); errors.As(err, &e) && e.Code == "55P03" {
+	if lockTimedOut(err) {
 		return 0, true, nil
 	}
 	if err != nil {

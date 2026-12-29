@@ -74,6 +74,10 @@ modelServers:
            "--mmproj", "$(MODEL_PATH)/mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf", "--temp", "0",
            "--alias", "$(MODEL_ID)", "--host", "0.0.0.0", "--port", "8000",
            "--threads", "3", "--parallel", "1", "--timeout", "1200"]
+    # Without it llama.cpp keeps up to 8 GiB of earlier requests to reuse,
+    # more than the pod may have, and no two pieces of speech are the same:
+    # the server was killed for its memory on 28 December 2026.
+    env: &nocache {LLAMA_ARG_CACHE_RAM: "0"}
     splitSeconds: 34 # it hears 35 at a time, and llama.cpp refuses more
     storage: {size: 5Gi, storageClassName: ""}
     resources: {requests: {cpu: "2", memory: 2Gi}, limits: {cpu: "4", memory: 5Gi}}
@@ -87,6 +91,7 @@ modelServers:
            "--mmproj", "$(MODEL_PATH)/mmproj-cohere-transcribe-2.0-Q8_0.gguf", "--temp", "0",
            "--alias", "$(MODEL_ID)", "--host", "0.0.0.0", "--port", "8000",
            "--threads", "4", "--parallel", "1", "--timeout", "1200"]
+    env: *nocache
     splitSeconds: 34
     storage: {size: 15Gi, storageClassName: ""}
     resources: {requests: {cpu: "4", memory: 6Gi}, limits: {cpu: "5", memory: 10Gi}}
