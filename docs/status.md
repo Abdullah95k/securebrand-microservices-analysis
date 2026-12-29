@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 29 December 2026, 11:40 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 29 December 2026, 12:35 (Iraq time).*
 
 ## Where it stands
 
@@ -1592,3 +1592,9 @@
   - Gemma 4 26B gets the mood right in 83.8 %, today's model in 80.4 %. That difference is more than chance. gpt-oss 120B (83.9 %), Kimi K2.6, Qwen3.8 27B and Gemma 4 31B are above today's model too.
   - It says nothing about topics, names, intent, emotion and pictures, or about our long instructions with 478 topics. That is what the comparison on our own texts is for.
   - Two models hung for minutes at DeepInfra. So each model now has its own limits in our command: it is left out for now after 5 failed requests or 75 minutes, and the others go on.
+- **29 Dec, 11:48 Iraq time: the comparison is ready for pictures too** (#233, `3b08cd1`, migration 00084), with limits per model, and with the mood shown with and without the texts where a model says "mixed".
+- **29 Dec, 12:19 Iraq time: the trial with 20 of our own texts per model is through** (by the platform, nine models, $0.28).
+  - All nine keep to our schema with 479 topics. None thinks where it was told not to; gpt-oss thinks a little, as expected.
+  - Four answers of three models (Qwen3.5 9B, Qwen4 35B, Kimi K2.6) ran up to the limit of 16,000 tokens, most likely in a loop. How often that happens is counted in the full run.
+  - With only 20 texts the rest is a hint. The open models choose at least one of today's topics in 30 to 80 % of the texts, today's model asked again in 95 %. On the mood they agree with it in 73 to 95 %.
+  - **Next:** about 1,000 texts with five models (Gemma 4 26B and 31B, Qwen4 35B, Qwen3.8 27B, gpt-oss 120B), then the pictures. The report also counts how many topics and names each model gives, from the readings that are stored.

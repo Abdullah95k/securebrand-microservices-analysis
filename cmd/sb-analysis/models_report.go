@@ -226,6 +226,7 @@ func writeModelReport(ctx context.Context, w io.Writer, st *store.Store, run str
 		}
 		t.end()
 	}
+	counts("topics and names, all texts together", pipeline.Given)
 	counts("each mood", pipeline.Moods)
 	counts("what is seldom there", pipeline.Findings)
 	return o.err
