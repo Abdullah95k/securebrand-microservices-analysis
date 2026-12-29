@@ -685,6 +685,10 @@ type BatchLane struct {
 	// claimed before older ones, within each platform's share
 	// (store.ClaimShared; 0 = off, oldest queued first).
 	RecentFirst time.Duration `koanf:"recent_first"`
+	// PostsFirst: on the comment route, new short posts are claimed and
+	// sent before the comments waiting there (the owner's order: every
+	// post first).
+	PostsFirst bool `koanf:"posts_first"`
 	// SubmitLease is how long claimed items stay leased while their
 	// batch is built and sent: a process that dies or fails before sending
 	// gives them back within it.

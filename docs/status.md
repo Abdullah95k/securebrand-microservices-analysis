@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 29 December 2026, 08:50 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 29 December 2026, 09:08 (Iraq time).*
 
 ## Where it stands
 
@@ -1553,4 +1553,7 @@
   - **In 24 hours 2.6 million comments went on the list as their post's most liked:** TikTok 2,202,873, Facebook 220,169, YouTube 167,350, Instagram 5,180. TikTok's is one first load of old posts, complete since 03:20. From the 1-in-10 sample came 51,619.
   - **New comments have waited since about 10:55 on 28 December:** $2.60 a day for comments doesn't cover them. The sample alone needs about $3.10 a day by our estimate; how much the most liked ones of new posts need is being counted. The amount is the owner's decision, with that count.
   - **Short posts wait in the same line:** a post of up to 280 characters is read on the comments' route, from the same $2.60 and in the same order as the most liked comments. Longer posts are read within about 7 minutes. How many short posts wait, and since when, is being counted; if it is many, they get a place before the comments.
-  - **Two settings, off by default** (migrations 00080 and 00081, both only add; [runbook](runbooks/analysis.md)): `backpressure.max_waiting_posts` stops new posts only when that many **posts** wait, however many comments do. With `backpressure.hold_old_top` old posts' most liked comments stay set aside while the list is over its limit, and their posts are ranked again once there is room. Suggested: 1,000,000 posts (going on at 900,000), and the second one on. Nothing is deleted by either.
+  - **Two settings, off by default** (migrations 00080 and 00081, both only add; [runbook](runbooks/analysis.md)): `backpressure.max_waiting_posts` stops new posts only when that many **posts** wait, however many comments do. With `backpressure.hold_old_top` old posts' most liked comments stay set aside while the list is over its limit, and their posts are ranked again once there is room. Suggested: 1,000,000 posts (going on at 900,000), and the second one on. Nothing is deleted by either. Merged 08:57 as `16fd9b1` (#228) and sent to the platform, which puts it live this morning with these values.
+- **29 Dec, 09:00 Iraq time: the shorter form is on, and new short posts can go first.**
+  - **`short_holds` has been live since 08:48.** From now on no version older than `dc017a3` may run.
+  - **New short posts before comments** (`batch.posts_first`, off by default; migration 00082, one small index; [runbook](runbooks/analysis.md)): the platform asked to have it ready. It changes the order inside the $2.60 a day, not the amount, and follows the owner's order (every post first). It goes on if the count shows that short posts wait. The comments then get what the posts leave.

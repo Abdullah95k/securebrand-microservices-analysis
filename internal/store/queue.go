@@ -148,7 +148,63 @@ func (s *Store) Claim(ctx context.Context, lane, route string, limit int, lease,
 //
 // With s.NewestFirst, history is claimed in its own order (claimOld), still
 // behind every other entry.
+//
+// With s.PostsFirst, a claim of the comment route starts with the new short
+// posts waiting there (claimPosts), and only what they leave is shared out as
+// above.
 func (s *Store) ClaimShared(ctx context.Context, lane, route string, limit int, lease, recent time.Duration) ([]Claimed, error) {
+	if !s.PostsFirst || route != core.RouteComment {
+		return s.claimShared(ctx, lane, route, limit, lease, recent)
+	}
+	posts, err := s.claimPosts(ctx, lane, route, limit, lease, recent)
+	if err != nil || len(posts) >= limit {
+		return posts, err
+	}
+	more, err := s.claimShared(ctx, lane, route, limit-len(posts), lease, recent)
+	return append(posts, more...), err
+}
+
+// newPostsWaiting are the new posts (priority urgent or normal) of a lane ($1)
+// and route ($2) free to claim. analysis_queue_live_posts_idx holds the new
+// posts alone: its condition stands here as it does there, so it is used.
+const newPostsWaiting = `q.lane = $1 AND q.route = $2 AND q.priority <= 1 AND (q.thread_id IS NULL OR q.thread_id = q.content_id)
+			  AND q.not_before <= now() AND (q.lease_until IS NULL OR q.lease_until < now())`
+
+// claimPosts leases up to limit new posts (priority urgent or normal) of a
+// lane and route, the platforms taking turns: each platform's first, then
+// each one's second, and so on, so one with few leaves the rest to the others.
+// A platform's own go as in ClaimShared: published within recent first, then
+// the longest waiting.
+func (s *Store) claimPosts(ctx context.Context, lane, route string, limit int, lease, recent time.Duration) ([]Claimed, error) {
+	var cutoff time.Time
+	if recent > 0 {
+		cutoff = time.Now().Add(-recent)
+	}
+	cs, err := s.claimRows(ctx, `
+		WITH p AS (
+			SELECT q.content_id, q.route, q.enqueued_at, row_number() OVER (PARTITION BY split_part(q.content_id, ':', 1)
+			       ORDER BY q.priority, q.created_at < $5, q.enqueued_at, q.content_id) AS turn
+			FROM analysis.analysis_queue q WHERE `+newPostsWaiting+`),
+		c AS (
+			SELECT q.content_id, q.route FROM p JOIN analysis.analysis_queue q ON q.content_id = p.content_id AND q.route = p.route
+			WHERE `+newPostsWaiting+`
+			ORDER BY p.turn, p.enqueued_at
+			LIMIT $3 FOR UPDATE OF q SKIP LOCKED),
+		u AS (
+			UPDATE analysis.analysis_queue q SET lease_until = now() + make_interval(secs => $4), attempts = q.attempts + 1
+			FROM c WHERE q.content_id = c.content_id AND q.route = c.route
+			RETURNING q.content_id, q.created_at, q.route, q.lane, q.priority, q.reason, q.attempts, q.enqueued_at, q.last_error)
+		SELECT content_id, created_at, route, lane, priority, reason, attempts, coalesce(last_error, '') FROM u
+		ORDER BY priority, enqueued_at, content_id`,
+		lane, route, limit, lease.Seconds(), cutoff)
+	if err != nil || len(cs) == 0 {
+		return nil, err
+	}
+	return s.loadClaimed(ctx, cs)
+}
+
+// claimShared is ClaimShared without PostsFirst.
+func (s *Store) claimShared(ctx context.Context, lane, route string, limit int, lease, recent time.Duration) ([]Claimed, error) {
 	codes, err := s.queuePlatforms(ctx, lane, route)
 	if err != nil || len(codes) == 0 {
 		return nil, err

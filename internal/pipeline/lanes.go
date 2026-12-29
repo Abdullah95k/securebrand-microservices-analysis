@@ -581,7 +581,7 @@ func (p *Pipeline) sendRound(ctx context.Context, route, prov, model string, cla
 	if err != nil {
 		return false, giveBack(err)
 	}
-	queue := newTurns(groups, spent)
+	queue := newTurns(groups, spent, p.Cfg.Batch.PostsFirst && route == core.RouteComment)
 	for {
 		g, ok := queue.next()
 		if !ok {
