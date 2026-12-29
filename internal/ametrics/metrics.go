@@ -12,6 +12,8 @@ var (
 	CommentsHolding   = metrics.AnalysisCommentsHolding
 	CommentsLeftOut   = metrics.AnalysisCommentsLeftOut
 	IngestPostsPaused = metrics.AnalysisIngestPostsPaused
+	CommentTopsWait   = metrics.AnalysisCommentTopsWait
+	PostsWaiting      = metrics.AnalysisPostsWaiting
 	Analyzed          = metrics.AnalysisAnalyzed
 	ItemsFailed       = metrics.AnalysisItemsFailed
 	Requests          = metrics.AnalysisRequests

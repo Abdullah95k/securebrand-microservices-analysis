@@ -976,6 +976,15 @@ type AnalysisBackpressure struct {
 	// MaxQueuePosts all of the sample; comments always read (brand, hot,
 	// urgent) are queued as ever (the master, 25 Dec 2026).
 	HoldComments bool `koanf:"hold_comments"`
+	// MaxWaitingPosts and ResumeWaitingPosts: posts wait in Kafka by the
+	// number of posts that wait here, however many comments do (0 = by
+	// MaxQueuePosts, which then holds back comments only). Needs HoldComments.
+	MaxWaitingPosts    int64 `koanf:"max_waiting_posts"`
+	ResumeWaitingPosts int64 `koanf:"resume_waiting_posts"`
+	// HoldOldTop: from MaxQueue on, a comment that is history and would be
+	// read only as one of its post's top ones stays held too; its post is
+	// ranked again once there is room. Needs HoldComments.
+	HoldOldTop bool `koanf:"hold_old_top"`
 }
 
 // AnalysisRateLimit shares the providers' rps limits through valkey.
@@ -1474,6 +1483,13 @@ func (a *Analysis) Validate() error {
 	}
 	if a.Backpressure.HoldComments && a.Comments.AlwaysTop <= 0 {
 		errs = append(errs, errors.New("analysis.backpressure.hold_comments needs analysis.comments.always_top above 0 (without it no comment is held)"))
+	}
+	if b := a.Backpressure; b.MaxWaitingPosts < 0 || b.MaxWaitingPosts > 0 && (!b.HoldComments || b.MaxQueuePosts <= 0 ||
+		b.ResumeWaitingPosts < 0 || b.ResumeWaitingPosts >= b.MaxWaitingPosts) {
+		errs = append(errs, errors.New("analysis.backpressure: max_waiting_posts must be 0 (off) or above resume_waiting_posts, and needs hold_comments and max_queue_posts"))
+	}
+	if a.Backpressure.HoldOldTop && !a.Backpressure.HoldComments {
+		errs = append(errs, errors.New("analysis.backpressure.hold_old_top needs hold_comments"))
 	}
 	if a.Budget.DailyUSD < 0 {
 		errs = append(errs, errors.New("analysis.budget.daily_usd must be >= 0"))

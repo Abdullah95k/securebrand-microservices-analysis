@@ -1006,6 +1006,43 @@ func TestCommentRanks(t *testing.T) {
 	}
 }
 
+// The limit that counts posts only, and old posts' top comments waiting for
+// room: both off by default, and only with comments that never wait in Kafka.
+func TestBackpressureParts(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := c.Analysis.Backpressure
+	if base.MaxWaitingPosts != 0 || base.ResumeWaitingPosts != 0 || base.HoldOldTop {
+		t.Fatalf("not off by default: %+v", base)
+	}
+	for _, x := range []struct {
+		hold         bool
+		posts        int64
+		max, resume  int64
+		oldTop, fine bool
+	}{
+		{true, base.MaxQueuePosts, 500_000, 450_000, true, true},
+		{true, base.MaxQueuePosts, 500_000, 0, false, true},
+		{false, base.MaxQueuePosts, 0, 0, false, true},
+		{false, base.MaxQueuePosts, 500_000, 450_000, false, false},
+		{false, base.MaxQueuePosts, 0, 0, true, false},
+		{true, 0, 500_000, 450_000, false, false},
+		{true, base.MaxQueuePosts, 500_000, 500_000, false, false},
+		{true, base.MaxQueuePosts, 500_000, -1, false, false},
+		{true, base.MaxQueuePosts, -1, 0, false, false},
+	} {
+		cc := *c
+		cc.Analysis.Comments.AlwaysTop = 50
+		bp := &cc.Analysis.Backpressure
+		bp.HoldComments, bp.MaxQueuePosts, bp.MaxWaitingPosts, bp.ResumeWaitingPosts, bp.HoldOldTop = x.hold, x.posts, x.max, x.resume, x.oldTop
+		if err := cc.Validate(); (err == nil) != x.fine {
+			t.Errorf("%+v: %v", x, err)
+		}
+	}
+}
+
 // analysis.comments.pieces: off by default; on, it needs the comments held
 // (always_top) and their short records.
 func TestReadBack(t *testing.T) {

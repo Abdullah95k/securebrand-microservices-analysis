@@ -91,6 +91,9 @@ type PlatformReport struct {
 	// LeftOut are the comments of the sample held unread now because the
 	// queue was full, by platform (CommentsLeftOut).
 	LeftOut map[string]int64
+	// TopsWait are the old posts whose top comments wait for room in the
+	// queue (PostsLater).
+	TopsWait int64
 	// The queue now by route and tries (QueueTriesNow).
 	Tries []QueueTries
 	// Today's spend by route as the budget counts it (SpendByRoute from

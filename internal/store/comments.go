@@ -190,13 +190,15 @@ type RankRun struct {
 	// already whose results went out again with that reason (Resent);
 	// comments among the top that aren't here and weren't read, put on the
 	// list to be fetched (Fetch, with Store.HoldsGo); rows below the posts'
-	// best that went (Trimmed, with Store.RankKeep).
+	// best that went (Trimmed, with Store.RankKeep); held comments among the
+	// top that stay unread for now, by platform (Waits, with Store.OldTopsWait).
 	Posts   int
 	Read    map[string]map[string]int
 	Raised  int
 	Resent  int
 	Fetch   int
 	Trimmed int64
+	Waits   map[string]int
 }
 
 // RankComments ranks the comments of up to posts posts on the work list:
@@ -216,8 +218,10 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 	var ids []string
 	var held []*core.Item
 	var raise, away []string
+	postOf := map[string]string{}
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		ids, held, raise, away = nil, nil, nil, nil
+		clear(postOf)
 		if err := holdsByIndex(ctx, tx); err != nil {
 			return err
 		}
@@ -231,7 +235,7 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 		if err != nil || len(ids) == 0 {
 			return err
 		}
-		rows, err = tx.Query(ctx, `SELECT r.content_id, `+heldItem+`, i.content_id IS NOT NULL, h.content_id IS NOT NULL
+		rows, err = tx.Query(ctx, `SELECT p.post_id, r.content_id, `+heldItem+`, i.content_id IS NOT NULL, h.content_id IS NOT NULL
 			FROM unnest($1::text[]) AS p(post_id)
 			CROSS JOIN LATERAL (
 				-- A deleted comment, held or stored, takes no place.
@@ -248,10 +252,10 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var id string
+			var post, id string
 			var rec []byte
 			var stored, here bool
-			if err := rows.Scan(&id, &rec, &stored, &here); err != nil {
+			if err := rows.Scan(&post, &id, &rec, &stored, &here); err != nil {
 				return err
 			}
 			if stored {
@@ -268,6 +272,7 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 			}
 			it.ReadAs = core.ReadTop
 			held = append(held, it)
+			postOf[it.ContentID] = post
 		}
 		if err := rows.Err(); err != nil {
 			return err
@@ -322,6 +327,9 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 		}
 		return err
 	}
+	if held, run.Waits, err = s.setTopsAside(ctx, held, func(it *core.Item) string { return postOf[it.ContentID] }, plan); err != nil {
+		return run, again(err)
+	}
 	for _, group := range groupByPlatform(held) {
 		st, err := s.Ingest(ctx, group, plan)
 		if err != nil {
@@ -337,6 +345,58 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 		}
 	}
 	return run, nil
+}
+
+// setTopsAside splits off the old ones (history) of these top comments while
+// the queue has no room for them (OldTopsWait): they stay as they are, unread,
+// and their posts go on a list of their own (analysis.comment_rank_later)
+// until RankLater brings them back. One read for another reason too, a brand
+// or a hot account, doesn't wait. rest are the others, and waits counts those
+// that wait, by platform.
+func (s *Store) setTopsAside(ctx context.Context, items []*core.Item, post func(*core.Item) string, plan Planner) (rest []*core.Item, waits map[string]int, err error) {
+	if s.OldTopsWait == nil || len(items) == 0 || !s.OldTopsWait(ctx) {
+		return items, nil, nil
+	}
+	waits = map[string]int{}
+	var posts []string
+	for _, it := range items {
+		if pl := plan(it); pl.Priority != core.PriorityHistory || pl.Read != "" {
+			rest = append(rest, it)
+			continue
+		}
+		waits[it.Platform]++
+		posts = append(posts, post(it))
+	}
+	if len(posts) == 0 {
+		return rest, waits, nil
+	}
+	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.comment_rank_later (post_id)
+		SELECT DISTINCT p FROM unnest($1::text[]) p ORDER BY p ON CONFLICT (post_id) DO NOTHING`, posts); err != nil {
+		return nil, nil, fmt.Errorf("posts whose top comments wait: %w", err)
+	}
+	return rest, waits, nil
+}
+
+// PostsLater counts the posts whose top comments wait for room.
+func (s *Store) PostsLater(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.comment_rank_later`).Scan(&n)
+	return n, err
+}
+
+// RankLater puts up to n of the posts whose top comments wait for room back
+// on the ranking job's list, the longest there first.
+func (s *Store) RankLater(ctx context.Context, n int) (int64, error) {
+	tag, err := s.DB.Exec(ctx, `WITH l AS (
+			SELECT post_id FROM analysis.comment_rank_later ORDER BY since LIMIT $1 FOR UPDATE SKIP LOCKED),
+		d AS (DELETE FROM analysis.comment_rank_later r USING l WHERE r.post_id = l.post_id RETURNING r.post_id)
+		INSERT INTO analysis.comment_rank_todo (post_id) SELECT post_id FROM d
+		-- One that is on it already is ranked anyway; written, so it counts.
+		ON CONFLICT (post_id) DO UPDATE SET since = comment_rank_todo.since`, n)
+	if err != nil {
+		return 0, fmt.Errorf("posts whose top comments wait: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }
 
 // resendAtOnce is how many top comments resendAsTop looks at in one

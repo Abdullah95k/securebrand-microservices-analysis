@@ -45,9 +45,12 @@ type Consumer struct {
 	postGate    *Gate
 	posts       []string
 	postsPaused bool
-	// hold: comments aren't paused; paused and postsPaused then say which
-	// ones of the sample are held unread (planned).
-	hold bool
+	// hold: comments aren't paused; paused (the old ones) and sampleHeld (all)
+	// then say which ones of the sample are held unread (planned). sampleHeld
+	// is sampleGate's answer, or postsPaused without one.
+	hold       bool
+	sampleGate *Gate
+	sampleHeld bool
 	// location, when set (analysis.location.enabled), reads every item's
 	// author's display name for where they are from (D-101).
 	location *location.Lists
@@ -74,8 +77,11 @@ type Config struct {
 	PostGate *Gate
 	// HoldComments: while Gate is full the comment topics go on, and old
 	// comments of the sample are held unread; while PostGate is, all of the
-	// sample (analysis.backpressure.hold_comments).
+	// sample (analysis.backpressure.hold_comments). SampleGate, when set,
+	// decides that last part in PostGate's place, which then counts posts
+	// only (max_waiting_posts).
 	HoldComments bool
+	SampleGate   *Gate
 	// Location, when set, reads every item's author's display name for
 	// where they are from (analysis.location, D-101), before the sample.
 	Location *location.Lists
@@ -133,7 +139,7 @@ func New(cfg Config) (*Consumer, error) {
 	}
 	return &Consumer{cl: cl, prefix: cfg.Kafka.TopicPrefix, dec: cfg.Decoder, store: cfg.Store, plan: cfg.Plan,
 		consumer: cfg.Consumer, media: cfg.Media, maxBatch: cfg.MaxBatch, linger: cfg.Linger,
-		gate: cfg.Gate, content: content, postGate: cfg.PostGate, posts: posts, hold: cfg.HoldComments, location: cfg.Location, past: cfg.Past}, nil
+		gate: cfg.Gate, content: content, postGate: cfg.PostGate, posts: posts, hold: cfg.HoldComments, sampleGate: cfg.SampleGate, location: cfg.Location, past: cfg.Past}, nil
 }
 
 // Run consumes until ctx ends.
@@ -196,6 +202,14 @@ func (c *Consumer) Run(ctx context.Context) error {
 // keep flowing too, and those with no room are held unread (planned).
 func (c *Consumer) backpressure(ctx context.Context) {
 	c.postBackpressure(ctx)
+	c.sampleHeld = c.postsPaused
+	if c.sampleGate != nil {
+		was := c.sampleGate.full
+		if c.sampleHeld = c.sampleGate.Full(ctx); c.sampleHeld != was {
+			slog.Warn("ingest: the sample's new comments, held unread too while the analysis queue is at its post cap", "held", c.sampleHeld,
+				"max", c.sampleGate.Max, "resume_at", c.sampleGate.Resume)
+		}
+	}
 	if c.gate == nil {
 		return
 	}
@@ -230,7 +244,7 @@ func (c *Consumer) backpressure(ctx context.Context) {
 // wait behind everything anyway, at the post cap nothing of the sample fits.
 func (c *Consumer) planned(it *core.Item) store.Plan {
 	pl := c.plan(it)
-	pl.NoRoom = c.hold && it.Kind != core.KindPost && (c.postsPaused || c.paused && pl.Priority == core.PriorityHistory)
+	pl.NoRoom = c.hold && it.Kind != core.KindPost && (c.sampleHeld || c.paused && pl.Priority == core.PriorityHistory)
 	return pl
 }
 
@@ -248,12 +262,12 @@ func (c *Consumer) postBackpressure(ctx context.Context) {
 	if full {
 		c.cl.PauseFetchTopics(c.posts...)
 		ametrics.IngestPostsPaused.Set(1)
-		slog.Warn("ingest: analysis queue at the post cap; new posts wait in Kafka too", "max", c.postGate.Max, "resume_at", c.postGate.Resume)
+		slog.Warn("ingest: at the post cap; new posts wait in Kafka too", "max", c.postGate.Max, "resume_at", c.postGate.Resume)
 		return
 	}
 	c.cl.ResumeFetchTopics(c.posts...)
 	ametrics.IngestPostsPaused.Set(0)
-	slog.Info("ingest: analysis queue under the post cap again; posts resume")
+	slog.Info("ingest: under the post cap again; posts resume")
 }
 
 // Flush stores one batch: items first, then media jobs, then erasures, so
