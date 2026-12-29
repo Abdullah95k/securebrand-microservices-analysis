@@ -33,6 +33,9 @@ var modelFields = []struct {
 }{
 	{"all a client sees first", func(a, b *core.Result) (bool, bool) { return !WorthReading(a, b), true }},
 	{"mood", equal(func(r *core.Result) string { return r.Sentiment })},
+	{"mood, where neither says mixed", func(a, b *core.Result) (bool, bool) {
+		return a.Sentiment == b.Sentiment, a.Sentiment != core.SentimentMixed && b.Sentiment != core.SentimentMixed
+	}},
 	{"mood: not the opposite", func(a, b *core.Result) (bool, bool) { return !opposite(a.Sentiment, b.Sentiment), true }},
 	{"topics: one in common", func(a, b *core.Result) (bool, bool) { return !apart(topics(a), topics(b)), true }},
 	{"topics: all the same", equal(topics)},
@@ -135,12 +138,23 @@ type Finding struct {
 	Today, Both, Only int
 }
 
+type signal struct {
+	name string
+	of   func(*core.Result) bool
+}
+
+// Moods counts each mood in the pairs, as Findings does the rare signals.
+func Moods(pairs []TrialPair) []Finding {
+	var signals []signal
+	for _, m := range []string{core.SentimentPositive, core.SentimentNegative, core.SentimentNeutral, core.SentimentMixed} {
+		signals = append(signals, signal{m, func(r *core.Result) bool { return r.Sentiment == m }})
+	}
+	return findings(pairs, signals)
+}
+
 // Findings counts the rare signals in the pairs.
 func Findings(pairs []TrialPair) []Finding {
-	signals := []struct {
-		name string
-		of   func(*core.Result) bool
-	}{
+	return findings(pairs, []signal{
 		{"spam", func(r *core.Result) bool { return r.Spam }},
 		{"sarcasm", func(r *core.Result) bool { return r.Sarcasm }},
 		{"toxic", func(r *core.Result) bool { return r.Toxicity == "mild" || r.Toxicity == "severe" }},
@@ -149,7 +163,10 @@ func Findings(pairs []TrialPair) []Finding {
 		{"harassment", func(r *core.Result) bool { return r.Harassment }},
 		{"urgent", func(r *core.Result) bool { return r.Urgent }},
 		{"advertising", func(r *core.Result) bool { return r.AdType != "" }},
-	}
+	})
+}
+
+func findings(pairs []TrialPair, signals []signal) []Finding {
 	out := make([]Finding, len(signals))
 	for i, s := range signals {
 		out[i].Name = s.name

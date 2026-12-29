@@ -210,20 +210,24 @@ func writeModelReport(ctx context.Context, w io.Writer, st *store.Store, run str
 		})
 	}
 	t.end()
-	o.printf("\nwhat is seldom there: how often today's model found it, and of these the other one too, then how often only the other one did\n")
-	t = table(o)
-	t.row(cols, "", mark)
-	found := map[int][]pipeline.Finding{}
-	for _, i := range cols {
-		found[i] = pipeline.Findings(pairs[i])
+	counts := func(title string, count func([]pipeline.TrialPair) []pipeline.Finding) {
+		o.printf("\n%s: how often today's model found it, and of these the other one too, then how often only the other one did\n", title)
+		t := table(o)
+		t.row(cols, "", mark)
+		found := map[int][]pipeline.Finding{}
+		for _, i := range cols {
+			found[i] = count(pairs[i])
+		}
+		for f, x := range found[cols[0]] {
+			t.row(cols, x.Name, func(i int) string {
+				y := found[i][f]
+				return fmt.Sprintf("%d: %d, +%d", y.Today, y.Both, y.Only)
+			})
+		}
+		t.end()
 	}
-	for f, x := range found[cols[0]] {
-		t.row(cols, x.Name, func(i int) string {
-			y := found[i][f]
-			return fmt.Sprintf("%d: %d, +%d", y.Today, y.Both, y.Only)
-		})
-	}
-	t.end()
+	counts("each mood", pipeline.Moods)
+	counts("what is seldom there", pipeline.Findings)
 	return o.err
 }
 

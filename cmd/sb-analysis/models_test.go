@@ -171,6 +171,7 @@ func TestModels(t *testing.T) {
 		// DeepInfra's own figure for the cost; thinking it shows but doesn't count.
 		fmt.Sprintf("%d %d %d %d 0.0 0.0 $%.3f $", 600*groups, 400*groups, 100*groups, 4*groups, 0.01*float64(groups)),
 		"mood 100.0 ± 0.0 0.0 ± 0.0", "intent 100.0 ± 0.0 100.0 ± 0.0", "spam 0: 0, +0",
+		"mood, where neither says mixed 100.0 ± 0.0 0.0 ± 0.0", "mixed 0: 0, +0",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, b.String())
