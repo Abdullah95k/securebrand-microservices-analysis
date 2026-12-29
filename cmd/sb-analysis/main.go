@@ -256,35 +256,42 @@ func runService(args []string) error {
 	return withApp("run", args, fs, func(ctx context.Context, a *app.App) error {
 		cfg := a.Cfg
 		rs := strings.Split(*roles, ",")
-		for _, r := range rs {
-			if strings.TrimSpace(r) == "media" && cfg.Analysis.Media.Enabled {
-				s3, err := s3x.Open(ctx, cfg.S3.Endpoint, cfg.S3.AccessKey, cfg.S3.SecretKey, cfg.S3.Region, cfg.S3.UseSSL)
-				if err != nil {
-					return err
-				}
-				a.S3 = s3
-			}
-		}
-		if err := a.Prepare(ctx, *migrate); err != nil {
-			return err
-		}
-		fns, err := a.Components(trim(rs))
-		if err != nil {
-			return err
-		}
+		// The probes are answered from the first moment: until Prepare and the
+		// roles are done the service is alive, not ready.
 		ops := httpserver.NewOps(cfg.HTTP.OpsAddr)
 		ops.AddCheck("postgres", a.DB.Ping)
-		slog.Info("sb-analysis starting", "roles", rs, "inputs", cfg.Analysis.Inputs)
-		comps := []run.Func{ops.Run}
-		for _, f := range fns {
-			comps = append(comps, f)
-		}
-		defer func() {
-			if a.Producer != nil {
-				a.Producer.Close()
+		started := ops.Starting()
+		return run.Group(ctx, ops.Run, func(ctx context.Context) error {
+			for _, r := range rs {
+				if strings.TrimSpace(r) == "media" && cfg.Analysis.Media.Enabled {
+					s3, err := s3x.Open(ctx, cfg.S3.Endpoint, cfg.S3.AccessKey, cfg.S3.SecretKey, cfg.S3.Region, cfg.S3.UseSSL)
+					if err != nil {
+						return err
+					}
+					a.S3 = s3
+				}
 			}
-		}()
-		return run.Group(ctx, comps...)
+			if err := a.Prepare(ctx, *migrate); err != nil {
+				return err
+			}
+			fns, err := a.Components(ctx, trim(rs))
+			if err != nil {
+				return err
+			}
+			defer func() {
+				if a.Producer != nil {
+					a.Producer.Close()
+				}
+			}()
+			slog.Info("sb-analysis starting", "roles", rs, "inputs", cfg.Analysis.Inputs)
+			// Roles that are switched off give nothing to run: the pod stays.
+			comps := []run.Func{func(ctx context.Context) error { <-ctx.Done(); return nil }}
+			for _, f := range fns {
+				comps = append(comps, f)
+			}
+			started()
+			return run.Group(ctx, comps...)
+		})
 	})
 }
 

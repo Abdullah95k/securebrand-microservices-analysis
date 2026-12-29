@@ -224,7 +224,7 @@ func consume(t *testing.T, ctx context.Context, brokers []string, topic string, 
 // run starts the named components until the returned stop is called.
 func (e *e2e) run(t *testing.T, ctx context.Context, names ...string) func() {
 	t.Helper()
-	fns, err := e.app.Components(names)
+	fns, err := e.app.Components(context.Background(), names)
 	if err != nil {
 		t.Fatal(err)
 	}

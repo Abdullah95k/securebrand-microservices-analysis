@@ -332,8 +332,9 @@ func (a *App) RefreshEntities(ctx context.Context) error {
 	return nil
 }
 
-// Components returns the run functions of the given roles.
-func (a *App) Components(roles []string) ([]func(context.Context) error, error) {
+// Components returns the run functions of the given roles. It may wait for
+// what they need, until ctx ends.
+func (a *App) Components(ctx context.Context, roles []string) ([]func(context.Context) error, error) {
 	var fns []func(context.Context) error
 	cfg := a.Cfg.Analysis
 	for _, r := range roles {
@@ -348,7 +349,7 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 				postGate = &ingest.Gate{Max: bp.MaxQueuePosts, Resume: bp.ResumeQueuePosts, Every: bp.CheckEvery, Depth: depth}
 			}
 			if cfg.Dialect.Enabled {
-				lctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				lctx, cancel := context.WithTimeout(ctx, time.Minute)
 				d, err := loadDialect(lctx, a.Store, cfg.Dialect)
 				cancel()
 				if err != nil {
@@ -482,7 +483,7 @@ func (a *App) Components(roles []string) ([]func(context.Context) error, error) 
 			if cfg.Faces.Enabled {
 				// Faces (REQ-028): set up before the worker starts, so
 				// nothing changes under it.
-				if crops := a.faceCrops(cfg.Faces); crops != nil {
+				if crops := a.faceCrops(ctx, cfg.Faces); crops != nil {
 					w.Faces, w.Crops = faces.New(cfg.Faces), crops
 					fns = append(fns, func(ctx context.Context) error {
 						// Crops an erasure (apply mode) queued.
@@ -853,9 +854,7 @@ func sharedLimiters(cfg *config.Config) (registry.LimiterFunc, error) {
 // (analysis.faces.bucket) and analysis.faces in Postgres. Without either it
 // says why and returns nil: the media worker runs without faces, and the
 // pod's other roles go on (a restart tries again).
-func (a *App) faceCrops(fc config.AnalysisFaces) media.Crops {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
+func (a *App) faceCrops(ctx context.Context, fc config.AnalysisFaces) media.Crops {
 	crops := a.Crops
 	if crops == nil {
 		if fc.Bucket == "" {
@@ -867,7 +866,9 @@ func (a *App) faceCrops(fc config.AnalysisFaces) media.Crops {
 			slog.Error("analysis: faces off, no S3 client")
 			return nil
 		}
-		ok, err := a.S3.BucketExists(ctx, fc.Bucket)
+		bctx, cancel := context.WithTimeout(ctx, time.Minute)
+		ok, err := a.S3.BucketExists(bctx, fc.Bucket)
+		cancel()
 		if err != nil || !ok {
 			slog.Error("analysis: faces off, the crops' bucket isn't there or can't be read", "bucket", fc.Bucket, "err", err)
 			return nil

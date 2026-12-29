@@ -87,3 +87,25 @@ func TestLivenessNeedsNoDatabase(t *testing.T) {
 		t.Fatalf("healthz %d, want 200", rec.Code)
 	}
 }
+
+// TestStarting: alive and not ready until the start is done, then ready at
+// once, with no check asked before.
+func TestStarting(t *testing.T) {
+	o := NewOps(":0")
+	pings := 0
+	o.AddCheck("postgres", func(context.Context) error { pings++; return nil })
+	started := o.Starting()
+	h := o.Handler()
+	get := func(path string) int {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec.Code
+	}
+	if live, ready := get("/healthz"), get("/readyz"); live != http.StatusOK || ready != http.StatusServiceUnavailable || pings != 0 {
+		t.Fatalf("starting: healthz %d, readyz %d, %d pings; want 200, 503 and none", live, ready, pings)
+	}
+	started()
+	if live, ready := get("/healthz"), get("/readyz"); live != http.StatusOK || ready != http.StatusOK {
+		t.Fatalf("started: healthz %d, readyz %d, want 200 and 200", live, ready)
+	}
+}

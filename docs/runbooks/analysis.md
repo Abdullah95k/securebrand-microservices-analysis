@@ -28,6 +28,10 @@ The Helm chart (`deploy/helm/sb-analysis`) runs `analysis` (all roles but media)
   - a pod's start waits about two minutes, then fails and the pod restarts;
   - the migrate hook waits up to 30 minutes, then fails: a failed hook blocks the deployment. Each migration is its own transaction, so a migration cut off by a full pool runs again;
   - any other error stops at once.
+- **A start waits for no table that is in use, and holds nobody up** (since 29 Dec). A change of a table waits for everybody who reads it, and all who come later wait behind it. The nightly copy (`pg_dump`) reads every table for about half an hour: on 29 Dec a restart of the media reader fell into it, and reading stood still for 17 minutes.
+  - what a start needs is looked up first; it changes only what is missing, which is nothing on an ordinary restart. A new month's tables are made beside the others and don't wait for readers;
+  - a change that is needed gives up its place after 3 seconds and tries again every 10, for up to 45 minutes: `a table is in use; the change waits and holds nobody up` in the log, with the change's name. The migrations do the same, each file on its own. The ones marked `NO TRANSACTION` build their indexes beside the work and hold nobody up;
+  - `/healthz` answers from the first moment, so a start that waits isn't ended by the liveness probe. `/readyz` says `still starting` until it is through.
 - **It touches the database as little as it can while idle** (the master, 7 Nov: idle polls kept the shared database's connections busy):
   - an empty queue is polled by one worker for all of them, and less often each time it is still empty: the real-time lane from `realtime.poll` (1 s) up to `realtime.idle_poll` (15 s), the media queue from `media.poll` (2 s) up to `media.idle_poll` (30 s), and the outbox from 0.5 s up to 10 s. Work found sets the wait back and wakes every worker;
   - a real-time item is claimed within `idle_poll` after its 20 s `wait`, so still within about a minute;
@@ -288,7 +292,7 @@ A comment stored before (or by an older version) keeps its stored reason, or non
 
 ## A shorter ranking
 
-`analysis.comments.ranks.keep` (0, off by default; since 27 Dec; [design](../design/comments-kept.md)): `analysis.comment_ranks` keeps the counts of each post's best comments only, planned are 100. It must be at least `always_top`. It needs nothing else: no ClickHouse login and none of the switches above.
+`analysis.comments.ranks.keep` (0, off by default; since 27 Dec; [design](../design/comments-kept.md)): `analysis.comment_ranks` keeps the counts of each post's best comments only, planned are 100. It must be at least `always_top`. It needs no ClickHouse login and none of the switches above. **It stays off until the owner has said yes to it:** the owner's yes of 27 December names the comments, their readings and the old list, not these counts, and nothing is looked up in ClickHouse before a row goes.
 
 - **What gets a row:** a comment whose score is at least `top_min_score` and that is among its post's best `keep`. About 70 % have no like or reply and get none. Any other can't be read as a top one.
 - **What goes:** the ranking takes out what fell below the best `keep` of the posts whose counts changed. Once a day the rollup role goes over all posts (1,000 at a time, half of the time waiting, so that the others get their turn) and does the same there. With `days` (35; 0 = never) it also takes out a post none of whose comments was counted for so long. A deleted comment's mark (score -1) stays.
@@ -538,6 +542,8 @@ Turning a server on in `modelServers` also restarts them, because it becomes a p
 - **Which model wrote a transcript:** `transcript_source` holds the model's full name (`ggml-org/cohere-transcribe-2.0-nano-GGUF`, for example), in the stored result and on `analysis.media.v1`. `analysis.provider_requests` has the server's name too.
 - **Old transcripts stay as they are.** Only videos analysed after the switch use the new model.
 - **A server that is off can't be named:** the chart refuses to render, so a half-made change never reaches the workers.
+- **Memory:** llama.cpp keeps earlier requests to reuse them, up to 8 GiB unless told otherwise. That does nothing for speech, and it got the server killed for its memory once (28 Dec, 21:27). `env: {LLAMA_ARG_CACHE_RAM: "0"}` turns it off, in the chart's values for both models since 29 Dec.
+- **After its first day** (28 Dec, 00:05, to 29 Dec, the platform's count): no errors; 51 of 2,973 pieces (1.7 %) stopped at the text limit, and 101 of 1,379 videos (7.3 %) had a transcript cut short.
 - **Both models are Arabic here:** `stt_language: ar` is sent as for Whisper; empty lets the model tell the language itself.
 - **On a graphics card later:** `device: cuda` with llama.cpp's CUDA image, or vLLM, in the same entry. The switch doesn't change.
 

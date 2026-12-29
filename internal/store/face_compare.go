@@ -16,7 +16,7 @@ import (
 // ensureFaceCompare makes the test's tables. They are made by the command
 // alone, so a database where it never ran has none.
 func (s *Store) ensureFaceCompare(ctx context.Context) error {
-	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+	return s.change(ctx, "face comparison", func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('analysis.face_compare'))`); err != nil {
 			return err
 		}
