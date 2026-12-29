@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 29 December 2026, 14:25 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 29 December 2026, 15:30 (Iraq time).*
 
 ## Where it stands
 
@@ -1616,3 +1616,19 @@
   - **Names:** both give 30 % more than today's model. Most of the extra ones are on our list, which each request hints at.
   - So the second round's instructions get one sentence each: look for a second topic, and don't list a name only because of a hint. Production's stay as they are.
   - **Good enough, one mark more:** at most 1,700 topics in all (today's model: 1,465), so that nobody passes by naming many.
+- **29 Dec, 14:37 Iraq time: the two sentences for the second round are merged** (#236, `cdd74ce`, no migration).
+- **29 Dec, 15:08 Iraq time: the second round is through, and neither model passes** (by the platform, $0.97; all runs $3.39 of $15).
+
+  | Mark, fixed beforehand | Qwen3.8 27B | Gemma 4 26B | Today's model again |
+  |---|---|---|---|
+  | Advertising: at least 72 of 116, at most 50 extra | 71, 21 extra | 32, 4 extra | 96, 33 extra |
+  | Spam: at least 39 of 79, at most 20 extra | 12, 4 extra | 3, 2 extra | 52, 12 extra |
+  | At least one topic in common: 75 % | 68 % | 58 % | 80 % |
+  | At most 1,700 topics in all | 1,171 | 946 | 1,459 |
+
+  - **The one missing advertising text doesn't decide it:** 14 of Qwen3.8's 166 requests were cut short. With everything in them found, spam would still be at 17 of 79 at most.
+  - **What helped:** asking for each label on its own found more advertising (56 to 71 and 17 to 32) and harassment (1 to 12 and 0 to 9 of 19), but not spam. The two sentences changed neither topics nor names.
+  - **So:** the texts stay with today's model, no server is ordered for them, and the 300 pictures aren't read. Production was never changed.
+  - **What it doesn't say:** it measures how closely a model agrees with today's, not who is right. On the mood, against people, the open models were as good or slightly better (11:33).
+  - **Look again** when a clearly newer open model is out, or when many times more comments are read. The command stays (`sb-analysis models ask`; $0.20 to $0.80 for each model and run).
+  - **The $27 for old posts** waited only for this. It goes back to the owner through the platform.
