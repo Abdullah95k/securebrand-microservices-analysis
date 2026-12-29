@@ -254,7 +254,7 @@ faces:
 # replaces the default whole (maps and lists aren't merged).
 modelServers: {}
 # The speech model for videos without captions: the name of a server under
-# modelServers, which then gets the videos' sound, one at a time, in place of
+# modelServers, which then gets the videos' sound, one at a time each, in place of
 # Whisper. Empty: back to config.analysis.media.video.stt_provider. The
 # whisper servers aren't touched, so either way back is this one value.
 speechServer: ""
@@ -281,6 +281,11 @@ modelServerDefaults:
   env: {}
   # Whether the server speaks OpenAI's API and becomes a provider.
   provider: true
+  # The same server more than once, each with a volume of its own (it
+  # downloads the model once more). For the speech server (speechServer): the
+  # workers give each one video's sound at a time. The first keeps its name,
+  # so a second one leaves it running.
+  replicas: 1
   # Used only for the servers speechServer and speechCompare name: the longest
   # sound, in seconds, the model takes at a time. The workers then cut a
   # video's sound into such pieces (analysis.media.video.stt_split_seconds).

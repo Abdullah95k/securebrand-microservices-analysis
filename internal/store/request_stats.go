@@ -35,7 +35,9 @@ type Resends struct {
 }
 
 // RequestCounts counts provider requests since t by route and lane, and the
-// items sent more than once by route. Read-only.
+// items sent more than once by route. A video's speech-to-text on a server of
+// our own (Resends) isn't among them: until 30 Dec it was, and halved what a
+// video seemed to take and cost. Read-only.
 func (s *Store) RequestCounts(ctx context.Context, since time.Time) ([]RequestStats, map[string]Resends, error) {
 	rows, err := s.DB.Query(ctx, `SELECT route, lane, count(*),
 			count(*) FILTER (WHERE status = 'done'), count(*) FILTER (WHERE status = 'failed'),
@@ -46,7 +48,9 @@ func (s *Store) RequestCounts(ctx context.Context, since time.Time) ([]RequestSt
 			coalesce(sum(cache_write_tokens) FILTER (WHERE status = 'done'), 0),
 			coalesce(sum(output_tokens) FILTER (WHERE status = 'done'), 0),
 			coalesce(sum(cost_usd) FILTER (WHERE status = 'done'), 0)::float8
-		FROM analysis.provider_requests WHERE created_at >= $1 GROUP BY 1, 2`, since)
+		FROM analysis.provider_requests WHERE created_at >= $1
+			AND NOT (route = 'video' AND status = 'done' AND coalesce(input_tokens, 0) = 0 AND coalesce(output_tokens, 0) = 0 AND coalesce(cost_usd, 0) = 0)
+		GROUP BY 1, 2`, since)
 	if err != nil {
 		return nil, nil, err
 	}

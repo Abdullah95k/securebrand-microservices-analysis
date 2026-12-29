@@ -52,6 +52,15 @@ the one before it whole (maps and lists aren't merged). */}}
 {{- if not (and $model.id (regexMatch "^[0-9a-f]{40}$" (toString $model.revision))) }}
 {{- fail (printf "%s.model needs its id and its revision, a commit of 40 characters" $at) }}
 {{- end }}
+{{- $n := int $s.replicas }}
+{{- if or (lt $n 1) (gt $n 8) }}
+{{- fail (printf "%s.replicas must be 1 to 8" $at) }}
+{{- end }}
+{{- range $i := until $n }}
+{{- $nth := ternary $key (printf "%s-%d" $key $i) (eq $i 0) }}
+{{- if and (gt $i 0) (hasKey $root.Values.modelServers $nth) }}
+{{- fail (printf "%s.replicas: %q is the name of another server" $at $nth) }}
+{{- end }}
 {{- if $cuda }}
 {{- /* Servers sharing a card see all of its memory, so each states its part. */}}
 {{- if or (le (float64 $s.gpuMemoryShare) 0.0) (gt (float64 $s.gpuMemoryShare) 1.0) }}
@@ -59,11 +68,12 @@ the one before it whole (maps and lists aren't merged). */}}
 {{- end }}
 {{- $share = addf $share (float64 $s.gpuMemoryShare) }}
 {{- end }}
-{{- $name := printf "%s-model-%s" (include "sba.fullname" $root) $key }}
+{{- $name := printf "%s-model-%s" (include "sba.fullname" $root) $nth }}
 {{- if gt (len $name) 63 }}
 {{- fail (printf "%s: %q is longer than the 63 characters a Service name may have" $at $name) }}
 {{- end }}
-{{- $on = append $on (dict "s" $s "cuda" $cuda "name" $name "component" (printf "model-%s" $key)) }}
+{{- $on = append $on (dict "s" $s "cuda" $cuda "name" $name "component" (printf "model-%s" $nth)) }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- if gt (round $share 3) (float64 $defaults.cuda.cards) }}

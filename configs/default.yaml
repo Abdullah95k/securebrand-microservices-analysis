@@ -768,6 +768,10 @@ analysis:
     # as much as real time: see the cost by lane in `sb-analysis stats`.
     batch:
       enabled: false
+      # A newer picture too, once its post is this old (an account's own: once
+      # it has waited this long). News keeps its answer in seconds, the rest
+      # costs half. 0 = old posts' pictures only.
+      after: 0s
       max_requests: 500
       max_bytes: 67108864  # 64 MiB: about 250 pictures at image_max_side 1024
       max_wait: 5m
@@ -860,6 +864,10 @@ analysis:
         per_account: 2     # videos of one account at most; more fill the test sooner and say less
         timeout: 20m       # the most one video may take
       stt_concurrency: 1   # transcriptions at once (per media process)
+      # Videos made ready beside those (fetched, frames and faces taken), each
+      # holding a worker, so that a speech server never waits for the next
+      # one's sound. With few workers, leave some for pictures.
+      stt_ahead: 0
       # A video that finds no speech-to-text slot this near its deadline is
       # analysed from its frames alone (transcript_source "none") instead of
       # expiring (0 = it always waits for a slot).

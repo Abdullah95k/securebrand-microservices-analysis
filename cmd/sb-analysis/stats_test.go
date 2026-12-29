@@ -114,6 +114,11 @@ func TestStatsRequestsAndUrgentSetup(t *testing.T) {
 			(gen_random_uuid(), 'comment', 'batch', 'anthropic', 'claude-haiku-5-5', 1, '{c9}', 'failed', NULL, NULL, NULL, NULL, NULL),
 			(gen_random_uuid(), 'comment', 'batch', 'anthropic', 'claude-haiku-5-5', 2, '{c7,c8}', 'submitted', NULL, NULL, NULL, NULL, NULL),
 			(gen_random_uuid(), 'post', 'realtime', 'anthropic', 'claude-haiku-5-5', 1, '{p1}', 'done', 900, 300, 6000, 0, 0.0004)`,
+		// A video, and its speech on our own server, which is no request to pay.
+		`INSERT INTO analysis.provider_requests (request_id, route, lane, provider, model, items, content_ids, status,
+			input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd) VALUES
+			(gen_random_uuid(), 'video', 'realtime', 'cohere', 'speech', 1, '{media:v1}', 'done', 0, 0, 0, 0, 0),
+			(gen_random_uuid(), 'video', 'realtime', 'anthropic', 'claude-haiku-5-5', 1, '{media:v1}', 'done', 1100, 300, 28000, 0, 0.0007)`,
 		// Two checks of found keywords: other terms, the same numbers.
 		`INSERT INTO analysis.provider_requests (request_id, route, lane, provider, model, items, content_ids, status, input_tokens, output_tokens, cost_usd)
 			SELECT gen_random_uuid(), 'keywords', 'realtime', 'anthropic', 'claude-haiku-5-5', 2, '{discover:1,discover:2}', 'done', 900, 300, 0 FROM generate_series(1, 2)`,
@@ -192,6 +197,8 @@ func TestStatsRequestsAndUrgentSetup(t *testing.T) {
 	for _, want := range []string{
 		"requests, comment route, batch lane: 6 sent (3 done, 2 failed, 1 in flight), 10 items, 1.67 items a request, 3 with one item (50%)",
 		"  per done request: 333 input, 7000 cache read, 2333 cache write, 250 output tokens; $0.00 in all, $0.080 per 1,000 items",
+		"requests, video route, realtime lane: 1 sent (1 done, 0 failed, 0 in flight), 1 items, 1.00 items a request, 1 with one item (100%)",
+		"  per done request: 1100 input, 28000 cache read, 0 cache write, 300 output tokens; $0.00 in all, $0.700 per 1,000 items",
 		"requests, post route, realtime lane: 1 sent (1 done, 0 failed, 0 in flight), 1 items, 1.00 items a request, 1 with one item (100%)",
 		"  failed because (no answer, nothing paid): batch request errored: Overloaded (#) 1, never sent: the process stopped 1",
 		"re-sent, comment route: 1 items sent more than once (1 extra sends)",

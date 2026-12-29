@@ -86,8 +86,10 @@ type Worker struct {
 	kinds   map[string]bool
 	once    sync.Once
 	// stt holds a slot per transcription allowed at once
-	// (analysis.media.video.stt_concurrency).
+	// (analysis.media.video.stt_concurrency), sttVideos one per video on its
+	// way through it: those and stt_ahead more, made ready meanwhile.
 	stt       chan struct{}
+	sttVideos chan struct{}
 	sttOnce   sync.Once
 	kurdishBy kurdishAccounts
 	// claims counts this process's claims, for deadline_share's turns.
@@ -290,11 +292,38 @@ func (w *Worker) commentShare() float64 {
 	return 1
 }
 
-// sttSlot takes a transcription slot, waiting at most stt_wait. The
-// returned func gives it back.
+// sttSlot takes a place for a video that needs a transcription, waiting at
+// most stt_wait. The returned func gives it back, once: when its sound has
+// been heard, not when all of the video is done (before 30 Dec it was held
+// through the paid call too, so with one speech server the videos went one
+// after the other).
 func (w *Worker) sttSlot(ctx context.Context) (func(), error) {
 	w.sttInit()
 	t := time.NewTimer(w.Cfg.Video.STTWait)
+	defer t.Stop()
+	select {
+	case w.sttVideos <- struct{}{}:
+		return sync.OnceFunc(func() { <-w.sttVideos }), nil
+	case <-t.C:
+		return nil, errSTTBusy
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (w *Worker) sttInit() {
+	w.sttOnce.Do(func() {
+		n := max(w.Cfg.Video.STTConcurrency, 1)
+		w.stt, w.sttVideos = make(chan struct{}, n), make(chan struct{}, n+max(w.Cfg.Video.STTAhead, 0))
+	})
+}
+
+// sttTurn waits until a speech-to-text server is free for a video that has
+// its place (sttSlot): the few before it are heard first. After a third of
+// the lease it goes back to the queue, long before another worker takes it.
+func (w *Worker) sttTurn(ctx context.Context) (func(), error) {
+	w.sttInit()
+	t := time.NewTimer(max(w.Cfg.Lease/3, w.Cfg.Video.STTWait))
 	defer t.Stop()
 	select {
 	case w.stt <- struct{}{}:
@@ -306,11 +335,7 @@ func (w *Worker) sttSlot(ctx context.Context) (func(), error) {
 	}
 }
 
-func (w *Worker) sttInit() {
-	w.sttOnce.Do(func() { w.stt = make(chan struct{}, max(w.Cfg.Video.STTConcurrency, 1)) })
-}
-
-// sttFull reports whether every speech-to-text slot is taken: the next
+// sttFull reports whether every place of sttSlot is taken: the next
 // claim then takes images only (on 12-13 Nov, with videos first by
 // deadline, the other workers kept claiming videos, waiting for the slot
 // and putting them back, and images barely got through).
@@ -319,7 +344,7 @@ func (w *Worker) sttFull() bool {
 		return false
 	}
 	w.sttInit()
-	return len(w.stt) >= cap(w.stt)
+	return len(w.sttVideos) >= cap(w.sttVideos)
 }
 
 // policySkip is the reason a job is acknowledged without analysis, or ""
@@ -808,7 +833,9 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 	}
 	// A video without the platform's captions needs speech-to-text: it
 	// takes a slot before the file is fetched, so a busy server sends it
-	// back to the queue before any work is done.
+	// back to the queue before any work is done. It gives it back once its
+	// sound is heard, or turns out to have none.
+	heardAll := func() {}
 	// Near its deadline with no slot, it goes ahead from its frames alone.
 	framesOnly, kurdish := false, ""
 	if j.IsVideo() && owner.Captions == "" && w.Cfg.Video.STTProvider != "" {
@@ -819,7 +846,8 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 		release, err := w.sttSlot(ctx)
 		switch {
 		case err == nil:
-			defer release()
+			heardAll = release
+			defer heardAll()
 		case errors.Is(err, errSTTBusy) && w.nearDeadline(j):
 			framesOnly = true
 		default:
@@ -925,8 +953,19 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 		noSpeech = true
 	}
 	speechCost := 0.0
+	turnOver := func() {}
 	if stt != nil {
 		speechCost = minutes * w.P.Pricing.Price(sttModel).PerMinute
+		// Its turn at a server, before the budget is asked: that may have
+		// been spent while it waited.
+		done, err := w.sttTurn(ctx)
+		if err != nil {
+			return nil, provider.Request{}, err
+		}
+		turnOver = sync.OnceFunc(done)
+		defer turnOver()
+	} else {
+		heardAll()
 	}
 	system, schema := w.prompts()
 	spoken := int(minutes * 900) // characters a transcript of this audio will add
@@ -955,6 +994,8 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 		} else {
 			text, err = stt.Transcribe(ctx, audio, "audio.mp3", w.Cfg.Video.STTLanguage)
 		}
+		turnOver()
+		heardAll()
 		if err != nil {
 			pieces = nil // no transcript, or none yet
 		}
