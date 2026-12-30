@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 30 December 2026, 03:05 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 30 December 2026, 03:16 (Iraq time).*
 
 ## Where it stands
 
@@ -1662,3 +1662,8 @@
   - **On free and made-up pictures:** 82 % of the logos found with 2 wrong places a picture. A logo shown once is recognised in 63 % of its pictures, with 1 wrong name in 160. Half of the groups of unknown "logos" are no logos.
   - **Next: at most 500 of our own pictures** (the platform's limits: 2 processors, 3 GB, lowest priority, not from 03:30 to 09:00), then a page for a person, about 30 minutes. `sb-analysis logos`, Job `logoTrial`, migration 00085 (two tables of the test's own).
   - The contract's fields wait for that test.
+- **30 Dec, 03:13 Iraq time: the logo finder's test is merged** (#240, `99d9484`), off. In CI the finished image looked at its test picture in 9.1 s and made 8 fingerprints in 1.3 s, with 2 processors. Next: the platform builds the image and starts the Job; then a person marks at most 100 pictures (30 minutes).
+- **30 Dec, 03:16 Iraq time: the paid reading can say what a logo stands for** (asked for at 00:40): brand, product, organization, media_outlet, person_public or other. `analysis.media.logo_types`, off by default, no migration; [how it works](runbooks/analysis.md#what-a-logo-stands-for).
+  - **Why:** the portal can't tell a company's logo from a politician's emblem, and every logo counts as a brand.
+  - A logo linked to our registry takes the registry's type. A logo's mention is stored with its type once the switch is on.
+  - **For the contract:** a string `Logo.type`, empty for what was read without the question. Until it is there, the type is stored here only.

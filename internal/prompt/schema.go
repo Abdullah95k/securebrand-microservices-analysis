@@ -140,9 +140,12 @@ func TextSchema(tax *taxonomy.Taxonomy, keywords bool, listed TopicIDs) map[stri
 // MediaSchema is the output schema of the image and video routes. The
 // optional parts come last, after the text they are checked against.
 func MediaSchema(tax *taxonomy.Taxonomy, parts MediaParts) map[string]any {
-	logo := object(map[string]any{"name": str(), "id": str(), "conf": integer()}, []string{"name", "id", "conf"})
+	logoProps, logoOrder := map[string]any{"name": str(), "id": str(), "conf": integer()}, []string{"name", "id", "conf"}
+	if parts.LogoTypes {
+		logoProps["type"], logoOrder = enum(LogoTypes), []string{"name", "id", "type", "conf"}
+	}
 	props := map[string]any{
-		"logos":  array(logo),
+		"logos":  array(object(logoProps, logoOrder)),
 		"ocr":    str(),
 		"desc":   str(),
 		"labels": array(str()),

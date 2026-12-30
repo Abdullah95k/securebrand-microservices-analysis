@@ -293,7 +293,8 @@ func (c *pastTopics) sizes(list []taxonomy.Decided) (map[string]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	parts := prompt.MediaParts{Screenshots: c.cfg.Media.Screenshots.Enabled, NewsCards: c.cfg.Media.NewsCards.Enabled}
+	parts := prompt.MediaParts{Screenshots: c.cfg.Media.Screenshots.Enabled, NewsCards: c.cfg.Media.NewsCards.Enabled,
+		LogoTypes: c.cfg.Media.LogoTypes.Enabled}
 	size := func(system string, schema map[string]any) int {
 		b, _ := json.Marshal(schema)
 		return len(system) + len(b)

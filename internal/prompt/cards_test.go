@@ -41,15 +41,19 @@ func parse(t *testing.T, ocr, key string, entry map[string]any, ents ...map[stri
 func TestMediaParts(t *testing.T) {
 	versions := map[string]bool{}
 	for _, c := range []struct {
-		parts      MediaParts
-		shot, card bool
-	}{{}, {MediaParts{Screenshots: true}, true, false}, {MediaParts{NewsCards: true}, false, true},
-		{MediaParts{Screenshots: true, NewsCards: true}, true, true}} {
+		parts            MediaParts
+		shot, card, logo bool
+	}{{}, {MediaParts{Screenshots: true}, true, false, false}, {MediaParts{NewsCards: true}, false, true, false},
+		{MediaParts{Screenshots: true, NewsCards: true}, true, true, false}, {MediaParts{LogoTypes: true}, false, false, true},
+		{MediaParts{Screenshots: true, NewsCards: true, LogoTypes: true}, true, true, true}} {
 		sys := MediaSystem(tax(t), c.parts)
 		_, schema := decode(t, MediaSchema(tax(t), c.parts))
 		if strings.Contains(sys, "\n- shot: ") != c.shot || strings.Contains(sys, "\n- card: ") != c.card ||
 			strings.Contains(schema, `"shot":{`) != c.shot || strings.Contains(schema, `"card":{`) != c.card {
 			t.Errorf("%+v: wrong questions", c.parts)
+		}
+		if strings.Contains(sys, "\n- type, in logos: ") != c.logo || strings.Contains(schema, `"media_outlet","person_public","other"],"type":"string"`) != c.logo {
+			t.Errorf("%+v: a logo's type asked for wrongly", c.parts)
 		}
 		if !strings.Contains(sys, "\n\nAnswer only with the JSON object") {
 			t.Errorf("%+v: the end of the instructions is missing", c.parts)
@@ -59,7 +63,7 @@ func TestMediaParts(t *testing.T) {
 		}
 		versions[c.parts.PromptVersion()+c.parts.SchemaVersion()] = true
 	}
-	if len(versions) != 4 || (MediaParts{}).PromptVersion() != PromptVersion || (MediaParts{}).SchemaVersion() != SchemaVersion {
+	if len(versions) != 6 || (MediaParts{}).PromptVersion() != PromptVersion || (MediaParts{}).SchemaVersion() != SchemaVersion {
 		t.Errorf("versions %v", versions)
 	}
 }

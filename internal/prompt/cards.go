@@ -22,19 +22,22 @@ type MediaParts struct {
 	Screenshots bool
 	// NewsCards: a designed news or quote card.
 	NewsCards bool
+	// LogoTypes: what each logo stands for (LogoTypes, the list).
+	LogoTypes bool
 }
 
 // suffix marks the versions of a request with optional questions.
-func (p MediaParts) suffix() string {
-	switch {
-	case p.Screenshots && p.NewsCards:
-		return "+shot+card"
-	case p.Screenshots:
-		return "+shot"
-	case p.NewsCards:
-		return "+card"
+func (p MediaParts) suffix() (s string) {
+	if p.Screenshots {
+		s += "+shot"
 	}
-	return ""
+	if p.NewsCards {
+		s += "+card"
+	}
+	if p.LogoTypes {
+		s += "+logo"
+	}
+	return s
 }
 
 // PromptVersion and SchemaVersion are what an image's or video's result is
@@ -58,6 +61,12 @@ const shotInstructions = `- shot: [] unless the image is a customer's own photo 
 
 const cardInstructions = `- card: [] unless the image is a designed card with a headline or a quote under the name or logo of a news outlet or an official page; then one entry. kind: news or quote. page: that name as written; id as for logos. text: the headline or the quoted words, verbatim, at most 300 characters. speaker: the person quoted, only a public person, else "". date: the date printed on the card as YYYY-MM-DD, only when its day, month and year are all printed, else "". conf (0 to 100). Report only what is on the card, never whether it is real.
 `
+
+const logoTypeInstructions = `- type, in logos: what the logo stands for: brand (a company, shop, app or service), product, organization (a ministry or other authority, party, union, club, charity, school), media_outlet (a channel, newspaper, news agency or news page), person_public (a public person's own emblem or name as a sign), other (also when you can't tell).
+`
+
+// LogoTypes is what a logo can stand for: the entity types that have one.
+var LogoTypes = []string{"brand", "product", "organization", "media_outlet", "person_public", "other"}
 
 // ScreenshotKinds and NewsCardKinds are the kinds the model chooses from.
 var (

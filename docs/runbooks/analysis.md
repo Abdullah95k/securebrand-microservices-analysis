@@ -414,6 +414,16 @@ A comment stored before (or by an older version) keeps its stored reason, or non
   - `sb_analysis_qr_codes_total{kind}`: link, phone, payment, wifi, other.
 - **Logs** never say what a code holds.
 
+### What a logo stands for
+
+`analysis.media.logo_types.enabled` (off by default) has the paid reading say for each logo it names what it stands for: brand, product, organization, media_outlet, person_public or other. So a company's logo can be told from a ministry's or a politician's emblem.
+
+- **A logo linked to our registry takes the registry's type,** whatever the AI says.
+- **Turning it on changes the prompt's version** for images and videos (`+logo` at its end), as with the two questions below.
+- **Cost:** no more requests; about 340 characters more of instructions and a word for each logo, under $0.01 more per 1,000 images (an estimate).
+- **A logo's mention** is then stored with its type. Today every logo counts as a brand, so a ministry that isn't in our registry yet is stored twice when the AI also reads its name: as an organisation and as a brand.
+- **Published** once the contract has the field (`Logo.type`). Until then it is stored in `media_analyses.logos` only. Files read before have no type.
+
 ### Customer screenshots and news cards (D-109)
 
 `analysis.media.screenshots.enabled` and `analysis.media.news_cards.enabled` (both off by default) add a question each to the image and video request. No request is added. The answers are published in `MediaAnalysis.screenshot` and `.news_card` (contracts v1.14.0) and stored in `media_analyses.result`.

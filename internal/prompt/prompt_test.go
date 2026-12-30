@@ -338,6 +338,25 @@ func TestParseMedia(t *testing.T) {
 	}
 }
 
+// TestLogoType: the registry's type stands above the answer's, and without
+// the question (analysis.media.logo_types) there is none.
+func TestLogoType(t *testing.T) {
+	m, _, err := ParseMedia(`{"logos":[{"name":"Asiacell","id":"asiacell","type":"other","conf":90},{"name":"A Ministry","id":"","type":"organization","conf":80},
+		{"name":"A Square","id":"","type":"place","conf":70}]}`, tax(t), reg())
+	if err != nil || len(m.Logos) != 3 {
+		t.Fatalf("%+v %v", m.Logos, err)
+	}
+	for i, want := range []string{"brand", "organization", "other"} {
+		if m.Logos[i].Type != want {
+			t.Errorf("%s: type %q, want %q", m.Logos[i].Name, m.Logos[i].Type, want)
+		}
+	}
+	m, _, err = ParseMedia(`{"logos":[{"name":"Asiacell","id":"asiacell","conf":90}]}`, tax(t), reg())
+	if b, _ := json.Marshal(m.Logos); err != nil || string(b) != `[{"id":"asiacell","name":"Asiacell","confidence":0.9}]` {
+		t.Errorf("without the question: %s %v", b, err)
+	}
+}
+
 func TestParseCuration(t *testing.T) {
 	cands := []CurationCandidate{{ID: "services.water_shortage"}, {ID: "services.power_cuts"}, {ID: "other.asiacell"}, {ID: "x.y"}}
 	raw := `{"decisions":[

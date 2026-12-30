@@ -481,8 +481,11 @@ type QRCode struct {
 
 // Logo is a brand logo seen in an image.
 type Logo struct {
-	ID         string  `json:"id"`
-	Name       string  `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Type is what it stands for (prompt.LogoTypes); empty when it wasn't
+	// asked for (analysis.media.logo_types).
+	Type       string  `json:"type,omitempty"`
 	Confidence float64 `json:"confidence"`
 }
 

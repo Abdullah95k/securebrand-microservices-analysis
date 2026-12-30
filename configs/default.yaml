@@ -797,6 +797,13 @@ analysis:
       enabled: false
     news_cards:
       enabled: false
+    # Each logo the model names also says what it stands for: brand, product,
+    # organization, media_outlet, person_public or other. No request is
+    # added; under $0.01 more per 1,000 images (an estimate). Its mention is
+    # then stored with that type in place of "brand". Published once the
+    # contract has the field.
+    logo_types:
+      enabled: false
     # A test (D-108): a second model, on a server of our own, reads a sample
     # of the images after today's model has. Its answers go to
     # analysis.media_comparisons and change nothing; "sb-analysis

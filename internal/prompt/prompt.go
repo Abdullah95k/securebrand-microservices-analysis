@@ -184,6 +184,9 @@ func MediaSystem(tax *taxonomy.Taxonomy, parts MediaParts) string {
 	if parts.NewsCards {
 		s += cardInstructions
 	}
+	if parts.LogoTypes {
+		s += logoTypeInstructions
+	}
 	return s + mediaEnd + tax.Prompt()
 }
 
