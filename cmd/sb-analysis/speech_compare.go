@@ -103,10 +103,16 @@ var speechSheet = template.Must(template.New("sheet").Parse(speechSheetHTML))
 // writeSheet fills a reader's page: one file that needs nothing from the
 // network. Only our script may run on it, whatever a text holds.
 func writeSheet(w io.Writer, page *template.Template, values map[string]any) error {
-	sum := sha256.Sum256([]byte(sheetJS))
-	values["Policy"] = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
-	values["Script"] = template.JS(sheetJS)  // #nosec G203 -- our own file
-	values["Style"] = template.CSS(sheetCSS) // #nosec G203 -- our own file
+	return writePage(w, page, sheetCSS, sheetJS, values)
+}
+
+// writePage is writeSheet with a style and a script of its own; pictures may
+// be in the page itself.
+func writePage(w io.Writer, page *template.Template, css, js string, values map[string]any) error {
+	sum := sha256.Sum256([]byte(js))
+	values["Policy"] = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+	values["Script"] = template.JS(js)  // #nosec G203 -- our own file
+	values["Style"] = template.CSS(css) // #nosec G203 -- our own file
 	var b strings.Builder
 	if err := page.Execute(&b, values); err != nil {
 		return err

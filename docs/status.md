@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 30 December 2026, 02:45 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 30 December 2026, 03:05 (Iraq time).*
 
 ## Where it stands
 
@@ -1656,3 +1656,9 @@
   - **A video costs $0.72 per 1,000, not $0.37.** Its speech is logged as a request of its own, without tokens, and `sb-analysis stats` counted it as one: "per request" was half. Corrected there. $10 buys about 14,000 videos a day, about 580 an hour; 270 an hour were read in the first hour with that money (the platform, 02:16).
   - **What held them back: speech.** A video held the one speech server from before its download to after its paid answer. Now only while its sound is heard. `analysis.media.video.stt_ahead` (0) makes so many more ready meanwhile, and `modelServers.<name>.replicas` (1) runs the speech server more than once.
   - **Pictures at half price once they are no news:** `analysis.media.batch.after` (`0s`). With `6h` a picture whose post is 6 hours old goes through the batch API. All 4,805 pictures of the last day went in real time at $0.63 per 1,000: only old posts' pictures (72 hours) could go into a batch, and none of those got a turn.
+  - **Merged at 02:53** (#239, `a68ff05`). The platform releases it with the clean-up's counting at about 04:15.
+- **30 Dec, 03:05 Iraq time: a logo finder, first its test** (the owner, 00:38: brands in all media, found as people are). Off; [the design note](design/logos.md) and [how to run it](runbooks/analysis.md#the-logo-finders-test).
+  - **On our own server, no AI cost:** one open model finds the places, another makes a fingerprint of each, and equal ones come together as "Unknown logo #N", to be named once by a person.
+  - **On free and made-up pictures:** 82 % of the logos found with 2 wrong places a picture. A logo shown once is recognised in 63 % of its pictures, with 1 wrong name in 160. Half of the groups of unknown "logos" are no logos.
+  - **Next: at most 500 of our own pictures** (the platform's limits: 2 processors, 3 GB, lowest priority, not from 03:30 to 09:00), then a page for a person, about 30 minutes. `sb-analysis logos`, Job `logoTrial`, migration 00085 (two tables of the test's own).
+  - The contract's fields wait for that test.

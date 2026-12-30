@@ -147,6 +147,44 @@ USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/usr/bin/tini", "--", "/opt/embed/venv/bin/python", "/opt/embed/server.py"]
 
+# The logo finder (docs/design/logos.md): OWLv2 (Google; Apache 2.0) finds the
+# places, SigLIP 2 (Google; Apache 2.0) makes their fingerprints. Both are ONNX
+# files made from Google's own by others, pinned to a commit and their SHA-256;
+# they hold numbers only, no code. prompts.npy and table.npz are our own.
+FROM debian:13-slim AS analysis-logos
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates python3 python3-venv tini \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --uid 65532 --create-home --home-dir /home/nonroot nonroot
+COPY deploy/logos/requirements.txt /opt/logos/requirements.txt
+RUN python3 -m venv /opt/logos/venv \
+ && /opt/logos/venv/bin/pip install --no-cache-dir --disable-pip-version-check --no-deps -r /opt/logos/requirements.txt \
+ && mkdir /models
+ADD --checksum=sha256:6f1380a3d9b408c57608de82805d190d984d34494a87d001b71b3d01e456c537 --chmod=0444 \
+    https://huggingface.co/northlight-ai/owlv2-multilingual-base-patch16-onnx/resolve/cbc617df45f5086f6e6ab74ba7da6cd0c89f8c33/onnx/vision_detector_quantized.onnx \
+    /models/owlv2-vision-int8.onnx
+ADD --checksum=sha256:c0573e3f4140c3a7c4e9cc5912bd6b26a033b46a6a8e8af26cbea262b163bcad --chmod=0444 \
+    https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/dedd1e35000301332db9d8d769b3c0f9d5af72ad/onnx/vision_model.onnx \
+    /models/siglip2-vision.onnx
+COPY deploy/logos/server.py deploy/logos/test_server.py deploy/logos/prompts.npy deploy/logos/table.npz /opt/logos/
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp ORT_DISABLE_TELEMETRY=1
+WORKDIR /opt/logos
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["/usr/bin/tini", "--", "/opt/logos/venv/bin/python", "/opt/logos/server.py"]
+
+# Its test on our own pictures: a test's image, run once as a Job (the chart's
+# logoTrial). The command needs ffmpeg and libheif, as the media worker does.
+FROM analysis-logos AS analysis-logos-trial
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg libheif-examples \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /out/sb-analysis /usr/local/bin/sb-analysis
+COPY deploy/logos/trial.sh /opt/logos/
+USER 65532:65532
+ENTRYPOINT ["/usr/bin/tini", "--", "/opt/logos/trial.sh"]
+
 FROM gcr.io/distroless/static-debian12:nonroot AS sb-analysis
 COPY --from=build /out/ /usr/local/bin/
 USER nonroot:nonroot

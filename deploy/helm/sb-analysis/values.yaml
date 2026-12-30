@@ -459,6 +459,35 @@ faceCompare:
     requests: {cpu: 500m, memory: 2560Mi}
     limits: {cpu: "1", memory: 4Gi}
 
+# The logo finder's test (docs/design/logos.md): a Job running "sb-analysis
+# logos run" with the finder's own server in the same container (image target
+# analysis-logos-trial). It looks at some of our own stored pictures, at most
+# 500, keeps what it found in the test's own tables and logs counts only. No AI
+# provider, no cost; nothing live reads the tables. Off. Each run is a reviewed
+# change that sets run to a new value: the Job's name and the test's.
+logoTrial:
+  enabled: false
+  run: "1"
+  image:
+    repository: ""         # the platform's build of the target
+    tag: ""                # "" = the chart's appVersion
+    pullPolicy: IfNotPresent
+  # 50 pictures of each platform at random and 7 pages of each with 10 each:
+  # up to 480. 15 to 18 core-seconds a picture: 1.5 to 2 hours on 2 cores. It
+  # rests from 03:30 to 09:00 ("--quiet").
+  args: ["--any", "50", "--pages", "7", "--per-page", "10"]
+  threads: 2
+  # A low share of the processors when others want them: requests.cpu.
+  priorityClassName: ""
+  # A video is fetched whole (analysis.media.max_bytes), one at a time.
+  tmpSizeLimit: 2Gi
+  # A stopped pod is started again and goes on.
+  backoffLimit: 3
+  activeDeadlineSeconds: 43200
+  resources:
+    requests: {cpu: 100m, memory: 2560Mi}
+    limits: {cpu: "2", memory: 3Gi}
+
 # Our own vector model against the outside one on our own texts (the owner's
 # D-154; docs/runbooks/analysis.md, "Vectors: our own model"): a Job running
 # "sb-analysis vectors check" with the vector server (image target

@@ -1,0 +1,6 @@
+# The logo finder's only Python packages, pinned; installed with --no-deps:
+# serving needs none of the others they name. Wheels for Debian 13's Python
+# 3.13.
+numpy==2.6.0
+onnxruntime==1.32.0
+opencv-python-headless==5.1.0.95

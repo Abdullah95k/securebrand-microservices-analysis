@@ -1,0 +1,55 @@
+{{- if .Values.logoTrial.enabled }}
+{{- /* The logo finder's test (docs/design/logos.md): "sb-analysis logos run"
+beside the finder's own server (deploy/logos/trial.sh), on at most 500 of our
+own stored pictures. It writes to the test's own tables only and logs counts
+only. No AI provider, no cost. Each run is a reviewed change that sets
+logoTrial.run to a new value: the Job's name, so a finished Job is never
+changed. Old Jobs are kept, not pruned (their logs hold the counts, also in
+Loki). */}}
+{{- $c := .Values.logoTrial }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "sba.fullname" . }}-logo-trial-{{ required "logoTrial.run names the run (a new value for each run)" $c.run }}
+  labels: {{- include "sba.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
+spec:
+  backoffLimit: {{ $c.backoffLimit }}
+  activeDeadlineSeconds: {{ $c.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "sba.selector" (dict "root" . "name" "logo-trial") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: logo-trial
+          image: "{{ required "logoTrial.image.repository: the build of the target analysis-logos-trial" $c.image.repository }}:{{ $c.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ $c.image.pullPolicy }}
+          args: {{- toJson (concat (list "--run" (toString $c.run)) $c.args) | nindent 12 }}
+          env:
+            {{- include "sba.env" . | nindent 12 }}
+            - {name: LOGOS_THREADS, value: {{ $c.threads | quote }}}
+          {{- if .Values.secretEnv.existingSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.secretEnv.existingSecret }}
+          {{- end }}
+          resources: {{- toYaml $c.resources | nindent 12 }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            {{- include "sba.volumeMounts" . | nindent 12 }}
+      volumes:
+        {{- include "sba.volumesFor" (dict "root" . "configMap" (printf "%s-config" (include "sba.fullname" .)) "tmpSizeLimit" $c.tmpSizeLimit) | nindent 8 }}
+{{- end }}
