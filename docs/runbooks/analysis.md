@@ -420,7 +420,7 @@ A comment stored before (or by an older version) keeps its stored reason, or non
 
 - **A logo linked to our registry takes the registry's type,** whatever the AI says.
 - **Turning it on changes the prompt's version** for images and videos (`+logo` at its end), as with the two questions below.
-- **Cost:** no more requests; about 420 characters more of instructions and a word for each logo, under $0.01 more per 1,000 images (an estimate).
+- **Cost:** no more requests; about 340 characters more of instructions and a word for each logo, under $0.01 more per 1,000 images (an estimate).
 - **A logo's mention** is then stored with its type. Today every logo counts as a brand, so a ministry that isn't in our registry yet is stored twice when the AI also reads its name: as an organisation and as a brand.
 - **Published** once the contract has the field (`Logo.type`). Until then it is stored in `media_analyses.logos` only. Files read before have no type.
 
