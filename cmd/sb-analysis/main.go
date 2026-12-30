@@ -92,6 +92,8 @@ func main() {
 		err = mediaCompareCmd(args)
 	case "speech-compare":
 		err = speechCompareCmd(args)
+	case "logos":
+		err = logosCmd(args)
 	case "client-sources":
 		err = clientSourcesCmd(args)
 	case "tracked-names":
@@ -114,7 +116,7 @@ func main() {
 	}
 }
 
-const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|tracked-names|past-readings|comments|models|media-compare|speech-compare] [flags]
+const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|tracked-names|past-readings|comments|models|media-compare|speech-compare|logos] [flags]
   run            run the service (--roles ingest,pipeline,media,relay,rollup,embed,vectors; default all)
   migrate        apply the analysis migrations
   entities       import [--file f] | review [--min-seen n] | resolve --norm n --type t --action accept|merge|reject [--entity-id id] [--name n]
@@ -187,6 +189,7 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
   media-compare  report [--model m]: how far a second model agrees with today's on the same images (D-108,
                  analysis.media.compare; read-only; counts and scores only)
   speech-compare report | sheet | score "1A 2= 3B 4x" [--model m]: a second speech model beside today's on the same videos
+  logos run | report | sheet | score "CODE 1+0 2.1+1 g1s" | clear --run r: the test of the logo finder on at most 500 of our own pictures; no AI provider, no cost
                  (analysis.media.video.compare; read-only): report prints counts and speeds; sheet prints the page on
                  which a person marks the better text (the only one with what was said: > speech-sheet.html, never in
                  chats or git); score says from the marks how often each model won and whether that decides it`

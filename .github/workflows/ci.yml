@@ -235,6 +235,21 @@ jobs:
           docker logs embed
           SB_TEST_EMBED_URL=http://localhost:8082 go test -count=1 -run TestServer -v ./internal/embed/
           docker rm -f embed
+          # The logo finder (docs/design/logos.md): its server's tests with
+          # stand-in models, the real ones on a picture with a printed sign,
+          # and its test's image.
+          docker build -f deploy/docker/Dockerfile --target analysis-logos-trial -t sb-analysis-logos-trial:ci .
+          docker run --rm --entrypoint /opt/logos/venv/bin/python sb-analysis-logos-trial:ci -m unittest -v test_server
+          docker run -d --name logos -p 8083:8080 -e LOGOS_THREADS=2 --read-only --tmpfs /tmp --cpus 2 --memory 3g \
+            --entrypoint /opt/logos/venv/bin/python sb-analysis-logos-trial:ci /opt/logos/server.py
+          for i in $(seq 1 60); do curl -sf localhost:8083/healthz && break; sleep 1; done
+          echo
+          SB_TEST_LOGOS_URL=http://localhost:8083 SB_TEST_LOGOS_IMAGE=/tmp/bench/astronaut.png go test -count=1 -run TestServer -v ./internal/logos/
+          docker stats --no-stream logos
+          docker rm -f logos
+          docker run --rm --read-only --tmpfs /tmp sb-analysis-logos-trial:ci -h 2>&1 | grep -q -- '-per-page'
+          docker run --rm --entrypoint sh sb-analysis-logos-trial:ci -c 'ffmpeg -version > /dev/null && command -v heif-convert'
+          docker rmi sb-analysis-logos-trial:ci
       - uses: azure/setup-helm@v4
       # Kept from run to run: a run that has them all asks nobody for them.
       - uses: actions/cache@v4
@@ -409,6 +424,14 @@ jobs:
           grep -q '"--people","/etc/face-compare/people.txt"\]' /tmp/fcp.yaml
           grep -q "secretName: some-people" /tmp/fcp.yaml
           ! helm template sba $c --set faceCompare.enabled=true,faceCompare.image.repository=example/fc 2> /dev/null || exit 1
+          # The logo finder's test: off in production, its own Job a run.
+          ! grep -q "logo-trial" /tmp/production.yaml || exit 1
+          helm template sba $c -f $c/values-production.yaml --set logoTrial.enabled=true,logoTrial.run=2,logoTrial.image.repository=example/lt,logoTrial.priorityClassName=lowest > /tmp/lt.yaml
+          ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/lt.yaml
+          grep -q "name: sba-logo-trial-2" /tmp/lt.yaml
+          grep -q '\["--run","2","--any","50","--pages","7","--per-page","10"\]' /tmp/lt.yaml
+          grep -q "priorityClassName: lowest" /tmp/lt.yaml
+          ! helm template sba $c --set logoTrial.enabled=true 2> /dev/null || exit 1
           grep -q -- "- http://sba-whisper-1:8000/v1" /tmp/whisper2.yaml && grep -q "stt_concurrency: 2" /tmp/whisper2.yaml || exit 1
           # The whisper server: image by digest, Recreate (one volume), and
           # the analysis pointed at its Service.

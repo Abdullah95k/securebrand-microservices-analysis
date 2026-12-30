@@ -1228,6 +1228,63 @@ The owner's D-095: every face is checked, linked to a known person or grouped as
   - `sb_analysis_face_action_refusals_total{reason}`: the portal's face actions refused, by class as answered (counted when first decided).
 - **Legal:** the owner's lawyer approved the plan (D-097, 20 Dec). The points put to the owner are kept in section 10 of the design note. Production erasure stays in record mode until the master says otherwise.
 
+## The logo finder's test
+
+A test, **off by default**: our own server looks for logos in at most 500 of our stored pictures, and a person says how good that was. What it is and what comes after it: [the design note](../design/logos.md). No AI provider, no cost, no topic; it writes to its own two tables only.
+
+**1. Build the image** `analysis-logos-trial` of `deploy/docker/Dockerfile` (about 1.3 GB, the two models are in it).
+
+**2. Run the Job.** It needs migration 00085, so the release comes first.
+
+```yaml
+logoTrial.enabled: "true"
+logoTrial.run: "1"
+logoTrial.image.repository: <the platform's registry>/sb-analysis-logos-trial
+```
+
+- **What it takes:** 2 processors at most and 3 GiB of memory (2.1 GB were used in the trial). It asks for a tenth of a processor, so that faces and speech go first; `logoTrial.priorityClassName` can put it lower still.
+- **How long:** 15 to 18 seconds of one processor a picture: 1.5 to 2 hours for 480.
+- **It rests from 03:30 to 09:00** (Iraq time; another time: `"--quiet", "HH:MM-HH:MM"` in `logoTrial.args`). The Job may take 12 hours in all.
+- **Which pictures:** 50 of each platform at random, and 7 pages of each with 10 pictures. Those that still wait for the paid reading come first, because a collector deletes its file within 10 minutes of it. All files are fetched at the start.
+- **The live worker, its queue and the acknowledgements aren't touched.**
+- **A run that broke off** goes on by itself (three times). A new `logoTrial.run` draws new pictures.
+
+**3. Read the counts** at the end of the Job's log, or again with:
+
+```bash
+ssh root@SERVER "k3s kubectl -n analysis exec deploy/<release>-analysis -- sb-analysis logos report --run 1"
+```
+
+- `gone or unreadable`: the file was deleted before it could be fetched. Twice as many as needed are drawn for that.
+- `places a picture` says how many a person or a later step would have to look at. Many of them are no logos; only the page shows how many.
+- `The paid reading named a logo in N of these pictures`: whether the finder has a place there too. It doesn't say that it is the same logo.
+
+**4. Get the page,** from a computer with the server's SSH key. Only the page goes to standard output.
+
+```bash
+ssh root@SERVER "k3s kubectl -n analysis exec deploy/<release>-analysis -- sb-analysis logos sheet --run 1" > logos.html
+```
+
+- One file that loads nothing from outside, for a phone or a computer, about 30 minutes. Every tap is saved in the browser, so it can be closed and gone on with.
+- **It holds pictures of people.** Keep it on that computer, out of git and chats and off GitHub, and delete it when the marks are sent.
+- On an iPhone, open it in a browser: the preview in Files or Mail doesn't run the page.
+
+**5. The marks:** the page ends with one line of numbers, nothing of the pictures. It can be sent in a chat.
+
+```bash
+ssh root@SERVER "k3s kubectl -n analysis exec deploy/<release>-analysis -- sb-analysis logos score --run 1 'CODE 1.2+0 2+1 g1s'"
+```
+
+The line begins with the page's code: marks of another run or another page are refused.
+
+**6. Clear the run within 7 days** of step 2: our server keeps pictures no longer (D-147), and the tables hold smaller copies of 70 of them and a piece of every place found.
+
+```bash
+ssh root@SERVER "k3s kubectl -n analysis exec deploy/<release>-analysis -- sb-analysis logos clear --run 1"
+```
+
+Then `logoTrial.enabled: "false"`.
+
 ## Accounts by name
 
 Since 20 Dec 2026 (the owner: "Show the names and all information of all accounts/pages not just codes"), every account a contract record names is kept in `analysis.accounts` by its latest handle, display name and link. That covers a post's account and author, a comment's author, and the accounts a post mentions, tags or has as co-authors; fbs's posts give their page's name. An unchanged name writes nothing. A comment whose author the platform hides has no name: the platform never sends it.

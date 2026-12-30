@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{{.Policy}}">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Logo check</title>
+<style>{{.Style}}</style>
+</head>
+<body data-code="{{.Code}}">
+<header><button id="back" type="button">Back</button><p id="where" role="status"></p><button id="next" type="button">Next</button><div id="bar"><i></i></div></header>
+<main>
+<noscript><p>This page needs JavaScript. Open the file in a browser such as Chrome or Safari.</p></noscript>
+<section data-kind="start">
+<h1>Which of these are logos?</h1>
+<p>Our own program looked for logos in {{len .Pictures}} pictures{{if .Groups}} and put {{len .Groups}} groups of the same logo together{{end}}. You say what is right. It takes about 30 minutes, and you can stop and go on later: every tap is saved.</p>
+<ul>
+<li><b>A logo:</b> the sign of a company, product, shop, team, party, ministry, channel or app. Watermarks and logos on clothes, cars or walls count.</li>
+<li><b>Not a logo:</b> plain writing, a national flag, a face, an ordinary object.</li>
+<li>If you aren't sure, leave it unmarked.</li>
+</ul>
+<p class="soft">The pictures show people. Keep this file to yourself and delete it when you are done.</p>
+<button class="big go" type="button">Start</button>
+</section>
+{{range .Pictures}}{{$n := .N}}<section data-kind="p" data-n="{{.N}}" hidden>
+<div class="picture"><img src="{{.Copy}}" width="{{.Width}}" height="{{.Height}}" alt="Picture {{.N}}">{{range .Boxes}}<span class="box" data-box="{{.N}}" style="left:{{.Left}};top:{{.Top}};width:{{.Width}};height:{{.Height}}"><b>{{.N}}</b></span>{{end}}</div>
+{{if .Boxes}}<h2>Tap every piece that shows a logo</h2>
+<div class="pieces">{{range .Boxes}}<button type="button" class="piece" data-box="{{.N}}" aria-pressed="false" aria-label="Piece {{.N}} of picture {{$n}} shows a logo"><img src="{{.Crop}}" alt=""><b>{{.N}}</b></button>{{end}}</div>
+<h2>How many logos have no box?</h2>{{else}}<h2>The program found no logo here. How many do you see?</h2>{{end}}
+<div class="count"><button type="button" class="big" data-count="0">0</button><button type="button" class="big" data-count="1">1</button><button type="button" class="big" data-count="2">2</button><button type="button" class="big" data-count="3">3</button><button type="button" class="big" data-count="4">4 or more</button></div>
+</section>
+{{end}}{{range .Groups}}<section data-kind="g" data-n="{{.N}}" hidden>
+<h2>Do these all show the same logo?</h2>
+<div class="crops">{{range .Crops}}<img src="{{.}}" alt="">{{end}}</div>
+<p class="soft">From {{.Pictures}} pictures. The same logo in another colour or size counts as the same.</p>
+<div class="answers"><button type="button" class="big" data-answer="s">Yes, one logo</button><button type="button" class="big" data-answer="m">Different logos</button><button type="button" class="big" data-answer="n">Not a logo</button></div>
+</section>
+{{end}}<section data-kind="end" hidden>
+<h1 id="done">Done</h1>
+<p>Copy this line and send it. It holds numbers only, nothing of the pictures.</p>
+<textarea id="line" readonly rows="6" aria-label="The line to copy"></textarea>
+<button class="big" id="copy" type="button">Copy the line</button>
+<p id="copied" role="status"></p>
+<p class="soft">Then delete this file.</p>
+</section>
+</main>
+<script>{{.Script}}</script>
+</body>
+</html>
