@@ -1130,9 +1130,12 @@ type AnalysisMedia struct {
 	// video request (the owner's D-109): a customer's screenshot of a
 	// problem, and a designed news or quote card. No request is added, but
 	// each is a little longer, and the prompt's version changes.
-	Screenshots Switch        `koanf:"screenshots"`
-	NewsCards   Switch        `koanf:"news_cards"`
-	Compare     CompareConfig `koanf:"compare"`
+	Screenshots Switch `koanf:"screenshots"`
+	NewsCards   Switch `koanf:"news_cards"`
+	// LogoTypes: each logo in an answer also says what it stands for (a
+	// brand, an organization, a public person and so on).
+	LogoTypes Switch        `koanf:"logo_types"`
+	Compare   CompareConfig `koanf:"compare"`
 	// FacebookResults: the results of the files fbs announces on its own
 	// topic (inputs fb and fb-media).
 	FacebookResults FacebookResultsConfig `koanf:"facebook_results"`

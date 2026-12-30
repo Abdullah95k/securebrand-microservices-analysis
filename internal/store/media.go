@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -464,8 +465,8 @@ func ofErasedAccount(ctx context.Context, tx pgx.Tx, j *core.MediaJob) (bool, er
 	return core.IsReplacementID(author), nil
 }
 
-// mediaEntities merges logos into the entity list (a logo is a brand
-// mention with the image's sentiment).
+// mediaEntities merges logos into the entity list (a logo is a mention with
+// the image's sentiment: of a brand, unless its type is known).
 func mediaEntities(m *core.MediaResult, origin string) []core.Entity {
 	var out []core.Entity
 	seen := map[string]bool{}
@@ -479,15 +480,16 @@ func mediaEntities(m *core.MediaResult, origin string) []core.Entity {
 		out = append(out, e)
 	}
 	for _, l := range m.Logos {
+		typ := cmp.Or(l.Type, "brand")
 		k := l.ID
 		if k == "" {
-			k = "brand:" + l.Name
+			k = typ + ":" + l.Name
 		}
 		if seen[k] {
 			continue
 		}
 		seen[k] = true
-		out = append(out, core.Entity{ID: l.ID, Name: l.Name, Type: "brand", Sentiment: m.Sentiment, Score: m.Score,
+		out = append(out, core.Entity{ID: l.ID, Name: l.Name, Type: typ, Sentiment: m.Sentiment, Score: m.Score,
 			Confidence: l.Confidence, Aspect: "general", Origin: origin})
 	}
 	return out

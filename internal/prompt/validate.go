@@ -341,6 +341,7 @@ func ParseMedia(raw string, tax *taxonomy.Taxonomy, reg *entities.Registry) (cor
 		Logos []struct {
 			Name string  `json:"name"`
 			ID   string  `json:"id"`
+			Type string  `json:"type"`
 			Conf float64 `json:"conf"`
 		} `json:"logos"`
 		OCR    string      `json:"ocr"`
@@ -379,11 +380,17 @@ func ParseMedia(raw string, tax *taxonomy.Taxonomy, reg *entities.Registry) (cor
 		if name == "" {
 			continue
 		}
-		id := reg.Link(l.ID, name)
+		id, typ := reg.Link(l.ID, name), l.Type
 		if id != "" {
 			if e, ok := reg.Get(id); ok {
 				name = e.Name
+				if typ != "" { // asked for: the registry knows better
+					typ = e.Type
+				}
 			}
+		}
+		if typ != "" && !oneOf(typ, LogoTypes) {
+			typ = "other"
 		}
 		key := id
 		if key == "" {
@@ -393,7 +400,7 @@ func ParseMedia(raw string, tax *taxonomy.Taxonomy, reg *entities.Registry) (cor
 			continue
 		}
 		seen[key] = true
-		r.Logos = append(r.Logos, core.Logo{ID: id, Name: cut(name, maxNameRunes), Confidence: clamp(percent(l.Conf), 0, 1, &p)})
+		r.Logos = append(r.Logos, core.Logo{ID: id, Name: cut(name, maxNameRunes), Type: typ, Confidence: clamp(percent(l.Conf), 0, 1, &p)})
 	}
 	r.Entities, _ = Entities(o.Ents, reg, 0, &p)
 	for _, f := range o.Flags {
