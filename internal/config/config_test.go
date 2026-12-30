@@ -941,6 +941,46 @@ func TestHistoryLine(t *testing.T) {
 	}
 }
 
+// TestCommentsFull: the set read in full is off by default, its line of money
+// too, which needs the reading and the order it pays in.
+func TestCommentsFull(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := c.Analysis.Comments.Full; f != (CommentsFull{Days: 30}) {
+		t.Fatalf("by default %+v", f)
+	}
+	for k, v := range map[string]string{"ENABLED": "true", "DAYS": "14", "LINE__DAILY_USD": "3", "LINE__TOTAL_USD": "20"} {
+		t.Setenv("SB_ANALYSIS_ANALYSIS__COMMENTS__FULL__"+k, v)
+	}
+	t.Setenv("SB_ANALYSIS_ANALYSIS__HISTORY__NEWEST_FIRST", "true")
+	if c, err = Load(""); err != nil {
+		t.Fatal(err)
+	}
+	full := CommentsFull{Enabled: true, Days: 14, Line: HistoryLine{DailyUSD: 3, TotalUSD: 20}}
+	if c.Analysis.Comments.Full != full {
+		t.Fatalf("%+v", c.Analysis.Comments.Full)
+	}
+	for name, x := range map[string]struct {
+		full   CommentsFull
+		newest bool
+		ok     bool
+	}{
+		"both on":                 {full, true, true},
+		"new comments alone":      {CommentsFull{Enabled: true, Days: 30}, false, true},
+		"a line without the rest": {CommentsFull{Days: 30, Line: full.Line}, true, false},
+		"a line without order":    {full, false, false},
+		"no days":                 {CommentsFull{Enabled: true}, true, false},
+		"a negative amount":       {CommentsFull{Days: 30, Line: HistoryLine{TotalUSD: -1}}, true, false},
+	} {
+		c.Analysis.Comments.Full, c.Analysis.History.NewestFirst = x.full, x.newest
+		if err := c.Analysis.Validate(); (err == nil) != x.ok {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // analysis.comments.read_leaves: off by default; the check needs the pieces'
 // one (ClickHouse, the hour's rows), and drop also what is remembered of a
 // comment that has left.

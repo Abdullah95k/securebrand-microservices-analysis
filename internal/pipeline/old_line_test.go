@@ -9,6 +9,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
 
 // TestOldLine: old text is paid from money of its own (analysis.history.line).
@@ -50,7 +51,7 @@ func TestOldLine(t *testing.T) {
 	}
 	line := func() (today, total float64) {
 		t.Helper()
-		today, total, err := e.s.OldLineSpend(ctx, e.s.DayStart(time.Now()))
+		today, total, err := e.s.LineSpend(ctx, store.LineOld, e.s.DayStart(time.Now()))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -116,7 +117,7 @@ func TestOldLine(t *testing.T) {
 
 	// A higher total goes on where it stopped.
 	e.p.Budget.Line.TotalUSD = 0.3
-	if left, err := e.p.Budget.LineLeft(ctx); err != nil || left <= 0 {
+	if left, err := e.p.Budget.LineLeft(ctx, store.LineOld); err != nil || left <= 0 {
 		t.Fatalf("with a higher total $%.4f open, %v", left, err)
 	}
 }
@@ -131,7 +132,7 @@ func TestOldLineByTheHour(t *testing.T) {
 	at := clock(e)
 	left := func() float64 {
 		t.Helper()
-		v, err := e.p.Budget.LineLeft(ctx)
+		v, err := e.p.Budget.LineLeft(ctx, store.LineOld)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -153,8 +154,8 @@ func TestOldLineByTheHour(t *testing.T) {
 	if e.p.Budget.Line.TotalUSD = 4; left() != 4 {
 		t.Fatalf("a total of 4: $%.2f open", left())
 	}
-	e.p.Budget.AddLine(3.96)
-	if pays, err := e.p.Budget.LinePays(ctx); err != nil || pays || left() != 0 {
+	e.p.Budget.AddLine(store.LineOld, 3.96)
+	if pays, err := e.p.Budget.LinePays(ctx, store.LineOld); err != nil || pays || left() != 0 {
 		t.Fatalf("4 cents left of the total: pays %v, $%.2f open, %v", pays, left(), err)
 	}
 	if pipeline.LineState(0.04) == "" || pipeline.LineState(1) != "" {

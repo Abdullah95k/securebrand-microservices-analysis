@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"fmt"
@@ -33,6 +34,13 @@ type Plan struct {
 	// NoRoom: the queue is full, so a comment that only the sample would
 	// read is held unread instead (analysis.backpressure.hold_comments).
 	NoRoom bool
+	// Full: a comment of the set read in full (analysis.comments.full). One
+	// that is held all the same, an old one, goes on that set's list
+	// (ReadFull).
+	Full bool
+	// Place is an old item's place in line (analysis_queue.old_order) when it
+	// isn't core.OldOrder's.
+	Place int
 }
 
 // Planner decides an item's route, lane and priority.
@@ -415,6 +423,9 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 						if byName && now.Sub(it.CreatedAt) < time.Duration(s.NamesHeldDays)*24*time.Hour {
 							queueNameWaiting(b, it, pl.ReadNames)
 						}
+						if pl.Full {
+							queueFullWaiting(b, it)
+						}
 						c.held++
 					}
 					continue
@@ -579,7 +590,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 					not_before = now(), lease_until = NULL, request_id = NULL, attempts = 0, enqueued_at = now(),
 					source_id = EXCLUDED.source_id, old_order = EXCLUDED.old_order`,
 				it.ContentID, p.Route, it.CreatedAt, nilIfEmpty(it.ThreadID), p.Lane, p.Priority, reason, QueueSource(*it, p.Route),
-				core.OldOrder(it.ContentID, share), s.waitForCompany(it, p, read).Seconds())
+				cmp.Or(p.Place, core.OldOrder(it.ContentID, share)), s.waitForCompany(it, p, read).Seconds())
 			if seen && it.Kind == core.KindPost {
 				b.Queue(`DELETE FROM analysis.analysis_queue WHERE content_id = $1 AND route <> $2 AND route = ANY(`+postRoutes+`)`, it.ContentID, p.Route)
 			}

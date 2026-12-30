@@ -72,6 +72,9 @@ const (
 	OldPost    = 1
 	OldSample  = 2
 	OldComment = 3
+	// OldFull is outside that order: an old comment of the set read in full
+	// (analysis.comments.full), which waits for that set's own money alone.
+	OldFull = 9
 )
 
 // OldOrder is an item's place in that order, by its ID alone. A comment in

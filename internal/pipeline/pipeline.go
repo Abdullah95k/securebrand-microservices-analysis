@@ -54,6 +54,9 @@ type Pipeline struct {
 	// from it; the dynamic topic list swaps in new versions.
 	tax atomic.Pointer[taxState]
 	hot *HotAccounts
+	// full are the accounts and posts whose comments are all read
+	// (analysis.comments.full); nil when off.
+	full *HotAccounts
 	// brand finds the owner's keywords tied to a tracked entity, and their
 	// variants (SetBrandKeywords), for the comments always read.
 	brand atomic.Pointer[brandKeywords]
@@ -72,6 +75,10 @@ func New(st *store.Store, providers *registry.Registry, tax *taxonomy.Taxonomy, 
 		watchlists = st.HotSources
 	}
 	p.hot = NewHotAccounts(append(append([]string{}, cfg.Urgent.HotAccounts...), cfg.Urgent.Sources...), watchlists, cfg.Urgent.Refresh)
+	if cfg.Comments.Full.Enabled && st != nil {
+		p.full = NewHotAccounts(nil, st.FullSet, time.Minute)
+		p.full.what = "the set read in full"
+	}
 	routeCaps := map[string]float64{}
 	for name, r := range cfg.Routes {
 		routeCaps[name] = r.DailyUSD
@@ -85,7 +92,8 @@ func New(st *store.Store, providers *registry.Registry, tax *taxonomy.Taxonomy, 
 		routeCaps[core.RouteEmbed] = cfg.Embed.DailyUSD
 	}
 	p.Budget = &Budget{Store: st, DailyUSD: cfg.Budget.DailyUSD, RouteUSD: routeCaps, UrgentExempt: cfg.Budget.UrgentExempt,
-		HistoryShare: cfg.History.BudgetShare, Spread: cfg.Budget.Spread, Line: cfg.History.Line}
+		HistoryShare: cfg.History.BudgetShare, Spread: cfg.Budget.Spread, Line: cfg.History.Line,
+		Full: cfg.Comments.Full.Line}
 	if cfg.Comments.SampleShare < 1 {
 		// The sample waits behind the comments always read (owner D-093).
 		p.Budget.SampleShare = cfg.Comments.SampleBudgetShare
@@ -165,6 +173,11 @@ func (p *Pipeline) Entities() *entities.Registry { return p.entities.Load() }
 // names a tracked entity, or a keyword tied to one (brand), or its post's
 // account is in the hot tier (hot). The store decides the rest: the top
 // comments, the sample, or held. A post is always read (post).
+//
+// A new comment of the set read in full (analysis.comments.full) is always
+// read too, with reason hot, but in its route's lane, not in real time. An old
+// one isn't by this: it is held as others are, and read from the set's own
+// money (Plan.Full).
 func (p *Pipeline) Plan(it *core.Item) store.Plan {
 	route := core.RouteFor(it, p.Cfg.Grouping.PostShortChars)
 	lane := p.Cfg.Routes[route].Lane
@@ -195,6 +208,12 @@ func (p *Pipeline) Plan(it *core.Item) store.Plan {
 		pl.Read = core.ReadBrand
 	case hot:
 		pl.Read = core.ReadHot
+	}
+	if comment && (p.full.Hot(it.SourceID) || p.full.Hot(it.ThreadID)) {
+		pl.Full = true
+		if pl.Read == "" && pl.Priority != core.PriorityHistory {
+			pl.Read = core.ReadHot
+		}
 	}
 	if f := p.names.Load(); comment && f.Len() > 0 {
 		pl.Looked, pl.Names = true, f.Find(it.Text)

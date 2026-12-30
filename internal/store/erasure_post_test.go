@@ -121,6 +121,8 @@ func TestErasePersonalAccountPost(t *testing.T) {
 		{`INSERT INTO analysis.past_readings (content_id, input_hash, source, source_version, route, lane, provider, model, prompt_version,
 			taxonomy_version, schema_version, fallback, analyzed_at, result) VALUES ($1, 'h', 'archive', 1, 'post', 'batch', 'p', 'm', 'p5', 't', 's5',
 			false, now(), '{}')`, []any{filed}},
+		{`INSERT INTO analysis.full_read_set (key, kind, source_id) VALUES ($1, 'post', $2), ($2, 'account', $2)`, []any{filed, subject}},
+		{`INSERT INTO analysis.full_read_waiting (content_id, source_id, post_id, created_at) VALUES ($1, $2, $3, now())`, []any{held.ContentID, subject, filed}},
 		{`INSERT INTO analysis.model_trial_texts (run, content_id, created_at, place, route, request) VALUES ('t', $1, now(), 1, 'post', 1)`, []any{filed}},
 		{`INSERT INTO analysis.model_trial_readings (run, way, pass, content_id, result) VALUES ('t', 'today', 1, $1, '{}')`, []any{filed}},
 	} {
@@ -141,6 +143,10 @@ func TestErasePersonalAccountPost(t *testing.T) {
 	stats, err := s.ErasePersonal(ctx, e, ContractConsumer)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.full_read_set WHERE key = $1 AND source_id = $2`, moved, rep); n != 1 ||
+		count(t, s, `SELECT count(*) FROM analysis.full_read_set`) != 1 || count(t, s, `SELECT count(*) FROM analysis.full_read_waiting WHERE source_id = $1 AND post_id = $2`, rep, moved) != 1 {
+		t.Fatal("the set read in full: want its post and comment under the replacement, and the account gone")
 	}
 	if stats["account_posts"] != 1 || stats["account_post_comments"] != 4 || stats["account_post_media"] != 2 {
 		t.Fatalf("stats %v", stats)

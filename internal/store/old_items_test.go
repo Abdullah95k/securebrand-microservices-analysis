@@ -152,7 +152,7 @@ func TestClaimNewestFirst(t *testing.T) {
 	}
 	freeAll(t, s)
 	w, err := s.OldWaiting(ctx, strings.ToUpper)
-	if err != nil || w["FB"] != (OldWaiting{3, 2, 1, 1, 5}) || w["TT"] != (OldWaiting{1, 1, 0, 0, 1}) {
+	if err != nil || w["FB"] != (OldWaiting{Posts: 3, Sample: 2, Comments: 1, Unknown: 1, First: 5}) || w["TT"] != (OldWaiting{Posts: 1, Sample: 1, First: 1}) {
 		t.Fatalf("waiting %+v (%v)", w, err)
 	}
 	s.OldFirst = 0

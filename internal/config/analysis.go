@@ -854,8 +854,24 @@ type HistoryLine struct {
 // On reports whether the line has money at all.
 func (l HistoryLine) On() bool { return l.DailyUSD > 0 && l.TotalUSD > 0 }
 
+// CommentsFull: every comment of a chosen set of accounts and posts is read
+// (the set itself is in the database: "sb-analysis full-read").
+type CommentsFull struct {
+	// Enabled reads the set's new comments, with reason hot, through the
+	// batch API like a post's most liked ones and from the day's budget.
+	Enabled bool `koanf:"enabled"`
+	// Days: its older ones that nobody has read are read back to this many
+	// days, the newest first, paid from Line alone.
+	Days int `koanf:"days"`
+	// Line is the money for those older ones, as analysis.history.line is
+	// for old text: beside the day's budget, off unless both amounts are set.
+	Line HistoryLine `koanf:"line"`
+}
+
 // AnalysisComments: which comments are analysed.
 type AnalysisComments struct {
+	// Full reads every comment of a chosen set.
+	Full CommentsFull `koanf:"full"`
 	// SampleShare is the share of comments analysed, in (0, 1] (1 = all).
 	// A comment is in or out by its content ID alone, so the same one
 	// always gets the same answer. A comment outside the share is counted
@@ -1465,6 +1481,12 @@ func (a *Analysis) Validate() error {
 		errs = append(errs, fmt.Errorf("analysis.history.line: daily_usd %v and total_usd %v must be >= 0", l.DailyUSD, l.TotalUSD))
 	} else if l.On() && !a.History.NewestFirst {
 		errs = append(errs, errors.New("analysis.history.line needs analysis.history.newest_first: it pays old text in that order"))
+	}
+	if f := a.Comments.Full; f.Days < 1 || f.Line.DailyUSD < 0 || f.Line.TotalUSD < 0 {
+		errs = append(errs, fmt.Errorf("analysis.comments.full: days %d must be at least 1, line.daily_usd %v and line.total_usd %v >= 0",
+			f.Days, f.Line.DailyUSD, f.Line.TotalUSD))
+	} else if f.Line.On() && (!f.Enabled || !a.History.NewestFirst) {
+		errs = append(errs, errors.New("analysis.comments.full.line needs comments.full.enabled and history.newest_first"))
 	}
 	if p := a.Past; p.Apply && !p.Enabled || p.Enabled && p.SweepEvery <= 0 {
 		errs = append(errs, errors.New("analysis.past_readings needs enabled for apply, and a sweep_every above 0 when enabled"))

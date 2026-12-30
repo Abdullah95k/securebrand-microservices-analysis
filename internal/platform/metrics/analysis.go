@@ -48,15 +48,19 @@ var (
 	AnalysisDeadLetters  = analysisGauge("dead_letters", "Items given up after max attempts (analysis.dead_letters), waiting for replay-failed.")
 
 	// Queue and budget.
-	AnalysisQueueDepth   = analysisGaugeVec("queue_depth", "Queued items by lane and route.", "lane", "route")
-	AnalysisQueueAge     = analysisGaugeVec("queue_oldest_seconds", "Age of the oldest queued item by lane and route.", "lane", "route")
-	AnalysisSpentToday   = analysisGauge("spent_today_usd", "Spend today (analysis.timezone), actual where known, estimated in flight.")
-	AnalysisBudgetUSD    = analysisGauge("budget_daily_usd", "Daily budget (0 = none).")
-	AnalysisOldLineToday = analysisGauge("old_line_today_usd", "Spend today of the line for old text (analysis.history.line), which isn't in spent_today_usd.")
-	AnalysisOldLineLeft  = analysisGauge("old_line_left_usd", "What is left of the total of the line for old text (0: spent, or off).")
-	AnalysisBudgetPaused = analysisGauge("budget_paused", "1 while the daily budget holds paid work back (urgent items too unless analysis.budget.urgent_exempt).")
-	AnalysisBudgetHeld   = analysisCounter("budget_held_items_total", "Batch items a round claimed and gave back because the route's or the day's cap was reached.", "route")
-	AnalysisOpenBatches  = analysisGauge("open_batches", "Provider batches in progress.")
+	AnalysisQueueDepth    = analysisGaugeVec("queue_depth", "Queued items by lane and route.", "lane", "route")
+	AnalysisQueueAge      = analysisGaugeVec("queue_oldest_seconds", "Age of the oldest queued item by lane and route.", "lane", "route")
+	AnalysisSpentToday    = analysisGauge("spent_today_usd", "Spend today (analysis.timezone), actual where known, estimated in flight.")
+	AnalysisBudgetUSD     = analysisGauge("budget_daily_usd", "Daily budget (0 = none).")
+	AnalysisOldLineToday  = analysisGauge("old_line_today_usd", "Spend today of the line for old text (analysis.history.line), which isn't in spent_today_usd.")
+	AnalysisOldLineLeft   = analysisGauge("old_line_left_usd", "What is left of the total of the line for old text (0: spent, or off).")
+	AnalysisFullLineToday = analysisGauge("full_line_today_usd", "Spend today of the line for the old comments of the set read in full (analysis.comments.full.line), which isn't in spent_today_usd.")
+	AnalysisFullLineLeft  = analysisGauge("full_line_left_usd", "What is left of the total of that line (0: spent, or off).")
+	AnalysisFullWaiting   = analysisGaugeVec("full_read_waiting", "Old comments of the set read in full that wait: aside (set aside, not in the queue yet) and queued (for the set's own money).", "where")
+	AnalysisFullQueued    = analysisCounter("full_read_queued_total", "Old comments of the set read in full put in the queue for the set's own money, by where they were (aside: set aside unread; queue: far back in the queue).", "from")
+	AnalysisBudgetPaused  = analysisGauge("budget_paused", "1 while the daily budget holds paid work back (urgent items too unless analysis.budget.urgent_exempt).")
+	AnalysisBudgetHeld    = analysisCounter("budget_held_items_total", "Batch items a round claimed and gave back because the route's or the day's cap was reached.", "route")
+	AnalysisOpenBatches   = analysisGauge("open_batches", "Provider batches in progress.")
 	// The batch collector's liveness: when a poll last ran, and when a
 	// batch was last collected (Unix seconds).
 	AnalysisBatchLastPoll    = analysisGauge("batch_last_poll_timestamp_seconds", "When the batch collector last polled (Unix seconds).")

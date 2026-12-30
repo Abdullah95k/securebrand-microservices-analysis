@@ -9,6 +9,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
 
 // spreadCaps are production's caps of 25 Dec 2026, opened hour by hour.
@@ -274,7 +275,7 @@ func TestSpreadRounds(t *testing.T) {
 	if n, err := e.p.RealtimeOnce(ctx); err != nil || n == 0 {
 		t.Fatalf("urgent comments sent: %d, %v", n, err)
 	}
-	if by, err := e.s.SpendByPlatform(ctx, core.RouteComment, e.s.DayStart(time.Now()), false); err != nil || by["fb"]+by["tt"] <= before {
+	if by, err := e.s.SpendByPlatform(ctx, core.RouteComment, e.s.DayStart(time.Now()), store.LineDay); err != nil || by["fb"]+by["tt"] <= before {
 		t.Fatalf("urgent comments spent nothing: %v, %v", by, err)
 	}
 }

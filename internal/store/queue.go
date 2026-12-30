@@ -72,6 +72,15 @@ func oldOnly(ctx context.Context) context.Context {
 	return context.WithValue(ctx, oldOnlyKey{}, true)
 }
 
+type fullOnlyKey struct{}
+
+// fullOnly marks a claim's context so its top-ups take the old items of the
+// set read in full (core.OldFull) and nothing else. Without it they leave
+// those alone.
+func fullOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, fullOnlyKey{}, true)
+}
+
 // minPriority is the highest priority (lowest number) a claim takes.
 func minPriority(ctx context.Context) int {
 	if only, _ := ctx.Value(oldOnlyKey{}).(bool); only {
@@ -433,6 +442,7 @@ func (s *Store) claimBy(ctx context.Context, col, lane, route string, keys []str
 		// still waiting for company.
 		due = `(not_before <= now() OR ` + waitsForCompanySQL + `)`
 	}
+	full, _ := ctx.Value(fullOnlyKey{}).(bool)
 	const place = `(old_order + CASE WHEN created_at < $9 THEN 3 ELSE 0 END)`
 	order := `priority, enqueued_at`
 	if s.NewestFirst {
@@ -447,7 +457,8 @@ func (s *Store) claimBy(ctx context.Context, col, lane, route string, keys []str
 				SELECT content_id, route FROM analysis.analysis_queue
 				WHERE `+col+` = t.key AND route = $2 AND lane = $1 AND NOT `+itemFaultSQL+`
 				  AND `+due+` AND (lease_until IS NULL OR lease_until < now()) AND priority BETWEEN $10 AND $7
-				  AND (priority < 3 OR $8::int >= 7 OR old_order > 0 AND `+place+` <= $8::int)
+				  AND CASE WHEN $11 THEN old_order = 9
+					ELSE priority < 3 OR old_order <> 9 AND ($8::int >= 7 OR old_order > 0 AND `+place+` <= $8::int) END
 				ORDER BY `+order+`
 				LIMIT t.room FOR UPDATE SKIP LOCKED) x
 			LIMIT $5),
@@ -457,7 +468,7 @@ func (s *Store) claimBy(ctx context.Context, col, lane, route string, keys []str
 			RETURNING q.content_id, q.created_at, q.route, q.lane, q.priority, q.reason, q.attempts, q.enqueued_at, q.last_error)
 		SELECT content_id, created_at, route, lane, priority, reason, attempts, coalesce(last_error, '') FROM u
 		ORDER BY priority, enqueued_at, content_id`,
-		lane, route, keys, room, limit, lease.Seconds(), maxPriority(ctx), old, s.oldFrom(), minPriority(ctx))
+		lane, route, keys, room, limit, lease.Seconds(), maxPriority(ctx), old, s.oldFrom(), minPriority(ctx), full)
 	if err != nil {
 		return nil, err
 	}
@@ -478,10 +489,12 @@ func (s *Store) claimBy(ctx context.Context, col, lane, route string, keys []str
 }
 
 // waitForCompany is how long a new entry waits for others of its post
-// (CompanyWait): only a comment read as one of the top or of the sample, on
+// (CompanyWait): only a comment read as one of the top, of the sample or of
+// the set read in full, on
 // the batch lane and not of history, whose requests are full anyway.
 func (s *Store) waitForCompany(it *core.Item, p Plan, read string) time.Duration {
-	if it.Kind == core.KindPost || it.ThreadID == "" || read != core.ReadTop && read != core.ReadSample ||
+	waits := read == core.ReadTop || read == core.ReadSample || p.Full && read == core.ReadHot
+	if it.Kind == core.KindPost || it.ThreadID == "" || !waits ||
 		p.Lane != core.LaneBatch || p.Priority != core.PriorityNormal && p.Priority != core.PriorityBackground {
 		return 0
 	}
@@ -673,8 +686,8 @@ type RequestRow struct {
 	// EstCostUSD is the expected cost; EstMaxUSD the worst case (the
 	// prefix missing the cache), at least EstCostUSD (0: EstCostUSD).
 	EstCostUSD, EstMaxUSD float64
-	// OldLine: paid from the line for old text, not from the day's budget.
-	OldLine bool
+	// Line: which money pays it (LineDay: the day's budget).
+	Line Line
 }
 
 // StartRequest records a provider request and ties its queue entries to it.
@@ -692,10 +705,10 @@ func (s *Store) StartRequest(ctx context.Context, r RequestRow) error {
 // insertRequest records a provider request.
 func insertRequest(ctx context.Context, tx pgx.Tx, r RequestRow) error {
 	_, err := tx.Exec(ctx, `INSERT INTO analysis.provider_requests (request_id, batch_id, route, lane, provider, model,
-		items, content_ids, input_hashes, status, fallback, est_cost_usd, est_max_usd, old_line)
-		VALUES ($1, NULLIF($2,''), $3, $4, $5, $6, $7, $8, $9, 'submitted', $10, $11, $12, $13)`,
+		items, content_ids, input_hashes, status, fallback, est_cost_usd, est_max_usd, old_line, full_line)
+		VALUES ($1, NULLIF($2,''), $3, $4, $5, $6, $7, $8, $9, 'submitted', $10, $11, $12, $13, $14)`,
 		r.ID, r.BatchID, r.Route, r.Lane, r.Provider, r.Model, len(r.ContentIDs), r.ContentIDs, r.InputHashes, r.Fallback,
-		r.EstCostUSD, max(r.EstMaxUSD, r.EstCostUSD), r.OldLine)
+		r.EstCostUSD, max(r.EstMaxUSD, r.EstCostUSD), r.Line == LineOld, r.Line == LineFull)
 	return err
 }
 
@@ -905,15 +918,15 @@ type RouteSpend struct {
 
 // SpendByRoute is the spend since t by route: actual cost where known,
 // and requests still in flight at their expected cost (their worst case
-// alongside). Failed requests (no answer) cost nothing. What the line for
-// old text paid isn't in it: that has its own amounts (OldLineSpend).
+// alongside). Failed requests (no answer) cost nothing. What a line of its
+// own paid (Line) isn't in it: that has its own amounts (LineSpend).
 func (s *Store) SpendByRoute(ctx context.Context, t time.Time) ([]RouteSpend, error) {
 	rows, err := s.DB.Query(ctx, `SELECT route, coalesce(sum(cost_usd), 0)::float8,
 			coalesce(sum(est_cost_usd) FILTER (WHERE cost_usd IS NULL), 0)::float8,
 			coalesce(sum(coalesce(est_max_usd, est_cost_usd)) FILTER (WHERE cost_usd IS NULL), 0)::float8,
 			count(*) FILTER (WHERE cost_usd IS NULL)
 		FROM analysis.provider_requests
-		WHERE created_at >= $1 AND status <> 'failed' AND NOT old_line
+		WHERE created_at >= $1 AND status <> 'failed' AND NOT old_line AND NOT full_line
 		GROUP BY route ORDER BY 1`, t)
 	if err != nil {
 		return nil, err
@@ -933,13 +946,12 @@ func (s *Store) SpendByRoute(ctx context.Context, t time.Time) ([]RouteSpend, er
 
 // SpendByPlatform is a route's spend since t by platform code, counted as
 // SpendByRoute counts it, for the routes whose requests carry items of one
-// platform each (comments and posts). With oldLine it is what the line for
-// old text paid instead.
-func (s *Store) SpendByPlatform(ctx context.Context, route string, t time.Time, oldLine bool) (map[string]float64, error) {
+// platform each (comments and posts): what line paid.
+func (s *Store) SpendByPlatform(ctx context.Context, route string, t time.Time, line Line) (map[string]float64, error) {
 	rows, err := s.DB.Query(ctx, `SELECT split_part(content_ids[1], ':', 1), coalesce(sum(coalesce(cost_usd, est_cost_usd)), 0)::float8
 		FROM analysis.provider_requests
-		WHERE created_at >= $1 AND route = $2 AND status <> 'failed' AND old_line = $3 AND cardinality(content_ids) > 0
-		GROUP BY 1`, t, route, oldLine)
+		WHERE created_at >= $1 AND route = $2 AND status <> 'failed' AND old_line = $3 AND full_line = $4 AND cardinality(content_ids) > 0
+		GROUP BY 1`, t, route, line == LineOld, line == LineFull)
 	if err != nil {
 		return nil, err
 	}

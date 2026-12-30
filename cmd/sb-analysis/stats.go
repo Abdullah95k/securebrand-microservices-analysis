@@ -63,7 +63,7 @@ func statsCmd(args []string) error {
 		}
 		r.Shares = map[string]map[string]float64{}
 		for _, route := range []string{core.RouteComment, core.RoutePost} {
-			if r.Shares[route], err = a.Store.SpendByPlatform(ctx, route, a.Store.DayStart(time.Now()), false); err != nil {
+			if r.Shares[route], err = a.Store.SpendByPlatform(ctx, route, a.Store.DayStart(time.Now()), store.LineDay); err != nil {
 				return err
 			}
 		}
@@ -83,8 +83,13 @@ func statsCmd(args []string) error {
 		if r.OldWaiting, err = a.Store.OldWaiting(ctx, adapter.PlatformName); err != nil {
 			return err
 		}
-		r.OldLine = store.OldLine{DailyUSD: a.Cfg.Analysis.History.Line.DailyUSD, TotalUSD: a.Cfg.Analysis.History.Line.TotalUSD}
-		if r.OldLine.Today, r.OldLine.Spent, err = a.Store.OldLineSpend(ctx, a.Store.DayStart(time.Now())); err != nil {
+		old, full := a.Cfg.Analysis.History.Line, a.Cfg.Analysis.Comments.Full.Line
+		r.OldLine = store.LineMoney{DailyUSD: old.DailyUSD, TotalUSD: old.TotalUSD}
+		if r.OldLine.Today, r.OldLine.Spent, err = a.Store.LineSpend(ctx, store.LineOld, a.Store.DayStart(time.Now())); err != nil {
+			return err
+		}
+		r.FullLine = store.LineMoney{DailyUSD: full.DailyUSD, TotalUSD: full.TotalUSD}
+		if r.FullLine.Today, r.FullLine.Spent, err = a.Store.LineSpend(ctx, store.LineFull, a.Store.DayStart(time.Now())); err != nil {
 			return err
 		}
 		if e := a.Cfg.Analysis.Embed; e.Enabled {
@@ -236,6 +241,18 @@ func printOld(b *strings.Builder, r store.PlatformReport) {
 			l.Today, l.DailyUSD, l.Spent, l.TotalUSD, max(l.TotalUSD-l.Spent, 0), pipeline.LineState(l.TotalUSD-l.Spent))
 	case l.Spent > 0:
 		fmt.Fprintf(b, "line for old text (history.line): off; it paid $%.2f in all, $%.2f of it today\n", l.Spent, l.Today)
+	}
+	var waits int64
+	for _, w := range r.OldWaiting {
+		waits += w.Full
+	}
+	if l := r.FullLine; l.DailyUSD > 0 && l.TotalUSD > 0 || l.Spent > 0 {
+		state := "off"
+		if l.DailyUSD > 0 && l.TotalUSD > 0 {
+			state = fmt.Sprintf("$%.2f a day, $%.2f in all, $%.2f left", l.DailyUSD, l.TotalUSD, max(l.TotalUSD-l.Spent, 0))
+		}
+		fmt.Fprintf(b, "line for the set read in full (comments.full.line, beside the day's budget): %s; paid $%.2f today, $%.2f in all; %d old ones wait for it\n",
+			state, l.Today, l.Spent, waits)
 	}
 	if e := r.Embeds; e != nil {
 		old := "behind the new ones"

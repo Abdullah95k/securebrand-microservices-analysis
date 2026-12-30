@@ -119,8 +119,9 @@ type PlatformReport struct {
 	OldWaiting  map[string]OldWaiting
 	NewestFirst bool
 	OldFirst    time.Duration
-	// OldLine is the line for old text (analysis.history.line).
-	OldLine OldLine
+	// OldLine is the line for old text (analysis.history.line), FullLine that
+	// of the set read in full (analysis.comments.full.line).
+	OldLine, FullLine LineMoney
 	// Embeds are the items waiting to be embedded (nil: embeddings are off).
 	Embeds *EmbedsWaiting
 	// MediaDue and MediaLost: the files due within 12 hours and those deleted
@@ -130,10 +131,6 @@ type PlatformReport struct {
 	// by (0: off, not counted).
 	RecentWindow time.Duration
 }
-
-// OldLine is the money of the line for old text: its amounts a day and in all
-// (0: off), and what it has paid of each (OldLineSpend).
-type OldLine struct{ DailyUSD, TotalUSD, Today, Spent float64 }
 
 // EmbedsWaiting are the analysed items without an embedding, new and old
 // (EmbedQueue), and whether the old ones are left out for now
