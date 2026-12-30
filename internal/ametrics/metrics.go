@@ -34,6 +34,10 @@ var (
 	BudgetUSD         = metrics.AnalysisBudgetUSD
 	OldLineToday      = metrics.AnalysisOldLineToday
 	OldLineLeft       = metrics.AnalysisOldLineLeft
+	FullLineToday     = metrics.AnalysisFullLineToday
+	FullLineLeft      = metrics.AnalysisFullLineLeft
+	FullWaiting       = metrics.AnalysisFullWaiting
+	FullQueued        = metrics.AnalysisFullQueued
 	BudgetPaused      = metrics.AnalysisBudgetPaused
 	BudgetHeld        = metrics.AnalysisBudgetHeld
 	OpenBatches       = metrics.AnalysisOpenBatches

@@ -241,6 +241,9 @@ func movePost(ctx context.Context, tx pgx.Tx, old, to string) (movedPost, error)
 		{&out.held, `UPDATE analysis.comment_holds SET post_id = $2, updated_at = now(), item = item || jsonb_build_object('ThreadID', $2::text,
 				'ParentID', CASE WHEN item->>'ParentID' = $1 THEN $2 ELSE coalesce(item->>'ParentID', $2) END)
 			WHERE post_id = $1`},
+		{nil, `UPDATE analysis.full_read_waiting SET post_id = $2 WHERE post_id = $1`},
+		{nil, `WITH d AS (DELETE FROM analysis.full_read_set WHERE key = $1 RETURNING kind, source_id, added_at)
+			INSERT INTO analysis.full_read_set (key, kind, source_id, added_at) SELECT $2, kind, source_id, added_at FROM d ON CONFLICT (key) DO NOTHING`},
 		{nil, `UPDATE analysis.comment_ranks SET post_id = $2 WHERE post_id = $1`},
 		{nil, `WITH d AS (DELETE FROM analysis.comment_rank_todo WHERE post_id = $1 RETURNING since)
 			INSERT INTO analysis.comment_rank_todo (post_id, since) SELECT $2, since FROM d ON CONFLICT (post_id) DO NOTHING`},

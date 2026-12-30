@@ -159,7 +159,7 @@ func TestStatsRequestsAndUrgentSetup(t *testing.T) {
 	r.TopsWait = 41
 	r.NewestFirst, r.OldFirst = true, 720*time.Hour
 	r.OldWaiting = map[string]store.OldWaiting{"tiktok": {Posts: 3, Sample: 40, Comments: 80, First: 21}, "facebook": {Posts: 1, Unknown: 7}}
-	r.OldLine = store.OldLine{DailyUSD: 5, TotalUSD: 60, Today: 1.25, Spent: 21.5}
+	r.OldLine = store.LineMoney{DailyUSD: 5, TotalUSD: 60, Today: 1.25, Spent: 21.5}
 	r.Embeds = &store.EmbedsWaiting{New: 5, Old: 900, SkipOld: true}
 	// The queue by tries: two fresh, one back after an error, one after an
 	// invalid answer, one on its third try.
@@ -265,7 +265,7 @@ func TestWaited(t *testing.T) {
 // TestStatsOldLine: the line for old text says when its total is spent, and
 // what it paid once it is off; never used, nothing.
 func TestStatsOldLine(t *testing.T) {
-	for want, l := range map[string]store.OldLine{
+	for want, l := range map[string]store.LineMoney{
 		"$0.00 left: all of it is spent, so old text is paid from the day's budget again": {DailyUSD: 5, TotalUSD: 60, Spent: 60.01},
 		"line for old text (history.line): off; it paid $12.00 in all, $3.00 of it today": {Spent: 12, Today: 3},
 		"": {DailyUSD: 5},

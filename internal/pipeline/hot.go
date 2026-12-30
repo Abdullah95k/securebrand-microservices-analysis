@@ -20,6 +20,8 @@ type HotAccounts struct {
 	load  func(context.Context) ([]string, error)
 	every time.Duration
 	now   func() time.Time
+	// what the list is, for the log.
+	what string
 
 	mu       sync.Mutex
 	set      map[string]bool
@@ -29,7 +31,7 @@ type HotAccounts struct {
 // NewHotAccounts builds the hot tier from fixed account ids and, when load
 // is set, the watchlists it reads at most every refresh.
 func NewHotAccounts(fixed []string, load func(context.Context) ([]string, error), refresh time.Duration) *HotAccounts {
-	h := &HotAccounts{fixed: map[string]bool{}, load: load, every: refresh, now: time.Now}
+	h := &HotAccounts{fixed: map[string]bool{}, load: load, every: refresh, now: time.Now, what: "the hot accounts"}
 	for _, s := range fixed {
 		h.fixed[s] = true
 	}
@@ -56,7 +58,7 @@ func (h *HotAccounts) Hot(source string) bool {
 		ids, err := h.load(ctx)
 		cancel()
 		if err != nil {
-			slog.Warn("analysis: watchlists not read; keeping the last hot accounts", "err", err)
+			slog.Warn("analysis: a list of accounts isn't read; the last one stands", "list", h.what, "err", err)
 		} else {
 			set := make(map[string]bool, len(ids))
 			for _, id := range ids {

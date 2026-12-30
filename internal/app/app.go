@@ -491,6 +491,17 @@ func (a *App) Components(ctx context.Context, roles []string) ([]func(context.Co
 					})
 				})
 			}
+			if cfg.Comments.Full.Enabled {
+				if cfg.Comments.Pieces.Drop {
+					slog.Warn("analysis: the set read in full finds only the held comments still here (comments.pieces.drop is on)")
+				}
+				job := a.fullRead()
+				fns = append(fns, func(ctx context.Context) error {
+					return Every(ctx, "comments-read-in-full", time.Minute, job)
+				})
+			} else if err := a.Store.ForgetFull(context.Background()); err != nil {
+				return nil, err
+			}
 			if cfg.Comments.AlwaysTop > 0 {
 				// Ranking takes row locks (SKIP LOCKED): replicas share it.
 				fns = append(fns, func(ctx context.Context) error {

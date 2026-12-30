@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -190,6 +191,9 @@ func (p *Pipeline) SubmitBatches(ctx context.Context) error {
 		}
 	}
 	// After every route's own round: new items never wait for old ones.
+	if err := p.submitFullLine(ctx); err != nil {
+		errs = append(errs, err)
+	}
 	if err := p.submitOldLine(ctx); err != nil {
 		errs = append(errs, err)
 	}
@@ -217,11 +221,14 @@ func (p *Pipeline) submitOldLine(ctx context.Context) error {
 		for again := true; again; {
 			again = false
 			for i, route := range routes {
-				left, err := p.Budget.LineLeft(ctx)
+				left, err := p.Budget.LineLeft(ctx, store.LineOld)
 				if err != nil || left <= 0 {
 					return err
 				}
-				claimed, more, err := p.oldLineRound(ctx, route, step, left/float64(len(routes)-i))
+				claimed, more, err := p.lineRound(ctx, store.LineOld, route, left/float64(len(routes)-i),
+					func(limit int) (context.Context, []store.Claimed, error) {
+						return p.Store.ClaimOldStep(ctx, route, step, limit, p.submitLease())
+					})
 				if err != nil || !more {
 					return err
 				}
@@ -232,10 +239,38 @@ func (p *Pipeline) submitOldLine(ctx context.Context) error {
 	return nil
 }
 
-// oldLineRound sends one round of a route's old items of a step, for about
-// usd. more is false once the line has no money left for a request, or the
-// provider takes none now.
-func (p *Pipeline) oldLineRound(ctx context.Context, route string, step int, usd float64) (claimed int, more bool, err error) {
+// submitFullLine sends the old posts and comments of the set read in full
+// (analysis.comments.full), the newest first, as far as their own money is open
+// now. The posts go first: they are few.
+func (p *Pipeline) submitFullLine(ctx context.Context) error {
+	for _, route := range []string{core.RoutePost, core.RouteComment} {
+		if rc, ok := p.Cfg.Routes[route]; !ok || !rc.On() {
+			continue
+		}
+		for {
+			left, err := p.Budget.LineLeft(ctx, store.LineFull)
+			if err != nil || left <= 0 {
+				return err
+			}
+			claimed, more, err := p.lineRound(ctx, store.LineFull, route, left, func(limit int) (context.Context, []store.Claimed, error) {
+				return p.Store.ClaimFull(ctx, route, limit, p.submitLease())
+			})
+			if err != nil || !more {
+				return err
+			}
+			if claimed == 0 {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// lineRound sends one round of a route's items that line pays, as claim gives
+// them, for about usd. more is false once the line has no money left for a
+// request, or the provider takes none now.
+func (p *Pipeline) lineRound(ctx context.Context, line store.Line, route string, usd float64,
+	claim func(limit int) (context.Context, []store.Claimed, error)) (claimed int, more bool, err error) {
 	rc := p.Cfg.Routes[route]
 	if _, ok := p.Providers.Batcher(rc.Provider); !ok || !p.Providers.Available(rc.Provider) {
 		return 0, false, nil // batch prices only; it waits
@@ -244,11 +279,11 @@ func (p *Pipeline) oldLineRound(ctx context.Context, route string, step int, usd
 		return 0, true, nil // the other route's old items go on
 	}
 	size := p.itemsFor(ctx, route, usd)
-	ctx, cs, err := p.Store.ClaimOldStep(ctx, route, step, min(size, p.Cfg.Batch.MaxItems), p.submitLease())
+	ctx, cs, err := claim(min(size, p.Cfg.Batch.MaxItems))
 	if err != nil || len(cs) == 0 {
 		return 0, true, err
 	}
-	held, err := p.sendRound(ctx, route, rc.Provider, rc.Model, cs, size, true)
+	held, err := p.sendRound(ctx, route, rc.Provider, rc.Model, cs, size, line)
 	return len(cs), !held, err
 }
 
@@ -424,7 +459,7 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 	}
 	// Old text has money of its own while the line for it pays.
 	if slices.Contains(oldLineRoutes, route) {
-		if pays, err := p.Budget.LinePays(ctx); err != nil {
+		if pays, err := p.Budget.LinePays(ctx, store.LineOld); err != nil {
 			return err
 		} else if pays {
 			ctx = store.NoHistory(ctx)
@@ -450,15 +485,15 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 		slog.Info("analysis: batch round: nothing to claim", "route", route)
 		return nil
 	}
-	_, err = p.sendRound(ctx, route, prov, model, claimed, size, false)
+	_, err = p.sendRound(ctx, route, prov, model, claimed, size, store.LineDay)
 	return err
 }
 
-// sendRound tops up a round's claim to about size items and sends it. With
-// oldLine the line for old text pays it, at batch prices only: it never
-// falls back to real time. held reports that the money ended before the
+// sendRound tops up a round's claim to about size items and sends it. A line of
+// its own (analysis.history.line, comments.full.line) pays at batch prices only:
+// its items never fall back to real time. held reports that the money ended before the
 // round, or that the provider took none of it.
-func (p *Pipeline) sendRound(ctx context.Context, route, prov, model string, claimed []store.Claimed, size int, oldLine bool) (held bool, err error) {
+func (p *Pipeline) sendRound(ctx context.Context, route, prov, model string, claimed []store.Claimed, size int, line store.Line) (held bool, err error) {
 	batcher, hasBatch := p.Providers.Batcher(prov)
 	// One line a round says what it did, so a round that sends nothing is
 	// seen.
@@ -466,7 +501,7 @@ func (p *Pipeline) sendRound(ctx context.Context, route, prov, model string, cla
 	var sentRequests, batches int
 	defer func() {
 		slog.Info("analysis: batch round", "route", route, "claimed", first, "items", len(claimed),
-			"requests_sent", sentRequests, "batches", batches, "old_line", oldLine, "seconds", int(p.now().Sub(start).Seconds()))
+			"requests_sent", sentRequests, "batches", batches, "line", cmp.Or(string(line), "day"), "seconds", int(p.now().Sub(start).Seconds()))
 	}()
 	if claimed, err = p.topUp(ctx, route, claimed, min(size, p.Cfg.Batch.TopUpItems)); err != nil {
 		// What was claimed goes back now rather than waiting for its lease.
@@ -491,7 +526,7 @@ func (p *Pipeline) sendRound(ctx context.Context, route, prov, model string, cla
 	// data hurts comparability, so only after batch.fallback_after does the
 	// backlog go to the route's fallback in real time.
 	since, down := p.downSince(prov)
-	useFallback := down && p.now().Sub(since) >= p.Cfg.Batch.FallbackAfter && !oldLine && p.Cfg.Routes[route].FallbackProvider != ""
+	useFallback := down && p.now().Sub(since) >= p.Cfg.Batch.FallbackAfter && line == store.LineDay && p.Cfg.Routes[route].FallbackProvider != ""
 	if !p.Providers.Available(prov) {
 		if useFallback {
 			slog.Warn("analysis: batch provider down; using the fallback", "route", route, "provider", prov, "since", since)
@@ -606,7 +641,7 @@ func (p *Pipeline) sendRound(ctx context.Context, route, prov, model string, cla
 	}
 	// The platforms take turns by what each has had of the route's money
 	// today, so wherever the day's money ends, it was shared equally.
-	spent, err := p.Store.SpendByPlatform(ctx, route, p.Store.DayStart(p.now()), oldLine)
+	spent, err := p.Store.SpendByPlatform(ctx, route, p.Store.DayStart(p.now()), line)
 	if err != nil {
 		return false, giveBack(err)
 	}
@@ -624,9 +659,9 @@ func (p *Pipeline) sendRound(ctx context.Context, route, prov, model string, cla
 		b.req.ID = id.String()
 		est, worst := p.estimate(ctx, route, b, true)
 		var allowed bool
-		if oldLine {
+		if line != store.LineDay {
 			var left float64
-			left, err = p.Budget.LineLeft(ctx)
+			left, err = p.Budget.LineLeft(ctx, line)
 			allowed = est <= left
 		} else {
 			allowed, err = p.Budget.AllowAt(ctx, route, est, g.priority)
@@ -649,18 +684,18 @@ func (p *Pipeline) sendRound(ctx context.Context, route, prov, model string, cla
 				handled[cid] = true
 			}
 			ametrics.BudgetHeld.WithLabelValues(route).Add(float64(len(rest)))
-			slog.Info("analysis: batch round held by the budget", "route", route, "requests_built", len(reqs), "items_held", len(rest), "old_line", oldLine)
+			slog.Info("analysis: batch round held by the budget", "route", route, "requests_built", len(reqs), "items_held", len(rest), "line", cmp.Or(string(line), "day"))
 			held = true
 			break
 		}
-		if oldLine {
-			p.Budget.AddLine(est)
+		if line != store.LineDay {
+			p.Budget.AddLine(line, est)
 		} else {
 			p.Budget.Add(route, est)
 		}
 		queue.paid(g, est)
 		row := store.RequestRow{ID: id, Route: route, Lane: core.LaneBatch, Provider: prov, Model: model,
-			ContentIDs: ids(b.items), InputHashes: b.hashes, EstCostUSD: est, EstMaxUSD: worst, OldLine: oldLine}
+			ContentIDs: ids(b.items), InputHashes: b.hashes, EstCostUSD: est, EstMaxUSD: worst, Line: line}
 		if err := p.Store.StartRequest(ctx, row); err != nil {
 			return false, giveBack(err)
 		}

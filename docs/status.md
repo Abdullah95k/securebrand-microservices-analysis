@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 30 December 2026, 03:16 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 30 December 2026, 03:45 (Iraq time).*
 
 ## Where it stands
 
@@ -1667,3 +1667,9 @@
   - **Why:** the portal can't tell a company's logo from a politician's emblem, and every logo counts as a brand.
   - A logo linked to our registry takes the registry's type. A logo's mention is stored with its type once the switch is on.
   - **For the contract:** a string `Logo.type`, empty for what was read without the question. Until it is there, the type is stored here only.
+- **30 Dec, 03:26 Iraq time: what a logo stands for is merged** (#241, `71c0efe`), off.
+- **30 Dec, 03:45 Iraq time: every comment of a chosen set can be read** (asked for by the platform at 03:20, for a project that must stand on all of its data). `analysis.comments.full`, off by default, migration 00086; [how it works](runbooks/analysis.md#every-comment-of-a-chosen-set).
+  - **The set** is accounts and posts, filled from standard input by `sb-analysis full-read add`; counts are all it prints.
+  - **New comments** go through the batch API and the day's budget. **Those of the last 30 days** that nobody has read are paid from a line of their own, with an amount a day and a total.
+  - **`sb-analysis full-read count` comes first:** comments, requests and dollars by platform.
+  - Whether it goes on, and its money, is the owner's decision.

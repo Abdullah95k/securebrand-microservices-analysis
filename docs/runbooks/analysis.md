@@ -255,6 +255,37 @@ A comment stored before (or by an older version) keeps its stored reason, or non
 - **Watch:** `sb_analysis_comment_reads_total{platform,reason}` (new comments queued to be read, by reason), `sb_analysis_comment_counts_total` (comment counts received without their text); the log line `analysis: comments ranked`.
 - **Off:** `always_top: 0` stops holding, ranking and reading `content.metrics.v1`; `always_brand: false` stops the brand reason for keywords (tracked entities named in a comment still make it urgent, as before, while `analysis.urgent.tracked_entities` is on).
 
+## Every comment of a chosen set
+
+For a project that must stand on all of its data: every comment under the posts of chosen accounts, or under chosen posts, is read (`analysis.comments.full`, off by default). The set is confidential: the command, the log, the metrics and the errors give counts only, and nothing here says whom it is for.
+
+- **New comments** (`enabled`) are always read, with reason `hot`, through the batch API and before the sample. They wait for others of their post like the top ones (`batch.comments_wait`) and are paid from the comments' daily amount. The accounts don't become urgent.
+- **Older ones** nobody has read, back to `days` (30), are paid from money of their own (`line.daily_usd`, `line.total_usd`; needs `history.newest_first`). They go at batch prices, behind everything new, the posts with the newest comments first. Comments set aside unread are taken, and comments and posts of the set that wait far back in the queue.
+- **The line comes on top of `budget.daily_usd`** and stops by itself at its total. What still waits in the queue then goes back to where an old item waits.
+- **What is read stays read.** An entry taken out of the set ends the reading of its comments from then on; the sample applies to them again.
+- **Not covered:** comments that only ClickHouse has, and comments without text. With `comments.pieces.drop` on, only what is still held here is found.
+
+Steps:
+
+1. Fill the set. One `account <id>` or `post <id>` a line, with the IDs as on the topics (`fb:post:1`). Runs add and never double; `--replace` makes the list the whole set. A wrong or an empty list changes nothing. While the switch is off this does nothing else.
+
+   ```
+   sb-analysis full-read add < list
+   ```
+
+2. Count: by platform, what is read, what isn't, and what it costs at batch prices, once and a day. Nothing is read by it.
+
+   ```
+   sb-analysis full-read count
+   ```
+
+3. Switch on `config.analysis.comments.full.enabled: "true"`, and for the older ones `config.analysis.comments.full.line.daily_usd` and `total_usd`. The ingest role looks through the accounts within minutes (a new entry too, no restart) and puts at most 10,000 at a time in the queue.
+4. Watch `sb-analysis stats` ("line for the set read in full"), `sb_analysis_full_line_today_usd`, `sb_analysis_full_line_left_usd` and `sb_analysis_full_read_waiting{where}`: at 0 everything of the last `days` is sent. Then run the count again.
+
+`sb-analysis full-read clear` empties the set. An erased account leaves it; its posts stay in it under the replacement (D-098).
+
+**No field says "read for the set".** Reason `hot` marks only the comments that nothing else would have read. A report on the set counts each read comment under its posts once and never multiplies as it does with the sample.
+
 ## Held comments leave for ClickHouse
 
 `analysis.comments.pieces.check` and `.drop`, both off by default (since 27 Dec; [design](../design/comments-kept.md)). They need `pieces.enabled` and the running service's own ClickHouse login, from the Secret named in the chart's `clickhouse.secret`. Only the rollup role gets that login.

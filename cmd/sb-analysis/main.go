@@ -100,6 +100,8 @@ func main() {
 		err = trackedNamesCmd(args)
 	case "past-readings":
 		err = pastReadingsCmd(args)
+	case "full-read":
+		err = fullReadCmd(args)
 	case "comments":
 		err = commentsCmd(args)
 	case "vectors":
@@ -116,7 +118,7 @@ func main() {
 	}
 }
 
-const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|tracked-names|past-readings|comments|models|media-compare|speech-compare|logos] [flags]
+const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|tracked-names|past-readings|full-read|comments|models|media-compare|speech-compare|logos] [flags]
   run            run the service (--roles ingest,pipeline,media,relay,rollup,embed,vectors; default all)
   migrate        apply the analysis migrations
   entities       import [--file f] | review [--min-seen n] | resolve --norm n --type t --action accept|merge|reject [--entity-id id] [--name n]
@@ -136,6 +138,8 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
                  | compare [--comments 400] [--posts 100] [--days 3] [--seed 1] [--max-usd 1]: how far readings differ when the
                  request lists the topic IDs less often (analysis.topics.schema_ids); paid calls, nothing stored; counts only
                  | rest [--days 21]: how many topics few texts carry (analysis.topics.rest would take them off the list); counts only
+  full-read      add [--replace] < list | clear | count [--days 30]: the accounts and posts whose comments are all read
+                 (analysis.comments.full), one "account <id>" or "post <id>" a line; what reading them costs. Counts only
   comments       stored [--sample 0.5]: what this database keeps about comments, how long after their text those set aside are
                  still read, and its largest tables; over a sample of the pages (counts only, read-only)
   authors        list [--all] [--limit n] | mark --key hex --as bot|human|none --by name [--note why] [--platform facebook]

@@ -303,6 +303,20 @@ analysis:
     ranks:
       keep: 0
       days: 35
+    # Every comment of a chosen set of accounts and posts is read, for a project
+    # that must stand on all of its data. The set is in the database, filled by
+    # "sb-analysis full-read add" (run "full-read count" first: comments,
+    # requests and dollars). enabled: its new comments are always read (reason
+    # hot), through the batch API and from the day's budget. line: money of its
+    # own, beside that budget, for the older ones set aside unread, back to days
+    # and the newest first: at most daily_usd a day and total_usd in all, then it
+    # stops by itself. Off unless both are above 0; needs history.newest_first.
+    full:
+      enabled: false
+      days: 30
+      line:
+        daily_usd: 0
+        total_usd: 0
     always_brand: true
     sample_budget_share: 0.8
     metrics_topic: false

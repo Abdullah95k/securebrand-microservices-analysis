@@ -134,28 +134,34 @@ func (s *Store) claimSteps(ctx context.Context, steps []oldStep, lane, route str
 	return s.loadClaimed(ctx, out)
 }
 
-// OldLineSpend is what the line for old text (analysis.history.line) has
-// paid since day and in all, counted as SpendByRoute counts: from the
-// requests themselves, so a restart or a new day loses nothing.
-func (s *Store) OldLineSpend(ctx context.Context, day time.Time) (today, total float64, err error) {
-	err = s.DB.QueryRow(ctx, `SELECT coalesce(sum(coalesce(cost_usd, est_cost_usd)) FILTER (WHERE created_at >= $1), 0)::float8,
-			coalesce(sum(coalesce(cost_usd, est_cost_usd)), 0)::float8
-		FROM analysis.provider_requests WHERE old_line AND status <> 'failed'`, day).Scan(&today, &total)
-	return today, total, err
+// ClaimFull leases up to limit old items of the set read in full
+// (core.OldFull), the newest published first and the platforms taking turns,
+// and nothing else. The context it returns narrows the round's top-ups to them
+// as well.
+func (s *Store) ClaimFull(ctx context.Context, route string, limit int, lease time.Duration) (context.Context, []Claimed, error) {
+	ctx = fullOnly(oldOnly(ctx))
+	codes, err := s.queuePlatforms(ctx, core.LaneBatch, route)
+	if err != nil || len(codes) == 0 {
+		return ctx, nil, err
+	}
+	cs, err := s.claimSteps(ctx, []oldStep{{core.OldFull, time.Time{}, time.Now().AddDate(100, 0, 0)}}, core.LaneBatch, route, codes, limit, lease)
+	return ctx, cs, err
 }
 
 // OldWaiting are a platform's old posts and comments not sent yet, by kind;
 // Unknown have no place in line yet (BackfillOldOrder). First are those of
-// them in the part read first (OldFirst).
+// them in the part read first (OldFirst). Full are apart from all these: they
+// wait for the money of the set read in full.
 type OldWaiting struct {
-	Posts, Sample, Comments, Unknown, First int64
+	Posts, Sample, Comments, Unknown, First, Full int64
 }
 
 // OldWaiting counts the old entries (history) no request carries, by
 // platform, whose stored name name gives for an ID's code. Read-only.
 func (s *Store) OldWaiting(ctx context.Context, name func(code string) string) (map[string]OldWaiting, error) {
 	rows, err := s.DB.Query(ctx, `SELECT split_part(content_id, ':', 1), count(*) FILTER (WHERE old_order = 1), count(*) FILTER (WHERE old_order = 2),
-			count(*) FILTER (WHERE old_order = 3), count(*) FILTER (WHERE old_order = 0), count(*) FILTER (WHERE created_at >= $1)
+			count(*) FILTER (WHERE old_order = 3), count(*) FILTER (WHERE old_order = 0), count(*) FILTER (WHERE created_at >= $1 AND old_order < 9),
+			count(*) FILTER (WHERE old_order = 9)
 		FROM analysis.analysis_queue WHERE lane = 'batch' AND priority = 3 AND request_id IS NULL GROUP BY 1`, s.oldFrom())
 	if err != nil {
 		return nil, err
@@ -165,7 +171,7 @@ func (s *Store) OldWaiting(ctx context.Context, name func(code string) string) (
 	for rows.Next() {
 		var code string
 		var w OldWaiting
-		if err := rows.Scan(&code, &w.Posts, &w.Sample, &w.Comments, &w.Unknown, &w.First); err != nil {
+		if err := rows.Scan(&code, &w.Posts, &w.Sample, &w.Comments, &w.Unknown, &w.First, &w.Full); err != nil {
 			return nil, err
 		}
 		out[name(code)] = w

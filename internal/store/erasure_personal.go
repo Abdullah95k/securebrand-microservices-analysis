@@ -528,6 +528,10 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 		{"media_analyses", `UPDATE analysis.media_analyses SET owner_content_id = $2 WHERE owner_content_id = $1`},
 		{"face_links", `UPDATE analysis.face_media SET source_id = $2 WHERE source_id = $1`},
 		{"face_links", `UPDATE analysis.face_media SET owner_content_id = $2 WHERE owner_content_id = $1`},
+		// The set read in full: its posts stay in it under the replacement,
+		// the account itself leaves it (below).
+		{"", `UPDATE analysis.full_read_set SET source_id = $2 WHERE source_id = $1 AND kind = 'post'`},
+		{"", `UPDATE analysis.full_read_waiting SET source_id = $2 WHERE source_id = $1`},
 		// Our team's sources keep the account under its replacement; a
 		// portal organisation's never count an erased account (contracts
 		// v1.13.0): erasePortalSource below.
@@ -539,6 +543,9 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 		}
 	}
 	if err := exec("client_sources", `DELETE FROM analysis.client_sources WHERE source_id = $1`, id); err != nil {
+		return nil, err
+	}
+	if err := exec("", `DELETE FROM analysis.full_read_set WHERE key = $1`, id); err != nil {
 		return nil, err
 	}
 	portal, err := s.erasePortalSource(ctx, tx, id, rep)
