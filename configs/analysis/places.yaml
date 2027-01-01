@@ -15,6 +15,9 @@
 #   trade: cue names for which a word of business beside them is a cue too
 #     ("جامعة الكوفة", "Kut News"). Not for names that are words or families
 #     there as well ("شركة الزبير", "اخبار حديثة").
+#   A + before a name: added on 1 January 2027 and not yet checked by a person
+#     (docs/runbooks/analysis.md "Account location"). It counts like the
+#     others; the + only tells the check which ones are new.
 # A name that other Arab countries have too (المدينة, العزيزية, السلام) is
 # listed only with its kind before it, or not at all.
 # Spellings and governorates were checked against GeoNames (CC BY 4.0) where
@@ -45,18 +48,18 @@ governorates:
       - city: Tarmiyah
         names: [الطارمية, tarmiya, tarmiyah]
       - city: Baghdad
-        names: [الكرخ, karkh, بغداد الجديدة, new baghdad, باب المعظم, bab al muadham, الحارثية, harthiya, العطيفية, utaifiya, الكريعات, الصليخ, sulaikh,
-          الوزيرية, waziriya, waziriyah, جسر ديالى, أبو دشير, ابو دشير, حي العامل, حي الجهاد, حي أور, حي اور, حي البنوك, حي الشعب, حي الإعلام, حي الاعلام,
-          مدينة الحرية, عرصات الهندية, العرصات, ساحة النسور, سبع البور, الطوبجي, الدولعي, الشرطة الرابعة, الشرطة الخامسة, zayona, karada, karadah,
-          azamiyah, الباب الشرقي, الرصافة, rusafa, البلديات, المشتل, العلاوي, الكمالية, الفضيلية, النهروان]
+        names: [+الكرخ, +karkh, +بغداد الجديدة, +new baghdad, +باب المعظم, +bab al muadham, +الحارثية, +harthiya, +العطيفية, +utaifiya, +الكريعات, +الصليخ, +sulaikh,
+          +الوزيرية, +waziriya, +waziriyah, +جسر ديالى, +أبو دشير, +ابو دشير, +حي العامل, +حي الجهاد, +حي أور, +حي اور, +حي البنوك, +حي الشعب, +حي الإعلام, +حي الاعلام,
+          +مدينة الحرية, +عرصات الهندية, +العرصات, +ساحة النسور, +سبع البور, +الطوبجي, +الدولعي, +الشرطة الرابعة, +الشرطة الخامسة, +zayona, +karada, +karadah,
+          +azamiyah, +الباب الشرقي, +الرصافة, +rusafa, +البلديات, +المشتل, +العلاوي, +الكمالية, +الفضيلية, +النهروان]
         cue: [karada, حي البنوك, الوزيرية, الباب الشرقي, الرصافة, rusafa, البلديات, المشتل, العلاوي, الكمالية, الفضيلية, النهروان, حي الشعب, مدينة الحرية, العرصات]
       - city: Salman Pak
-        names: [سلمان باك, salman pak, المدائن]
+        names: [+سلمان باك, +salman pak, +المدائن]
         cue: [المدائن]
       - city: Yusufiyah
-        names: [اليوسفية, yusufiya, yusufiyah]
+        names: [+اليوسفية, +yusufiya, +yusufiyah]
       - city: Latifiya
-        names: [اللطيفية, latifiya, latifiyah]
+        names: [+اللطيفية, +latifiya, +latifiyah]
 
   - code: IQ-BA
     name: Basra
@@ -76,23 +79,23 @@ governorates:
       - city: Umm Qasr
         names: [أم قصر, ام قصر, umm qasr]
       - city: Basra
-        names: [العشار, البراضعية, الجبيلة, الطويسة, بريهة, المعقل]
+        names: [+العشار, +البراضعية, +الجبيلة, +الطويسة, +بريهة, +المعقل]
         cue: [العشار, المعقل, الجبيلة]
       - city: Khor al-Zubair
-        names: [خور الزبير, khor al zubair, khor al zubayr]
+        names: [+خور الزبير, +khor al zubair, +khor al zubayr]
       - city: Hartha
-        names: [الهارثة, hartha]
+        names: [+الهارثة, +hartha]
         cue: [hartha]
       - city: Safwan
-        names: [سفوان, صفوان, safwan]
+        names: [+سفوان, +صفوان, +safwan]
         cue: [صفوان, safwan]
       - city: Tannumah
-        names: [التنومة, tannuma, tannumah]
+        names: [+التنومة, +tannuma, +tannumah]
       - city: Shatt al-Arab
-        names: [شط العرب, shatt al arab]
+        names: [+شط العرب, +shatt al arab]
         cue: [شط العرب, shatt al arab]
       - city: Siba
-        names: [السيبة]
+        names: [+السيبة]
 
   - code: IQ-NI
     name: Nineveh
@@ -113,31 +116,31 @@ governorates:
       - city: Zummar
         names: [زمار, zummar]
       - city: Mosul
-        names: [الموصل الجديدة, الدواسة, باب الطوب, باب لكش, المجموعة الثقافية, وادي حجر, كوكجلي, gogjali, الساحل الأيسر, الساحل الايسر, الساحل الأيمن, الساحل الايمن]
+        names: [+الموصل الجديدة, +الدواسة, +باب الطوب, +باب لكش, +المجموعة الثقافية, +وادي حجر, +كوكجلي, +gogjali, +الساحل الأيسر, +الساحل الايسر, +الساحل الأيمن, +الساحل الايمن]
       - city: Shekhan
-        names: [الشيخان, عين سفني, sheikhan, shekhan, ain sifni, شێخان]
+        names: [+الشيخان, +عين سفني, +sheikhan, +shekhan, +ain sifni, +شێخان]
         cue: [الشيخان, sheikhan, shekhan]
       - city: Bartella
-        names: [برطلة, bartella, bartalla]
+        names: [+برطلة, +bartella, +bartalla]
       - city: Qayyarah
-        names: [القيارة, qayyarah, qayara, qayyara]
+        names: [+القيارة, +qayyarah, +qayara, +qayyara]
       - city: Hatra
-        names: [الحضر, hatra]
+        names: [+الحضر, +hatra]
         cue: [الحضر, hatra]
       - city: Baaj
-        names: [البعاج, baaj]
+        names: [+البعاج, +baaj]
         cue: [baaj, البعاج]
       - city: Rabia
-        names: [ربيعة]
+        names: [+ربيعة]
         cue: [ربيعة]
       - city: Hammam al-Alil
-        names: [حمام العليل, hammam al alil]
+        names: [+حمام العليل, +hammam al alil]
       - city: Alqosh
-        names: [ألقوش, القوش, alqosh]
+        names: [+ألقوش, +القوش, +alqosh]
       - city: Karamlesh
-        names: [كرمليس, karamles, karamlesh]
+        names: [+كرمليس, +karamles, +karamlesh]
       - city: Sinuni
-        names: [سنوني, sinuni, sinune]
+        names: [+سنوني, +sinuni, +sinune]
 
   - code: IQ-AR
     name: Erbil
@@ -157,33 +160,33 @@ governorates:
       - city: Rawanduz
         names: [راوندوز, رواندوز, rawanduz, rewandiz]
       - city: Khabat
-        names: [خبات, khabat, خەبات]
+        names: [+خبات, +khabat, +خەبات]
         cue: [خبات, khabat, خەبات]
       - city: Qushtapa
-        names: [قوشتبة, قوش تبة, qushtapa, قوشتەپە]
+        names: [+قوشتبة, +قوش تبة, +qushtapa, +قوشتەپە]
       - city: Kasnazan
-        names: [كسنزان, kasnazan, کەسنەزان]
+        names: [+كسنزان, +kasnazan, +کەسنەزان]
         cue: [kasnazan, كسنزان]
       - city: Baharka
-        names: [baharka, بەحرکە]
+        names: [+baharka, +بەحرکە]
       - city: Pirmam
-        names: [بيرمام, pirmam, پیرمام, مصيف صلاح الدين]
+        names: [+بيرمام, +pirmam, +پیرمام, +مصيف صلاح الدين]
       - city: Harir
-        names: [harir, هەریر]
+        names: [+harir, +هەریر]
         cue: [harir]
       - city: Khalifan
-        names: [خليفان, khalifan, خەلیفان]
+        names: [+خليفان, +khalifan, +خەلیفان]
       - city: Mergasor
-        names: [ميركسور, mergasor, mergasur, مێرگەسوور]
+        names: [+ميركسور, +mergasor, +mergasur, +مێرگەسوور]
       - city: Choman
-        names: [جومان, choman, چۆمان]
+        names: [+جومان, +choman, +چۆمان]
         cue: [جومان, choman, چۆمان]
       - city: Daratu
-        names: [داراتو, daratu, دارەتوو]
+        names: [+داراتو, +daratu, +دارەتوو]
       - city: Sidakan
-        names: [سيدكان, sidakan, سیدەکان]
+        names: [+سيدكان, +sidakan, +سیدەکان]
       - city: Makhmur
-        names: [مخمور, makhmur, makhmour, مەخموور]
+        names: [+مخمور, +makhmur, +makhmour, +مەخموور]
         cue: [مخمور]
 
   - code: IQ-SU
@@ -210,33 +213,33 @@ governorates:
       - city: Qaladiza
         names: [قلعة دزة, qaladiza, قەڵادزێ]
       - city: Sulaymaniyah
-        names: [سرجنار, sarchinar, سەرچنار]
+        names: [+سرجنار, +sarchinar, +سەرچنار]
       - city: Halabja
-        names: [خورمال, khurmal, خورماڵ]
+        names: [+خورمال, +khurmal, +خورماڵ]
       - city: Said Sadiq
-        names: [سيد صادق, said sadiq, sayid sadiq, سەید سادق, سەیدسادق]
+        names: [+سيد صادق, +said sadiq, +sayid sadiq, +سەید سادق, +سەیدسادق]
         cue: [سيد صادق, said sadiq, sayid sadiq]
       - city: Darbandikhan
-        names: [دربندخان, دربنديخان, darbandikhan, darbandixan, دەربەندیخان]
+        names: [+دربندخان, +دربنديخان, +darbandikhan, +darbandixan, +دەربەندیخان]
       - city: Qaradagh
-        names: [قرداغ, قره داغ, qaradagh, qaradax, قەرەداغ]
+        names: [+قرداغ, +قره داغ, +qaradagh, +qaradax, +قەرەداغ]
         cue: [قره داغ, qaradagh]
       - city: Mawat
-        names: [mawat, ماوەت]
+        names: [+mawat, +ماوەت]
       - city: Chwarta
-        names: [جوارتا, chwarta, چوارتا]
+        names: [+جوارتا, +chwarta, +چوارتا]
       - city: Arbat
-        names: [عربت, عەربەت]
+        names: [+عربت, +عەربەت]
         cue: [عربت]
       - city: Bazian
-        names: [بازيان, bazian, bazyan]
+        names: [+بازيان, +bazian, +bazyan]
         cue: [bazian, bazyan]
       - city: Tasluja
-        names: [تاسلوجة, tasluja, تاسڵوجە]
+        names: [+تاسلوجة, +tasluja, +تاسڵوجە]
       - city: Hajiawa
-        names: [حاجياوا, hajiawa, حاجیاوا]
+        names: [+حاجياوا, +hajiawa, +حاجیاوا]
       - city: Chwarqurna
-        names: [جوارقورنة, chwarqurna, چوارقوڕنە]
+        names: [+جوارقورنة, +chwarqurna, +چوارقوڕنە]
 
   - code: IQ-DA
     name: Duhok
@@ -250,26 +253,26 @@ governorates:
       - city: Simele
         names: [سميل, simele, sumel]
       - city: Akre
-        names: [عقرة, akre, aqrah, akrê, ئاکرێ]
+        names: [+عقرة, +akre, +aqrah, +akrê, +ئاکرێ]
         cue: [akrê, akre]
       - city: Bardarash
-        names: [بردرش, bardarash, بەردەڕەش]
+        names: [+بردرش, +bardarash, +بەردەڕەش]
       - city: Sheladize
-        names: [شيلادزي, شيلادزى, sheladize, شێلادزێ]
+        names: [+شيلادزي, +شيلادزى, +sheladize, +شێلادزێ]
       - city: Deraluk
-        names: [ديرلوك, deraluk, deraluke, دێرەلووک]
+        names: [+ديرلوك, +deraluk, +deraluke, +دێرەلووک]
       - city: Zawita
-        names: [زاويتة, zawita, زاویتە]
+        names: [+زاويتة, +zawita, +زاویتە]
       - city: Sarsing
-        names: [سرسنك, sarsing, sarsink, سەرسنگ]
+        names: [+سرسنك, +sarsing, +sarsink, +سەرسنگ]
       - city: Mangesh
-        names: [مانكيش, مانگێش]
+        names: [+مانكيش, +مانگێش]
       - city: Batifa
-        names: [باطوفا, باتيفا, batifa, باتیفا]
+        names: [+باطوفا, +باتيفا, +batifa, +باتیفا]
       - city: Kani Masi
-        names: [كاني ماسي, kani masi, کانی ماسێ]
+        names: [+كاني ماسي, +kani masi, +کانی ماسێ]
       - city: Bamarni
-        names: [بامرني, bamarni, بامەڕنێ]
+        names: [+بامرني, +bamarni, +بامەڕنێ]
         cue: [بامەڕنێ, bamarni, بامرني]
 
   - code: IQ-KI
@@ -285,13 +288,13 @@ governorates:
         names: [دبس, dibis]
         cue: [دبس]
       - city: Kirkuk
-        names: [رحيماوا, rahimawa, ڕەحیماوا]
+        names: [+رحيماوا, +rahimawa, +ڕەحیماوا]
       - city: Taza Khurmatu
-        names: [تازة خورماتو, taza khurmatu, تازە خورماتوو]
+        names: [+تازة خورماتو, +taza khurmatu, +تازە خورماتوو]
       - city: Altun Kupri
-        names: [ألتون كوبري, التون كوبري, altun kupri, پردێ]
+        names: [+ألتون كوبري, +التون كوبري, +altun kupri, +پردێ]
       - city: Laylan
-        names: [ليلان, laylan]
+        names: [+ليلان, +laylan]
         cue: [ليلان, laylan]
 
   - code: IQ-DI
@@ -314,22 +317,22 @@ governorates:
       - city: Kifri
         names: [كفري, kifri]
       - city: Mandali
-        names: [مندلي, mandali]
+        names: [+مندلي, +mandali]
         cue: [mandali]
       - city: Buhriz
-        names: [بهرز, buhriz]
+        names: [+بهرز, +buhriz]
       - city: Khan Bani Saad
-        names: [خان بني سعد, khan bani saad]
+        names: [+خان بني سعد, +khan bani saad]
       - city: Abu Saida
-        names: [أبو صيدا, ابو صيدا, abu saida]
+        names: [+أبو صيدا, +ابو صيدا, +abu saida]
         cue: [abu saida]
       - city: Qara Tapa
-        names: [قره تبه, قرة تبة, qara tapa]
+        names: [+قره تبه, +قرة تبة, +qara tapa]
       - city: Hibhib
-        names: [هبهب]
+        names: [+هبهب]
         cue: [هبهب]
       - city: Saadiyah
-        names: [السعدية, saadiya, saadiyah]
+        names: [+السعدية, +saadiya, +saadiyah]
         cue: [السعدية, saadiya, saadiyah]
 
   - code: IQ-AN
@@ -363,22 +366,22 @@ governorates:
       - city: Habbaniyah
         names: [الحبانية, habbaniyah]
       - city: Fallujah
-        names: [عامرية الفلوجة, كرمة الفلوجة, الگرمة]
+        names: [+عامرية الفلوجة, +كرمة الفلوجة, +الگرمة]
       - city: Saqlawiyah
-        names: [الصقلاوية, saqlawiyah, saqlawiya]
+        names: [+الصقلاوية, +saqlawiyah, +saqlawiya]
       - city: Haqlaniyah
-        names: [الحقلانية, haqlaniyah]
+        names: [+الحقلانية, +haqlaniyah]
       - city: Barwanah
-        names: [بروانة]
+        names: [+بروانة]
         cue: [بروانة]
       - city: Husaybah
-        names: [حصيبة, husaybah]
+        names: [+حصيبة, +husaybah]
       - city: Kubaysah
-        names: [كبيسة, kubaisa, kubaysah]
+        names: [+كبيسة, +kubaisa, +kubaysah]
       - city: Nukhayb
-        names: [النخيب, nukhayb, nukhaib]
+        names: [+النخيب, +nukhayb, +nukhaib]
       - city: Trebil
-        names: [طريبيل, trebil, traibil]
+        names: [+طريبيل, +trebil, +traibil]
 
   - code: IQ-SD
     name: Saladin
@@ -403,19 +406,19 @@ governorates:
         names: [طوزخورماتو, طوز خورماتو, tuz khurmatu, tuz]
         cue: [tuz]
       - city: Dujail
-        names: [الدجيل, dujail, dujayl]
+        names: [+الدجيل, +dujail, +dujayl]
       - city: Dhuluiya
-        names: [الضلوعية, dhuluiya, dhuluiyah, duluiyah]
+        names: [+الضلوعية, +dhuluiya, +dhuluiyah, +duluiyah]
       - city: Ishaqi
-        names: [الإسحاقي, الاسحاقي, ishaqi]
+        names: [+الإسحاقي, +الاسحاقي, +ishaqi]
         cue: [الإسحاقي, الاسحاقي, ishaqi]
       - city: Amirli
-        names: [آمرلي, امرلي, amerli, amirli]
+        names: [+آمرلي, +امرلي, +amerli, +amirli]
         cue: [amirli]
       - city: Tuz Khurmatu
-        names: [tuz khormato, tuz xurmatu, دووزخورماتوو, دوزخورماتوو]
+        names: [+tuz khormato, +tuz xurmatu, +دووزخورماتوو, +دوزخورماتوو]
       - city: Awja
-        names: [العوجة]
+        names: [+العوجة]
         cue: [العوجة]
 
   - code: IQ-BB
@@ -435,23 +438,23 @@ governorates:
       - city: Mahawil
         names: [المحاويل, mahawil]
       - city: Qasim
-        names: [ناحية القاسم, قضاء القاسم]
+        names: [+ناحية القاسم, +قضاء القاسم]
       - city: Hashimiyah
-        names: [قضاء الهاشمية]
+        names: [+قضاء الهاشمية]
       - city: Hamza
-        names: [الحمزة الغربي, المدحتية, madhatiya]
+        names: [+الحمزة الغربي, +المدحتية, +madhatiya]
       - city: Saddat al-Hindiyah
-        names: [سدة الهندية, ناحية السدة, saddat al hindiya]
+        names: [+سدة الهندية, +ناحية السدة, +saddat al hindiya]
       - city: Kifl
-        names: [الكفل, kifl]
+        names: [+الكفل, +kifl]
         cue: [الكفل]
       - city: Shomali
-        names: [الشوملي, shomali]
+        names: [+الشوملي, +shomali]
         cue: [الشوملي, shomali]
       - city: Jurf al-Sakhar
-        names: [جرف الصخر, جرف النصر, jurf al sakhar]
+        names: [+جرف الصخر, +جرف النصر, +jurf al sakhar]
       - city: Abi Gharaq
-        names: [أبي غرق, ابي غرق, abi gharaq]
+        names: [+أبي غرق, +ابي غرق, +abi gharaq]
 
   - code: IQ-KA
     name: Karbala
@@ -463,9 +466,9 @@ governorates:
       - city: Ain al-Tamr
         names: [عين التمر, ain al tamr]
       - city: Ain al-Tamr
-        names: [عين تمر]
+        names: [+عين تمر]
       - city: Hindiya
-        names: [طويريج, قضاء الهندية, tuwairij, tuwayrij, twairij]
+        names: [+طويريج, +قضاء الهندية, +tuwairij, +tuwayrij, +twairij]
 
   - code: IQ-NA
     name: Najaf
@@ -481,10 +484,10 @@ governorates:
       - city: Mishkhab
         names: [المشخاب, mishkhab]
       - city: Manathera
-        names: [المناذرة, أبو صخير, ابو صخير, manathera, abu sukhair]
+        names: [+المناذرة, +أبو صخير, +ابو صخير, +manathera, +abu sukhair]
         cue: [المناذرة]
       - city: Hira
-        names: [ناحية الحيرة]
+        names: [+ناحية الحيرة]
 
   - code: IQ-QA
     name: Al-Qadisiyah
@@ -501,16 +504,16 @@ governorates:
       - city: Ghammas
         names: [غماس, ghammas]
       - city: Shinafiyah
-        names: [الشنافية, shinafiya, shinafiyah]
+        names: [+الشنافية, +shinafiya, +shinafiyah]
       - city: Hamza
-        names: [الحمزة الشرقي]
+        names: [+الحمزة الشرقي]
       - city: Daghara
-        names: [الدغارة, daghara]
+        names: [+الدغارة, +daghara]
       - city: Budair
-        names: [البدير, budair]
+        names: [+البدير, +budair]
         cue: [البدير, budair]
       - city: Muhannawiya
-        names: [المهناوية]
+        names: [+المهناوية]
 
   - code: IQ-MU
     name: Muthanna
@@ -524,9 +527,9 @@ governorates:
       - city: Warka
         names: [الوركاء, warka]
       - city: Khidhir
-        names: [قضاء الخضر, ناحية الخضر]
+        names: [+قضاء الخضر, +ناحية الخضر]
       - city: Busayyah
-        names: [بصية, busayyah]
+        names: [+بصية, +busayyah]
 
   - code: IQ-DQ
     name: Dhi Qar
@@ -543,23 +546,23 @@ governorates:
       - city: Chibayish
         names: [الجبايش, chibayish]
       - city: Rifai
-        names: [الرفاعي, rifai]
+        names: [+الرفاعي, +rifai]
         cue: [الرفاعي, rifai]
       - city: Gharraf
-        names: [الغراف, gharraf]
+        names: [+الغراف, +gharraf]
       - city: Fuhud
-        names: [الفهود, fuhud]
+        names: [+الفهود, +fuhud]
         cue: [الفهود]
       - city: Sayyid Dakhil
-        names: [سيد دخيل, sayyid dakhil]
+        names: [+سيد دخيل, +sayyid dakhil]
         cue: [سيد دخيل, sayyid dakhil]
       - city: Dawaya
-        names: [الدواية]
+        names: [+الدواية]
         cue: [الدواية]
       - city: Karmat Bani Said
-        names: [كرمة بني سعيد]
+        names: [+كرمة بني سعيد]
       - city: Chibayish
-        names: [الچبايش, chibaish]
+        names: [+الچبايش, +chibaish]
 
   - code: IQ-MA
     name: Maysan
@@ -577,22 +580,22 @@ governorates:
       - city: Qalat Salih
         names: [قلعة صالح, qalat salih]
       - city: Kahla
-        names: [الكحلاء, kahla]
+        names: [+الكحلاء, +kahla]
         cue: [الكحلاء, kahla]
       - city: Maymunah
-        names: [الميمونة, maymunah]
+        names: [+الميمونة, +maymunah]
         cue: [maymunah, الميمونة]
       - city: Musharrah
-        names: [المشرح, musharrah]
+        names: [+المشرح, +musharrah]
         cue: [المشرح]
       - city: Kumait
-        names: [كميت, kumait]
+        names: [+كميت, +kumait]
         cue: [كميت, kumait]
       - city: Ali al-Sharqi
-        names: [علي الشرقي, ali al sharqi]
+        names: [+علي الشرقي, +ali al sharqi]
         cue: [علي الشرقي, ali al sharqi]
       - city: Uzair
-        names: [العزير]
+        names: [+العزير]
         cue: [العزير]
 
   - code: IQ-WA
@@ -612,17 +615,17 @@ governorates:
         names: [بدرة, badra]
         cue: [بدرة, badra]
       - city: Hayy
-        names: [قضاء الحي]
+        names: [+قضاء الحي]
       - city: Aziziyah
-        names: [قضاء العزيزية, ناحية العزيزية]
+        names: [+قضاء العزيزية, +ناحية العزيزية]
       - city: Zubaidiyah
-        names: [الزبيدية, zubaidiya, zubaidiyah]
+        names: [+الزبيدية, +zubaidiya, +zubaidiyah]
         cue: [الزبيدية]
       - city: Jassan
-        names: [جصان, jassan]
+        names: [+جصان, +jassan]
         cue: [jassan]
       - city: Dabouni
-        names: [الدبوني]
+        names: [+الدبوني]
         cue: [الدبوني]
       - city: Zurbatiyah
-        names: [زرباطية, zurbatiya, zurbatiyah]
+        names: [+زرباطية, +zurbatiya, +zurbatiyah]

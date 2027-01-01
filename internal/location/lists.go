@@ -42,6 +42,8 @@ type target struct {
 	cue bool
 	// trade: a word of business beside it (tradeWords) is a cue too.
 	trade bool
+	// added: no person has checked the alias yet (a + before it).
+	added bool
 	// article: the alias starts with ال, so the text must carry it (alone
 	// or inside an attached clitic such as بال or لل): "هند" (a name) is
 	// not "الهند" (India).
@@ -60,6 +62,7 @@ type Lists struct {
 	fullNames      map[string]string
 	genericDomains map[string]bool
 	linkServices   map[string]bool
+	governorates   map[string]string // English names by code
 }
 
 type placesFile struct {
@@ -131,6 +134,7 @@ func Load(placesYAML, countriesYAML []byte) (*Lists, error) {
 		fullNames:      map[string]string{},
 		genericDomains: set(cf.GenericDomains, strings.ToLower),
 		linkServices:   set(cf.LinkServices, strings.ToLower),
+		governorates:   map[string]string{},
 	}
 	notCountries := set(cf.NotCountries, strings.ToUpper)
 	for a := 'A'; a <= 'Z'; a++ {
@@ -151,6 +155,7 @@ func Load(placesYAML, countriesYAML []byte) (*Lists, error) {
 		if !strings.HasPrefix(g.Code, "IQ-") || g.Name == "" {
 			return nil, fmt.Errorf("location: places: bad governorate %q %q", g.Code, g.Name)
 		}
+		l.governorates[g.Code] = g.Name
 		for _, n := range g.Governorate {
 			b.add(n, target{country: "IQ", sub: g.Code, role: rolePlace, cue: g.CuesForGovernorate})
 		}
@@ -172,8 +177,9 @@ func Load(placesYAML, countriesYAML []byte) (*Lists, error) {
 				}
 			}
 			for _, n := range c.Names {
+				n, added := strings.CutPrefix(n, "+")
 				nn := textnorm.Normalize(n)
-				b.add(n, target{country: "IQ", sub: g.Code, city: c.City, role: rolePlace, cue: cue[nn], trade: trade[nn]})
+				b.add(n, target{country: "IQ", sub: g.Code, city: c.City, role: rolePlace, cue: cue[nn], trade: trade[nn], added: added})
 			}
 		}
 	}
@@ -247,7 +253,7 @@ func (b *builder) add(alias string, t target) {
 				old.role = roleNationality
 			}
 		}
-		old.cue = old.cue || t.cue
+		old.cue, old.added = old.cue || t.cue, old.added && t.added
 		return
 	}
 	first := toks[0]

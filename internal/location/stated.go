@@ -25,6 +25,9 @@ type Observation struct {
 	// a cue or in a handle, or a mobile number written the local way. It
 	// counts only when no other stated observation disagrees (Decide).
 	FlagLike bool
+	// Sign is the rule that read it, for a person's check of the rules
+	// (Explain). It isn't stored.
+	Sign Sign
 }
 
 // Profile is what an account's own record states, as plain strings.
@@ -67,9 +70,9 @@ const (
 func (l *Lists) Stated(p Profile) []Observation {
 	var obs []Observation
 	if c := strings.ToUpper(strings.TrimSpace(p.StatedCountryCode)); l.countries[c] {
-		obs = append(obs, Observation{Kind: kindStatedCountry, Country: c})
+		obs = append(obs, Observation{Kind: kindStatedCountry, Country: c, Sign: SignCountry})
 	} else if c, ok := l.fullNames[textnorm.Normalize(p.StatedCountry)]; ok {
-		obs = append(obs, Observation{Kind: kindStatedCountry, Country: c})
+		obs = append(obs, Observation{Kind: kindStatedCountry, Country: c, Sign: SignCountry})
 	}
 	obs = append(obs, l.statedLocation(p.Location)...)
 	for _, a := range p.Addresses {
@@ -87,7 +90,7 @@ func (l *Lists) Stated(p Profile) []Observation {
 func (l *Lists) Name(name, handle string) []Observation {
 	obs := l.text(name, fieldName, kindName)
 	for _, o := range l.handle(handle) {
-		if !slices.Contains(obs, o) {
+		if !slices.ContainsFunc(obs, func(n Observation) bool { n.Sign = o.Sign; return n == o }) {
 			obs = append(obs, o)
 		}
 	}
@@ -106,8 +109,9 @@ func (l *Lists) handle(s string) []Observation {
 	obs := l.text(strings.Join(words, " "), fieldName, kindName)
 	for i := range obs {
 		obs[i].FlagLike = obs[i].FlagLike || obs[i].Subdivision == ""
+		obs[i].Sign = SignHandle
 	}
-	iraq := Observation{Kind: kindName, Country: "IQ", FlagLike: true}
+	iraq := Observation{Kind: kindName, Country: "IQ", FlagLike: true, Sign: SignHandle}
 	if slices.ContainsFunc(obs, func(o Observation) bool { return o.Country == "IQ" }) {
 		return obs
 	}
@@ -130,16 +134,19 @@ func (l *Lists) text(s string, f field, kind analysisv1.LocationSignalKind) []Ob
 	}
 	var obs []Observation
 	for _, c := range l.flags(s) {
-		obs = append(obs, Observation{Kind: kind, Country: c, FlagLike: true})
+		obs = append(obs, Observation{Kind: kind, Country: c, FlagLike: true, Sign: SignFlag})
 	}
 	for _, h := range l.scan(s) {
 		if h.t.cue && !h.cued {
 			continue
 		}
-		o := Observation{Kind: kind, Country: h.t.country, Subdivision: h.t.sub, City: h.t.city}
+		o := Observation{Kind: kind, Country: h.t.country, Subdivision: h.t.sub, City: h.t.city, Sign: h.sign(kind)}
+		if h.by != "" && h.t.cue {
+			o.Sign = h.by
+		}
 		switch h.t.role {
 		case roleNationality:
-			o.FlagLike = true
+			o.FlagLike, o.Sign = true, SignFlag
 		case roleCountry:
 			// "Iraq | Germany" in a bio is like two flags; "من العراق" or
 			// "📍 Germany" is a statement.
@@ -178,7 +185,7 @@ func (l *Lists) address(s, country string, kind analysisv1.LocationSignalKind) [
 		if h.t.role == roleNationality || h.t.role == rolePlace && h.t.cue && (abroad || sure) {
 			continue
 		}
-		o := Observation{Kind: kind, Country: h.t.country, Subdivision: h.t.sub, City: h.t.city}
+		o := Observation{Kind: kind, Country: h.t.country, Subdivision: h.t.sub, City: h.t.city, Sign: h.sign(kind)}
 		i, seen := byCountry[o.Country]
 		if !seen {
 			byCountry[o.Country] = len(obs)
@@ -241,7 +248,7 @@ func (l *Lists) statedLocation(p Place) []Observation {
 			found = found || o.Country == code
 		}
 		if !found {
-			obs = append(obs, Observation{Kind: kindStatedLocation, Country: code})
+			obs = append(obs, Observation{Kind: kindStatedLocation, Country: code, Sign: SignLocation})
 		}
 	}
 	return append(obs, named...)
@@ -276,39 +283,48 @@ var areaCodes = map[string]string{
 // ones included; then it counts like a flag. Other local numbers say
 // nothing certain. The numbers are not kept.
 func (l *Lists) phones(p Profile) []Observation {
-	var nums []string
-	nums = append(nums, p.Phones...)
+	type number struct {
+		s  string
+		by Sign
+	}
+	var nums []number
+	for _, s := range p.Phones {
+		nums = append(nums, number{s, SignPhone})
+	}
 	for _, m := range bioPhoneRe.FindAllStringSubmatch(p.Bio, -1) {
-		nums = append(nums, m[1])
+		nums = append(nums, number{m[1], SignPhone})
 	}
 	local := false
 	for _, s := range append([]string{p.DisplayName, p.Bio}, p.Phones...) {
 		s = westernDigits(s)
 		for _, m := range iraqiRe.FindAllStringSubmatch(s, -1) {
-			nums = append(nums, "+"+m[1])
+			nums = append(nums, number{"+" + m[1], SignPhone964})
 		}
 		local = local || localMobileRe.MatchString(s)
 	}
 	for _, s := range append([]string{p.Bio}, linkURLs(p.Links)...) {
 		for _, m := range whatsAppRe.FindAllStringSubmatch(s, -1) {
-			nums = append(nums, "+"+m[1])
+			nums = append(nums, number{"+" + m[1], SignPhone})
 			local = local || localMobileRe.MatchString(m[1])
 		}
 	}
 	seen := map[string]bool{}
 	var obs []Observation
 	for _, n := range nums {
-		d := digits(n)
+		d := digits(n.s)
 		if d == "" || seen[d] {
 			continue
 		}
 		seen[d] = true
 		if c, sub := l.phoneCountry(d); c != "" {
-			obs = append(obs, Observation{Kind: kindPhoneCode, Country: c, Subdivision: sub})
+			if sub != "" {
+				n.by = SignLandline
+			}
+			obs = append(obs, Observation{Kind: kindPhoneCode, Country: c, Subdivision: sub, Sign: n.by})
 		}
 	}
 	if local && writesArabic(append([]string{p.DisplayName, p.Bio}, p.Addresses...)) {
-		obs = append(obs, Observation{Kind: kindPhoneCode, Country: "IQ", FlagLike: true})
+		obs = append(obs, Observation{Kind: kindPhoneCode, Country: "IQ", FlagLike: true, Sign: SignPhoneLocal})
 	}
 	return obs
 }
@@ -421,15 +437,15 @@ func (l *Lists) domains(links []Link) []Observation {
 		if tld == d || l.genericDomains[tld] {
 			continue
 		}
-		code := strings.ToUpper(tld)
+		code, by := strings.ToUpper(tld), SignDomain
 		switch code {
 		case "UK":
 			code = "GB"
 		case "KRD": // the Kurdistan Region's own
-			code = "IQ"
+			code, by = "IQ", SignKRD
 		}
 		if len(code) == 2 && l.countries[code] {
-			obs = append(obs, Observation{Kind: kindWebDomain, Country: code})
+			obs = append(obs, Observation{Kind: kindWebDomain, Country: code, Sign: by})
 		}
 	}
 	return obs

@@ -3,6 +3,8 @@ package location
 import (
 	"strings"
 
+	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
+
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
 )
 
@@ -13,10 +15,13 @@ const pinToken = "pinmark"
 // someone is: "من الكوت", "ساكن في الحلة", "based in Erbil", "📍 Kut".
 var cueWords = normSet(
 	"من", "في", "ساكن", "ساكنة", "سكن", "اسكن", "مقيم", "مقيمة", "عايش", "عايشة",
-	"مواليد", "تولد", "مدينة", "محافظة", "قضاء", "ناحية", "اهل", "فرع", "العنوان", "عنواننا", "موقعنا", "مقرنا",
-	"لە", "خەڵکی", "ناونیشان", "لقی", "ji", "li",
-	"from", "in", "based", "live", "living", "lives", "city", "province", "governorate", "branch", "address", "located", pinToken,
+	"مواليد", "تولد", "مدينة", "محافظة", "قضاء", "ناحية", "اهل",
+	"لە", "خەڵکی", "ji", "li",
+	"from", "in", "based", "live", "living", "lives", "city", "province", "governorate", pinToken,
 )
+
+// addressWords are cues too. No person has checked them yet (SignCue).
+var addressWords = normSet("فرع", "العنوان", "عنواننا", "موقعنا", "مقرنا", "ناونیشان", "لقی", "branch", "address", "located")
 
 // tradeWords beside some cities' names (trade in places.yaml) make the city
 // out of a name that is otherwise a word or a prayer's: "جامعة الكوفة",
@@ -57,6 +62,23 @@ type hit struct {
 	t *target
 	// cued: a cue word or an attached ب came before it.
 	cued bool
+	// by is the unchecked rule that cued it; none when a checked one did.
+	by Sign
+}
+
+// sign is the rule by which an alias counts in a text of a kind.
+func (h hit) sign(kind analysisv1.LocationSignalKind) Sign {
+	switch {
+	case h.t.added:
+		return SignNewName
+	case kind == kindContactAddress:
+		return SignAddress
+	case kind == kindStatedLocation:
+		return SignLocation
+	case kind == kindName:
+		return SignName
+	}
+	return SignBio
 }
 
 // form is a token with some leading clitics taken off, and what was taken.
@@ -122,10 +144,17 @@ func (l *Lists) scan(raw string) []hit {
 		end := i + 1 + len(best.rest)
 		skip := in(streetWords, toks, i-1) || in(streetsAfter, toks, end) ||
 			(best.role != rolePlace && (in(quarterWords, toks, i-1) || in(madeWords, toks, i-1) ||
-				(in(madeWords, toks, i-2) && in(cueWords, toks, i-1))))
+				(in(madeWords, toks, i-2) && (in(cueWords, toks, i-1) || in(addressWords, toks, i-1)))))
 		if !skip {
-			hits = append(hits, hit{t: best, cued: bestForm.attachedBa() || cueBefore(toks, i) ||
-				best.trade && (in(tradeWords, toks, i-1) || in(tradeWords, toks, end))})
+			h := hit{t: best, cued: bestForm.attachedBa() || cueBefore(cueWords, toks, i)}
+			switch {
+			case h.cued:
+			case cueBefore(addressWords, toks, i):
+				h.cued, h.by = true, SignCue
+			case best.trade && (in(tradeWords, toks, i-1) || in(tradeWords, toks, end)):
+				h.cued, h.by = true, SignTrade
+			}
+			hits = append(hits, h)
 		}
 		i = end
 	}
@@ -134,15 +163,15 @@ func (l *Lists) scan(raw string) []hit {
 
 // cueBefore: one of the two tokens before i is a cue word, possibly with an
 // attached و ("ومن").
-func cueBefore(toks []string, i int) bool {
+func cueBefore(cues map[string]bool, toks []string, i int) bool {
 	for _, j := range []int{i - 1, i - 2} {
 		if j < 0 {
 			continue
 		}
-		if cueWords[toks[j]] {
+		if cues[toks[j]] {
 			return true
 		}
-		if rest, ok := strings.CutPrefix(toks[j], "و"); ok && cueWords[rest] {
+		if rest, ok := strings.CutPrefix(toks[j], "و"); ok && cues[rest] {
 			return true
 		}
 	}
