@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/marks"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
@@ -18,12 +19,20 @@ import (
 type marksReader struct {
 	name     string
 	readings map[string]core.Result
+	fields   map[string]bool // what it answers at all
 }
 
 // marksReaders are the run's readings: what the service had read, today's
 // model asked again (twice), then the other models.
 func marksReaders(rs []store.TrialReading) []marksReader {
-	by := byWay(rs)
+	by, fields := byWay(rs), map[trialPass]map[string]bool{}
+	for _, r := range rs {
+		k := trialPass{r.Way, r.Pass}
+		if fields[k] == nil {
+			fields[k] = map[string]bool{}
+		}
+		maps.Copy(fields[k], r.Fields)
+	}
 	rank := func(k trialPass) int {
 		switch k.way {
 		case store.TrialStored:
@@ -38,7 +47,7 @@ func marksReaders(rs []store.TrialReading) []marksReader {
 	})
 	out := make([]marksReader, len(keys))
 	for i, k := range keys {
-		out[i] = marksReader{k.way, by[k]}
+		out[i] = marksReader{k.way, by[k], fields[k]}
 		switch k.way {
 		case store.TrialStored:
 			out[i].name = "today's model, as stored"
@@ -49,21 +58,21 @@ func marksReaders(rs []store.TrialReading) []marksReader {
 	return out
 }
 
-// marksSigns are the things a person taps beside the mood, and where a
-// reading says them. For comments the models call advertising spam, so the
-// two count as one. asked is false for every reading of a model that was
-// taught other things only (marks classify).
+// marksSigns are the things a person says beside the mood, and where a
+// reading says them: field is the answer a reader must give to be measured.
+// For comments the models call advertising spam, so the two count as one.
+// person's second value is false where the person wasn't asked.
 var marksSigns = []struct {
-	name   string
-	person func(marks.Mark) bool
-	model  func(*core.Result) bool
-	asked  func(*core.Result) bool
+	name, field string
+	person      func(marks.Mark) (said, asked bool)
+	model       func(*core.Result) bool
 }{
-	{"advertising or spam", func(m marks.Mark) bool { return m.Advertising || m.Spam }, func(r *core.Result) bool { return r.Spam || r.AdType != "" },
-		func(r *core.Result) bool { return r.Intent != "" }},
-	{"insult", func(m marks.Mark) bool { return m.Insult }, func(r *core.Result) bool {
+	{"advertising or spam", "spam", func(m marks.Mark) (bool, bool) { return m.Advertising || m.Spam, true }, func(r *core.Result) bool { return r.Spam || r.AdType != "" }},
+	{"insult or hate", "toxicity", func(m marks.Mark) (bool, bool) { return m.Insult || m.Hate != nil && *m.Hate, true }, func(r *core.Result) bool {
 		return r.Hate || r.Harassment || r.Toxicity == "mild" || r.Toxicity == "severe"
-	}, func(r *core.Result) bool { return r.Toxicity != "" }},
+	}},
+	{"hate", "hate", func(m marks.Mark) (bool, bool) { return m.Hate != nil && *m.Hate, m.Hate != nil }, func(r *core.Result) bool { return r.Hate }},
+	{"sarcasm", "sarcasm", func(m marks.Mark) (bool, bool) { return m.Sarcasm != nil && *m.Sarcasm, m.Sarcasm != nil }, func(r *core.Result) bool { return r.Sarcasm }},
 }
 
 // marksReport prints how often each reading agrees with the person. Counts
@@ -183,7 +192,7 @@ func marksReport(ctx context.Context, w io.Writer, st *store.Store, run string) 
 		}
 		t.end()
 	}
-	o.printf("\nhow often the person tapped it, and of these the model said it too, then how often only the model did\n")
+	o.printf("\nhow often the person said it, and of these the model said it too, then how often only the model did\n")
 	t = table(o)
 	t.printf("\t")
 	for _, s := range marksSigns {
@@ -196,14 +205,15 @@ func marksReport(ctx context.Context, w io.Writer, st *store.Store, run string) 
 			n, both, only, asked := 0, 0, 0, false
 			for id, m := range first {
 				res, ok := r.readings[id]
-				if !ok {
+				person, told := s.person(m)
+				if !ok || !told || !r.fields[s.field] {
 					continue
 				}
-				asked = asked || s.asked(&res)
+				asked = true
 				switch said := s.model(&res); {
-				case s.person(m) && said:
+				case person && said:
 					n, both = n+1, both+1
-				case s.person(m):
+				case person:
 					n++
 				case said:
 					only++
@@ -216,6 +226,96 @@ func marksReport(ctx context.Context, w io.Writer, st *store.Store, run string) 
 			t.printf("%d: %d, +%d\t", n, both, only)
 		}
 		t.printf("\n")
+	}
+	t.end()
+	if o.err != nil {
+		return o.err
+	}
+	return marksNames(ctx, o, st, texts, first, second, readers)
+}
+
+// marksNames prints which readers see that a comment names someone or
+// something, as the person does: those without a name could go to small
+// models alone. A private person's name counts as seen where the reading has
+// it, though it never keeps the name.
+func marksNames(ctx context.Context, o *ew, st *store.Store, texts []store.TrialText, first, second map[string]marks.Mark, readers []marksReader) error {
+	var with, without int
+	for _, m := range first {
+		if m.Names != nil && *m.Names {
+			with++
+		} else if m.Names != nil {
+			without++
+		}
+	}
+	if with+without == 0 {
+		return nil
+	}
+	reg, err := st.LoadRegistry(ctx)
+	if err != nil {
+		return err
+	}
+	items, err := st.TrialItems(ctx, texts)
+	if err != nil {
+		return err
+	}
+	var same marks.Same
+	for id, m := range second {
+		if x := first[id]; x.Names != nil && m.Names != nil {
+			same.Add(*x.Names == *m.Names)
+		}
+	}
+	type seer struct {
+		name string
+		sees func(id string) (named, read bool)
+	}
+	var seers []seer
+	for _, r := range readers {
+		if r.fields["entities"] {
+			seers = append(seers, seer{r.name, func(id string) (bool, bool) {
+				res, ok := r.readings[id]
+				return len(res.Entities) > 0 || res.PrivatePersonMentions > 0, ok
+			}})
+		}
+	}
+	for _, l := range []struct {
+		name  string
+		every bool
+	}{{"our list of names, the clear ones", false}, {"our list of names, all", true}} {
+		seers = append(seers, seer{l.name, func(id string) (bool, bool) {
+			it, ok := items[id]
+			return ok && slices.ContainsFunc(reg.Find(it.Text), func(m entities.Match) bool { return l.every || !m.Ambiguous }), ok
+		}})
+	}
+	// Nothing is lost where the only name is a private person's.
+	private, by := map[string]bool{}, "nobody"
+	if len(readers) > 0 {
+		by = readers[0].name
+		for id, res := range readers[0].readings {
+			private[id] = len(res.Entities) == 0 && res.PrivatePersonMentions > 0
+		}
+	}
+	o.printf("\nnames: the person sees one in %d comments and none in %d; the second time the same in %d of %d\n", with, without, same.Right, same.Of)
+	o.printf("of those with a name, how many each calls nameless, of 100 and where that lies 19 times of 20 (at most 5 would do); in how many of these %s saw only a private person; of those without, in how many it sees one\n", by)
+	t := table(o)
+	t.printf("\tcalled nameless\tof 100\tonly a private person\tsees one where there is none\t\n")
+	for _, s := range seers {
+		var missed, wrong marks.Same
+		only := 0
+		for id, m := range first {
+			named, read := s.sees(id)
+			if !read || m.Names == nil {
+				continue
+			}
+			if !*m.Names {
+				wrong.Add(named)
+				continue
+			}
+			missed.Add(!named)
+			if !named && private[id] {
+				only++
+			}
+		}
+		t.printf("%s\t%d of %d\t%s\t%d\t%d of %d\t\n", s.name, missed.Right, missed.Of, missed, only, wrong.Right, wrong.Of)
 	}
 	t.end()
 	return o.err

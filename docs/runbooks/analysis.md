@@ -733,6 +733,17 @@ ssh root@SERVER "k3s kubectl -n analysis exec deploy/<release>-analysis -- sb-an
 
 Or as a Job: `archiveReport.report: marks` with `archiveReport.args: ["save", "measure-1:500+50 1p 2nai 3o 4u"]`. The letters: `p` positive, `n` negative, `o` neutral, `u` can't tell; then `a` advertising, `s` spam, `i` insult.
 
+**Marked in a table instead of on the page** (the owner's D-212): the platform turns the page into an Excel file and the filled file back into these lines. It asks three things more, with letters of their own (since migration 00091):
+
+| Letter | Meaning |
+|---|---|
+| `h` | hate, against a group |
+| `r` | sarcasm |
+| `m` | names someone or something |
+| `k` | names nobody and nothing |
+
+So `5nhm` is negative, hateful, and names someone. One of the four says that hate and sarcasm were asked, so a card without any of them isn't read as a no. Neither `m` nor `k`: the person left the name open. Lines saved before can be sent again with the new letters; they replace the old ones.
+
 **4. Have the models read the same comments,** before or after the marks (paid, at most `--max-usd` over all runs of `models`; about $2 for these four and today's model twice):
 
 ```yaml
@@ -751,7 +762,8 @@ Every model gets five comments at once, each under its post, and the whole instr
 - **First table:** how often each reads the mood as the person does, of 100 comments, and the range that lies in 19 times of 20. **`by chance`** is the figure for ordinary comments. `as stored` is what the service had read, `asked again` is today's model with the same request as the others.
 - **`mixed`** is a mood the models may give and the person isn't asked for (they take the stronger side), so it never counts as right. The last column says how often a model used it.
 - **`beside today's model`:** the difference on the same comments with its margin. `can't tell which is better` means that so few comments show none, not that both are equal: look at the margin.
-- **Last table:** `40: 31, +5` means that the person tapped it 40 times, the model found 31 of these and 5 others. For comments the models call advertising spam, so the two count as one.
+- **The signs:** `40: 31, +5` means that the person said it of 40 comments, the model found 31 of these and 5 others. For comments the models call advertising spam, so the two count as one. `hate` and `sarcasm` are measured only where the person was asked; hate also counts as an insult, since the models have both under one name.
+- **Names:** of the comments in which the person sees a name, how many each reading, and our own list of names without any model, calls nameless. That decides whether comments without a name can go to small models alone: at most 5 in 100 may be missed. A private person's name counts as seen where the reading has one, though it never writes the name down; our list doesn't hold private people, so the third column says how many of its misses are only that.
 
 ## A small model of our own
 

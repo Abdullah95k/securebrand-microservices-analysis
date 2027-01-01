@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -162,7 +163,7 @@ func TestMarks(t *testing.T) {
 		"today's model, as stored 31 ", "today's model, asked again (2) 31 ",
 		"today's model, asked again (1) +0.0 ± 0.0, can't tell which is better ",
 		"own/good@none 4: 0, +0 4: 0, +0",
-		"small-model 31 0 (", "small-model - - ",
+		"small-model 31 0 (", "small-model - - - - ",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, b.String())
@@ -171,6 +172,75 @@ func TestMarks(t *testing.T) {
 	for _, no := range []string{"خوش", "الكهرباء", ":comment:"} {
 		if strings.Contains(b.String(), no) {
 			t.Errorf("%q is in:\n%s", no, b.String())
+		}
+	}
+	// Without the later questions nothing is said about them.
+	if strings.Contains(out, "calls nameless") || !strings.Contains(out, "own/good@none 4: 0, +0 4: 0, +0 - - ") {
+		t.Errorf("hate, sarcasm or names, which nobody was asked:\n%s", b.String())
+	}
+	// The same cards once more with hate, sarcasm and names: comment 1 is
+	// hateful and names someone, 2 is sarcastic and names nobody, and so on,
+	// but for the last one, whose name is left open. The second time the
+	// person sees names everywhere.
+	line = "measure-1:32+4"
+	var naming, nameless []int // places: the last cards aren't in their order
+	for i, k := range cards {
+		m := fmt.Sprint(i+1, "n")
+		switch {
+		case k.Again:
+			m += "m"
+		case len(naming)+len(nameless) == 31:
+			m += "r"
+		case i%2 == 0:
+			m += "hm"
+			naming = append(naming, k.Place)
+		default:
+			m += "rk"
+			nameless = append(nameless, k.Place)
+		}
+		line += " " + m
+	}
+	if err := marksSave(ctx, &b, st, line); err != nil {
+		t.Fatal(err)
+	}
+	// Our list has a clear name for some of them and a doubtful one for
+	// others; what the service had read in comment 1 is a private person.
+	if _, err := db.Exec(ctx, `INSERT INTO analysis.entities (entity_id, name, type) VALUES ('power', 'Power', 'organization'), ('shop', 'Shop', 'brand')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `INSERT INTO analysis.entity_aliases (alias, alias_norm, entity_id, ambiguous, source)
+		VALUES ('الكهرباء', 'الكهرباء', 'power', false, 'seed'), ('المحل', 'المحل', 'shop', true, 'seed')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `UPDATE analysis.model_trial_readings r SET result = jsonb_set(r.result, '{private_person_mentions}', '1')
+		FROM analysis.model_trial_texts x WHERE x.run = r.run AND x.content_id = r.content_id AND x.place = 1 AND r.way = 'stored'`); err != nil {
+		t.Fatal(err)
+	}
+	var clearMissed, allMissed, clearWrong, allWrong int
+	if err := db.QueryRow(ctx, `SELECT count(*) FILTER (WHERE named AND NOT clear), count(*) FILTER (WHERE named AND NOT clear AND NOT doubtful),
+			count(*) FILTER (WHERE NOT named AND clear), count(*) FILTER (WHERE NOT named AND (clear OR doubtful))
+		FROM (SELECT x.place = ANY($1) AS named, c.text LIKE '%الكهرباء%' AS clear, c.text LIKE '%المحل%' AS doubtful FROM analysis.model_trial_texts x
+			JOIN analysis.content_items c USING (content_id) WHERE x.run = 'measure-1' AND x.place = ANY($2)) y`, naming, slices.Concat(naming, nameless)).
+		Scan(&clearMissed, &allMissed, &clearWrong, &allWrong); err != nil {
+		t.Fatal(err)
+	}
+	if clearMissed == len(naming) || allMissed == clearMissed || allWrong == clearWrong {
+		t.Fatalf("the texts show nothing: %d, %d, %d, %d", clearMissed, allMissed, clearWrong, allWrong)
+	}
+	b.Reset()
+	if err := marksReport(ctx, &b, st, "measure-1"); err != nil {
+		t.Fatal(err)
+	}
+	out = regexp.MustCompile(` +`).ReplaceAllString(b.String(), " ")
+	for _, want := range []string{
+		fmt.Sprintf("own/good@none 0: 0, +0 %d: 0, +0 %[1]d: 0, +0 %d: 0, +0 ", len(naming), len(nameless)+1), "small-model - - - - ",
+		fmt.Sprintf("names: the person sees one in %d comments and none in %d; the second time the same in ", len(naming), len(nameless)),
+		fmt.Sprintf("today's model, as stored %d of %d ", len(naming)-1, len(naming)), fmt.Sprintf("own/good@none %d of %[1]d 100 (", len(naming)),
+		fmt.Sprintf(" 1 0 of %d \nour list of names, the clear ones %d of %d ", len(nameless), clearMissed, len(naming)),
+		fmt.Sprintf(" %d of %d \nour list of names, all %d of %d ", clearWrong, len(nameless), allMissed, len(naming)), fmt.Sprintf(" %d of %d \n", allWrong, len(nameless)),
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, b.String())
 		}
 	}
 	// An erased comment takes its marks along; the other cards keep their

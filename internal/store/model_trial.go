@@ -57,6 +57,9 @@ type TrialReading struct {
 	Pass      int
 	ContentID string
 	Result    core.Result
+	// Fields are the answers it has at all: a model made for a few things
+	// gives no others.
+	Fields map[string]bool
 }
 
 // SampleTextsEvenly draws up to n texts of each platform at random, among
@@ -210,6 +213,14 @@ func (s *Store) TrialReadings(ctx context.Context, run string) ([]TrialReading, 
 		var b []byte
 		if err = r.Scan(&t.Way, &t.Pass, &t.ContentID, &b); err != nil {
 			return t, err
+		}
+		var has map[string]json.RawMessage
+		if err = json.Unmarshal(b, &has); err != nil {
+			return t, err
+		}
+		t.Fields = make(map[string]bool, len(has))
+		for f := range has {
+			t.Fields[f] = true
 		}
 		return t, json.Unmarshal(b, &t.Result)
 	})

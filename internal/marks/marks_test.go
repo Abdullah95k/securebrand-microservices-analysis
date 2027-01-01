@@ -103,12 +103,15 @@ func TestCards(t *testing.T) {
 }
 
 func TestParse(t *testing.T) {
-	got, err := Parse(strings.Fields("1p 2nai 30o 4u 5ps"))
-	want := map[int]Mark{1: {Mood: "positive"}, 2: {Mood: "negative", Advertising: true, Insult: true}, 30: {Mood: "neutral"}, 4: {Mood: Unclear}, 5: {Mood: "positive", Spam: true}}
+	yes, no := true, false
+	got, err := Parse(strings.Fields("1p 2nai 30o 4u 5ps 6nhm 7ok 8pr 9nmirh"))
+	want := map[int]Mark{1: {Mood: "positive"}, 2: {Mood: "negative", Advertising: true, Insult: true}, 30: {Mood: "neutral"}, 4: {Mood: Unclear}, 5: {Mood: "positive", Spam: true},
+		6: {Mood: "negative", Hate: &yes, Sarcasm: &no, Names: &yes}, 7: {Mood: "neutral", Hate: &no, Sarcasm: &no, Names: &no},
+		8: {Mood: "positive", Hate: &no, Sarcasm: &yes}, 9: {Mood: "negative", Insult: true, Hate: &yes, Sarcasm: &yes, Names: &yes}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("%v, %v", got, err)
 	}
-	for _, bad := range []string{"p", "1", "1x", "0p", "1pp", "1paa", "1p 1n", "1 p", "-1p", "99999999999999999999p"} {
+	for _, bad := range []string{"p", "1", "1x", "0p", "1pp", "1paa", "1p 1n", "1 p", "-1p", "99999999999999999999p", "1nmk", "1nhh", "1h"} {
 		if got, err := Parse(strings.Fields(bad)); err == nil {
 			t.Errorf("%q passes: %v", bad, got)
 		}

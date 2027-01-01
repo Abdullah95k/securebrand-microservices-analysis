@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 1 January 2027, 20:58 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 1 January 2027, 21:42 (Iraq time).*
 
 ## Where it stands
 
@@ -1793,3 +1793,5 @@
   - **It must run in the same Job as the paid models:** a collector deletes a picture's file soon after the paid reading. So the 300 wait for this version.
   - **A page for a person** (`models sheet --pictures 50`) shows each picture with the texts read in it, without saying whose they are. It stops at 30 minutes' worth and works on a phone. The run keeps small copies of 80 pictures for it (migration 00090); the score deletes them. A nightly copy of the database made in between keeps them for 30 days, so the page is best made and scored on the same day.
   - **Not decided:** whether it takes anything over from the paid model. That needs the figures on real pictures.
+- **1 Jan, 21:38 Iraq time: the comments are marked in Excel** (the owner's D-212, through the platform). The first set of 500 comments exists since 21:31. The platform makes the file from our page and turns the filled one back into the page's lines.
+- **1 Jan, 21:42 Iraq time: three more things the person says of a comment** (built and tested; [runbook](runbooks/analysis.md#a-persons-marks); migration 00091): hate against a group, sarcasm, and whether it names someone or something. `marks report` measures every reading against them, and says how often today's reading and our own list of names take a comment with a name for one without.
