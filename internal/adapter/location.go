@@ -38,10 +38,15 @@ func DecodeLocationRecord(value []byte, l *location.Lists) (*core.LocationRecord
 	if err := proto.Unmarshal(value, &m); err != nil {
 		return nil, err
 	}
-	env := m.GetEnvelope()
-	if env.GetId() == "" {
+	if m.GetEnvelope().GetId() == "" {
 		return nil, errors.New("account without envelope.id")
 	}
+	return LocationRecord(&m, l), nil
+}
+
+// LocationRecord is what an account's record states about where it is.
+func LocationRecord(m *contentv1.Account, l *location.Lists) *core.LocationRecord {
+	env := m.GetEnvelope()
 	return &core.LocationRecord{AccountID: env.GetId(), Version: env.GetVersion(), Partial: env.GetPartial(),
-		Observations: l.Stated(LocationProfile(&m))}, nil
+		Observations: l.Stated(LocationProfile(m))}
 }

@@ -84,7 +84,7 @@ type Job struct {
 
 	arch  Archive
 	first map[string]time.Time // each source's oldest record
-	hour  hour
+	hour  archive.Hour
 	asked recent
 
 	paidOut  time.Time // the day whose money is used up
@@ -246,7 +246,7 @@ func (j *Job) next(ctx context.Context, places []*place, older bool) (page, bool
 			p.at.NewTo, p.at.NewAfter = earlier(until, p.at.NewFrom.Add(windowMost)), ""
 		}
 		var texts []archive.HashedText
-		ok, err := j.hour.ask(j.Now(), j.Cfg.RowsPerHour, func(rows uint64, read *atomic.Uint64) (err error) {
+		ok, err := j.hour.Ask(j.Now(), j.Cfg.RowsPerHour, func(rows uint64, read *atomic.Uint64) (err error) {
 			texts, err = j.arch.TextsWritten(ctx, p.col, archive.Window{From: p.at.NewFrom, Until: p.at.NewTo}, p.at.NewAfter, pageTexts, rows, read)
 			return err
 		})
@@ -273,7 +273,7 @@ func (j *Job) next(ctx context.Context, places []*place, older bool) (page, bool
 		var texts []archive.HashedText
 		var last string
 		var more bool
-		ok, err := j.hour.ask(j.Now(), j.Cfg.RowsPerHour, func(rows uint64, read *atomic.Uint64) (err error) {
+		ok, err := j.hour.Ask(j.Now(), j.Cfg.RowsPerHour, func(rows uint64, read *atomic.Uint64) (err error) {
 			texts, last, more, err = j.arch.TextsAfter(ctx, p.col, p.at.Month, p.at.Platform, p.at.After, pageTexts, rows, read)
 			return err
 		})
@@ -325,29 +325,4 @@ func (j *Job) report(ctx context.Context, r *work) {
 		}
 	}
 	slog.Info("analysis: vectors made", line...)
-}
-
-// hour keeps what is read in ClickHouse within an amount of rows an hour.
-type hour struct {
-	from time.Time
-	used uint64
-}
-
-// ask puts a question within the hour's rows; false: they don't suffice.
-func (h *hour) ask(now time.Time, most uint64, q func(rows uint64, read *atomic.Uint64) error) (bool, error) {
-	if now.Sub(h.from) >= time.Hour {
-		h.from, h.used = now, 0
-	}
-	if h.used >= most {
-		return false, nil
-	}
-	left := most - h.used
-	var read atomic.Uint64
-	err := q(left, &read)
-	h.used += read.Load()
-	if errors.Is(err, archive.ErrTooManyRows) && left < most {
-		h.used = most // the next hour has room for it
-		return false, nil
-	}
-	return err == nil, err
 }

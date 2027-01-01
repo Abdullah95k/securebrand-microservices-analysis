@@ -623,6 +623,11 @@ analysis:
     consumer_group: analysis-location
     every: 1m
     batch: 500
+    # Every account's newest record once more, from the platform's ClickHouse
+    # (Kafka keeps them for a week): a round number, 0 = none, each number runs
+    # once. It needs the chart's clickhouse.secret, a login that may read the
+    # table accounts; without it it says so once an hour and reads nothing.
+    reread: 0
   # Who comments on whose posts (owner D-101, L5a): every comment record,
   # stored or not, adds a row (the post's account, the commenter, the Iraq
   # day it was published). Rows are kept keep_days, then rolled into

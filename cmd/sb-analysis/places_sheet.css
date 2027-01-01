@@ -1,0 +1,11 @@
+.account{background:var(--card);border:1px solid var(--line);border-radius:.6rem;padding:.9rem 1rem}
+.account p{margin:.2rem 0}
+.account h2{margin:.1rem 0;font-size:1.3rem;overflow-wrap:anywhere}
+.handle{color:var(--soft);text-align:start;overflow-wrap:anywhere}
+.account .bio{white-space:pre-line;overflow-wrap:anywhere;margin:.7rem 0}
+dl{display:grid;grid-template-columns:auto 1fr;gap:.25rem .9rem;margin:.7rem 0}
+dt{color:var(--soft)}
+dd{margin:0;overflow-wrap:anywhere;text-align:start}
+a{color:var(--mark);display:inline-block;padding:.5rem 0}
+.ask{margin:1.2rem 0 0}
+.place{font-size:1.35rem;font-weight:700;line-height:1.3;margin:.1rem 0 .3rem}

@@ -94,6 +94,8 @@ func main() {
 		err = speechCompareCmd(args)
 	case "logos":
 		err = logosCmd(args)
+	case "places":
+		err = placesCmd(args)
 	case "client-sources":
 		err = clientSourcesCmd(args)
 	case "tracked-names":
@@ -129,7 +131,7 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
                  | brand --ref r --entity-id id | --new | --refuse: our team's decision about one
   sources        monitor --client c --source fb:page:123
   reanalyze      --since 2026-10-01 --until ... --platform --source --entity --model --taxonomy-not --sample 0.1 --limit n --route r [--taken] [--dry-run] [--max-usd n]
-  replay-failed  [--route r] [--limit n]
+  replay-failed  [--route r] [--reason TEXT] [--since 24h] [--limit n] [--count] items given up, put back in the queue (--count: only counted)
   agent-role     --client id --name "Name" --role sb_agent_x --password-file /run/secrets/f
   rollups        recompute --day YYYY-MM-DD
   topics         find <words, any language> | list [--status candidate|active|merged|rejected|all] [--min-seen n]
@@ -193,10 +195,12 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
   media-compare  report [--model m]: how far a second model agrees with today's on the same images (D-108,
                  analysis.media.compare; read-only; counts and scores only)
   speech-compare report | sheet | score "1A 2= 3B 4x" [--model m]: a second speech model beside today's on the same videos
-  logos run | report | sheet | score "CODE 1+0 2.1+1 g1s" | clear --run r: the test of the logo finder on at most 500 of our own pictures; no AI provider, no cost
                  (analysis.media.video.compare; read-only): report prints counts and speeds; sheet prints the page on
                  which a person marks the better text (the only one with what was said: > speech-sheet.html, never in
-                 chats or git); score says from the marks how often each model won and whether that decides it`
+                 chats or git); score says from the marks how often each model won and whether that decides it
+  logos run | report | sheet | score "CODE 1+0 2.1+1 g1s" | clear --run r: the test of the logo finder on at most 500 of our own pictures; no AI provider, no cost
+  places sheet > places.html | score "places-1 handle=1243:17+1+2": a person's check of the places our rules give accounts (D-101);
+                 sheet reads the platform's ClickHouse and holds account details (never in chats or git), score prints counts only`
 
 // withApp loads the config (flags parsed into fs first), opens the
 // analysis database and runs fn.
@@ -501,9 +505,24 @@ func day(s string, loc *time.Location) (time.Time, error) {
 func replayCmd(args []string) error {
 	fs := flag.NewFlagSet("replay-failed", flag.ExitOnError)
 	route := fs.String("route", "", "only this route")
+	reason := fs.String("reason", "", "only items whose last error contains this text, e.g. \"credit balance\"")
+	since := fs.Duration("since", 0, "only items given up this long ago or later (default: all)")
+	count := fs.Bool("count", false, "only count them")
 	limit := fs.Int("limit", 10000, "at most this many items")
 	return withApp("replay-failed", args, fs, func(ctx context.Context, a *app.App) error {
-		n, err := a.Store.ReplayFailed(ctx, *route, *limit)
+		f := store.DeadFilter{Route: *route, Reason: *reason}
+		if *since > 0 {
+			f.FailedSince = time.Now().Add(-*since)
+		}
+		if *count {
+			n, err := a.Store.CountFailed(ctx, f)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("%d items given up; none changed (leave --count out to requeue them)\n", n)
+			return nil
+		}
+		n, err := a.Store.ReplayFailed(ctx, f, *limit)
 		if err != nil {
 			return err
 		}

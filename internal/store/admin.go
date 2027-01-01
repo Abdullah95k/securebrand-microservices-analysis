@@ -196,18 +196,34 @@ func (s *Store) RecordModelChange(ctx context.Context, route, model, prompt, tax
 	return err == nil, err
 }
 
+// DeadFilter selects dead letters: all of them when empty.
+type DeadFilter struct {
+	Route string
+	// Reason is text the last error contains ("credit balance").
+	Reason      string
+	FailedSince time.Time
+}
+
+const deadWhere = `($1 = '' OR route = $1) AND ($2 = '' OR strpos(coalesce(error, ''), $2) > 0) AND failed_at >= $3`
+
+// CountFailed counts the dead letters ReplayFailed would move back.
+func (s *Store) CountFailed(ctx context.Context, f DeadFilter) (n int64, err error) {
+	err = s.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.dead_letters WHERE `+deadWhere, f.Route, f.Reason, f.FailedSince).Scan(&n)
+	return n, err
+}
+
 // ReplayFailed moves dead letters back to the queue.
-func (s *Store) ReplayFailed(ctx context.Context, route string, limit int) (int64, error) {
+func (s *Store) ReplayFailed(ctx context.Context, f DeadFilter, limit int) (int64, error) {
 	tag, err := s.DB.Exec(ctx, `
-		WITH d AS (DELETE FROM analysis.dead_letters WHERE ($1 = '' OR route = $1)
-		           AND content_id IN (SELECT content_id FROM analysis.dead_letters WHERE ($1 = '' OR route = $1) LIMIT $2)
+		WITH d AS (DELETE FROM analysis.dead_letters WHERE `+deadWhere+`
+		           AND content_id IN (SELECT content_id FROM analysis.dead_letters WHERE `+deadWhere+` LIMIT $4)
 		           RETURNING content_id, route)
 		INSERT INTO analysis.analysis_queue (content_id, route, created_at, thread_id, source_id, lane, priority, reason)
 		SELECT d.content_id, d.route, ci.created_at, c.thread_id,
 			CASE WHEN c.kind = 'post' AND d.route = 'comment' THEN c.source_id END, 'batch', 2, 'replay'
 		FROM d JOIN analysis.content_index ci ON ci.content_id = d.content_id
 		JOIN analysis.content_items c ON c.created_at = ci.created_at AND c.content_id = ci.content_id
-		ON CONFLICT (content_id, route) DO NOTHING`, route, limit)
+		ON CONFLICT (content_id, route) DO NOTHING`, f.Route, f.Reason, f.FailedSince, limit)
 	if err != nil {
 		return 0, err
 	}

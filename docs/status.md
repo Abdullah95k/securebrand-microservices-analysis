@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 1 January 2027, 10:10 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 1 January 2027, 13:16 (Iraq time).*
 
 ## Where it stands
 
@@ -1699,3 +1699,11 @@
   - **Fewer mistakes:** an address naming several governorates gives the country only, and a quarter's name counts for nothing in another country's address.
   - **Accounts read before** are read again, free, by one setting, as far as the topic goes back: 7 days ([runbook](runbooks/analysis.md#account-location-d-101)). Older ones need the platform's ClickHouse, a later step.
   - **Not measured yet.** Before relying on it, a person should look at 200 of the new places; at least 95 in 100 should be right.
+- **1 Jan, 10:35 Iraq time: places of older accounts, and a person's check** (D-201). Built and tested, off; its own release after the one above.
+  - **Older accounts:** Kafka keeps account records for a week only. `analysis.location.reread: 1` reads every account's newest record once more from the platform's ClickHouse, at most 200 million rows an hour, free. It waits for the right to read `accounts` there, and says so until it has it ([runbook](runbooks/analysis.md#account-location-d-101)).
+  - **The check:** `sb-analysis places sheet` writes a page with 200 accounts, half of them placed by the new signs; a person says right, wrong or can't tell, in about 50 minutes. `places score` gives the result for each kind of sign. At least 95 in 100 should be right.
+  - **The page holds account details:** it stays out of git, logs and chats, and is deleted afterwards.
+- **1 Jan, 13:09 Iraq time: the credit pause, the files' order, the lock fix and the new signs for places are merged** (#243, `89459f5`). The owner said at 13:07, to the platform: "yes release the changes and i've topped the claude credit up". Merging now rests on each session's own full tests, since GitHub's checks are off. The platform releases it after the night copy.
+  - **Reading goes on again** since about 13:07. The near-zero daily budget was never needed.
+  - **What was given up meanwhile** comes back after the release: files with `sb-analysis media-retry --reason "credit balance"`, texts with `sb-analysis replay-failed`, each counted first.
+- **1 Jan, 13:16 Iraq time: texts given up can be chosen by reason and time, and counted first:** `sb-analysis replay-failed --reason "credit balance" --since 24h --count` ([runbook](runbooks/analysis.md#dead-letters)). Without the new flags it does what it did.

@@ -412,7 +412,7 @@ func (r *work) spentNow() float64 {
 
 // lookUp asks ClickHouse which texts have their vector.
 func (j *Job) lookUp(ctx context.Context, dims int, hashes []string, there *map[string]bool) (bool, error) {
-	return j.hour.ask(j.Now(), j.Cfg.RowsPerHour, func(rows uint64, read *atomic.Uint64) (err error) {
+	return j.hour.Ask(j.Now(), j.Cfg.RowsPerHour, func(rows uint64, read *atomic.Uint64) (err error) {
 		*there, err = j.arch.WithVector(ctx, dims, j.Cfg.Name, hashes, rows, read)
 		return err
 	})

@@ -754,6 +754,8 @@ func TestLocationDefaults(t *testing.T) {
 		"consumer_group": func(l *AnalysisLocation) { l.ConsumerGroup = "" },
 		"every":          func(l *AnalysisLocation) { l.Every = 0 },
 		"batch":          func(l *AnalysisLocation) { l.Batch = 0 },
+		"reread":         func(l *AnalysisLocation) { l.Reread = -1 },
+		"reread, off":    func(l *AnalysisLocation) { l.Enabled, l.Reread = false, 1 },
 	} {
 		cc := *c
 		bad(&cc.Analysis.Location)
@@ -761,7 +763,7 @@ func TestLocationDefaults(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	c.Analysis.Location.Publish = LocationPublishPublic
+	c.Analysis.Location.Publish, c.Analysis.Location.Reread = LocationPublishPublic, 1
 	if err := c.Validate(); err != nil {
 		t.Errorf("public: %v", err)
 	}

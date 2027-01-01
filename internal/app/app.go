@@ -38,6 +38,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/location"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/media"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/places"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/kafka"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/ratelimit"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/run"
@@ -357,13 +358,27 @@ func (a *App) trimRanks() func(context.Context) error {
 
 // openArchive connects to the platform's ClickHouse with the running
 // service's own login.
-func openArchive(ctx context.Context) (holds.Archive, error) {
+func openArchive(ctx context.Context) (*archive.DB, error) {
 	c, err := archive.ConfigFromEnv(os.Getenv)
 	if err != nil {
 		return nil, err
 	}
 	c.Limits = archive.LiveLimits
-	db, err := archive.Open(ctx, c, "sb-analysis")
+	return archive.Open(ctx, c, "sb-analysis")
+}
+
+// openHolds and openPlaces give it as what each job asks of it: a nil
+// connection with an error would not be a nil interface.
+func openHolds(ctx context.Context) (holds.Archive, error) {
+	db, err := openArchive(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return db, nil
+}
+
+func openPlaces(ctx context.Context) (places.Archive, error) {
+	db, err := openArchive(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -707,7 +722,7 @@ func (a *App) Components(ctx context.Context, roles []string) ([]func(context.Co
 				})
 			}
 			if p := cfg.Comments.Pieces; p.Check {
-				job := &holds.Job{Store: a.Store, Open: openArchive, Keep: p.Keep, Drop: p.Drop, DropOld: p.OldList.Drop, DropRead: cfg.Comments.ReadLeaves.Drop,
+				job := &holds.Job{Store: a.Store, Open: openHolds, Keep: p.Keep, Drop: p.Drop, DropOld: p.OldList.Drop, DropRead: cfg.Comments.ReadLeaves.Drop,
 					Rows: p.RowsPerHour, Plan: a.Pipeline.Plan, Counted: cfg.Keywords.File != "" && cfg.Keywords.Discover.Enabled, Now: time.Now}
 				fns = append(fns, func(ctx context.Context) error {
 					return Every(ctx, "comment-pieces-check", 10*time.Minute, job.Check)
@@ -737,6 +752,16 @@ func (a *App) Components(ctx context.Context, roles []string) ([]func(context.Co
 						return Every(ctx, "comments-read-check", time.Minute, job.Leave)
 					})
 				}
+			}
+			if l := cfg.Location; l.Enabled && l.Reread > 0 {
+				lists, err := location.Default()
+				if err != nil {
+					return nil, err
+				}
+				job := &places.Reread{Store: a.Store, Lists: lists, Open: openPlaces, Run: l.Reread, Rows: places.RowsPerHour, Now: time.Now}
+				fns = append(fns, func(ctx context.Context) error {
+					return Every(ctx, "location-reread", time.Minute, job.Do)
+				})
 			}
 			if cfg.Past.Enabled {
 				fns = append(fns, func(ctx context.Context) error {
