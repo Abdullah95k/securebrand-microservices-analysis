@@ -170,8 +170,17 @@ TAXONOMY (id: English / Arabic)
 
 // TextSystem is the static system prompt of the text routes. It is
 // byte-identical across requests so providers can cache it.
-func TextSystem(tax *taxonomy.Taxonomy) string {
-	return textInstructions + tax.Prompt()
+func TextSystem(tax *taxonomy.Taxonomy, f Form) string {
+	s := textInstructions
+	if f.Threads {
+		s = change(s, threadsChange)
+	}
+	if f.SkipEmpty {
+		for _, c := range skipChanges {
+			s = change(s, c)
+		}
+	}
+	return topicList(s, tax, f.ShortNames)
 }
 
 // MediaSystem is the static system prompt of the image and video routes,

@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 
@@ -179,4 +181,69 @@ func (t *Taxonomy) Prompt() string {
 		fmt.Fprintf(&b, "%s%s: %s / %s\n", strings.Repeat("  ", depth-1), c.ID, c.EN, c.AR)
 	})
 	return b.String()
+}
+
+// ShortPrompt is Prompt without the names that say nothing more: the English
+// one where the ID spells it out already, as most IDs do (they are made from
+// it), and the Arabic one unless it says more (ArabicSaysMore). The list stands
+// in every request, and its names were most of it.
+func (t *Taxonomy) ShortPrompt() string {
+	var b strings.Builder
+	t.each(func(c Topic, depth int) {
+		b.WriteString(strings.Repeat("  ", depth-1))
+		b.WriteString(c.ID)
+		if !spelled(c.ID, c.EN) {
+			b.WriteString(": ")
+			b.WriteString(c.EN)
+		}
+		if ArabicSaysMore(c) {
+			b.WriteString(" / ")
+			b.WriteString(c.AR)
+		}
+		b.WriteByte('\n')
+	})
+	return b.String()
+}
+
+// local are words in an English name that stand for something Iraqi: an
+// institution, a programme, an occasion or a place, which a text calls by its
+// Arabic name.
+var local = map[string]bool{}
+
+func init() {
+	for w := range strings.FieldsSeq(`iraq iraqi iraqis kurdistan kurdish baghdad basra mosul najaf karbala kirkuk erbil anbar nineveh
+		ministry ministries governorate governorates provincial council parliament commission directorate mobilization mobilisation pmf hashd
+		peshmerga tribal tribes tribe clans marja marjaya hawza shrine shrines pilgrimage pilgrims arbaeen ashura muharram hussaini
+		ramadan eid hajj umrah zakat khums waqf endowment endowments friday sermon sermons dinar ration rations rationing welfare martyrs
+		martyr debaathification diwan mukhtar`) {
+		local[w] = true
+	}
+}
+
+// ArabicSaysMore reports whether a topic's Arabic name tells what its English
+// one doesn't: it has more words ("Roads", but roads, bridges and traffic in
+// Arabic), or the topic is something local.
+func ArabicSaysMore(c Topic) bool {
+	return len(strings.Fields(c.AR)) > len(strings.Fields(c.EN)) || slices.ContainsFunc(words(c.EN), func(w string) bool { return local[w] })
+}
+
+// words are a name's words in lower case.
+func words(name string) []string {
+	return strings.FieldsFunc(strings.ToLower(name), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+}
+
+// KeepArabic counts the topics whose Arabic name stays in ShortPrompt.
+func (t *Taxonomy) KeepArabic() (n int) {
+	t.each(func(c Topic, _ int) {
+		if ArabicSaysMore(c) {
+			n++
+		}
+	})
+	return n
+}
+
+// spelled reports whether the last part of an ID spells the name out:
+// "services.power_cuts" and "Power cuts".
+func spelled(id, name string) bool {
+	return strings.Join(words(name), "_") == id[strings.LastIndexByte(id, '.')+1:]
 }

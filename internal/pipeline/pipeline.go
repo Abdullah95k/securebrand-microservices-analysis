@@ -14,6 +14,7 @@ import (
 	"hash/fnv"
 	"log/slog"
 	"math"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -104,14 +105,35 @@ func New(st *store.Store, providers *registry.Registry, tax *taxonomy.Taxonomy, 
 
 // taxState is a topic list with its prompts and schemas.
 type taxState struct {
-	tax                    *taxonomy.Taxonomy
-	textSystem             string
-	textSchema, postSchema map[string]any // post route: with keywords
-	// The schemas' sizes in JSON, for the cost estimate.
-	textSchemaLen, postSchemaLen int
-	mediaSystem                  string
-	mediaSchema                  map[string]any
+	tax         *taxonomy.Taxonomy
+	text        *textAsk
+	mediaSystem string
+	mediaSchema map[string]any
 }
+
+// textAsk is what every request of a text route carries, for a topic list and a
+// form of asking.
+type textAsk struct {
+	system       string
+	schema, post map[string]any // post: with keywords
+	// The schemas' sizes in JSON, for the cost estimate.
+	schemaLen, postLen int
+}
+
+func newTextAsk(t *taxonomy.Taxonomy, f prompt.Form) *textAsk {
+	a := &textAsk{system: prompt.TextSystem(t, f), schema: prompt.TextSchema(t, false, f), post: prompt.TextSchema(t, true, f)}
+	a.schemaLen, a.postLen = schemaLen(a.schema), schemaLen(a.post)
+	return a
+}
+
+// FormOf is how the text routes ask, as configured.
+func FormOf(c *config.Analysis) prompt.Form {
+	return prompt.Form{IDs: prompt.TopicIDs(c.Topics.SchemaIDs), ShortNames: c.Topics.ShortNames,
+		SkipEmpty: c.Answers.SkipEmpty, Threads: c.Grouping.PackItems > 0}
+}
+
+// Form is FormOf the pipeline's settings.
+func (p *Pipeline) Form() prompt.Form { return FormOf(&p.Cfg) }
 
 // schemaLen is a schema's size in JSON (0 if it can't be encoded).
 func schemaLen(s map[string]any) int {
@@ -129,11 +151,8 @@ func (p *Pipeline) SetTaxonomy(t *taxonomy.Taxonomy) {
 	if cur := p.tax.Load(); cur != nil && cur.tax.Version == t.Version {
 		return
 	}
-	ids := prompt.TopicIDs(p.Cfg.Topics.SchemaIDs)
-	ts := &taxState{tax: t, textSystem: prompt.TextSystem(t), textSchema: prompt.TextSchema(t, false, ids),
-		postSchema: prompt.TextSchema(t, true, ids), mediaSystem: prompt.MediaSystem(t, p.MediaParts()), mediaSchema: prompt.MediaSchema(t, p.MediaParts())}
-	ts.textSchemaLen, ts.postSchemaLen = schemaLen(ts.textSchema), schemaLen(ts.postSchema)
-	p.tax.Store(ts)
+	p.tax.Store(&taxState{tax: t, text: newTextAsk(t, p.Form()),
+		mediaSystem: prompt.MediaSystem(t, p.MediaParts()), mediaSchema: prompt.MediaSchema(t, p.MediaParts())})
 }
 
 // Taxonomy returns the topic list in use.
@@ -273,6 +292,11 @@ type group struct {
 	// request of old items, the first of their places in line
 	// (store.Claimed.Old).
 	priority, old int
+	// prompted and chars are what grouping.max_items and max_chars limit: the
+	// items shown to the model, and their text. alone: it is joined with no
+	// other (packed).
+	prompted, chars int
+	alone           bool
 }
 
 // Groups packs claimed items into requests: a thread's items together (up
@@ -288,14 +312,21 @@ type group struct {
 // A request also carries no more items than its expected output fits:
 // outputShare of the route's max_tokens at the route's measured output per
 // item (outputCap).
+//
+// With grouping.pack_items, comments of several posts then share a request
+// (packed).
 func (p *Pipeline) Groups(ctx context.Context, route string, cs []store.Claimed) []group {
+	return p.groups(ctx, route, cs, p.Cfg.Grouping.PackItems)
+}
+
+func (p *Pipeline) groups(ctx context.Context, route string, cs []store.Claimed, pack int) []group {
 	maxItems, maxChars := min(p.Cfg.Grouping.MaxItems, p.outputCap(ctx, route)), p.Cfg.Grouping.MaxChars
 	byThread := map[string][]store.Claimed{}
 	var order []string
 	var out []group
 	for _, c := range cs {
 		if soloRetry(c) {
-			out = append(out, group{route: route, items: []core.Item{c.Item}, urgent: c.Priority == core.PriorityUrgent, priority: c.Priority, old: c.Old})
+			out = append(out, group{route: route, items: []core.Item{c.Item}, urgent: c.Priority == core.PriorityUrgent, priority: c.Priority, old: c.Old, alone: true})
 			continue
 		}
 		key := c.Item.ThreadID
@@ -320,6 +351,8 @@ func (p *Pipeline) Groups(ctx context.Context, route string, cs []store.Claimed)
 		leader := map[string]int{}
 		var open []string
 		flush := func() {
+			g.prompted, g.chars = len(open), chars
+			g.alone = route != core.RouteComment || g.items[0].Kind == core.KindPost
 			out = append(out, g)
 			for _, k := range open {
 				leader[k] = len(out) - 1
@@ -359,6 +392,53 @@ func (p *Pipeline) Groups(ctx context.Context, route string, cs []store.Claimed)
 		if len(g.items) > 0 {
 			flush()
 		}
+	}
+	if pack > 0 {
+		out = packed(out, min(pack, maxItems), maxChars)
+	}
+	return out
+}
+
+// packLines is how many requests with room packed keeps open for each kind: a
+// group that doesn't fit one may fit the next.
+const packLines = 8
+
+// packed joins small groups of comments into requests of up to limit items,
+// each group still under its own post (build). Only what belongs together is
+// joined: one platform's, so a request's money is one platform's, and of the
+// same place in line (turns). A request stands where its first group stood.
+func packed(gs []group, limit, maxChars int) []group {
+	type line struct {
+		platform      string
+		urgent        bool
+		priority, old int
+	}
+	open := map[line][]int{} // places in out of the requests with room
+	out := gs[:0]
+next:
+	for _, g := range gs {
+		if g.alone || g.prompted >= limit {
+			out = append(out, g)
+			continue
+		}
+		k := line{g.platform(), g.urgent, g.priority, g.old}
+		for i, at := range open[k] {
+			to := &out[at]
+			if to.prompted+g.prompted > limit || to.chars+g.chars > maxChars {
+				continue
+			}
+			to.items = append(to.items, g.items...)
+			to.prompted, to.chars = to.prompted+g.prompted, to.chars+g.chars
+			if to.prompted == limit {
+				open[k] = slices.Delete(open[k], i, i+1)
+			}
+			continue next
+		}
+		out = append(out, g)
+		if len(open[k]) == packLines { // the one open longest has the least room
+			open[k] = slices.Delete(open[k], 0, 1)
+		}
+		open[k] = append(open[k], len(out)-1)
 	}
 	return out
 }
@@ -429,22 +509,23 @@ func hints(ms []entities.Match) []prompt.Hint {
 }
 
 // build renders a group's request: the thread's post and page as context
-// (comment routes), each item's text (masked), its alias hints and its
-// parent comment.
+// (comment routes; each thread's own, when it holds several), each item's text
+// (masked), its alias hints and its parent comment.
 func (p *Pipeline) build(ctx context.Context, g group, model string) (built, error) {
+	return p.buildAs(ctx, g, model, p.tax.Load().text)
+}
+
+func (p *Pipeline) buildAs(ctx context.Context, g group, model string, ask *textAsk) (built, error) {
 	reg := p.Entities()
 	b := built{items: g.items}
 	for _, it := range g.items {
 		b.hashes = append(b.hashes, it.InputHash())
 	}
 	lead := leaders(g.route, g.items, b.hashes)
-	ts := p.tax.Load()
-	var c prompt.Context
 	inGroup := map[string]int{}
 	for i, it := range g.items {
 		inGroup[it.ContentID] = lead[i]
 	}
-	var inputs []prompt.ItemInput
 	if g.route != core.RoutePost {
 		var need []string
 		threads := map[string]bool{}
@@ -463,18 +544,10 @@ func (p *Pipeline) build(ctx context.Context, g group, model string) (built, err
 		if err != nil {
 			return b, err
 		}
-		if len(g.items) > 0 {
-			if post, ok := ctxItems[g.items[0].ThreadID]; ok {
-				c.Post = p.Outbound(post.Text, post.RemoveSpans, p.Cfg.Grouping.ContextChars)
-				c.Page = post.SourceName
-			}
-		}
-		if c.Page == "" && len(g.items) > 0 && g.items[0].Kind == core.KindPost {
-			c.Page = g.items[0].SourceName // posts are grouped by page
-		}
-		if c.Page != "" {
-			c.PageHints = hints(reg.Find(c.Page))
-		}
+		// Posts are grouped by page: all of them are one thread, the first's.
+		var parts []prompt.Thread
+		part := map[string]int{}
+		posts := allPosts(g.items)
 		for i, it := range g.items {
 			if lead[i] != i {
 				continue // a follower: gets its leader's answer
@@ -487,15 +560,38 @@ func (p *Pipeline) build(ctx context.Context, g group, model string) (built, err
 					in.ParentText = p.Outbound(par.Text, par.RemoveSpans, 300)
 				}
 			}
-			inputs = append(inputs, in)
+			thread := it.ThreadID
+			if posts {
+				thread = ""
+			}
+			at, ok := part[thread]
+			if !ok {
+				var c prompt.Context
+				if post, ok := ctxItems[it.ThreadID]; ok {
+					c.Post = p.Outbound(post.Text, post.RemoveSpans, p.Cfg.Grouping.ContextChars)
+					c.Page = post.SourceName
+				}
+				if c.Page == "" && it.Kind == core.KindPost {
+					c.Page = it.SourceName
+				}
+				if c.Page != "" {
+					c.PageHints = hints(reg.Find(c.Page))
+				}
+				at = len(parts)
+				part[thread] = at
+				parts = append(parts, prompt.Thread{Context: c})
+			}
+			parts[at].Items = append(parts[at].Items, in)
+			b.prompted++
 		}
-		b.req.User = prompt.TextUser(c, inputs)
-		b.req.Schema, b.schemaChars = ts.textSchema, ts.textSchemaLen
-		if allPosts(g.items) && g.route != core.RouteComment {
+		b.req.User = prompt.TextThreads(parts)
+		b.req.Schema, b.schemaChars = ask.schema, ask.schemaLen
+		if posts && g.route != core.RouteComment {
 			// escalated or audited long posts keep the model's keywords
-			b.req.Schema, b.schemaChars = ts.postSchema, ts.postSchemaLen
+			b.req.Schema, b.schemaChars = ask.post, ask.postLen
 		}
 	} else {
+		var inputs []prompt.ItemInput
 		for i, it := range g.items {
 			if lead[i] == i {
 				// A request holds several pages' posts: each names its own.
@@ -504,12 +600,12 @@ func (p *Pipeline) build(ctx context.Context, g group, model string) (built, err
 			}
 		}
 		b.req.User = prompt.TextUser(prompt.Context{}, inputs)
-		b.req.Schema, b.schemaChars = ts.postSchema, ts.postSchemaLen
+		b.req.Schema, b.schemaChars = ask.post, ask.postLen
+		b.prompted = len(inputs)
 	}
-	b.prompted = len(inputs)
 	rc := p.Cfg.Routes[g.route]
 	b.req.Model = model
-	b.req.System = ts.textSystem
+	b.req.System = ask.system
 	b.req.SchemaName = "items"
 	b.req.MaxTokens = rc.MaxTokens
 	b.req.Effort = rc.Effort
@@ -650,9 +746,10 @@ func (p *Pipeline) result(s sent, it core.Item, hash []byte, r core.Result, cost
 	} else {
 		r.CalibratedConfidence = r.Confidence
 	}
+	form := p.Form()
 	ir := store.ItemResult{Item: it, Route: s.route, InputHash: hash, Result: r, CostUSD: cost, Audit: s.route == core.RouteAudit,
-		Prov: core.Provenance{Provider: s.provider, Model: s.model, PromptVersion: prompt.PromptVersion, TaxonomyVersion: p.Taxonomy().Version,
-			SchemaVersion: prompt.SchemaVersion, Route: s.route, Lane: s.lane, Fallback: s.fallback, AnalyzedAt: p.now().UTC(),
+		Prov: core.Provenance{Provider: s.provider, Model: s.model, PromptVersion: form.PromptVersion(), TaxonomyVersion: p.Taxonomy().Version,
+			SchemaVersion: form.SchemaVersion(), Route: s.route, Lane: s.lane, Fallback: s.fallback, AnalyzedAt: p.now().UTC(),
 			RequestID: s.id.String()}}
 	ir.Prov.Routing, ir.Prov.MatchedEntityIDs, ir.Prov.KeywordEntityIDs = p.routing(&it)
 	if s.route == core.RouteComment || s.route == core.RoutePost {
@@ -914,7 +1011,7 @@ func (p *Pipeline) RecordModels(ctx context.Context) error {
 		if !r.On() {
 			continue
 		}
-		version := prompt.PromptVersion
+		version := p.Form().PromptVersion()
 		if n == core.RouteImage || n == core.RouteVideo {
 			version = p.MediaParts().PromptVersion()
 		}

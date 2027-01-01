@@ -2,7 +2,11 @@ package pipeline
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"time"
+
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
 
 // PollMax is pollMax for the external tests.
@@ -21,4 +25,18 @@ func (b *Budget) SetClock(now func() time.Time) { b.now = now }
 // RoundSize is roundSize for the external tests.
 func (p *Pipeline) RoundSize(ctx context.Context, route string) (int, error) {
 	return p.roundSize(ctx, route)
+}
+
+// PackedThreads are the threads of each request that Groups makes of the items.
+func (p *Pipeline) PackedThreads(ctx context.Context, route string, cs []store.Claimed) (out []string) {
+	for _, g := range p.Groups(ctx, route, cs) {
+		var threads []string
+		for _, it := range g.items {
+			if !slices.Contains(threads, it.ThreadID) {
+				threads = append(threads, it.ThreadID)
+			}
+		}
+		out = append(out, strings.Join(threads, " "))
+	}
+	return out
 }

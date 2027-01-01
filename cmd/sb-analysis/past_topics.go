@@ -13,6 +13,7 @@ import (
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
 	plog "github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/log"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/prompt"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
@@ -299,8 +300,10 @@ func (c *pastTopics) sizes(list []taxonomy.Decided) (map[string]int, error) {
 		b, _ := json.Marshal(schema)
 		return len(system) + len(b)
 	}
-	text := size(prompt.TextSystem(tax), prompt.TextSchema(tax, false, prompt.TopicIDs(c.cfg.Topics.SchemaIDs)))
+	form := pipeline.FormOf(&c.cfg)
+	system := prompt.TextSystem(tax, form)
+	text := size(system, prompt.TextSchema(tax, false, form))
 	media := size(prompt.MediaSystem(tax, parts), prompt.MediaSchema(tax, parts))
-	return map[string]int{core.RouteComment: text, core.RoutePost: size(prompt.TextSystem(tax), prompt.TextSchema(tax, true, prompt.TopicIDs(c.cfg.Topics.SchemaIDs))),
+	return map[string]int{core.RouteComment: text, core.RoutePost: size(system, prompt.TextSchema(tax, true, form)),
 		core.RouteEscalation: text, core.RouteAudit: text, core.RouteImage: media, core.RouteVideo: media}, nil
 }

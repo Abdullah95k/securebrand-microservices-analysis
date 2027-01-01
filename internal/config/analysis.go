@@ -71,6 +71,7 @@ type Analysis struct {
 	Rollups      Rollups              `koanf:"rollups"`
 	Limits       AnalysisLimits       `koanf:"limits"`
 	Topics       AnalysisTopics       `koanf:"topics"`
+	Answers      AnalysisAnswers      `koanf:"answers"`
 	Entities     AnalysisEntities     `koanf:"entities"`
 	Bots         AnalysisBots         `koanf:"bots"`
 }
@@ -621,8 +622,11 @@ type AnalysisTopics struct {
 	CurateEvery     time.Duration `koanf:"curate_every"`
 	// SchemaIDs: where a text request's schema lists the topic IDs again,
 	// besides the list itself: all, topics or none (prompt.TopicIDs).
-	SchemaIDs string     `koanf:"schema_ids"`
-	Rest      TopicsRest `koanf:"rest"`
+	SchemaIDs string `koanf:"schema_ids"`
+	// ShortNames lists the topics of a text request without the names that say
+	// nothing more than the ID (taxonomy.ShortPrompt).
+	ShortNames bool       `koanf:"short_names"`
+	Rest       TopicsRest `koanf:"rest"`
 	// Curation: provider and model of the daily check ("" provider =
 	// approve candidates on the count alone).
 	Curation Route `koanf:"curation"`
@@ -676,6 +680,18 @@ type Grouping struct {
 	// none, every post the post route). When it goes down, those waiting
 	// move along (Pipeline.PostsToTheirRoute).
 	PostShortChars int `koanf:"post_short_chars"`
+	// PackItems joins the comments of several posts of a platform in one
+	// request of up to this many, each under its own post (0: a request holds
+	// one post's). Most posts have fewer than five comments waiting, and every
+	// request pays for the instructions once more.
+	PackItems int `koanf:"pack_items"`
+}
+
+// AnalysisAnswers is the form of the text routes' answers.
+type AnalysisAnswers struct {
+	// SkipEmpty lets an answer leave out the fields with nothing to say: no
+	// proposal, no emotion, no flag (prompt.Form).
+	SkipEmpty bool `koanf:"skip_empty"`
 }
 
 // BatchLane submits provider batch jobs (50% off, results within 24h).
@@ -1550,6 +1566,19 @@ func (a *Analysis) Validate() error {
 	}
 	if a.Grouping.MaxItems <= 0 || a.Grouping.MaxChars <= 0 {
 		errs = append(errs, errors.New("analysis.grouping.max_items and max_chars must be > 0"))
+	}
+	if n := a.Grouping.PackItems; n != 0 && (n < 2 || n > a.Grouping.MaxItems) {
+		errs = append(errs, fmt.Errorf("analysis.grouping.pack_items %d must be 0, or from 2 to max_items (%d)", n, a.Grouping.MaxItems))
+	}
+	if a.Answers.SkipEmpty {
+		// Their strict schemas want every field answered.
+		for _, name := range []string{"comment", "post", "escalation", "audit"} {
+			for _, prov := range []string{a.Routes[name].Provider, a.Routes[name].FallbackProvider} {
+				if a.Providers[prov].Kind == "openai_compat" {
+					errs = append(errs, fmt.Errorf("analysis.answers.skip_empty doesn't work with the provider %q of the route %s (openai_compat)", prov, name))
+				}
+			}
+		}
 	}
 	if a.Urgent.Watchlists && a.Urgent.Refresh <= 0 {
 		errs = append(errs, errors.New("analysis.urgent.refresh must be > 0 with watchlists"))

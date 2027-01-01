@@ -8,7 +8,7 @@ import (
 
 func TestSingle(t *testing.T) {
 	tx := tax(t)
-	sys := TextSystem(tx)
+	sys := TextSystem(tx, Form{})
 	for _, c := range singleChanges {
 		if n := strings.Count(sys, c[0]); n != 1 {
 			t.Errorf("%d times in the instructions: %q", n, c[0])
@@ -22,7 +22,7 @@ func TestSingle(t *testing.T) {
 	}
 
 	for _, keywords := range []bool{false, true} {
-		doc, _ := decode(t, SingleSchema(TextSchema(tx, keywords, TopicIDsTopics)))
+		doc, _ := decode(t, SingleSchema(TextSchema(tx, keywords, Form{IDs: TopicIDsTopics})))
 		item := doc["properties"].(map[string]any)["items"].(map[string]any)["items"].(map[string]any)
 		props, required := item["properties"].(map[string]any), item["required"].([]any)
 		if len(props) != len(required) || len(props) != len(ItemFields)+len(SignalFlags)+1+map[bool]int{true: 1}[keywords] {
@@ -38,7 +38,7 @@ func TestSingle(t *testing.T) {
 		}
 	}
 	// Production's own schema stays as it is.
-	doc, _ := decode(t, TextSchema(tx, false, TopicIDsTopics))
+	doc, _ := decode(t, TextSchema(tx, false, Form{IDs: TopicIDsTopics}))
 	item := doc["properties"].(map[string]any)["items"].(map[string]any)["items"].(map[string]any)
 	if len(item["required"].([]any)) != len(ItemFields) {
 		t.Error("the schema of production changed")

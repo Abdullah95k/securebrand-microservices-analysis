@@ -106,6 +106,29 @@ func TestTopicsCompare(t *testing.T) {
 		}
 	}
 	c.pages = false
+	// --cheaper: the three ways that cost less, each alone and together.
+	c.cheaper, c.pack = true, 20
+	b.Reset()
+	if err := c.run(ctx, p, &b); err != nil {
+		t.Fatal(err)
+	}
+	out = strings.Join(strings.Fields(b.String()), " ")
+	for _, want := range []string{"topics keep their Arabic name", "comments (and short posts): 4 texts, each read 6 times", "long posts: 2 texts, each read 5 times",
+		"packed 1 0 4", "all three 1 0 4", "flags 4 0.0% 0.0%", "negative 0 0 0", "packed: DOESN'T PASS: topics (too few requests to tell)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, b.String())
+		}
+	}
+	for _, no := range []string{"الكهرباء", "Asiacell", "asiacell", "fb:"} {
+		if strings.Contains(out, no) {
+			t.Errorf("%q is in:\n%s", no, b.String())
+		}
+	}
+	c.pages = true
+	if err := c.run(ctx, p, &b); err == nil {
+		t.Error("two questions at once")
+	}
+	c.pages, c.cheaper = false, false
 	c.maxUSD = 0.0001
 	if err := c.run(ctx, p, &b); err == nil || !strings.Contains(err.Error(), "above --max-usd") {
 		t.Errorf("above its limit: %v", err)

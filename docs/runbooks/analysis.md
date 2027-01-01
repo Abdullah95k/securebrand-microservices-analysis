@@ -2121,6 +2121,35 @@ archiveReport.args: ["--comments", "400", "--posts", "100", "--max-usd", "1"]
   - `name a brand found in the first page's name` is the most direct figure: how often a post was read as naming a brand that only stands in the other page's name. Compare reading 3 with readings 1 and 2.
 - **Then set** `analysis.topics.schema_ids`. The first requests after the change write the prompt's cache once more (a few cents). To go back: `all`.
 
+### Requests that cost less
+
+Three more settings make the text requests cheaper for the same texts, the same topics and the same fields. All are **off**, and each works alone:
+
+| Setting | What changes | Why it saves |
+|---|---|---|
+| `analysis.grouping.pack_items: 20` | Comments of several posts share a request of up to 20, each group under its own post and page. Only comments of one platform and the same place in line; a comment asked again after a failure stays alone. | Every request pays for the instructions once more, and most posts have fewer than five comments waiting. |
+| `analysis.topics.short_names: true` | The topic list without the names that say nothing more than the ID. The English name goes where the ID spells it out; the Arabic one stays where it has more words or the topic is something local (a ministry, the ration card, an occasion). | The names are most of the list, and the list is most of a request. |
+| `analysis.answers.skip_empty: true` | An answer leaves out what it has nothing to say about: no proposal, no emotion, no toxicity, no flag, no private person. Our code reads a missing field as the empty one. | What the AI writes costs five times what it reads. |
+
+- **In the readings:** the stored version says how a text was asked: `p5+names+skip+threads`. Past readings taken over from before stay valid.
+- **`skip_empty` needs Claude on all text routes:** the service doesn't start with it and an `openai_compat` provider, whose answers must have every field.
+- **Compare first.** The Job reads the same texts as today twice, then each way alone, then all three together:
+
+  ```yaml
+  archiveReport.enabled: "true"
+  archiveReport.run: "7"
+  archiveReport.report: topic-ids
+  archiveReport.args: ["--cheaper", "--comments", "400", "--posts", "100", "--per-post", "4", "--max-usd", "0.7"]
+  ```
+
+  - **Cost:** about $0.50. It prints the expected cost first and doesn't start above `--max-usd`. Nothing is stored or published, and it prints counts only.
+  - **`--per-post 4`** keeps the groups small, as they are in production: with many comments of one post there is nothing to join. `--pack` is the most in one request (20).
+  - **The verdict:** `PASSES` when the mood, the topics (`topics` and `no topic in common`), the names on our list and the flags differ no more than two readings of today do, and at most 1 text in 100 more stays without an answer. Otherwise `DOESN'T PASS`, with the fields. A way that fails is left out; the others can still go on.
+  - **`found`** counts what each reading gave. A way that stops giving something rare, such as advertising, agrees with today on every text that has none, so look here too.
+  - **`1,000 texts`** is what they would cost in batches, without what the cache costs at the start.
+- **After turning one on:** the first requests write the prompt's cache again (a few cents). Watch `sb_analysis_refusals_total` and `sb_analysis_items_failed_total`: one refused comment sends a whole request back, and its comments are then asked one by one.
+- **To go back:** `0`, `false`, `false`. Readings already made stay.
+
 ## Bots: flagged authors
 
 Once a day every author with 5+ items in 30 days is scored from behaviour (bursts, volume, the same text in many threads, the same text as many other authors on the same day, replies within a minute, round-the-clock activity, spam share). Smaller accounts (2+ items) are scored when they took part in coordination, so networks of accounts that each post a little are caught. Score ≥45 is `suspected`, ≥70 `likely`.

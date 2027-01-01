@@ -65,7 +65,8 @@ func TestTopicIDsTrial(t *testing.T) {
 	if few, err := e.s.SampleTexts(ctx, core.RouteComment, since, 100, 2, 1); err != nil || len(few) != 2 {
 		t.Fatalf("%d texts of one post, want 2 at most: %v", len(few), err)
 	}
-	ways := []pipeline.Way{{IDs: prompt.TopicIDsAll}, {IDs: prompt.TopicIDsAll}, {IDs: prompt.TopicIDsTopics}, {IDs: prompt.TopicIDsNone}}
+	ways := []pipeline.Way{{Form: prompt.Form{IDs: prompt.TopicIDsAll}}, {Form: prompt.Form{IDs: prompt.TopicIDsAll}},
+		{Form: prompt.Form{IDs: prompt.TopicIDsTopics}}, {Form: prompt.Form{IDs: prompt.TopicIDsNone}}}
 	trial := &pipeline.TopicIDsTrial{P: e.p, Ways: ways, MaxUSD: 1000}
 	if est, err := trial.Estimate(ctx, core.RouteComment, items); err != nil || est <= 0 {
 		t.Fatalf("estimate %v: %v", est, err)
@@ -171,11 +172,11 @@ func TestTrialDiffs(t *testing.T) {
 			three[i/10%3] = r("mixed") // each of the three errs as often as the others
 		}
 		a, b, c := three[0], three[1], three[2]
-		same = append(same, pipeline.TrialText{Request: i / 10, Results: []*core.Result{a, b, c}})
+		same = append(same, pipeline.TrialText{Requests: []int{i / 10, i / 10, i / 10}, Results: []*core.Result{a, b, c}})
 		if i%2 == 0 {
 			c = r("negative")
 		}
-		other = append(other, pipeline.TrialText{Request: i / 10, Results: []*core.Result{a, b, c}})
+		other = append(other, pipeline.TrialText{Requests: []int{i / 10, i / 10, i / 10}, Results: []*core.Result{a, b, c}})
 	}
 	d := mood(same)
 	if d.Texts != 300 || math.Abs(d.Noise-20.0/300) > 1e-9 || math.Abs(d.Way-d.Noise) > 1e-9 || d.Above() {
@@ -185,7 +186,7 @@ func TestTrialDiffs(t *testing.T) {
 		t.Errorf("%+v, want it above the noise", d)
 	}
 	// Texts without an answer don't count, and one request can't tell chance.
-	some := append([]pipeline.TrialText{{Results: []*core.Result{r("neutral"), nil, r("neutral")}}}, other[0])
+	some := append([]pipeline.TrialText{{Requests: make([]int, 3), Results: []*core.Result{r("neutral"), nil, r("neutral")}}}, other[0])
 	if d := mood(some); d.Texts != 1 || d.Above() {
 		t.Errorf("%+v, want one text and no verdict", d)
 	}
@@ -208,7 +209,7 @@ func TestTrialDiffsTopics(t *testing.T) {
 		{"none", r(), 1, 1, 1, 1},
 	} {
 		got := map[string]float64{}
-		for _, d := range pipeline.TrialDiffs([]pipeline.TrialText{{Results: []*core.Result{usual, usual, tc.way}}}, 2) {
+		for _, d := range pipeline.TrialDiffs([]pipeline.TrialText{{Requests: make([]int, 3), Results: []*core.Result{usual, usual, tc.way}}}, 2) {
 			got[d.Field] = d.Way
 		}
 		for field, want := range map[string]float64{"topics": tc.topics, "no topic in common": tc.none, "topics' areas": tc.areas, "no area in common": tc.noneArea} {
@@ -217,7 +218,7 @@ func TestTrialDiffsTopics(t *testing.T) {
 			}
 		}
 	}
-	for _, d := range pipeline.TrialDiffs([]pipeline.TrialText{{Results: []*core.Result{r(), r(), r()}}}, 2) {
+	for _, d := range pipeline.TrialDiffs([]pipeline.TrialText{{Requests: make([]int, 3), Results: []*core.Result{r(), r(), r()}}}, 2) {
 		if d.Way != 0 {
 			t.Errorf("no topic in any: %s %v, want 0", d.Field, d.Way)
 		}
