@@ -61,8 +61,8 @@ func (m MinioCrops) Delete(ctx context.Context, key string) error {
 }
 
 // errFacesUnavailable: the face server couldn't be reached or failed, or a
-// crop wasn't written, or the database didn't answer. The file comes back
-// after analysis.faces.retry_after without losing a try.
+// crop wasn't written, or the storage or the database didn't answer. The
+// file comes back after analysis.faces.retry_after without losing a try.
 var errFacesUnavailable = errors.New("media: faces not looked for")
 
 // facesOn reports whether this job's faces are looked for: faces set up
@@ -389,8 +389,10 @@ func (w *Worker) videoFaces(ctx context.Context, j core.MediaJob, path string, f
 // reused from an identical file. The file is fetched (unless its faces
 // are known by its SHA-256) and read as for the vision call: an image
 // decoded, a video's frames taken (without its audio). Only
-// errFacesUnavailable is returned; a file that can't be fetched or read is
-// left to the vision path, which says so.
+// errFacesUnavailable is returned, also while the storage doesn't answer: a
+// commenter's picture would otherwise be acknowledged, and deleted, without
+// its faces. A file that is gone or can't be read is left to the vision
+// path, which says so.
 func (w *Worker) facesAlone(ctx context.Context, j core.MediaJob) error {
 	if known, err := w.facesKnown(ctx, j); err != nil {
 		return fmt.Errorf("%w: %w", errFacesUnavailable, err)
@@ -399,7 +401,9 @@ func (w *Worker) facesAlone(ctx context.Context, j core.MediaJob) error {
 	}
 	if j.IsVideo() {
 		path, err := w.fetchVideo(ctx, j)
-		if err != nil {
+		if errors.Is(err, ErrStorage) {
+			return fmt.Errorf("%w: %w", errFacesUnavailable, err)
+		} else if err != nil {
 			slog.Info("analysis: video not fetched for its faces", "media", j.MediaID, "err", err)
 			return nil
 		}
@@ -413,7 +417,9 @@ func (w *Worker) facesAlone(ctx context.Context, j core.MediaJob) error {
 		return w.videoFaces(ctx, j, path, f)
 	}
 	var buf bytes.Buffer
-	if _, err := w.Objects.Fetch(ctx, j.Bucket, j.Key, w.Cfg.ImageMaxBytes, &buf); err != nil {
+	if err := w.fetch(ctx, j, w.Cfg.ImageMaxBytes, &buf); errors.Is(err, ErrStorage) {
+		return fmt.Errorf("%w: %w", errFacesUnavailable, err)
+	} else if err != nil {
 		slog.Info("analysis: file not fetched for its faces", "media", j.MediaID, "err", err)
 		return nil
 	}

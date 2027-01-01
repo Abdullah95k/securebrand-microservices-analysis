@@ -42,6 +42,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/kafka"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/ratelimit"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/run"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/s3x"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider/registry"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/relay"
@@ -580,7 +581,7 @@ func (a *App) Components(ctx context.Context, roles []string) ([]func(context.Co
 			if cfg.Faces.Enabled {
 				// Faces (REQ-028): set up before the worker starts, so
 				// nothing changes under it.
-				if crops := a.faceCrops(ctx, cfg.Faces); crops != nil {
+				if crops := a.faceCrops(ctx, cfg.Faces, len(roles) == 1); crops != nil {
 					w.Faces, w.Crops = faces.New(cfg.Faces), crops
 					fns = append(fns, func(ctx context.Context) error {
 						// Crops an erasure (apply mode) queued.
@@ -961,8 +962,10 @@ func sharedLimiters(cfg *config.Config) (registry.LimiterFunc, error) {
 // faceCrops sets faces up for the media role (REQ-028): the crops' bucket
 // (analysis.faces.bucket) and analysis.faces in Postgres. Without either it
 // says why and returns nil: the media worker runs without faces, and the
-// pod's other roles go on (a restart tries again).
-func (a *App) faceCrops(ctx context.Context, fc config.AnalysisFaces) media.Crops {
+// pod's other roles go on (a restart tries again). A pod of its own (alone)
+// waits for a storage that doesn't answer yet: it has nothing to do without
+// it, and would read every file without its faces until its next restart.
+func (a *App) faceCrops(ctx context.Context, fc config.AnalysisFaces, alone bool) media.Crops {
 	crops := a.Crops
 	if crops == nil {
 		if fc.Bucket == "" {
@@ -974,9 +977,7 @@ func (a *App) faceCrops(ctx context.Context, fc config.AnalysisFaces) media.Crop
 			slog.Error("analysis: faces off, no S3 client")
 			return nil
 		}
-		bctx, cancel := context.WithTimeout(ctx, time.Minute)
-		ok, err := a.S3.BucketExists(bctx, fc.Bucket)
-		cancel()
+		ok, err := a.bucketThere(ctx, fc.Bucket, alone)
 		if err != nil || !ok {
 			slog.Error("analysis: faces off, the crops' bucket isn't there or can't be read", "bucket", fc.Bucket, "err", err)
 			return nil
@@ -990,6 +991,26 @@ func (a *App) faceCrops(ctx context.Context, fc config.AnalysisFaces) media.Crop
 	slog.Info("analysis: faces on", "url", fc.URL, "bucket", fc.Bucket)
 	return crops
 }
+
+// bucketThere asks for a bucket; with wait, until the storage answers.
+func (a *App) bucketThere(ctx context.Context, bucket string, wait bool) (bool, error) {
+	for {
+		bctx, cancel := context.WithTimeout(ctx, time.Minute)
+		ok, err := a.S3.BucketExists(bctx, bucket)
+		cancel()
+		if !wait || ctx.Err() != nil || !s3x.Unanswered(err) {
+			return ok, err
+		}
+		slog.Warn("analysis: the object storage doesn't answer; the media worker starts once it does", "err", err)
+		select {
+		case <-ctx.Done():
+		case <-time.After(bucketAgain):
+		}
+	}
+}
+
+// bucketAgain is how long after a storage that didn't answer it is asked again.
+var bucketAgain = 10 * time.Second
 
 // faceMatchParams takes the matcher's settings from analysis.faces.match.
 func faceMatchParams(m config.FaceMatch) store.FaceMatchParams {

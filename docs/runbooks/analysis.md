@@ -972,6 +972,16 @@ A 401 in the logs means the key is missing or revoked.
 - **To see it:** `the provider's account has no credit left` in the log, once, and `the provider takes paid requests again` at the end; `sb_analysis_provider_no_credit_timestamp_seconds{provider}` is when a request was last refused for it; `sb_analysis_media_total{outcome="no_credit"}` counts files put back.
 - **The budget** is another matter: `analysis.budget.daily_usd` is our own limit for a day ([Budget](#budget)).
 
+## The object storage is down
+
+Files come from the object storage (S3; Garage in production), and the faces cut out of them go there. Only the media workers need it: posts, comments, batches that were sent, and publishing go on without.
+- **No file is lost for it.** While the storage answers for no file, the files go back to the queue with every try they had, and so do commenters' pictures, whose faces are still to be looked for. Nothing is claimed for 30 seconds at a time, then the storage is asked again. It goes on by itself once it answers.
+- **Before 1 January 2027** each file used its five tries in about 15 minutes and was given up, and a commenter's picture was acknowledged without its faces. With an older version, stop the media workers for a planned stop: `components.analysis-media.replicas: "0"`, and back to `"1"` only once the storage answers.
+- **One file the storage can't give,** while it answers for others, loses its tries as any failure does (a broken or half-deleted object).
+- **A media worker that starts meanwhile** waits for the storage before it takes a file (`the media worker starts once it does` in the log); the pod isn't ready until then. Together with other roles in one pod it starts without faces, as before (`faces off`).
+- **What can be lost:** a file whose 72 hours end meanwhile.
+- **To see it:** `the object storage doesn't answer` in the log, once, and `the object storage answers again` at the end; `sb_analysis_media_total{outcome="storage_unavailable"}` counts files put back.
+
 ## Rate limits
 
 `analysis.providers.<name>.rps` caps the requests a second to a provider. With `valkey` set (production: the platform's `VALKEY_*`), the cap is shared by every pod: four pods together send at most `rps`. Valkey's own clock decides, so the pods' clocks don't matter. Without Valkey, each process limits itself.

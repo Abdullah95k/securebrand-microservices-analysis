@@ -96,7 +96,7 @@ func (w *Worker) takeCover(ctx context.Context, video core.MediaJob) *cover {
 // readyCover reads a cover's picture, its QR codes and its faces.
 func (w *Worker) readyCover(ctx context.Context, c *cover) bool {
 	var buf bytes.Buffer
-	_, err := w.Objects.Fetch(ctx, c.job.Bucket, c.job.Key, w.Cfg.ImageMaxBytes, &buf)
+	err := w.fetch(ctx, c.job, w.Cfg.ImageMaxBytes, &buf)
 	if err == nil {
 		img, faceImg, full, rerr := w.readImage(ctx, c.job, buf.Bytes())
 		if err = rerr; err == nil {

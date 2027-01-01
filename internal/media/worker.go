@@ -23,6 +23,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/run"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/s3x"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/prompt"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider/registry"
@@ -35,7 +36,8 @@ import (
 // Objects reads media files.
 type Objects interface {
 	// Fetch streams an object into dst, at most maxBytes (ErrTooLarge
-	// beyond; ErrGone when it no longer exists). Nothing is held in memory:
+	// beyond; ErrGone when it no longer exists; ErrStorage when the storage
+	// itself doesn't answer). Nothing is held in memory:
 	// videos go to a temporary file, images to a buffer bounded by
 	// analysis.media.image_max_bytes.
 	Fetch(ctx context.Context, bucket, key string, maxBytes int64, dst io.Writer) (int64, error)
@@ -48,6 +50,9 @@ var ErrGone = errors.New("media: object not found")
 // image_max_bytes and image_max_pixels (images).
 var ErrTooLarge = errors.New("media: object too large")
 
+// ErrStorage means the storage couldn't be asked, or couldn't answer.
+var ErrStorage = errors.New("media: the object storage doesn't answer")
+
 // MinioObjects reads from S3-compatible storage.
 type MinioObjects struct{ Client *minio.Client }
 
@@ -58,9 +63,30 @@ func (m MinioObjects) Fetch(ctx context.Context, bucket, key string, maxBytes in
 		return 0, err
 	}
 	defer func() { _ = obj.Close() }()
-	n, err := CopyLimited(dst, obj, maxBytes)
-	if err != nil && minio.ToErrorResponse(err).Code == "NoSuchKey" {
+	src := &source{Reader: obj}
+	n, err := CopyLimited(dst, src, maxBytes)
+	switch {
+	case src.err == nil: // read well; err, if any, is dst's
+		return n, err
+	case minio.ToErrorResponse(src.err).Code == minio.NoSuchKey:
 		return n, ErrGone
+	case s3x.Unanswered(src.err):
+		return n, fmt.Errorf("%w: %w", ErrStorage, src.err)
+	}
+	return n, src.err
+}
+
+// source is a reader that keeps its own error, so that it isn't taken for
+// one of writing what was read (a full disk, say).
+type source struct {
+	io.Reader
+	err error
+}
+
+func (s *source) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		s.err = err
 	}
 	return n, err
 }
@@ -118,6 +144,8 @@ type Worker struct {
 	Crops Crops
 	// batches holds the batch of old posts' pictures being filled (batch.go).
 	batches batches
+	// storage: whether the object storage answers (storage.go).
+	storage storageState
 }
 
 // errSTTBusy: every speech-to-text slot is taken; the video goes back to
@@ -195,8 +223,7 @@ func (w *Worker) deleted(ctx context.Context, j core.MediaJob) bool {
 	if j.DeleteAfter.IsZero() || time.Now().Before(j.DeleteAfter) {
 		return false
 	}
-	_, err := w.Objects.Fetch(ctx, j.Bucket, j.Key, 1, io.Discard)
-	return errors.Is(err, ErrGone)
+	return errors.Is(w.fetch(ctx, j, 1, io.Discard), ErrGone)
 }
 
 // accountWait is how much longer a picture of an account with no stored item
@@ -454,6 +481,9 @@ func (w *Worker) Run(ctx context.Context) error {
 
 // Once claims and processes one job; it returns how many it processed.
 func (w *Worker) Once(ctx context.Context) (int, error) {
+	if w.storagePaused() {
+		return 0, nil
+	}
 	jobs, err := w.claim(ctx)
 	if err != nil || len(jobs) == 0 {
 		return 0, err
@@ -677,6 +707,14 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 		}
 		if errors.Is(err, errFacesUnavailable) {
 			w.releaseForFaces(ctx, j, err)
+			return
+		}
+		if errors.Is(err, errStorageDown) {
+			// The storage's trouble, not this file's.
+			ametrics.Media.WithLabelValues(j.Kind, "storage_unavailable").Inc()
+			if rerr := w.P.Store.ReleaseMedia(context.WithoutCancel(ctx), j.MediaID, storageRetry); rerr != nil {
+				slog.Error("analysis: media job not released", "media", j.MediaID, "err", rerr)
+			}
 			return
 		}
 		if errors.Is(err, errBudget) {
@@ -940,7 +978,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 		videoPath = path
 	} else {
 		var buf bytes.Buffer
-		if _, err := w.Objects.Fetch(ctx, j.Bucket, j.Key, w.Cfg.ImageMaxBytes, &buf); err != nil {
+		if err := w.fetch(ctx, j, w.Cfg.ImageMaxBytes, &buf); err != nil {
 			return nil, provider.Request{}, err
 		}
 		imageData = buf.Bytes()
@@ -1345,7 +1383,7 @@ func (w *Worker) fetchVideo(ctx context.Context, j core.MediaJob) (string, error
 		return "", err
 	}
 	name := tmp.Name()
-	_, err = w.Objects.Fetch(ctx, j.Bucket, j.Key, w.Cfg.MaxBytes, tmp)
+	err = w.fetch(ctx, j, w.Cfg.MaxBytes, tmp)
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
