@@ -394,6 +394,10 @@ dialectTrain:
 # them (the runbook's "A person's marks"): args are ["save", "measure-1:500+50
 # 1p 2n"] with the page's whole line as the second, or ["report"]. Our Postgres
 # alone, counts only. The page itself is never made in a Job.
+# covers reads some posts' covers and videos apart and together, and counts
+# what the cover still gives in its video's request (the runbook's "A post's
+# cover with its video"). Paid calls, at most --max-usd of the day's budget;
+# args: ["--posts", "150", "--max-usd", "1"], resources.limits.memory 2Gi.
 # topics-rest counts the topics of the list that few texts carry (the
 # runbook's "Topics that rest"); it reads our Postgres alone, args: [].
 # comments-stored counts what is kept about comments (the runbook's "What is

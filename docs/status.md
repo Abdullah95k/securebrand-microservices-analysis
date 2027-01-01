@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 1 January 2027, 15:55 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 1 January 2027, 16:15 (Iraq time).*
 
 ## Where it stands
 
@@ -1738,3 +1738,9 @@
   - `marks save` keeps the lines the person sends. `marks report` scores the stored reading, today's model asked again and the open models against the person, by platform and by mood, with ranges.
   - New in the database: the table `analysis.person_marks` and the column `model_trial_texts.why` (migration 00089). The runbook has the steps: "A person's marks".
   - **Next:** sending comments to a server of our own, all off: short answers and several requests at once first, then the way back to Claude's batches, unreadable answers and a share by post. And a load test with made-up comments.
+- **1 Jan, 16:07 Iraq time: the page for a person's marks is merged** (#249, `4854a28`, migration 00089). The steps for the page, the models' reading and the report are with the platform.
+- **1 Jan, 16:15 Iraq time: covers read with their videos, and videos in batches** (built and tested, both off). The second step to bring the AI's cost down: about $4 to $4.50 a day together (an estimate from the day's requests). The platform put it before the own server's points.
+  - `analysis.media.video.with_cover`: a video's cover goes into the video's own request as one more picture, and has no request of its own any more. A cover waits for its video at most a day; where the video isn't read, or was read before the cover came, the cover is read alone as today. Faces and QR codes of the cover stay as they are.
+  - `analysis.media.batch.videos`: videos that can wait go through the batch API at half the price, by the same rule as pictures.
+  - `sb-analysis media-compare covers` (the Job's report `covers`): reads covers and videos apart as today and together in one request, twice each, and says what of the cover's names and topics one request still gives, against the noise of two equal readings. At most $1. The platform's condition: nothing is turned on before its result is seen.
+  - **Next:** comments on a server of our own, as written above.

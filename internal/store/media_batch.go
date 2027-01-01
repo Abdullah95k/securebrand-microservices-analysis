@@ -29,12 +29,42 @@ type MediaBatchContext struct {
 	SchemaVersion   string        `json:"schema_version"`
 	TaxonomyVersion string        `json:"taxonomy_version"`
 	Codes           []core.QRCode `json:"codes,omitempty"`
+	// Of a video: what was said in it, and the picture of its post's cover
+	// in the same request (TakeCover).
+	Speech *MediaSpeech `json:"speech,omitempty"`
+	Cover  string       `json:"cover,omitempty"`
 }
+
+// MediaSpeech is what was said in a video, known before its request is made.
+type MediaSpeech struct {
+	Transcript string                 `json:"transcript,omitempty"`
+	Lang       string                 `json:"lang,omitempty"`
+	Source     string                 `json:"source,omitempty"`
+	Cut        int                    `json:"cut,omitempty"`
+	Pieces     *core.TranscriptPieces `json:"pieces,omitempty"`
+	// USD is what hearing it cost.
+	USD float64 `json:"usd,omitempty"`
+}
+
+// Into puts it into the video's result.
+func (v *MediaSpeech) Into(r *core.MediaResult) {
+	if v == nil {
+		return
+	}
+	r.Transcript, r.TranscriptLang, r.TranscriptSource = v.Transcript, v.Lang, v.Source
+	r.TranscriptCut, r.TranscriptPieces = v.Cut, v.Pieces
+}
+
+// withCovers is true for the files $1 that $2's requests carry, and for the
+// covers that go with videos among them.
+const withCovers = `batch_request = ANY($2) AND (media_id = ANY($1)
+	OR media_id IN (SELECT v.batch_context->>'cover' FROM analysis.media_jobs v WHERE v.media_id = ANY($1)))`
 
 // StartMediaBatchRequest records the request that carries a claimed picture
 // in the batch being filled, and leases the picture for lease (until the
 // batch is sent). It reports false, and records nothing, when the job is no
 // longer pending (its file was deleted, or its account erased, meanwhile).
+// A video's cover in the same request (c.Cover) is leased with it.
 func (s *Store) StartMediaBatchRequest(ctx context.Context, r RequestRow, mediaID string, c MediaBatchContext, lease time.Duration) (bool, error) {
 	kept, err := json.Marshal(c)
 	if err != nil {
@@ -49,6 +79,12 @@ func (s *Store) StartMediaBatchRequest(ctx context.Context, r RequestRow, mediaI
 		}
 		if ok = tag.RowsAffected() > 0; !ok {
 			return nil
+		}
+		if c.Cover != "" {
+			if _, err := tx.Exec(ctx, `UPDATE analysis.media_jobs SET batch_request = $2, lease_until = now() + make_interval(secs => $3)
+				WHERE media_id = $1 AND state = 'pending'`, c.Cover, r.ID, lease.Seconds()); err != nil {
+				return err
+			}
 		}
 		return insertRequest(ctx, tx, r)
 	})
@@ -69,7 +105,7 @@ func (s *Store) MediaBatchSent(ctx context.Context, batchID, providerName, model
 			return err
 		}
 		_, err := tx.Exec(ctx, `UPDATE analysis.media_jobs SET lease_until = now() + make_interval(secs => $3)
-			WHERE media_id = ANY($1) AND batch_request = ANY($2) AND state = 'pending'`, media, requests, lease.Seconds())
+			WHERE `+withCovers+` AND state = 'pending'`, media, requests, lease.Seconds())
 		return err
 	})
 }
@@ -84,7 +120,7 @@ func (s *Store) ReleaseMediaBatch(ctx context.Context, requests []uuid.UUID, med
 		}
 		_, err := tx.Exec(ctx, `UPDATE analysis.media_jobs SET batch_request = NULL, batch_context = NULL, lease_until = NULL,
 			tries = greatest(tries - 1, 0), not_before = now() + make_interval(secs => $3)
-			WHERE media_id = ANY($1) AND batch_request = ANY($2)`, media, requests, delay.Seconds())
+			WHERE `+withCovers, media, requests, delay.Seconds())
 		return err
 	})
 }
@@ -98,10 +134,16 @@ func failRequests(ctx context.Context, tx pgx.Tx, ids []uuid.UUID, reason string
 
 // MediaAlone sends a picture whose batch gave no usable answer back to the
 // queue, to go alone in real time, without having lost a try. Nothing
-// happens to one that request no longer carries. unanswered: the request got
-// no answer, and is closed as failed.
+// happens to one that request no longer carries. A cover that went with a
+// video waits for it again. unanswered: the request got no answer, and is
+// closed as failed.
 func (s *Store) MediaAlone(ctx context.Context, request uuid.UUID, mediaID, reason string, unanswered bool) error {
 	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE analysis.media_jobs SET batch_request = NULL, lease_until = NULL,
+			tries = greatest(tries - 1, 0), not_before = now() WHERE media_id <> ALL($1) AND `+withCovers,
+			[]string{mediaID}, []uuid.UUID{request}); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `UPDATE analysis.media_jobs SET batch_off = true, batch_request = NULL, batch_context = NULL, lease_until = NULL,
 			tries = greatest(tries - 1, 0), not_before = now(), last_error = left('batch: ' || $3, 500)
 			WHERE media_id = $1 AND batch_request = $2`, mediaID, request, reason); err != nil {

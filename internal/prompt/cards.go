@@ -47,9 +47,17 @@ func (p MediaParts) PromptVersion() string { return PromptVersion + p.suffix() }
 // SchemaVersion is PromptVersion's schema.
 func (p MediaParts) SchemaVersion() string { return SchemaVersion + p.suffix() }
 
+// WithCover marks the prompt version of a video read together with its post's
+// cover (CoverToo): the same instructions and schema, one picture more.
+const WithCover = "+cover"
+
+// CoverToo says, in such a request, which picture the cover is.
+const CoverToo = "The last image isn't a frame: it is the post's cover, the picture people see before the video plays. Its text, logos, names and topics count like the video's own."
+
 // SchemaOf is the schema version of a stored image or video result, whose
 // prompt version alone is kept.
 func SchemaOf(promptVersion string) string {
+	promptVersion = strings.TrimSuffix(promptVersion, WithCover)
 	if _, parts, ok := strings.Cut(promptVersion, "+"); ok {
 		return SchemaVersion + "+" + parts
 	}

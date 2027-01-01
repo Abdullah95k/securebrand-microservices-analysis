@@ -810,6 +810,9 @@ analysis:
       # it has waited this long). News keeps its answer in seconds, the rest
       # costs half. 0 = old posts' pictures only.
       after: 0s
+      # Videos too, by the same rule: their frames, faces and speech are done
+      # here first, and the description comes with the batch.
+      videos: false
       max_requests: 500
       max_bytes: 67108864  # 64 MiB: about 250 pictures at image_max_side 1024
       max_wait: 5m
@@ -876,6 +879,12 @@ analysis:
       max_frames: 8
       frame_side: 512
       max_seconds: 600
+      # A post's cover goes into its video's request as one more picture, at
+      # image_max_side, instead of a request of its own: what it shows is then
+      # in the video's result. Its faces and QR codes are looked for as ever.
+      # It waits for the video at most a day, and not in its last 6 hours; it
+      # is read alone when the video isn't read, or was before the cover came.
+      with_cover: false
       stt_provider: ""     # e.g. openai or whisper; "" = no transcript
       stt_language: ar
       # A speech model that loses the thread writes one phrase over and over:

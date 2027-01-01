@@ -797,11 +797,14 @@ func (f fetching) Fetch(ctx context.Context, bucket, key string, max int64, dst 
 // counting is an object store that counts fetches.
 type counting struct {
 	objects
+	mu      sync.Mutex
 	fetches int
 }
 
 func (c *counting) Fetch(ctx context.Context, bucket, key string, max int64, dst io.Writer) (int64, error) {
+	c.mu.Lock()
 	c.fetches++
+	c.mu.Unlock()
 	return c.objects.Fetch(ctx, bucket, key, max, dst)
 }
 

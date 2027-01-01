@@ -21,11 +21,12 @@ import (
 )
 
 // Old posts' and comments' pictures go through the provider's batch API, at
-// half the price (analysis.media.batch, off by default). A worker prepares a
-// picture as for a real-time call (its faces, its QR codes, its size), writes
+// half the price (analysis.media.batch, off by default), and their videos
+// with media.batch.videos. A worker prepares a file as for a real-time call
+// (its faces, its QR codes, its size; a video's frames and speech), writes
 // the request into the batch being filled, and takes the next file. Nothing
 // is acknowledged before the answer is stored, and nothing of a batch is held
-// in memory but the picture being added.
+// in memory but the file being added.
 
 // errBatched: the picture is in a batch, and its job leased until the answer
 // is stored. errNotBatched: it couldn't be put in one, and its job has been
@@ -35,8 +36,8 @@ var (
 	errNotBatched = errors.New("media: not put in a batch")
 )
 
-// batchWait: the picture can't go into a batch yet, and goes back for a while
-// without losing a try.
+// batchWait: the file can't go into a batch yet, or a cover waits for its
+// video (coverWaits): it goes back for a while without losing a try.
 type batchWait struct {
 	For     time.Duration
 	Outcome string
@@ -63,25 +64,28 @@ const (
 	recordWithin = time.Minute
 )
 
-// batches is the batch being filled, if any, and how many are open.
+// batches are the batches being filled, by provider and model, and how many
+// are open. Pictures and videos of one model share a batch: they have the
+// same instructions, and fewer batches are open.
 type batches struct {
 	mu   sync.Mutex
-	cur  *filling
+	cur  map[string]*filling
 	open atomic.Int64
 }
 
-// filling is a batch of pictures before it is sent.
+// filling is a batch of pictures and videos before it is sent.
 type filling struct {
 	file            *provider.BatchFile
 	provider, model string
+	route           string // its first request's
 	since           time.Time
 	requests        []uuid.UUID
 	media           []string
-	est             float64
+	est             map[string]float64 // by route
 }
 
-// batcher is the image route's batch API, when its provider has one that
-// takes a batch from a file.
+// batcher is a route's batch API, when its provider has one that takes a
+// batch from a file.
 func (w *Worker) batcher(rc config.Route) (provider.FileBatcher, bool) {
 	b, ok := w.P.Providers.Batcher(rc.Provider)
 	if !ok {
@@ -92,11 +96,11 @@ func (w *Worker) batcher(rc config.Route) (provider.FileBatcher, bool) {
 }
 
 // inBatch reports whether a file goes into a batch rather than in real time:
-// the picture of an old post or comment, or of one that is no news any more
-// (media.batch.after). While the provider's circuit is open it goes the usual
+// that of an old post or comment, or of one that is no news any more
+// (media.batch.after); a video only with media.batch.videos. While the provider's circuit is open it goes the usual
 // way, to wait or to the fallback.
 func (w *Worker) inBatch(route string, rc config.Route, j core.MediaJob, owner store.Owner) bool {
-	if !w.Cfg.Batch.Enabled || route != core.RouteImage || j.BatchOff || !j.History && !w.isHistory(j, owner) && !w.noNews(j, owner) {
+	if !w.Cfg.Batch.Enabled || route == core.RouteVideo && !w.Cfg.Batch.Videos || j.BatchOff || !j.History && !w.isHistory(j, owner) && !w.noNews(j, owner) {
 		return false
 	}
 	_, ok := w.batcher(rc)
@@ -152,14 +156,14 @@ func (w *Worker) batchPrice(ctx context.Context, route string, price provider.Es
 	return price
 }
 
-// addToBatch writes a picture's request into the batch being filled, and
-// sends the batch if that filled it.
-func (w *Worker) addToBatch(ctx context.Context, j core.MediaJob, rc config.Route, req provider.Request, price provider.Est, codes []core.QRCode) error {
+// addToBatch writes a file's request into the batch being filled, and sends
+// the batch if that filled it. kept is what its result needs later.
+func (w *Worker) addToBatch(ctx context.Context, j core.MediaJob, route string, rc config.Route, req provider.Request, price provider.Est, kept store.MediaBatchContext) error {
 	id, err := uuid.Parse(req.ID)
 	if err != nil {
 		return err
 	}
-	full, err := w.append(ctx, j, rc, id, req, price, codes)
+	full, err := w.append(ctx, j, route, rc, id, req, price, kept)
 	if err != nil {
 		return err
 	}
@@ -172,11 +176,13 @@ func (w *Worker) addToBatch(ctx context.Context, j core.MediaJob, rc config.Rout
 
 // append is addToBatch's part under the lock; it returns the batch when it is
 // full, and to be sent.
-func (w *Worker) append(ctx context.Context, j core.MediaJob, rc config.Route, id uuid.UUID, req provider.Request, price provider.Est, codes []core.QRCode) (*filling, error) {
+func (w *Worker) append(ctx context.Context, j core.MediaJob, route string, rc config.Route, id uuid.UUID, req provider.Request, price provider.Est, kept store.MediaBatchContext) (*filling, error) {
 	b := &w.batches
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.cur == nil {
+	key := rc.Provider + "\x00" + rc.Model
+	cur := b.cur[key]
+	if cur == nil {
 		api, ok := w.batcher(rc)
 		if !ok {
 			return nil, fmt.Errorf("provider %s has no batch API", rc.Provider)
@@ -186,14 +192,15 @@ func (w *Worker) append(ctx context.Context, j core.MediaJob, rc config.Route, i
 			slog.Error("analysis: no file for a batch of pictures", "err", err)
 			return nil, &batchWait{For: providerRetryAfter, Outcome: "batch_not_written"}
 		}
-		b.cur = &filling{file: file, provider: rc.Provider, model: rc.Model, since: time.Now()}
+		if b.cur == nil {
+			b.cur = map[string]*filling{}
+		}
+		cur = &filling{file: file, provider: rc.Provider, model: rc.Model, route: route, since: time.Now(), est: map[string]float64{}}
+		b.cur[key] = cur
 	}
-	parts := w.P.MediaParts()
-	ok, err := w.P.Store.StartMediaBatchRequest(ctx, store.RequestRow{ID: id, Route: core.RouteImage, Lane: core.LaneBatch,
+	ok, err := w.P.Store.StartMediaBatchRequest(ctx, store.RequestRow{ID: id, Route: route, Lane: core.LaneBatch,
 		Provider: rc.Provider, Model: rc.Model, ContentIDs: []string{"media:" + j.MediaID}, InputHashes: [][]byte{{}},
-		EstCostUSD: price.HitUSD, EstMaxUSD: price.MissUSD}, j.MediaID,
-		store.MediaBatchContext{PromptVersion: parts.PromptVersion(), SchemaVersion: parts.SchemaVersion(),
-			TaxonomyVersion: w.P.Taxonomy().Version, Codes: codes}, batchFillLease)
+		EstCostUSD: price.HitUSD, EstMaxUSD: price.MissUSD}, j.MediaID, kept, batchFillLease)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +208,7 @@ func (w *Worker) append(ctx context.Context, j core.MediaJob, rc config.Route, i
 		// Its file was deleted, or its account erased, meanwhile.
 		return nil, errNotBatched
 	}
-	if err := b.cur.file.Add(req); err != nil {
+	if err := cur.file.Add(req); err != nil {
 		slog.Error("analysis: picture not written into its batch; it comes back later", "media", j.MediaID, "err", err)
 		ametrics.Media.WithLabelValues(j.Kind, "batch_not_written").Inc()
 		if rerr := w.P.Store.ReleaseMediaBatch(context.WithoutCancel(ctx), []uuid.UUID{id}, []string{j.MediaID}, err.Error(), providerRetryAfter); rerr != nil {
@@ -209,29 +216,29 @@ func (w *Worker) append(ctx context.Context, j core.MediaJob, rc config.Route, i
 		}
 		return nil, errNotBatched
 	}
-	w.P.Budget.Add(core.RouteImage, price.HitUSD)
-	b.cur.requests, b.cur.media = append(b.cur.requests, id), append(b.cur.media, j.MediaID)
-	b.cur.est += price.HitUSD
-	if b.cur.file.Len() < w.Cfg.Batch.MaxRequests && b.cur.file.Size() < w.Cfg.Batch.MaxBytes {
+	w.P.Budget.Add(route, price.HitUSD)
+	cur.requests, cur.media = append(cur.requests, id), append(cur.media, j.MediaID)
+	cur.est[route] += price.HitUSD
+	if cur.file.Len() < w.Cfg.Batch.MaxRequests && cur.file.Size() < w.Cfg.Batch.MaxBytes {
 		return nil, nil
 	}
-	full := b.cur
-	b.cur = nil
-	return full, nil
+	delete(b.cur, key)
+	return cur, nil
 }
 
-// SendBatch sends the batch being filled if its first picture was added at
+// SendBatch sends the batches being filled whose first file was added at
 // least after ago.
 func (w *Worker) SendBatch(ctx context.Context, after time.Duration) {
+	var due []*filling
 	w.batches.mu.Lock()
-	b := w.batches.cur
-	if b != nil && time.Since(b.since) >= after {
-		w.batches.cur = nil
-	} else {
-		b = nil
+	for key, b := range w.batches.cur {
+		if time.Since(b.since) >= after {
+			due = append(due, b)
+			delete(w.batches.cur, key)
+		}
 	}
 	w.batches.mu.Unlock()
-	if b != nil {
+	for _, b := range due {
 		w.send(ctx, b)
 	}
 }
@@ -275,7 +282,7 @@ func (w *Worker) send(ctx context.Context, b *filling) {
 	rctx, stop := context.WithTimeout(context.WithoutCancel(ctx), recordWithin)
 	defer stop()
 	for wait := time.Second; ; wait *= 2 {
-		if err = w.P.Store.MediaBatchSent(rctx, id, b.provider, b.model, core.RouteImage, b.requests, b.media, w.P.Cfg.Batch.Lease); err == nil {
+		if err = w.P.Store.MediaBatchSent(rctx, id, b.provider, b.model, b.route, b.requests, b.media, w.P.Cfg.Batch.Lease); err == nil {
 			break
 		}
 		select {
@@ -293,7 +300,9 @@ func (w *Worker) send(ctx context.Context, b *filling) {
 // giveBack returns the pictures of a batch that couldn't be sent.
 func (w *Worker) giveBack(ctx context.Context, b *filling, cause error) {
 	ametrics.Requests.WithLabelValues(b.provider, b.model, core.LaneBatch, "submit_error").Add(float64(len(b.requests)))
-	w.P.Budget.Add(core.RouteImage, -b.est)
+	for route, usd := range b.est {
+		w.P.Budget.Add(route, -usd)
+	}
 	delay := providerRetryAfter
 	switch {
 	case ctx.Err() != nil:
@@ -426,11 +435,32 @@ func (w *Worker) storeBatched(ctx context.Context, req *store.SentRequest, resp 
 		if rc := w.P.Cfg.Routes[req.Route]; rc.FallbackProvider != "" && w.P.Providers.Has(rc.FallbackProvider) {
 			return "", w.alone(ctx, req, "refused", false)
 		}
-		return j.Kind, w.P.Store.FinishMedia(ctx, store.MediaResult{Job: j, Consumer: w.Cfg.Consumer, SkipReason: "refused:" + req.Model})
+		if err := w.P.Store.FinishMedia(ctx, store.MediaResult{Job: j, Consumer: w.Cfg.Consumer, SkipReason: "refused:" + req.Model}); err != nil {
+			return "", err
+		}
+		if m.Context.Cover != "" { // read alone then
+			return j.Kind, w.P.Store.ReleaseMedia(ctx, m.Context.Cover, 0)
+		}
+		return j.Kind, nil
 	}
 	mr, err := w.described(j, req.Route, resp.Text, m.Context.Codes)
 	if err != nil {
 		return "", w.alone(ctx, req, err.Error(), false)
+	}
+	cost := w.P.Pricing.Cost(req.Model, resp.Usage, true)
+	if v := m.Context.Speech; v != nil {
+		v.Into(&mr)
+		cost += v.USD
+	}
+	var with *core.MediaJob
+	if m.Context.Cover != "" {
+		c, ok, err := w.P.Store.MediaOfBatch(ctx, m.Context.Cover)
+		if err != nil {
+			return "", err
+		}
+		if ok && c.Open {
+			with = &c.Job
+		}
 	}
 	owner, err := w.P.Store.OwnerContext(ctx, j.OwnerContentID)
 	if err != nil {
@@ -440,11 +470,15 @@ func (w *Worker) storeBatched(ctx context.Context, req *store.SentRequest, resp 
 	if ownerAt.IsZero() {
 		ownerAt = time.Now().UTC()
 	}
-	return j.Kind, w.P.Store.FinishMedia(ctx, store.MediaResult{Job: j, Result: mr, OwnerTime: ownerAt, Consumer: w.Cfg.Consumer,
-		CostUSD: w.P.Pricing.Cost(req.Model, resp.Usage, true),
+	err = w.P.Store.FinishMedia(ctx, store.MediaResult{Job: j, Result: mr, OwnerTime: ownerAt, Consumer: w.Cfg.Consumer,
+		CostUSD: cost, Cover: with,
 		Prov: core.Provenance{Provider: req.Provider, Model: req.Model, PromptVersion: m.Context.PromptVersion,
 			TaxonomyVersion: m.Context.TaxonomyVersion, SchemaVersion: m.Context.SchemaVersion, Route: req.Route, Lane: core.LaneBatch,
 			AnalyzedAt: time.Now().UTC(), RequestID: req.ID.String()}})
+	if err == nil {
+		countCover(with)
+	}
+	return j.Kind, err
 }
 
 // alone sends a picture whose batch gave no usable answer to be read in real
@@ -453,7 +487,7 @@ func (w *Worker) alone(ctx context.Context, req *store.SentRequest, reason strin
 	if err := w.P.Store.MediaAlone(ctx, req.ID, pictureOf(req), reason, unanswered); err != nil {
 		return err
 	}
-	ametrics.Media.WithLabelValues("image", "batch_failed").Inc()
+	ametrics.Media.WithLabelValues(req.Route, "batch_failed").Inc()
 	return nil
 }
 

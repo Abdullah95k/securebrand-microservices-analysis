@@ -26,6 +26,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/prompt"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider/registry"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/qr"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/speech"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
@@ -818,6 +819,7 @@ func (w *Worker) finish(ctx context.Context, r store.MediaResult, outcome string
 		return false
 	}
 	ametrics.Media.WithLabelValues(r.Job.Kind, outcome).Inc()
+	countCover(r.Cover)
 	return true
 }
 
@@ -855,6 +857,12 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 	if err != nil {
 		return nil, provider.Request{}, err
 	}
+	// A cover whose video is still to be read goes with it.
+	if wait, err := w.coverWaits(ctx, j); err != nil {
+		return nil, provider.Request{}, err
+	} else if wait > 0 {
+		return nil, provider.Request{}, w.facesMeanwhile(ctx, j, &batchWait{For: wait, Outcome: "waiting_for_video"})
+	}
 	// The first look at an old post's file: marked, it goes after those of
 	// new posts, with or without money.
 	if w.Cfg.RecentFirst > 0 && !j.History && w.isHistory(j, owner) {
@@ -887,7 +895,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 	} else if waits {
 		return nil, provider.Request{}, w.facesMeanwhile(ctx, j, errHistory)
 	}
-	// An old post's picture goes into a batch, at half the price.
+	// An old post's file goes into a batch, at half the price.
 	batch := w.inBatch(route, rc, j, owner)
 	if batch {
 		if wait, err := w.batchWaits(ctx, j); err != nil {
@@ -944,6 +952,12 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 	var images []provider.Image
 	var audio []byte
 	var codes []core.QRCode
+	var with *cover // the post's cover, in the same request; nil: none, or given on
+	defer func() {
+		if with != nil {
+			w.leaveCover(ctx, with)
+		}
+	}()
 	if j.IsVideo() {
 		f, err := w.video(ctx, j, videoPath, w.qrFrameSide(j), true)
 		if err != nil {
@@ -964,16 +978,14 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 				slog.Warn("analysis: faces not looked for, near the file's deadline; analysed without them", "media", j.MediaID, "err", err)
 			}
 		}
-		shrink := w.frameSide(j) > w.Cfg.Video.FrameSide
-		for _, img := range f.Images {
-			if shrink {
-				if img, err = Resize(img, w.Cfg.Video.FrameSide, 0); err != nil {
-					return nil, provider.Request{}, err
-				}
-			}
-			images = append(images, provider.Image{MediaType: "image/jpeg", Data: img})
+		if images, err = w.frames(j, f); err != nil {
+			return nil, provider.Request{}, err
 		}
 		audio = f.Audio
+		if with = w.takeCover(ctx, j); with != nil {
+			images = append(images, provider.Image{MediaType: "image/jpeg", Data: with.image})
+			codes = qr.Add(codes, with.codes...)
+		}
 	} else {
 		img, faceImg, full, err := w.readImage(ctx, j, imageData)
 		if err != nil {
@@ -1110,9 +1122,44 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 			return nil, provider.Request{}, fmt.Errorf("transcribe: %w", err)
 		}
 	}
-	req := w.request(rc, j, owner, system, schema, transcript, images)
+	about, version := prompt.MediaAbout(j.Role), w.P.MediaParts().PromptVersion()
+	if with != nil {
+		about, version = prompt.CoverToo, version+prompt.WithCover
+	}
+	req := w.request(rc, j, owner, system, schema, about, transcript, images)
+	var said *store.MediaSpeech
+	if j.IsVideo() {
+		said = &store.MediaSpeech{Transcript: transcript, Cut: transcriptCut, Pieces: pieces, USD: speechCost}
+		if transcript != "" {
+			// The contract wants both with every transcript: "und"
+			// (undetermined) when the language isn't known.
+			said.Lang, said.Source = orDefault(transcriptLang, "und"), orDefault(transcriptSource, w.Cfg.Video.STTProvider)
+		} else if noSpeech {
+			said.Source = "none"
+		}
+	}
+	countKurdish := func() {
+		if kurdish == "" {
+			return
+		}
+		outcome := "transcribed"
+		if transcript == "" {
+			outcome = "no_transcript"
+		}
+		ametrics.KurdishVideos.WithLabelValues(kurdish, outcome).Inc()
+	}
 	if batch {
-		return nil, provider.Request{}, w.addToBatch(ctx, j, rc, req, price, codes)
+		kept := store.MediaBatchContext{PromptVersion: version, SchemaVersion: w.P.MediaParts().SchemaVersion(),
+			TaxonomyVersion: w.P.Taxonomy().Version, Codes: codes, Speech: said}
+		if with != nil {
+			kept.Cover = with.job.MediaID
+		}
+		err := w.addToBatch(ctx, j, route, rc, req, price, kept)
+		if errors.Is(err, errBatched) {
+			countKurdish()
+			with = nil // leased with the video's answer
+		}
+		return nil, provider.Request{}, err
 	}
 	resp, prov, model, fallback, err := w.call(ctx, route, rc, req)
 	if err != nil {
@@ -1129,31 +1176,21 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 	if err != nil {
 		return nil, provider.Request{}, err
 	}
-	mr.Transcript, mr.TranscriptCut, mr.TranscriptPieces = transcript, transcriptCut, pieces
-	if transcript != "" {
-		// The contract wants both with every transcript: "und"
-		// (undetermined) when the language isn't known.
-		mr.TranscriptLang, mr.TranscriptSource = orDefault(transcriptLang, "und"), orDefault(transcriptSource, w.Cfg.Video.STTProvider)
-	} else if noSpeech {
-		mr.TranscriptSource = "none"
+	said.Into(&mr)
+	countKurdish()
+	var read *core.MediaJob
+	if with != nil {
+		read, with = &with.job, nil // acknowledged with the video's result
 	}
-	if kurdish != "" {
-		outcome := "transcribed"
-		if transcript == "" {
-			outcome = "no_transcript"
-		}
-		ametrics.KurdishVideos.WithLabelValues(kurdish, outcome).Inc()
-	}
-	parts := w.P.MediaParts()
-	return &store.MediaResult{Job: j, Result: mr, OwnerTime: ownerAt, Consumer: w.Cfg.Consumer, CostUSD: cost + speechCost,
-		Prov: core.Provenance{Provider: prov, Model: model, PromptVersion: parts.PromptVersion(), TaxonomyVersion: tax.Version,
-			SchemaVersion: parts.SchemaVersion(), Route: route, Lane: core.LaneRealtime, Fallback: fallback, AnalyzedAt: time.Now().UTC(),
+	return &store.MediaResult{Job: j, Result: mr, OwnerTime: ownerAt, Consumer: w.Cfg.Consumer, CostUSD: cost + speechCost, Cover: read,
+		Prov: core.Provenance{Provider: prov, Model: model, PromptVersion: version, TaxonomyVersion: tax.Version,
+			SchemaVersion: w.P.MediaParts().SchemaVersion(), Route: route, Lane: core.LaneRealtime, Fallback: fallback, AnalyzedAt: time.Now().UTC(),
 			RequestID: req.ID}}, req, nil
 }
 
-// request asks a route's model about a file: its images, with its post's text
-// and, for a video, what is said in it.
-func (w *Worker) request(rc config.Route, j core.MediaJob, owner store.Owner, system string, schema map[string]any, transcript string, images []provider.Image) provider.Request {
+// request asks a route's model about a file: its images, what they are, its
+// post's text and, for a video, what is said in it.
+func (w *Worker) request(rc config.Route, j core.MediaJob, owner store.Owner, system string, schema map[string]any, about, transcript string, images []provider.Image) provider.Request {
 	if w.P.Cfg.Privacy.MaskPII {
 		transcript = textnorm.MaskPII(transcript)
 	}
@@ -1168,7 +1205,7 @@ func (w *Worker) request(rc config.Route, j core.MediaJob, owner store.Owner, sy
 		ID:         uuid.NewString(),
 		Model:      rc.Model,
 		System:     system,
-		User:       prompt.MediaUser(prompt.MediaAbout(j.Role), ownerText, hints, transcript, len(images)),
+		User:       prompt.MediaUser(about, ownerText, hints, transcript, len(images)),
 		Images:     images,
 		Schema:     schema,
 		SchemaName: "media",
@@ -1327,6 +1364,23 @@ func (w *Worker) video(ctx context.Context, j core.MediaJob, path string, large 
 	defer cancel()
 	v := w.Cfg.Video
 	return extractFrames(vctx, v.FFmpeg, path, v.TempDir, j.DurationMS, v.MaxFrames, w.frameSide(j), v.FrameSide, large, v.MaxSeconds, withAudio)
+}
+
+// frames are a video's frames as its request carries them, at media.video.
+// frame_side.
+func (w *Worker) frames(j core.MediaJob, f *Frames) ([]provider.Image, error) {
+	shrink := w.frameSide(j) > w.Cfg.Video.FrameSide
+	out := make([]provider.Image, 0, len(f.Images))
+	for _, img := range f.Images {
+		if shrink {
+			var err error
+			if img, err = Resize(img, w.Cfg.Video.FrameSide, 0); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, provider.Image{MediaType: "image/jpeg", Data: img})
+	}
+	return out, nil
 }
 
 // call sends the request to the route's provider, or its fallback when the
