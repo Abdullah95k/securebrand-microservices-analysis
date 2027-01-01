@@ -848,7 +848,7 @@ modelServers:
   - the server asks for one `nvidia.com/gpu`, which is a share of the card when the NVIDIA device plugin divides it (time-slicing);
   - it uses the RuntimeClass `nvidia`, tolerates the taint `nvidia.com/gpu`, and in production goes to the node labelled `securebrand.io/role=gpu`.
 - **The card's memory is not divided for us.** Each server sees all of it, so each states its part in `gpuMemoryShare` and **must be given it in its arguments**: `--gpu-memory-utilization=$(GPU_MEMORY_SHARE)` for vLLM. The chart refuses shares that add up to more than the card. `whisper`, `faces` and `embed` aren't counted: they run on CPU.
-- **As a provider:** each entry becomes `analysis.providers.<name>` (turn it off with `provider: false` for a server without OpenAI's API). Timeouts, prices and limits go in `config.analysis` as for any provider. To use it, a route names it, with `lane: realtime`, because such a server has no batch lane. That is a separate change, each with the owner's yes.
+- **As a provider:** each entry becomes `analysis.providers.<name>` (turn it off with `provider: false` for a server without OpenAI's API). Timeouts, prices and limits go in `config.analysis` as for any provider. To use it, a route names it. Such a server has no batch API: with `concurrent` above 0 the batch lane's items are read all the time, many requests side by side ([Comments on a server of our own](#comments-on-a-server-of-our-own)); without it, one after another every `batch.submit_every`. That is a separate change, each with the owner's yes.
 - **If the server is away:**
   - posts, images and comments go to the route's `fallback_provider`, at the real-time price (twice the batch price): set the route's `daily_usd` first;
   - embeddings wait, because two models' vectors can't be compared;
@@ -859,6 +859,41 @@ modelServers:
 **Where a server may run:** `whisper`, `faces` and `embed` also take `nodeSelector` and `tolerations` (empty: anywhere).
 
 **Turning one off:** `enabled: false`, or remove the entry. Its volume holds only the downloaded model.
+
+### Comments on a server of our own
+
+Built 1 January 2027 (the owner: "find the best way to move to our own gpu server as soon as possible"). **Off: no route names one, and nothing is ordered.** Which model is good enough comes from [a person's marks](#a-persons-marks); whether one card is fast enough, from the load test below.
+
+The provider is `textserver` in `configs/default.yaml`. What a provider of our own can be told (`config.analysis.providers.<name>`):
+
+| Setting | What it does |
+|---|---|
+| `server: vllm` | It is a vLLM server of ours. Short answers (`analysis.answers.skip_empty`) work; a route's `thinking: "off"` goes with each request (without that Qwen thinks before every answer, and Gemma does once an effort is named); what it reads costs nothing and waits for no budget. |
+| `concurrent: 16` | How many requests go to it at once, all routes together. 16 is a guess for a card with 24 GB; the load test shows the right number. `0`: no limit, and the comments go one request after another every 10 minutes. |
+| `timeout: 600s` | One request. The more at once, the longer each takes. |
+| `max_retries: 0` | Our loop tries again itself. |
+
+- **How the comments go:** as fast as the server answers, all day, platforms taking turns, 20 or 40 to a request as in the batches. There is no wait for a batch any more. Urgent comments go first in our queue, and share the same places.
+- **The server is down:** the comments wait where they are, and lose no try. After a few failed requests nothing is sent any more. One request at a time then tries whether it is back: after 2 minutes, then twice as long each time, at most every 30. `sb_analysis_queue_oldest_seconds` grows, and its alerts fire.
+- **A `fallback_provider` on the route is paid in real time,** twice the batch price, and only while the day has money. Leave it empty for now: the way back into the batches is the next step.
+- **The fixed part stays the same:** instructions and topic list come first and are byte for byte the same in every request (a test holds that), so the server reads them once and keeps them ([vLLM: automatic prefix caching](https://github.com/vllm-project/vllm/blob/main/docs/features/automatic_prefix_caching.md), on by default).
+- **On the server:** `--served-model-name` is the route's `model`. `--max-model-len` has to hold the instructions with all topics, the comments and the answer: start with 32768 (a request that is too long is refused, and the load test prints that). `--enable-prompt-tokens-details` lets it say how much it had kept. How thinking is turned off: [vLLM: reasoning outputs](https://github.com/vllm-project/vllm/blob/main/docs/features/reasoning_outputs.md).
+- **Its key:** `SB_ANALYSIS_ANALYSIS__PROVIDERS__TEXTSERVER__API_KEY`, in the Secret, never in git.
+
+**The load test, before any route names it.** It sends the real instructions with comments made up for it (nobody's words), keeps nothing and costs nothing. It refuses any provider that isn't `server: vllm`.
+
+```yaml
+archiveReport.enabled: "true"
+archiveReport.run: "load-1"
+archiveReport.report: server-load
+archiveReport.activeDeadlineSeconds: 7200
+archiveReport.args: ["--model", "<the served name>", "--skip-empty", "--need", "454000"]
+```
+
+- **It measures 4, 8, 16 and 32 requests at once** (`--at-once`), three rounds each, and prints for each: tokens a second, how long a request took, tokens written about a comment, the share of comments without a readable answer, comments a day at that pace, and how much came from what the server had kept.
+- **`--need`** is the comments a day it must read (454,000 on 1 January). `its time` is the share of the day they take: over about 70 % leaves nothing for a busy evening.
+- **Read it like this:** take the number at once after which tokens a second hardly grow, and put it in `concurrent`. More than 1 in 100 unreadable: not good enough, whatever the speed.
+- **Run it with and without `--skip-empty`** to see what short answers save with this model.
 
 **Check first on a real card:** the pod becomes Ready; `nvidia-smi` shows the memory each server really takes next to its share; and a server restarted while the others run still finds its share free.
 
@@ -2187,7 +2222,7 @@ Three more settings make the text requests cheaper for the same texts, the same 
 | `analysis.answers.skip_empty: true` | An answer leaves out what it has nothing to say about: no proposal, no emotion, no toxicity, no flag, no private person. Our code reads a missing field as the empty one. | What the AI writes costs five times what it reads. |
 
 - **In the readings:** the stored version says how a text was asked: `p5+names+skip+threads`. Past readings taken over from before stay valid.
-- **`skip_empty` needs Claude on all text routes:** the service doesn't start with it and an `openai_compat` provider, whose answers must have every field.
+- **`skip_empty` works with Claude and with a vLLM server of our own** (`server: vllm`). The service doesn't start with it and any other `openai_compat` provider on a text route: there, answers must have every field.
 - **Compare first.** The Job reads the same texts as today twice, then each way alone, then all three together:
 
   ```yaml

@@ -34,6 +34,7 @@ type Provider struct {
 	maxRetries      int
 	transcribeModel string
 	oldMaxTokens    bool
+	vllm            bool
 	// servers holds the free, reachable speech-to-text servers of a pool
 	// (BaseURLs), nil without one. A server that can't be reached is out
 	// of it until it accepts connections again.
@@ -63,7 +64,11 @@ type Config struct {
 	// OldMaxTokens sends the answer's limit as max_tokens, for servers that
 	// don't know max_completion_tokens.
 	OldMaxTokens bool
-	HTTP         *http.Client
+	// VLLM: a vLLM server. A request that isn't to think says so to the
+	// model's chat template, and names no effort: there, any effort but "none"
+	// turns the thinking on.
+	VLLM bool
+	HTTP *http.Client
 }
 
 // New creates the provider.
@@ -77,7 +82,7 @@ func New(cfg Config) *Provider {
 		hc = &http.Client{Timeout: t}
 	}
 	p := &Provider{name: cfg.Name, baseURL: strings.TrimRight(cfg.BaseURL, "/"), apiKey: cfg.APIKey, http: hc,
-		maxRetries: cfg.MaxRetries, transcribeModel: cfg.TranscribeModel, oldMaxTokens: cfg.OldMaxTokens}
+		maxRetries: cfg.MaxRetries, transcribeModel: cfg.TranscribeModel, oldMaxTokens: cfg.OldMaxTokens, vllm: cfg.VLLM}
 	p.serverWait, p.probeEvery = cfg.ServerWait, cfg.ProbeEvery
 	if p.serverWait <= 0 {
 		p.serverWait = time.Minute
@@ -172,7 +177,11 @@ func (p *Provider) Complete(ctx context.Context, req provider.Request) (*provide
 	if p.oldMaxTokens {
 		body.MaxCompletionTokens, body.MaxTokens = 0, req.MaxTokens
 	}
-	if req.NoThink {
+	noThink := req.NoThink
+	if p.vllm && req.Thinking == "off" {
+		noThink, body.ReasoningEffort = true, ""
+	}
+	if noThink {
 		body.ChatTemplateKwargs = map[string]any{"enable_thinking": false}
 	}
 	if req.Schema == nil && req.JSONObject {
@@ -193,6 +202,9 @@ func (p *Provider) Complete(ctx context.Context, req provider.Request) (*provide
 	start := time.Now()
 	var cr chatResponse
 	if err := p.do(ctx, p.baseURL, "/chat/completions", "application/json", func() io.Reader { return bytes.NewReader(b) }, &cr); err != nil {
+		if unreachable(err) {
+			err = &provider.Error{Retryable: true, Err: fmt.Errorf("%w: %w", provider.ErrUnavailable, err)}
+		}
 		return nil, err
 	}
 	if len(cr.Choices) == 0 {

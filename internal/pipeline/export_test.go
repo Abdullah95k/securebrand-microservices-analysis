@@ -22,6 +22,15 @@ func SetResultTimeout(d time.Duration) (restore func()) {
 // SetClock sets the budget's clock for a test.
 func (b *Budget) SetClock(now func() time.Time) { b.now = now }
 
+// Pace is pace over requests given as from, to and tokens.
+func Pace(at func(s int) time.Time, spans [][3]int) float64 {
+	var times []answered
+	for _, s := range spans {
+		times = append(times, answered{start: at(s[0]), end: at(s[1]), tokens: s[2]})
+	}
+	return pace(times)
+}
+
 // RoundSize is roundSize for the external tests.
 func (p *Pipeline) RoundSize(ctx context.Context, route string) (int, error) {
 	return p.roundSize(ctx, route)

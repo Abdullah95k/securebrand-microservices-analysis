@@ -11,6 +11,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ametrics"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider/fake"
 )
 
 func TestKeylessHostedProvidersAreLeftOut(t *testing.T) {
@@ -138,5 +139,37 @@ func TestNoCredit(t *testing.T) {
 	}
 	if p.n != 6 || !r.Available("p") {
 		t.Fatalf("asked %d times, want six", p.n)
+	}
+}
+
+// TestConcurrent: no more requests than the provider takes go out at once, and
+// one whose caller stops waiting leaves its place to the next.
+func TestConcurrent(t *testing.T) {
+	r, err := New(map[string]config.Provider{"fake": {Kind: "fake", Concurrent: 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := r.Get("fake")
+	hold, started := make(chan struct{}), make(chan struct{}, 9)
+	p.(*fake.Provider).Fail = func(provider.Request) error { started <- struct{}{}; <-hold; return nil }
+	done := make(chan error, 4)
+	for range 3 {
+		go func() { _, err := r.Complete(context.Background(), "fake", provider.Request{ID: "x"}); done <- err }()
+	}
+	<-started
+	<-started
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := r.Complete(ctx, "fake", provider.Request{ID: "late"}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a fourth request while two are out: %v", err)
+	}
+	if len(started) != 0 {
+		t.Fatal("a third request went out")
+	}
+	close(hold)
+	for range 3 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
 	}
 }

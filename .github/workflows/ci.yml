@@ -343,6 +343,7 @@ jobs:
           helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.report=covers --set-json 'archiveReport.args=["--posts","150"]' > /tmp/covers.yaml
           grep -q '\["media-compare","covers","--posts","150"\]' /tmp/covers.yaml
           grep -A3 "name: archive-report$" /tmp/covers.yaml | grep -q "image: \"ghcr.io/abdullah95k/sb-analysis-media:"
+          helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.report=server-load --set-json 'archiveReport.args=["--need","1000"]' | grep -q '\["server-load","--need","1000"\]'
           helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.report=topics-rest --set-json 'archiveReport.args=[]' | grep -q '\["topics","rest"\]'
           helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.report=comments-stored --set-json 'archiveReport.args=[]' | grep -q '\["comments","stored"\]'
           helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.report=comments-archived --set-json 'archiveReport.args=[]' | grep -q '\["comments","archived"\]'

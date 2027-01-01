@@ -187,6 +187,18 @@ analysis:
       kind: openai_compat
       base_url: "https://api.deepinfra.com/v1/openai"
       api_key: ""
+    # A vLLM server of our own for the texts (the owner's wish of 1 January
+    # 2027; docs/runbooks/analysis.md "Comments on a server of our own").
+    # Unused until a route names it: routes.comment.provider textserver, and .model the
+    # name the server gives its model.
+    textserver:
+      kind: openai_compat
+      server: vllm         # answers may leave out empty fields (answers.skip_empty), thinking "off" goes with each request, no budget
+      base_url: "http://model-server:8000/v1"
+      api_key: ""
+      timeout: 600s        # it answers slowly while it answers many at once
+      max_retries: 0       # down: the items wait, and lose no try
+      concurrent: 16       # requests at once, all routes together; 0 = one after another, every batch.submit_every
     # An own speech-to-text server with an OpenAI-compatible API (for
     # example faster-whisper with Whisper large-v3-turbo). Cheaper than a
     # per-minute API above ~150M items a year (design section 16); used

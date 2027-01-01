@@ -126,9 +126,9 @@ type PieceTranscriber interface {
 	TranscribePiece(ctx context.Context, audio []byte, filename, language string, maxTokens int) (text string, full bool, err error)
 }
 
-// ErrUnavailable: no speech-to-text server could be reached (down, or not
-// ready yet). Nothing about the audio is wrong: the caller tries again later
-// without counting it against the file.
+// ErrUnavailable: no server could be reached (down, or not ready yet). Nothing
+// about the request is wrong: the caller tries again later without counting it
+// against what was to be read.
 var ErrUnavailable = errors.New("provider: no server reachable")
 
 // ErrNoCredit: the provider takes no paid request now, because the account's

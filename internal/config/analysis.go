@@ -820,7 +820,28 @@ type Provider struct {
 	Batch bool `koanf:"batch"`
 	// TranscribeModel: speech-to-text model (openai_compat).
 	TranscribeModel string `koanf:"transcribe_model"`
+	// Server (openai_compat): "vllm" is a vLLM server of our own. Its answers
+	// may leave out the fields the schema doesn't require
+	// (analysis.answers.skip_empty), a route's thinking "off" goes with each
+	// request, and what it reads costs nothing and waits for no budget. "": any
+	// other API.
+	Server string `koanf:"server"`
+	// Concurrent is how many requests go to the provider at once, all routes
+	// together, from each process (0 = no limit here). Without a batch API and
+	// above 0, the batch lane's items are read all the time, so many requests
+	// side by side, in place of one after another every batch.submit_every.
+	Concurrent int `koanf:"concurrent"`
 }
+
+// maxConcurrent bounds Provider.Concurrent.
+const maxConcurrent = 256
+
+// ServerVLLM is Provider.Server of a vLLM server of our own.
+const ServerVLLM = "vllm"
+
+// Own reports whether the provider is a server of our own: its rent is paid,
+// whatever it reads.
+func (p Provider) Own() bool { return p.Server == ServerVLLM }
 
 // ModelPrice is USD per million tokens, list price.
 type ModelPrice struct {
@@ -1513,6 +1534,12 @@ func (a *Analysis) Validate() error {
 		if p.Kind == "openai_compat" && p.BaseURL == "" && len(p.BaseURLs) == 0 {
 			errs = append(errs, fmt.Errorf("analysis.providers.%s.base_url is required for openai_compat", name))
 		}
+		if p.Server != "" && (p.Server != ServerVLLM || p.Kind != "openai_compat") {
+			errs = append(errs, fmt.Errorf("analysis.providers.%s.server %q must be empty, or %q with the kind openai_compat", name, p.Server, ServerVLLM))
+		}
+		if p.Concurrent < 0 || p.Concurrent > maxConcurrent {
+			errs = append(errs, fmt.Errorf("analysis.providers.%s.concurrent %d must be between 0 and %d", name, p.Concurrent, maxConcurrent))
+		}
 	}
 	if a.Comments.SampleShare <= 0 || a.Comments.SampleShare > 1 {
 		errs = append(errs, fmt.Errorf("analysis.comments.sample_share %v must be above 0 and at most 1", a.Comments.SampleShare))
@@ -1578,11 +1605,12 @@ func (a *Analysis) Validate() error {
 		errs = append(errs, fmt.Errorf("analysis.grouping.pack_items %d must be 0, or from 2 to max_items (%d)", n, a.Grouping.MaxItems))
 	}
 	if a.Answers.SkipEmpty {
-		// Their strict schemas want every field answered.
+		// Their strict schemas want every field answered; a vLLM server's don't.
 		for _, name := range []string{"comment", "post", "escalation", "audit"} {
 			for _, prov := range []string{a.Routes[name].Provider, a.Routes[name].FallbackProvider} {
-				if a.Providers[prov].Kind == "openai_compat" {
-					errs = append(errs, fmt.Errorf("analysis.answers.skip_empty doesn't work with the provider %q of the route %s (openai_compat)", prov, name))
+				if pr := a.Providers[prov]; pr.Kind == "openai_compat" && !pr.Own() {
+					errs = append(errs, fmt.Errorf("analysis.answers.skip_empty doesn't work with the provider %q of the route %s (openai_compat, unless its server is %q)",
+						prov, name, ServerVLLM))
 				}
 			}
 		}
