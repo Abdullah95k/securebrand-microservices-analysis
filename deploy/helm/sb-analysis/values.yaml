@@ -404,7 +404,8 @@ dialectTrain:
 # specialists measures on the texts of a trial of models what topics by vectors
 # and by a reranker, and names by our own list, find (the runbook's "A method
 # for each task"). Paid calls, at most --max-usd, which count in what all trials
-# may cost; args: ["--run", "full"].
+# may cost; args: ["--run", "full"]. With "--teachers", "<models>" it asks open
+# models for the topics of these texts instead: could one teach a small model?
 # topics-rest counts the topics of the list that few texts carry (the
 # runbook's "Topics that rest"); it reads our Postgres alone, args: [].
 # comments-stored counts what is kept about comments (the runbook's "What is

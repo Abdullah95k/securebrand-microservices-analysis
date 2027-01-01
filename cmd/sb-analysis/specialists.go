@@ -22,6 +22,7 @@ import (
 // specialistsAsk is "sb-analysis specialists".
 type specialistsAsk struct {
 	run, provider, rerank string
+	teachers              string // with these, only they are measured
 	maxUSD, allUSD        float64
 	pause                 time.Duration // before a request is tried again
 	namesOnly             bool
@@ -36,6 +37,7 @@ func specialistsCmd(args []string) error {
 	fs.StringVar(&c.run, "run", "", `the trial whose texts are measured ("sb-analysis models ask --run")`)
 	fs.StringVar(&c.provider, "provider", "deepinfra", "where the vectors and the rerankers come from (analysis.providers)")
 	fs.StringVar(&c.rerank, "rerank", "Qwen/Qwen3-Reranker-0.6B,Qwen/Qwen3-Reranker-4B", `the rerankers, comma-separated; "" for none`)
+	fs.StringVar(&c.teachers, "teachers", "", "measure only these open models instead, MODEL[@EFFORT],...: each names the topics, and nothing else, of every text (could one teach a small model of our own?)")
 	fs.BoolVar(&c.namesOnly, "names-only", false, "measure only our list of names, which costs nothing")
 	fs.Float64Var(&c.maxUSD, "max-usd", 1, "the run stops once it has cost this much")
 	fs.Float64Var(&c.allUSD, "all-usd", 15, "what all trials together may cost")
@@ -63,6 +65,9 @@ func (c specialistsAsk) measure(ctx context.Context, p *pipeline.Pipeline, w io.
 	pc, ok := p.Cfg.Providers[c.provider]
 	if !ok || pc.Kind != "openai_compat" || pc.BaseURL == "" {
 		return fmt.Errorf("provider %q isn't set up, or isn't an openai_compat one", c.provider)
+	}
+	if c.teachers != "" {
+		return c.teach(ctx, p, pc, w)
 	}
 	v := p.Cfg.Vectors
 	hc := &http.Client{Timeout: 2 * time.Minute}

@@ -23,6 +23,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/embed"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/prompt"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/taxonomy"
@@ -55,6 +56,8 @@ type Text struct {
 	// Others are the run's other models' readings, by their way.
 	Others map[string]*core.Result
 
+	trial  store.TrialText     // its place in the run
+	ask    prompt.TopicsItem   // as its topics alone are asked for (teachers.go)
 	own    []entities.Match    // names found by code in the text itself
 	around map[string]bool     // and only in what stands around it
 	spelt  map[string][]string // the clear ones, as the text writes them
@@ -146,23 +149,27 @@ func (t *Trial) Texts(ctx context.Context) ([]Text, error) {
 		if !ok || first == nil || second == nil {
 			continue
 		}
-		x := Text{Kind: Posts, Request: p.Request, First: first, Second: second, Others: others[p.ContentID],
+		x := Text{Kind: Posts, Request: p.Request, First: first, Second: second, Others: others[p.ContentID], trial: p,
 			Alone: t.P.Outbound(it.Text, it.RemoveSpans, TextMost), own: reg.Find(it.Text), around: map[string]bool{},
 			spelt: reg.Spellings(it.Text), begin: namedIn(reg, textnorm.Truncate(it.Text, TextMost)), untagd: namedIn(reg, hashtag.ReplaceAllString(it.Text, " "))}
 		x.With = x.Alone
+		x.ask = prompt.TopicsItem{Kind: it.Kind, Text: x.Alone}
 		page := it.SourceName
 		if it.Kind != core.KindPost {
 			x.Kind = Comments
 			if par, ok := context[it.ParentID]; ok && it.ParentID != it.ThreadID {
-				x.With += "\n\nIt answers: " + t.P.Outbound(par.Text, par.RemoveSpans, 300)
+				x.ask.ParentText = t.P.Outbound(par.Text, par.RemoveSpans, 300)
+				x.With += "\n\nIt answers: " + x.ask.ParentText
 				x.near(reg, par.Text)
 			}
 			if post, ok := context[it.ThreadID]; ok {
-				x.With += "\n\nUnder the post: " + t.P.Outbound(post.Text, post.RemoveSpans, postMost)
+				x.ask.Post = t.P.Outbound(post.Text, post.RemoveSpans, postMost)
+				x.With += "\n\nUnder the post: " + x.ask.Post
 				x.near(reg, post.Text)
 				page = post.SourceName
 			}
 		}
+		x.ask.Page = page
 		x.near(reg, page)
 		x.page = namedIn(reg, page)
 		for _, m := range x.own {

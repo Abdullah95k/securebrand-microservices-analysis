@@ -243,6 +243,13 @@ analysis:
     openai/gpt-oss-20b:              {input: 0.03,  output: 0.14,  cache_read: 0.015}
     openai/gpt-oss-120b:             {input: 0.037, output: 0.17,  cache_read: 0.0185}
     moonshotai/Kimi-K2.6:            {input: 0.75,  output: 3.50,  cache_read: 0.15}
+    # Could one teach a small model our topics ("sb-analysis specialists
+    # --teachers")? DeepInfra's list, 2027-01-01.
+    deepseek-ai/DeepSeek-V4.1-Flash-1214: {input: 0.098, output: 0.294, cache_read: 0.00294}
+    deepseek-ai/DeepSeek-V4-Pro-0813:     {input: 1.30,  output: 2.60,  cache_read: 0.104}
+    XiaomiMiMo/MiMo-V2.6-Pro:             {input: 0.387, output: 0.783, cache_read: 0.00387}
+    XiaomiMiMo/MiMo-V2.6-Flash:           {input: 0.14,  output: 0.28,  cache_read: 0.0028}
+    zai-org/GLM-5.4:                      {input: 1.19,  output: 3.74,  cache_read: 0.2261}
     gpt-4o-mini-transcribe: {per_minute: 0.003}
     deepdml/faster-whisper-large-v3-turbo-ct2: {per_minute: 0} # own server: a fixed cost
     fake:                  {input: 0, output: 0}
