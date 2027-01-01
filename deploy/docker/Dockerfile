@@ -185,6 +185,63 @@ COPY deploy/logos/trial.sh /opt/logos/
 USER 65532:65532
 ENTRYPOINT ["/usr/bin/tini", "--", "/opt/logos/trial.sh"]
 
+# The comment classifier (D-172; docs/runbooks/analysis.md, "A small model of
+# our own"): CAMeLBERT (CAMeL Lab, New York University Abu Dhabi; Apache 2.0)
+# and the two public sets of marked comments it learns from when it starts:
+# IRAQIDSAD (BSD 2-Clause) and MPOLD (Apache 2.0). Every file is pinned to a
+# commit and its SHA-256. PyTorch is conda-forge's build for processors only:
+# PyPI's needs NVIDIA's libraries.
+FROM debian:13-slim AS classify-env
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+ADD --checksum=sha256:443d1d661dae658b6759b11202ab3f914678e4a0fff571d27c0d574182d1b520 --chmod=0555 \
+    https://github.com/mamba-org/micromamba-releases/releases/download/2.10.0-0/micromamba-linux-64 \
+    /usr/local/bin/micromamba
+COPY deploy/classify/packages.txt /build/
+RUN micromamba create --yes --no-rc --root-prefix /build/mamba --prefix /opt/classify/env --file /build/packages.txt
+
+FROM debian:13-slim AS analysis-classify
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates tini \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --uid 65532 --create-home --home-dir /home/nonroot nonroot \
+ && mkdir /models
+COPY --from=classify-env /opt/classify/env /opt/classify/env
+ADD --checksum=sha256:8e12a192f814543528f6b8310881dbd1a687513930d21f91aa70eb6d92be5b57 --chmod=0444 \
+    https://huggingface.co/CAMeL-Lab/bert-base-arabic-camelbert-da-sentiment/resolve/53c6f0f9f64dc756eb7fbc7aeb6cc2078edf7775/config.json \
+    /models/config.json
+ADD --checksum=sha256:3d084c6021a61a2e8dfe496ea4e0c60580b3f02ffbea214039dd17676cb2dd32 --chmod=0444 \
+    https://huggingface.co/CAMeL-Lab/bert-base-arabic-camelbert-da-sentiment/resolve/53c6f0f9f64dc756eb7fbc7aeb6cc2078edf7775/model.safetensors \
+    /models/model.safetensors
+ADD --checksum=sha256:303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3 --chmod=0444 \
+    https://huggingface.co/CAMeL-Lab/bert-base-arabic-camelbert-da-sentiment/resolve/53c6f0f9f64dc756eb7fbc7aeb6cc2078edf7775/special_tokens_map.json \
+    /models/special_tokens_map.json
+ADD --checksum=sha256:73f5e97ab29042bac49dc96f7b8a7a790994509bbd2fe3e9cd4f59affc46c2ce --chmod=0444 \
+    https://huggingface.co/CAMeL-Lab/bert-base-arabic-camelbert-da-sentiment/resolve/53c6f0f9f64dc756eb7fbc7aeb6cc2078edf7775/tokenizer_config.json \
+    /models/tokenizer_config.json
+ADD --checksum=sha256:1df5f8da6ad6c56153c7a974c0b149bb7a0a6e332bcfa795c99deee6c1136ce2 --chmod=0444 \
+    https://huggingface.co/CAMeL-Lab/bert-base-arabic-camelbert-da-sentiment/resolve/53c6f0f9f64dc756eb7fbc7aeb6cc2078edf7775/vocab.txt \
+    /models/vocab.txt
+ADD --checksum=sha256:ce490a9cc1c97227473760491ce95639d17fd67fcc0bd4c3ec1dce741a829a99 --chmod=0444 \
+    https://raw.githubusercontent.com/HafedhHameed/iraqidsad/cea38682d34be03410df335f3f3a2c2511913f75/IRAQIDSAD.xlsx \
+    /models/IRAQIDSAD.xlsx
+ADD --checksum=sha256:5d23b0865cec1a2e5c86715e32540edb9d68fd896dc318db26925ad62832409d --chmod=0444 \
+    https://raw.githubusercontent.com/shammur/Arabic-Offensive-Multi-Platform-SocialMedia-Comment-Dataset/7c5a7d23ac03adffedc907ea4a3aef5f01375c5c/data/Arabic_offensive_comment_detection_annotation_4000_selected.xlsx \
+    /models/MPOLD.xlsx
+COPY deploy/classify/server.py deploy/classify/test_server.py /opt/classify/
+# Nothing is fetched or reported when it runs.
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1
+WORKDIR /opt/classify
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["/usr/bin/tini", "--", "/opt/classify/env/bin/python", "/opt/classify/server.py"]
+
+# Its test on the comments a person marked: a test's image, run once as a Job
+# (the chart's classifyTrial).
+FROM analysis-classify AS analysis-classify-trial
+COPY --from=build /out/sb-analysis /usr/local/bin/sb-analysis
+COPY deploy/classify/trial.sh /opt/classify/
+ENTRYPOINT ["/usr/bin/tini", "--", "/opt/classify/trial.sh"]
+
 FROM gcr.io/distroless/static-debian12:nonroot AS sb-analysis
 COPY --from=build /out/ /usr/local/bin/
 USER nonroot:nonroot

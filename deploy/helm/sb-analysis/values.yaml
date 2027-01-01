@@ -504,6 +504,36 @@ logoTrial:
     requests: {cpu: 100m, memory: 2560Mi}
     limits: {cpu: "2", memory: 3Gi}
 
+# Our own small comment classifier on the comments a person marked (the owner's
+# D-172; docs/runbooks/analysis.md, "A small model of our own"): a Job with the
+# image target analysis-classify-trial, which learns from public comments, then
+# has the marked run's read. They never leave the pod. No AI provider, no cost;
+# nothing live reads what it says. Off. Each run is a reviewed change that sets
+# run to a new value: the Job's name.
+classifyTrial:
+  enabled: false
+  run: "1"
+  image:
+    repository: ""         # the platform's build of the target
+    tag: ""                # "" = the chart's appVersion
+    pullPolicy: IfNotPresent
+  # The marked run's name (marks sheet --run).
+  args: ["--run", "measure-1"]
+  threads: 4
+  # A low share of the processors when others want them: requests.cpu.
+  priorityClassName: ""
+  # What it learned: two models of 440 MB.
+  tmpSizeLimit: 2Gi
+  # A pod started again learns anew.
+  backoffLimit: 1
+  # Learning took a little over an hour on four processors.
+  activeDeadlineSeconds: 21600
+  # 5.1 GB at most while it learns, and the first model stays in memory while
+  # the second learns.
+  resources:
+    requests: {cpu: 100m, memory: 6Gi}
+    limits: {cpu: "4", memory: 7Gi}
+
 # Our own vector model against the outside one on our own texts (the owner's
 # D-154; docs/runbooks/analysis.md, "Vectors: our own model"): a Job running
 # "sb-analysis vectors check" with the vector server (image target

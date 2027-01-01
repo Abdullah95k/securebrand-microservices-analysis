@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 1 January 2027, 17:40 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 1 January 2027, 18:50 (Iraq time).*
 
 ## Where it stands
 
@@ -1765,3 +1765,9 @@
   - **Now** files and pictures wait with every try they had while the storage answers for none, and go on by themselves. One broken file still loses its tries.
   - A media worker that starts meanwhile waits for the storage instead of running without faces.
   - **Until this version is live:** the media workers are switched off for the stop (`components.analysis-media.replicas: "0"`; told the platform at 17:33).
+- **1 Jan, 17:55 Iraq time: that is merged** (#253, `fe89ea7`), no setting and no migration. With this version live, the media workers can stay on during the storage's stop.
+- **1 Jan, 18:50 Iraq time: a small model of our own for comments** (D-172; built and tested, off; [runbook](runbooks/analysis.md#a-small-model-of-our-own)). A Job (`classifyTrial`, image target `analysis-classify-trial`) learns from public comments that people marked, then reads the comments of the marks page inside its own pod. `marks report` shows it beside the person, today's model and the open ones. No AI provider, no cost, and no comment leaves the pod.
+  - **Mood:** 89.1 of 100 right on 3,000 public Iraqi comments it had never seen (88.8 in the first test of the recipe; today's model had 80.4 on that set).
+  - **Insults, new:** it finds 73 of 100, and 64 of 100 that it calls an insult are one (800 public comments left out, 135 of them insults).
+  - **It takes** a little over an hour on four processors and up to 5.5 GB of memory, no graphics card.
+  - **Not built:** other questions. For sarcasm there is public data but no mark on our page to check it with; for feelings the platform tries one itself; for spam and advertising nothing usable is public.

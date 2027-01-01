@@ -1,0 +1,56 @@
+{{- if .Values.classifyTrial.enabled }}
+{{- /* Our own small comment classifier on the comments a person marked
+(docs/runbooks/analysis.md, "A small model of our own"): "sb-analysis marks
+classify" beside the classifier's own server (deploy/classify/trial.sh), which
+learns from public comments first. The comments never leave the pod; the
+readings go to the trial's own tables and the log has counts only. No AI
+provider, no cost. Each run is a reviewed change that sets classifyTrial.run to
+a new value: the Job's name. Old Jobs are kept, not pruned (their logs hold the
+counts, also in Loki). */}}
+{{- $c := .Values.classifyTrial }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "sba.fullname" . }}-classify-trial-{{ required "classifyTrial.run names the run (a new value for each run)" $c.run }}
+  labels: {{- include "sba.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
+spec:
+  backoffLimit: {{ $c.backoffLimit }}
+  activeDeadlineSeconds: {{ $c.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "sba.selector" (dict "root" . "name" "classify-trial") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: classify-trial
+          image: "{{ required "classifyTrial.image.repository: the build of the target analysis-classify-trial" $c.image.repository }}:{{ $c.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ $c.image.pullPolicy }}
+          args: {{- toJson $c.args | nindent 12 }}
+          env:
+            {{- include "sba.env" . | nindent 12 }}
+            - {name: CLASSIFY_THREADS, value: {{ $c.threads | quote }}}
+          {{- if .Values.secretEnv.existingSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.secretEnv.existingSecret }}
+          {{- end }}
+          resources: {{- toYaml $c.resources | nindent 12 }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            {{- include "sba.volumeMounts" . | nindent 12 }}
+      volumes:
+        {{- include "sba.volumesFor" (dict "root" . "configMap" (printf "%s-config" (include "sba.fullname" .)) "tmpSizeLimit" $c.tmpSizeLimit) | nindent 8 }}
+{{- end }}
