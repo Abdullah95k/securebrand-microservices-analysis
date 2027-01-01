@@ -204,7 +204,25 @@ func TestFailuresBackoffAndDeadLetters(t *testing.T) {
 	if n := count(t, s, `SELECT count(*) FROM analysis.dead_letters WHERE content_id = 'fb:comment:9'`); n != 1 {
 		t.Fatal("not dead-lettered after max attempts")
 	}
-	if n, err := s.ReplayFailed(ctx, "", 10); err != nil || n != 1 {
+	hour := time.Now().Add(-time.Hour)
+	for _, c := range []struct {
+		f    DeadFilter
+		want int64
+	}{
+		{DeadFilter{}, 1}, {DeadFilter{Route: core.RouteComment, Reason: "oo", FailedSince: hour}, 1}, {DeadFilter{Route: core.RoutePost}, 0},
+		{DeadFilter{Reason: "credit"}, 0}, {DeadFilter{FailedSince: time.Now().Add(time.Hour)}, 0},
+	} {
+		if n, err := s.CountFailed(ctx, c.f); err != nil || n != c.want {
+			t.Errorf("%+v: %d %v, want %d", c.f, n, err, c.want)
+		}
+		if c.want > 0 {
+			continue
+		}
+		if n, err := s.ReplayFailed(ctx, c.f, 10); err != nil || n != 0 {
+			t.Errorf("%+v replayed: %d %v", c.f, n, err)
+		}
+	}
+	if n, err := s.ReplayFailed(ctx, DeadFilter{Reason: "boom", FailedSince: hour}, 10); err != nil || n != 1 {
 		t.Fatalf("replay: %d %v", n, err)
 	}
 	// An unsent claim (budget) does not count an attempt.

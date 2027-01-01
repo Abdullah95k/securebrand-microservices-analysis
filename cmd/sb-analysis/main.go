@@ -131,7 +131,7 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
                  | brand --ref r --entity-id id | --new | --refuse: our team's decision about one
   sources        monitor --client c --source fb:page:123
   reanalyze      --since 2026-10-01 --until ... --platform --source --entity --model --taxonomy-not --sample 0.1 --limit n --route r [--taken] [--dry-run] [--max-usd n]
-  replay-failed  [--route r] [--limit n]
+  replay-failed  [--route r] [--reason TEXT] [--since 24h] [--limit n] [--count] items given up, put back in the queue (--count: only counted)
   agent-role     --client id --name "Name" --role sb_agent_x --password-file /run/secrets/f
   rollups        recompute --day YYYY-MM-DD
   topics         find <words, any language> | list [--status candidate|active|merged|rejected|all] [--min-seen n]
@@ -505,9 +505,24 @@ func day(s string, loc *time.Location) (time.Time, error) {
 func replayCmd(args []string) error {
 	fs := flag.NewFlagSet("replay-failed", flag.ExitOnError)
 	route := fs.String("route", "", "only this route")
+	reason := fs.String("reason", "", "only items whose last error contains this text, e.g. \"credit balance\"")
+	since := fs.Duration("since", 0, "only items given up this long ago or later (default: all)")
+	count := fs.Bool("count", false, "only count them")
 	limit := fs.Int("limit", 10000, "at most this many items")
 	return withApp("replay-failed", args, fs, func(ctx context.Context, a *app.App) error {
-		n, err := a.Store.ReplayFailed(ctx, *route, *limit)
+		f := store.DeadFilter{Route: *route, Reason: *reason}
+		if *since > 0 {
+			f.FailedSince = time.Now().Add(-*since)
+		}
+		if *count {
+			n, err := a.Store.CountFailed(ctx, f)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("%d items given up; none changed (leave --count out to requeue them)\n", n)
+			return nil
+		}
+		n, err := a.Store.ReplayFailed(ctx, f, *limit)
 		if err != nil {
 			return err
 		}

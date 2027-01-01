@@ -784,7 +784,7 @@ modelServers:
 Items that failed `analysis.limits.max_attempts` times are in `analysis.dead_letters` with the last error, and `sb_analysis_dead_letters` counts them.
 1. Read the errors: `SELECT route, left(error, 120), count(*) FROM analysis.dead_letters GROUP BY 1, 2 ORDER BY 3 DESC;`
 2. Fix the cause (a schema change, a model that keeps truncating: raise the route's `max_tokens`).
-3. Queue them again: `sb-analysis replay-failed [--route comment]`.
+3. Queue them again: `sb-analysis replay-failed [--route comment] [--reason "credit balance"] [--since 24h]`. `--reason` takes only items whose last error contains that text, `--since` only those given up that long ago or later. With `--count` it only counts them. At most 10,000 a run (`--limit`). They go through the batches, not as urgent ones.
 
 ## Refusals
 
