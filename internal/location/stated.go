@@ -3,7 +3,9 @@ package location
 import (
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
+	"unicode"
 
 	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
 	"github.com/nyaruka/phonenumbers"
@@ -19,15 +21,16 @@ type Observation struct {
 	Country     string // ISO 3166-1 alpha-2
 	Subdivision string // ISO 3166-2, such as IQ-BG
 	City        string // the places list's English name
-	// FlagLike: a flag, a nationality word, or a country named in a bio
-	// without a cue. It counts only when no other stated observation
-	// disagrees (Decide).
+	// FlagLike: a flag, a nationality word, a country named in a bio without
+	// a cue or in a handle, or a mobile number written the local way. It
+	// counts only when no other stated observation disagrees (Decide).
 	FlagLike bool
 }
 
 // Profile is what an account's own record states, as plain strings.
 type Profile struct {
 	DisplayName       string
+	Handle            string
 	Bio               string
 	Links             []Link
 	Phones            []string
@@ -70,19 +73,49 @@ func (l *Lists) Stated(p Profile) []Observation {
 	}
 	obs = append(obs, l.statedLocation(p.Location)...)
 	for _, a := range p.Addresses {
-		obs = append(obs, l.address(a, kindContactAddress)...)
+		obs = append(obs, l.address(a, "", kindContactAddress)...)
 	}
 	obs = append(obs, l.phones(p)...)
 	obs = append(obs, l.domains(p.Links)...)
 	obs = append(obs, l.Bio(p.Bio)...)
-	obs = append(obs, l.Name(p.DisplayName)...)
+	obs = append(obs, l.Name(p.DisplayName, p.Handle)...)
 	return obs
 }
 
-// Name reads a display name: places, country names, nationality words and
-// flags. It is cheap enough to run on every commenter at ingest.
-func (l *Lists) Name(name string) []Observation {
-	return l.text(name, fieldName, kindName)
+// Name reads a display name and a handle: places, country names, nationality
+// words and flags. It is cheap enough to run on every commenter at ingest.
+func (l *Lists) Name(name, handle string) []Observation {
+	obs := l.text(name, fieldName, kindName)
+	for _, o := range l.handle(handle) {
+		if !slices.Contains(obs, o) {
+			obs = append(obs, o)
+		}
+	}
+	return obs
+}
+
+// handle reads an account's handle, such as "basra.news", "erbil_2024" or
+// "shop.iq": the places it names as words, and Iraq. A country counts like a
+// flag there: many handles carry the country they write about.
+func (l *Lists) handle(s string) []Observation {
+	if s == "" {
+		return nil
+	}
+	s = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(s), "@"))
+	words := strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) })
+	obs := l.text(strings.Join(words, " "), fieldName, kindName)
+	for i := range obs {
+		obs[i].FlagLike = obs[i].FlagLike || obs[i].Subdivision == ""
+	}
+	iraq := Observation{Kind: kindName, Country: "IQ", FlagLike: true}
+	if slices.ContainsFunc(obs, func(o Observation) bool { return o.Country == "IQ" }) {
+		return obs
+	}
+	// "iraqnews" is one word; "shop.iq" ends as the country's domains do.
+	if strings.Contains(s, "iraq") || len(words) > 1 && words[len(words)-1] == "iq" {
+		obs = append(obs, iraq)
+	}
+	return obs
 }
 
 // Bio reads a bio's places, country names, nationality words and flags.
@@ -119,21 +152,49 @@ func (l *Lists) text(s string, f field, kind analysisv1.LocationSignalKind) []Ob
 
 // address reads an address or a stated location: places and country names,
 // no cue needed, the most specific one for each country.
-func (l *Lists) address(s string, kind analysisv1.LocationSignalKind) []Observation {
+//
+//   - Names that are also common words or people's names (Mansour, Yarmouk)
+//     count only when the address names no other country, nor does country,
+//     the platform's code for it: there is a Yarmouk quarter in Riyadh. They
+//     give way to the others: "Basra, Mansour quarter" is in Basra.
+//   - Names in more than one governorate ("our branches: Baghdad, Basra")
+//     give the country only.
+func (l *Lists) address(s, country string, kind analysisv1.LocationSignalKind) []Observation {
+	hits := l.scan(s)
+	abroad := country != "" && country != "IQ"
+	sure := false
+	for _, h := range hits {
+		if h.t.role == roleCountry && h.t.country != "IQ" {
+			abroad = true
+		}
+		if h.t.role == rolePlace && !h.t.cue {
+			sure = true
+		}
+	}
 	byCountry := map[string]int{}
+	several := map[string]bool{}
 	var obs []Observation
-	for _, h := range l.scan(s) {
-		if h.t.role == roleNationality {
+	for _, h := range hits {
+		if h.t.role == roleNationality || h.t.role == rolePlace && h.t.cue && (abroad || sure) {
 			continue
 		}
 		o := Observation{Kind: kind, Country: h.t.country, Subdivision: h.t.sub, City: h.t.city}
 		i, seen := byCountry[o.Country]
-		switch {
-		case !seen:
+		if !seen {
 			byCountry[o.Country] = len(obs)
 			obs = append(obs, o)
-		case specificity(o) > specificity(obs[i]):
+			continue
+		}
+		if a, b := obs[i].Subdivision, o.Subdivision; a != "" && b != "" && a != b {
+			several[o.Country] = true
+		}
+		if specificity(o) > specificity(obs[i]) {
 			obs[i] = o
+		}
+	}
+	for i := range obs {
+		if several[obs[i].Country] {
+			obs[i].Subdivision, obs[i].City = "", ""
 		}
 	}
 	return obs
@@ -159,7 +220,7 @@ func (l *Lists) statedLocation(p Place) []Observation {
 	}
 	var named []Observation
 	for _, s := range []string{p.City, p.Name, p.Address} {
-		for _, o := range l.address(s, kindStatedLocation) {
+		for _, o := range l.address(s, code, kindStatedLocation) {
 			merged := false
 			for i := range named {
 				if named[i].Country == o.Country {
@@ -192,20 +253,46 @@ var (
 	bioPhoneRe = regexp.MustCompile(`(?:^|[^0-9٠-٩۰-۹+])((?:\+|00)[0-9٠-٩۰-۹][0-9٠-٩۰-۹ ()\-.]{6,}[0-9٠-٩۰-۹])`)
 	// whatsAppRe: a wa.me link's number, which is always international.
 	whatsAppRe = regexp.MustCompile(`(?i)(?:wa\.me|api\.whatsapp\.com/send\?phone=)/?\+?([0-9]{8,15})`)
+	// iraqiRe: an Iraqi mobile number with its country code but without + or
+	// 00, as most are written: 964 770 123 4567, in Western digits.
+	iraqiRe = regexp.MustCompile(`(?:^|[^0-9+])(964[ \-.]?0?7[3-9](?:[ \-.]?[0-9]){8})(?:[^0-9]|$)`)
+	// localMobileRe: a mobile number as Iraqis write it: 0770 123 4567.
+	// British ones look the same.
+	localMobileRe = regexp.MustCompile(`(?:^|[^0-9+])07[3-9](?:[ \-.]?[0-9]){8}(?:[^0-9]|$)`)
 )
 
-// phones reads the calling codes of the account's full phone numbers: its
-// contact phones, numbers in its bio and WhatsApp links. A number without +
-// or 00 is local and says nothing certain. The numbers are not kept.
+// areaCodes are Iraq's landline codes and their governorates. Diyala's and
+// Babil's aren't here: no source at hand confirmed them (1 Jan 2027).
+var areaCodes = map[string]string{
+	"1": "IQ-BG", "21": "IQ-SD", "23": "IQ-WA", "24": "IQ-AN", "32": "IQ-KA", "33": "IQ-NA", "36": "IQ-QA", "37": "IQ-MU",
+	"40": "IQ-BA", "42": "IQ-DQ", "43": "IQ-MA", "50": "IQ-KI", "53": "IQ-SU", "60": "IQ-NI", "62": "IQ-DA", "66": "IQ-AR",
+}
+
+// phones reads the calling codes of the account's phone numbers: its contact
+// phones, numbers in its bio and display name, and WhatsApp links. A full
+// number says its country, an Iraqi landline its governorate too. An Iraqi
+// mobile number is known without + or 00 by its country code, and written
+// the local way only when the account also writes Arabic letters, Kurdish
+// ones included; then it counts like a flag. Other local numbers say
+// nothing certain. The numbers are not kept.
 func (l *Lists) phones(p Profile) []Observation {
 	var nums []string
 	nums = append(nums, p.Phones...)
 	for _, m := range bioPhoneRe.FindAllStringSubmatch(p.Bio, -1) {
 		nums = append(nums, m[1])
 	}
+	local := false
+	for _, s := range append([]string{p.DisplayName, p.Bio}, p.Phones...) {
+		s = westernDigits(s)
+		for _, m := range iraqiRe.FindAllStringSubmatch(s, -1) {
+			nums = append(nums, "+"+m[1])
+		}
+		local = local || localMobileRe.MatchString(s)
+	}
 	for _, s := range append([]string{p.Bio}, linkURLs(p.Links)...) {
 		for _, m := range whatsAppRe.FindAllStringSubmatch(s, -1) {
 			nums = append(nums, "+"+m[1])
+			local = local || localMobileRe.MatchString(m[1])
 		}
 	}
 	seen := map[string]bool{}
@@ -216,26 +303,41 @@ func (l *Lists) phones(p Profile) []Observation {
 			continue
 		}
 		seen[d] = true
-		if c := l.phoneCountry(d); c != "" {
-			obs = append(obs, Observation{Kind: kindPhoneCode, Country: c})
+		if c, sub := l.phoneCountry(d); c != "" {
+			obs = append(obs, Observation{Kind: kindPhoneCode, Country: c, Subdivision: sub})
 		}
 	}
+	if local && writesArabic(append([]string{p.DisplayName, p.Bio}, p.Addresses...)) {
+		obs = append(obs, Observation{Kind: kindPhoneCode, Country: "IQ", FlagLike: true})
+	}
 	return obs
+}
+
+// westernDigits writes Arabic-Indic and Persian digits as 0 to 9.
+func westernDigits(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= '٠' && r <= '٩':
+			return '0' + r - '٠'
+		case r >= '۰' && r <= '۹':
+			return '0' + r - '۰'
+		}
+		return r
+	}, s)
+}
+
+func writesArabic(texts []string) bool {
+	return slices.ContainsFunc(texts, func(s string) bool {
+		return strings.ContainsFunc(s, func(r rune) bool { return unicode.Is(unicode.Arabic, r) && unicode.IsLetter(r) })
+	})
 }
 
 // digits returns "+" and the number's digits when it is written in full
 // (+ or 00), else "".
 func digits(s string) string {
 	var b strings.Builder
-	for _, r := range strings.TrimSpace(s) {
-		switch {
-		case r >= '0' && r <= '9':
-			b.WriteRune(r)
-		case r >= '٠' && r <= '٩':
-			b.WriteRune('0' + r - '٠')
-		case r >= '۰' && r <= '۹':
-			b.WriteRune('0' + r - '۰')
-		case r == '+' && b.Len() == 0:
+	for _, r := range westernDigits(strings.TrimSpace(s)) {
+		if r >= '0' && r <= '9' || r == '+' && b.Len() == 0 {
 			b.WriteRune(r)
 		}
 	}
@@ -256,13 +358,14 @@ func digits(s string) string {
 // phoneCountry is the country of a full number: the number's own region
 // when it is valid, else its calling code's country. A code shared with
 // small territories (+44 with Jersey) gives its main country; +1 (the US,
-// Canada, the Caribbean) and +7 (Russia, Kazakhstan) give none.
-func (l *Lists) phoneCountry(num string) string {
+// Canada, the Caribbean) and +7 (Russia, Kazakhstan) give none. sub is the
+// governorate of a valid Iraqi landline number.
+func (l *Lists) phoneCountry(num string) (region, sub string) {
 	n, err := phonenumbers.Parse(num, "")
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	region := phonenumbers.GetRegionCodeForNumber(n)
+	region = phonenumbers.GetRegionCodeForNumber(n)
 	if !l.countries[region] {
 		region = ""
 		switch cc := int(n.GetCountryCode()); cc {
@@ -272,9 +375,18 @@ func (l *Lists) phoneCountry(num string) string {
 		}
 	}
 	if !l.countries[region] {
-		return ""
+		return "", ""
 	}
-	return region
+	if region == "IQ" && phonenumbers.GetNumberType(n) == phonenumbers.FIXED_LINE {
+		// Baghdad's code is the only one of one digit; none of the others
+		// begins with 1.
+		for code, g := range areaCodes {
+			if strings.HasPrefix(phonenumbers.GetNationalSignificantNumber(n), code) {
+				sub = g
+			}
+		}
+	}
+	return region, sub
 }
 
 func linkURLs(links []Link) []string {
@@ -310,8 +422,11 @@ func (l *Lists) domains(links []Link) []Observation {
 			continue
 		}
 		code := strings.ToUpper(tld)
-		if code == "UK" {
+		switch code {
+		case "UK":
 			code = "GB"
+		case "KRD": // the Kurdistan Region's own
+			code = "IQ"
 		}
 		if len(code) == 2 && l.countries[code] {
 			obs = append(obs, Observation{Kind: kindWebDomain, Country: code})

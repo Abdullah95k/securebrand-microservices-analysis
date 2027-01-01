@@ -20,7 +20,11 @@ func TestReadAuthorNames(t *testing.T) {
 	plain := &core.Item{AuthorID: "tt:account:2", Accounts: []core.Account{{ID: "tt:account:2", DisplayName: "علي"}}}
 	nameless := &core.Item{AuthorID: "tt:account:3", Accounts: []core.Account{{ID: "tt:account:3", Handle: "ali"}}}
 	hashed := &core.Item{AuthorKey: []byte{1, 2}}
-	readAuthorNames(l, []*core.Item{named, plain, nameless, hashed})
+	handled := &core.Item{AuthorID: "tt:account:4", Accounts: []core.Account{{ID: "tt:account:4", DisplayName: "ورد", Handle: "basra.flowers"}}}
+	readAuthorNames(l, []*core.Item{named, plain, nameless, hashed, handled})
+	if !handled.AuthorNameRead || len(handled.AuthorLocation) != 1 || handled.AuthorLocation[0].Subdivision != "IQ-BA" {
+		t.Errorf("a handle naming a city: %v %+v", handled.AuthorNameRead, handled.AuthorLocation)
+	}
 	if !named.AuthorNameRead || len(named.AuthorLocation) != 1 || named.AuthorLocation[0].Country != "IQ" || !named.AuthorLocation[0].FlagLike {
 		t.Errorf("named: %v %+v", named.AuthorNameRead, named.AuthorLocation)
 	}

@@ -15,6 +15,7 @@ import (
 func LocationProfile(m *contentv1.Account) location.Profile {
 	p := location.Profile{
 		DisplayName:       m.GetDisplayName(),
+		Handle:            m.GetHandle(),
 		Bio:               m.GetBio().GetText(),
 		Phones:            m.GetContact().GetPhones(),
 		Addresses:         m.GetContact().GetAddresses(),

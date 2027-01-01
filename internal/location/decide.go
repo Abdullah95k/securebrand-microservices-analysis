@@ -44,6 +44,9 @@ func weight(o Observation) float64 {
 		}
 		return 0.7
 	case kindPhoneCode:
+		if o.FlagLike {
+			return 0.6
+		}
 		return 0.8
 	case kindWebDomain:
 		return 0.6

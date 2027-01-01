@@ -40,6 +40,8 @@ type target struct {
 	// cue: the alias counts only after a cue word or an attached ب, or in
 	// an address.
 	cue bool
+	// trade: a word of business beside it (tradeWords) is a cue too.
+	trade bool
 	// article: the alias starts with ال, so the text must carry it (alone
 	// or inside an attached clitic such as بال or لل): "هند" (a name) is
 	// not "الهند" (India).
@@ -70,6 +72,7 @@ type placesFile struct {
 			City  string   `yaml:"city"`
 			Names []string `yaml:"names"`
 			Cue   []string `yaml:"cue"`
+			Trade []string `yaml:"trade"`
 		} `yaml:"cities"`
 	} `yaml:"governorates"`
 }
@@ -162,8 +165,15 @@ func Load(placesYAML, countriesYAML []byte) (*Lists, error) {
 					return nil, fmt.Errorf("location: places: %s: cue %q is not one of its names", c.City, n)
 				}
 			}
+			trade := set(c.Trade, textnorm.Normalize)
+			for n := range trade {
+				if !cue[n] {
+					return nil, fmt.Errorf("location: places: %s: trade %q is not one of its cues", c.City, n)
+				}
+			}
 			for _, n := range c.Names {
-				b.add(n, target{country: "IQ", sub: g.Code, city: c.City, role: rolePlace, cue: cue[textnorm.Normalize(n)]})
+				nn := textnorm.Normalize(n)
+				b.add(n, target{country: "IQ", sub: g.Code, city: c.City, role: rolePlace, cue: cue[nn], trade: trade[nn]})
 			}
 		}
 	}

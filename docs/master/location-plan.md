@@ -22,8 +22,8 @@ Not wanted: posting hours, and tagged or mentioned people. Everything is off by 
 |---|---|---|---|---|
 | 1 | YouTube channel country | `STATED_COUNTRY` | stated | `Account.stated_country_code` (yts will fill it), else `stated_country` matched to the country list |
 | 2 | Facebook page address | `CONTACT_ADDRESS` | stated | `Account.contact.addresses`, matched to the places and country lists |
-| 3 | Flags and place names | `BIO`, `NAME` | stated | the bio and the display name, in Arabic, Kurdish and English |
-| 4 | Calling codes, country domains | `PHONE_CODE`, `WEB_DOMAIN` | stated | `contact.phones` and phone numbers in the bio; `links[].domain` |
+| 3 | Flags and place names | `BIO`, `NAME` | stated | the bio, the display name and (since January 2027) the handle, in Arabic, Kurdish and English |
+| 4 | Calling codes, country domains | `PHONE_CODE`, `WEB_DOMAIN` | stated | `contact.phones` and phone numbers in the bio and the display name; `links[].domain` |
 | 5 | Instagram business city | `STATED_LOCATION` | stated | **not available**: logged-out Instagram shows no location (igs, 21 Dec). `Account.location` is read the same way for any platform that fills it |
 | 6 | Places tagged in posts | `PLACE_TAGS` | supporting, lowest | `Post.location` (country, city, name) |
 | 7 | Places mentioned | `PLACE_MENTIONS` | supporting, lowest | the place entities in the account's posts and comments |
@@ -39,10 +39,16 @@ Not wanted: posting hours, and tagged or mentioned people. Everything is off by 
 - **Flags** are worked out from the emoji (two regional-indicator letters, and England's, Scotland's and Wales's flags as GB). Nationality words ("عراقي", "Iraqi") are treated like flags. **In a bio, a country named without a cue counts like a flag too** ("Iraq | Germany" is two flags; "من العراق" or "📍 Germany" is a statement). In a display name, a country's name is a place ("Iraq News").
 - **A flag or a nationality word counts only when no other stated signal disagrees, and 🇵🇸 alone never counts.** It is widely used in solidarity (the master, 21 Dec).
 - **"Kurdistan" without a city doesn't count alone:** it can be Iraq, Turkey, Iran or Syria.
-- **Ambiguous place names need a cue:** a name that is also a common word ("العمارة", "the building"; "الكوت"; "الحلة"; "الرمادي", "grey"), a given name (Soran, Rania, Maysan, Zubair) or a religious reference (Karbala, Najaf, Kufa) counts only next to a cue such as 📍, "من", "في", "ساكن", "based in" or "from", or an attached ب ("بالكوت"), or in an address. So do country names more often used in solidarity or politics than as a home: فلسطين/Palestine, امريكا, اسرائيل/Israel. The lists mark these names.
-- **What doesn't count:** streets, squares and hotels ("شارع فلسطين" in Baghdad, "Baghdad Street", "فندق بابل"); a country after "حي" (a Baghdad quarter); a product's origin ("صنع في الصين", "made in Turkey"); "عمان" alone (Oman or Amman); demonyms ("البغدادي", "Al-Basri"), which are family names.
-- **Phone numbers** count by their calling code only, and only when they look like full numbers (with + or 00): the contact phones, numbers in the bio, and WhatsApp links. A shared code gives its main country (+44 the UK), except +1 and +7, which need a valid number to tell the US from Canada, or Russia from Kazakhstan. The number itself is never stored.
-- **Web domains:** a country domain counts (`.iq`, `.uk` for GB). Generic ones (`.com`, `.net`), country domains used worldwide (`.tv`, `.io`, `.me`), link services (linktr.ee, bit.ly) and links to platforms don't.
+- **Ambiguous place names need a cue:** a name that is also a common word ("العمارة", "the building"; "الكوت"; "الحلة"; "الرمادي", "grey"), a given name (Soran, Rania, Maysan, Zubair) or a religious reference (Karbala, Najaf, Kufa) counts only next to a cue such as 📍, "من", "في", "ساكن", "based in" or "from", or an attached ب ("بالكوت"), or in an address. So do country names more often used in solidarity or politics than as a home: فلسطين/Palestine, امريكا, اسرائيل/Israel. The lists mark these names. "فرع" (branch), "العنوان", "عنواننا", "branch" and "address" are cues too. For a few cities (Najaf, Karbala, Kufa, Kut, Hillah, Ramadi, Soran, Koya, `trade` in the list) a word of business beside the name is one as well: "جامعة الكوفة", "مطعم النجف", "Kut News".
+- **The handle** ("basra.news", "erbil_2024") is read as the display name is, split at dots, underscores and digits. A country there counts like a flag ("iraqnews", "shop.iq"): many handles carry the country they write about.
+- **Addresses:** the most specific place counts. An address naming several governorates ("our branches: Baghdad, Basra") gives the country only. A quarter whose name is also a common word (Mansour, Yarmouk) gives way to a city named beside it, and says nothing when the address names another country: Riyadh has a Yarmouk too.
+- **What doesn't count:** streets, squares and hotels ("شارع فلسطين" in Baghdad, "Baghdad Street", "فندق بابل"; but "بغداد - شارع الربيعي" is Baghdad); a country after "حي" (a Baghdad quarter); a product's origin ("صنع في الصين", "made in Turkey"); "عمان" alone (Oman or Amman); demonyms ("البغدادي", "Al-Basri"), which are family names.
+- **Phone numbers** count by their calling code: the contact phones, numbers in the bio and the display name, and WhatsApp links. The number itself is never stored.
+  - A full number (with + or 00) says its country. An Iraqi mobile number with 964 in front counts without + too.
+  - **An Iraqi landline says its governorate** by its area code (1 Baghdad, 40 Basra, 60 Nineveh, 66 Erbil and 12 more). Diyala's and Babil's codes are left out: no source confirmed them.
+  - **A mobile number written the local way** (0770 123 4567) says Iraq only when the account also writes Arabic or Kurdish letters, since British numbers look the same, and then it counts like a flag: any other country the account states wins.
+  - A shared code gives its main country (+44 the UK), except +1 and +7, which need a valid number to tell the US from Canada, or Russia from Kazakhstan.
+- **Web domains:** a country domain counts (`.iq`, `.uk` for GB, `.krd` for Iraq: the Kurdistan Region's own). Generic ones (`.com`, `.net`), country domains used worldwide (`.tv`, `.io`, `.me`), link services (linktr.ee, bit.ly) and links to platforms don't.
 - **City** is the places list's standard English name ("Baghdad", "Erbil"), never the account's own text.
 
 ### Stated signals, the decision
@@ -57,6 +63,7 @@ Each stated signal points to a country, and sometimes a subdivision and a city. 
 | place name in the display name | 0.7 |
 | `WEB_DOMAIN` | 0.6 |
 | a flag or nationality word in the bio | 0.6 |
+| a mobile number written the local way | 0.6 |
 | a flag or nationality word in the name | 0.5 |
 
 - **The country** is the one with the most stated weight, after the flag rules above.
