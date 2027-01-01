@@ -20,7 +20,7 @@ func TestServerLoad(t *testing.T) {
 	e := setup(t, ownServer)
 	e.p.Providers.Add("own", e.primary, false, 0)
 	e.p.Providers.SetConcurrent("own", 3)
-	f := &inFlight{}
+	f := &inFlight{want: 5}
 	var seen []provider.Request
 	e.primary.Fail = func(r provider.Request) error {
 		f.mu.Lock()

@@ -31,9 +31,11 @@ func ownServer(c *config.Analysis) {
 }
 
 // inFlight counts the requests being answered, each of which takes a moment.
+// The first ones wait until want of them are there, however slow the machine.
 type inFlight struct {
 	mu        sync.Mutex
 	now, most int
+	want      int
 	down      bool
 }
 
@@ -46,7 +48,16 @@ func (f *inFlight) ask(provider.Request) error {
 	f.now++
 	f.most = max(f.most, f.now)
 	f.mu.Unlock()
-	time.Sleep(30 * time.Millisecond)
+	for range 500 { // 10 seconds at most: then there are never so many
+		f.mu.Lock()
+		there := f.most >= f.want
+		f.mu.Unlock()
+		if there {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(30 * time.Millisecond) // time for one too many to show
 	f.mu.Lock()
 	f.now--
 	f.mu.Unlock()
@@ -86,7 +97,7 @@ func TestDirect(t *testing.T) {
 	e := setup(t, ownServer)
 	e.p.Providers.Add("own", e.primary, false, 0)
 	e.p.Providers.SetConcurrent("own", 3)
-	f := &inFlight{}
+	f := &inFlight{want: 3}
 	e.primary.Fail = f.ask
 	e.ingest(t, threads(14)...)
 	read := func() bool { return e.count(t, `SELECT count(*) FROM analysis.analyses`) == 14 }
@@ -201,7 +212,7 @@ func TestUrgentSideBySide(t *testing.T) {
 	e := setup(t, ownServer)
 	e.p.Providers.Add("own", e.primary, false, 0)
 	e.p.Providers.SetConcurrent("own", 3)
-	f := &inFlight{}
+	f := &inFlight{want: 3}
 	e.primary.Fail = f.ask
 	e.ingest(t, threads(9)...)
 	if _, err := e.s.DB.Exec(context.Background(), `UPDATE analysis.analysis_queue SET lane = 'realtime', priority = 0`); err != nil {
