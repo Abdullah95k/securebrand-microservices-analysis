@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -945,6 +946,42 @@ func TestHistoryLine(t *testing.T) {
 
 // TestCommentsFull: the set read in full is off by default, its line of money
 // too, which needs the reading and the order it pays in.
+// TestChosenComments: pictures of chosen comments only, off by default and
+// then TikTok's.
+func TestChosenComments(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := c.Analysis.Media.ChosenComments
+	if m.Enabled || m.Wait != 24*time.Hour || !slices.Equal(m.Platforms, []string{"tiktok"}) {
+		t.Fatalf("by default %+v", m)
+	}
+	t.Setenv("SB_ANALYSIS_ANALYSIS__MEDIA__CHOSEN_COMMENTS__ENABLED", "true")
+	t.Setenv("SB_ANALYSIS_ANALYSIS__MEDIA__CHOSEN_COMMENTS__PLATFORMS", "tiktok,facebook")
+	if c, err = Load(""); err != nil {
+		t.Fatal(err)
+	}
+	m = c.Analysis.Media.ChosenComments
+	if !m.Enabled || !slices.Equal(m.Platforms, []string{"tiktok", "facebook"}) {
+		t.Fatalf("%+v", m)
+	}
+	for name, x := range map[string]struct {
+		c  ChosenComments
+		ok bool
+	}{
+		"no wait":         {ChosenComments{Enabled: true, Platforms: []string{"tiktok"}}, true},
+		"off, none named": {ChosenComments{}, true},
+		"on, none named":  {ChosenComments{Enabled: true, Wait: time.Hour}, false},
+		"a negative wait": {ChosenComments{Platforms: []string{"tiktok"}, Wait: -time.Hour}, false},
+	} {
+		c.Analysis.Media.ChosenComments = x.c
+		if err := c.Analysis.Validate(); (err == nil) != x.ok {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestCommentsFull(t *testing.T) {
 	c, err := Load("")
 	if err != nil {

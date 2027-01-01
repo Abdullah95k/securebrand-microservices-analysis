@@ -314,7 +314,8 @@ func (s *Store) ClaimMediaJobs(ctx context.Context, limit int, lease time.Durati
 const mediaJobColumns = `m.media_id, coalesce(m.owner_content_id, ''), m.platform, coalesce(m.source_id, ''), m.kind, m.bucket, m.key,
 	coalesce(m.size_bytes, 0), coalesce(m.content_type, ''), coalesce(m.duration_ms, 0), coalesce(m.alt_text, ''),
 	m.delete_after, m.ack_format, m.tries, coalesce(m.role, ''), coalesce(m.sha256, ''),
-	m.attempt, m.received_at, coalesce(m.owner_kind, ''), m.history, m.batch_off`
+	m.attempt, m.received_at, coalesce(m.owner_kind, ''), m.history, m.batch_off,
+	m.last_error IS NOT DISTINCT FROM '` + CommentNotChosen + `'`
 
 // scanMediaJob reads mediaJobColumns, and what the query has after them.
 func scanMediaJob(row pgx.Row, more ...any) (core.MediaJob, error) {
@@ -323,7 +324,7 @@ func scanMediaJob(row pgx.Row, more ...any) (core.MediaJob, error) {
 	var del *time.Time
 	err := row.Scan(append([]any{&j.MediaID, &j.OwnerContentID, &j.Platform, &j.SourceID, &j.Kind, &j.Bucket, &j.Key, &j.Size,
 		&j.ContentType, &j.DurationMS, &j.AltText, &del, &j.AckFormat, &j.Tries, &j.Role, &j.Sha256, &j.Attempt, &j.ReceivedAt,
-		&j.OwnerKind, &j.History, &j.BatchOff}, more...)...)
+		&j.OwnerKind, &j.History, &j.BatchOff, &j.NotChosen}, more...)...)
 	if del != nil {
 		j.DeleteAfter = *del
 	}
@@ -981,6 +982,25 @@ func (s *Store) WakeMediaOf(ctx context.Context, ownerIDs []string) (int64, erro
 	tag, err := s.DB.Exec(ctx, `UPDATE analysis.media_jobs SET not_before = now()
 		WHERE media_id IN (SELECT media_id FROM analysis.media_jobs WHERE owner_content_id = ANY($1) AND state = 'pending'
 			AND not_before > now() AND lease_until IS NULL FOR UPDATE SKIP LOCKED)`, ownerIDs)
+	return tag.RowsAffected(), err
+}
+
+// CommentNotChosen is why a picture on a comment was acknowledged without
+// being read: its comment isn't chosen for reading (analysis.media.
+// chosen_comments, the owner's D-217).
+const CommentNotChosen = "policy:comment_not_chosen"
+
+// wakeChosen makes the pictures of comments stored just now, so chosen for
+// reading, due: those waiting for it, and those acknowledged as not chosen
+// whose deadline is still ahead. Their file may be deleted already; the worker
+// finds out. One that somebody else holds comes back on its own.
+func (s *Store) wakeChosen(ctx context.Context, commentIDs []string) (int64, error) {
+	tag, err := s.DB.Exec(ctx, `UPDATE analysis.media_jobs SET state = 'pending', not_before = now(), done_at = NULL,
+			tries = CASE WHEN state = 'pending' THEN tries ELSE 0 END
+		WHERE media_id IN (SELECT media_id FROM analysis.media_jobs WHERE owner_content_id = ANY($1)
+			AND (state = 'pending' AND not_before > now() AND lease_until IS NULL
+				OR state = 'skipped' AND last_error = $2 AND (delete_after IS NULL OR delete_after > now()))
+			FOR UPDATE SKIP LOCKED)`, commentIDs, CommentNotChosen)
 	return tag.RowsAffected(), err
 }
 

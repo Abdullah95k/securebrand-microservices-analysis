@@ -771,6 +771,16 @@ analysis:
     # A followed account's own picture can arrive before its first post is
     # stored: it waits this long before it is skipped (0 = no wait).
     monitored_wait: 2h
+    # Pictures on comments go to the AI only when their comment is chosen for
+    # reading (one of its post's top comments, of the sample, naming a brand:
+    # the owner's D-217); any other is acknowledged as skipped, so its
+    # collector deletes the file. A picture waits this long after it arrived
+    # for its comment to be chosen, without costing anything: within 24 hours
+    # 96 of 100 top comments with a picture are (the platform's count, 1 Jan).
+    chosen_comments:
+      enabled: false
+      platforms: [tiktok]
+      wait: 24h
     thumbnail_max_side: 512
     # Per process; lowered at start to fit the container's memory limit
     # (worker_memory_mib each, after 256 MiB for the rest): 4 fit in 2 GiB.

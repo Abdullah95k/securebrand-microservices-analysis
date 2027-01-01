@@ -89,6 +89,9 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	st.FBResults = cfg.Analysis.Media.FacebookResults.Publish
 	st.FBResult = func(outcome string, n int) { ametrics.FBResults.WithLabelValues(outcome).Add(float64(n)) }
 	st.PagesFirst = cfg.Analysis.Media.PagesFirst
+	if c := cfg.Analysis.Media.ChosenComments; c.Enabled {
+		st.ChosenPictures = c.Platforms
+	}
 	st.CommentShare = cfg.Analysis.Comments.SampleShare
 	st.CommentTop = cfg.Analysis.Comments.AlwaysTop
 	st.ShortHolds = cfg.Analysis.Comments.ShortHolds

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"sort"
@@ -153,8 +154,9 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 		// every connection held by a batch each would wait for the others.
 		s.noteAudienceSince(ctx)
 	}
+	var chosen []string // comments stored now, whose pictures may wait for it
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		st = IngestStats{Reads: map[string]int{}}
+		st, chosen = IngestStats{Reads: map[string]int{}}, nil
 		// An erased account's content is stored under its replacement.
 		replaced, gone, err := s.suppressItems(ctx, tx, items)
 		if err != nil {
@@ -572,6 +574,9 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 				b.Queue(`INSERT INTO analysis.content_index (content_id, created_at, text_hash, state) VALUES ($1,$2,$3,$4)
 					ON CONFLICT (content_id) DO NOTHING`, it.ContentID, it.CreatedAt, hash, state)
 				st.New++
+				if it.Kind != core.KindPost && slices.Contains(s.ChosenPictures, it.Platform) {
+					chosen = append(chosen, it.ContentID)
+				}
 			}
 			if !analyzable {
 				st.Skipped++
@@ -697,6 +702,12 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 		}
 		return tx.SendBatch(ctx, last).Close()
 	})
+	if err == nil && len(chosen) > 0 {
+		// A failure only delays those that wait: they look again on their own.
+		if _, werr := s.wakeChosen(ctx, chosen); werr != nil {
+			slog.Warn("analysis: pictures of comments chosen for reading not woken", "err", werr)
+		}
+	}
 	return st, err
 }
 

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -182,7 +183,12 @@ func canWait(j core.MediaJob) bool {
 
 // ownerWait: the file's post (or comment) isn't stored yet; the job waits
 // for it in the queue (analysis.media.owner_wait), at most until Until.
-type ownerWait struct{ Until time.Time }
+type ownerWait struct {
+	Until time.Time
+	// Choice: it is there for a picture on a comment that isn't chosen for
+	// reading yet (waitForChoice).
+	Choice bool
+}
 
 func (e *ownerWait) Error() string { return "media: waiting for its post" }
 
@@ -267,20 +273,48 @@ func (w *Worker) waitForOwner(j core.MediaJob, owner store.Owner) error {
 	if isComment(j.OwnerContentID) && !core.InSample(j.OwnerContentID, w.commentShare()) {
 		return nil
 	}
+	if until := w.waitUntil(j, w.Cfg.OwnerWait); time.Now().Before(until) {
+		return &ownerWait{Until: until}
+	}
+	return nil
+}
+
+// waitUntil is when a file has waited long enough for its owner: d after it
+// arrived or owner_margin before its deadline, whichever is first.
+func (w *Worker) waitUntil(j core.MediaJob, d time.Duration) time.Time {
 	arrived := j.ReceivedAt
 	if arrived.IsZero() {
 		arrived = time.Now()
 	}
-	until := arrived.Add(w.Cfg.OwnerWait)
+	until := arrived.Add(d)
 	if !j.DeleteAfter.IsZero() {
 		if d := j.DeleteAfter.Add(-w.Cfg.OwnerMargin); d.Before(until) {
 			until = d
 		}
 	}
-	if !time.Now().Before(until) {
-		return nil
+	return until
+}
+
+// onlyIfChosen reports whether a file is a picture on a comment that is read
+// only when its comment is chosen for reading (media.chosen_comments).
+func (w *Worker) onlyIfChosen(j core.MediaJob) bool {
+	c := w.Cfg.ChosenComments
+	return c.Enabled && !j.IsVideo() && isComment(j.OwnerContentID) && slices.Contains(c.Platforms, j.Platform)
+}
+
+// waitForChoice returns the wait of such a picture while its comment isn't
+// stored, so not chosen: for a comment of the sample as long as for any owner
+// (it comes, or waits for room in the queue), for any other
+// chosen_comments.wait. Nil: it has waited, and is skipped.
+func (w *Worker) waitForChoice(j core.MediaJob) error {
+	d := w.Cfg.ChosenComments.Wait
+	if core.InSample(j.OwnerContentID, w.commentShare()) {
+		d = max(d, w.Cfg.OwnerWait)
 	}
-	return &ownerWait{Until: until}
+	if until := w.waitUntil(j, d); time.Now().Before(until) {
+		return &ownerWait{Until: until, Choice: true}
+	}
+	return nil
 }
 
 // nearDeadline reports whether a video's deadline is within
@@ -695,7 +729,11 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 		if wait := (*ownerWait)(nil); errors.As(err, &wait) {
 			// Not a failure: its post isn't stored yet (ingest paused, or
 			// the post comes later). Storing the post wakes it.
-			ametrics.Media.WithLabelValues(j.Kind, "waiting_for_post").Inc()
+			outcome := "waiting_for_post"
+			if wait.Choice {
+				outcome = "waiting_for_choice"
+			}
+			ametrics.Media.WithLabelValues(j.Kind, outcome).Inc()
 			until := wait.Until
 			if r := time.Now().Add(ownerRecheck); r.Before(until) {
 				until = r
@@ -785,6 +823,12 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 			}
 			return
 		}
+		if errors.Is(err, ErrGone) && j.NotChosen {
+			// Its comment was chosen after it had been acknowledged, and its
+			// collector has deleted it: the comment is read by its text alone.
+			w.finish(ctx, store.MediaResult{Job: j, Consumer: consumer, SkipReason: store.CommentNotChosen}, "comment_chosen_late")
+			return
+		}
 		permanent := errors.Is(err, ErrUndecodable) || errors.Is(err, ErrGone) || errors.Is(err, ErrTooLarge) ||
 			errors.Is(err, ErrNoFFmpeg)
 		outcome := "failed_retry"
@@ -798,7 +842,11 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 		}
 		return
 	}
-	if w.finish(ctx, *res, "analyzed") && res.SkipReason == "" {
+	outcome := "analyzed"
+	if res.SkipReason == store.CommentNotChosen {
+		outcome = "comment_not_chosen"
+	}
+	if w.finish(ctx, *res, outcome) && res.SkipReason == "" {
 		w.compare(ctx, j, res, asked)
 		w.compareSpeech(ctx, j, sound)
 	}
@@ -894,6 +942,18 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 	owner, err := w.P.Store.OwnerContext(ctx, j.OwnerContentID)
 	if err != nil {
 		return nil, provider.Request{}, err
+	}
+	// A picture on a comment that isn't chosen for reading isn't paid for.
+	// Its faces are looked for, as a commenter's profile picture's are: that
+	// costs nothing.
+	if w.onlyIfChosen(j) && !owner.Stored {
+		if err := w.waitForChoice(j); err != nil {
+			return nil, provider.Request{}, err
+		}
+		if err := w.facesOnly(ctx, j); err != nil {
+			return nil, provider.Request{}, err
+		}
+		return &store.MediaResult{Job: j, Consumer: w.Cfg.Consumer, SkipReason: store.CommentNotChosen}, provider.Request{}, nil
 	}
 	// A cover whose video is still to be read goes with it.
 	if wait, err := w.coverWaits(ctx, j); err != nil {
