@@ -398,6 +398,9 @@ dialectTrain:
 # what the cover still gives in its video's request (the runbook's "A post's
 # cover with its video"). Paid calls, at most --max-usd of the day's budget;
 # args: ["--posts", "150", "--max-usd", "1"], resources.limits.memory 2Gi.
+# server-load measures how much a model server of our own reads (the runbook's
+# "Comments on a server of our own"): made-up comments only, no money, our
+# Postgres alone for the topic list; args: ["--model", "<its name>", "--need", "<comments a day>"].
 # topics-rest counts the topics of the list that few texts carry (the
 # runbook's "Topics that rest"); it reads our Postgres alone, args: [].
 # comments-stored counts what is kept about comments (the runbook's "What is

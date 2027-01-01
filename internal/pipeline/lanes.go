@@ -63,27 +63,66 @@ func (p *Pipeline) RealtimeOnce(ctx context.Context) (int, error) {
 	// round, errors are reported together.
 	var errs []error
 	for _, route := range routeOrder {
-		if rc, ok := p.Cfg.Routes[route]; !ok || !rc.On() || p.Providers.NoCredit(rc.Provider) {
+		rc, ok := p.Cfg.Routes[route]
+		if !ok || !rc.On() || p.Providers.NoCredit(rc.Provider) {
 			continue
 		}
-		cctx, err := p.withinShares(ctx, route)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		claimed, err := p.Store.Claim(cctx, core.LaneRealtime, route, p.Cfg.Grouping.MaxItems*2, p.Cfg.Realtime.Lease, p.Cfg.Realtime.Wait)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		for _, g := range p.Groups(ctx, route, claimed) {
-			if err := p.RunGroup(ctx, g, core.LaneRealtime); err != nil {
-				errs = append(errs, err)
+		cctx, lease := ctx, p.Cfg.Realtime.Lease
+		if p.own(rc.Provider) {
+			// Without a fallback, what waits for our own server stays where it
+			// is while that is down.
+			if !p.Providers.Available(rc.Provider) && !p.Providers.Has(rc.FallbackProvider) {
+				continue
 			}
-			total += len(g.items)
+			lease = max(lease, p.submitLease()) // it takes longer over a request
+		} else {
+			var err error
+			if cctx, err = p.withinShares(ctx, route); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+		}
+		claimed, err := p.Store.Claim(cctx, core.LaneRealtime, route, p.Cfg.Grouping.MaxItems*2, lease, p.Cfg.Realtime.Wait)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		total += len(claimed)
+		atOnce := p.atOnce(rc.Provider)
+		if p.Providers.Trying(rc.Provider) {
+			atOnce = 1 // it takes no more until it is known to be back
+		}
+		if err := p.runGroups(ctx, p.Groups(ctx, route, claimed), core.LaneRealtime, atOnce); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	return total, errors.Join(errs...)
+}
+
+// runGroups analyses the groups, atOnce of them side by side.
+func (p *Pipeline) runGroups(ctx context.Context, groups []group, lane string, atOnce int) error {
+	errs := make([]error, len(groups))
+	if atOnce <= 1 {
+		for i, g := range groups {
+			errs[i] = p.RunGroup(ctx, g, lane)
+		}
+		return errors.Join(errs...)
+	}
+	places := make(chan struct{}, atOnce)
+	var wg sync.WaitGroup
+	for i, g := range groups {
+		places <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-places }()
+			if ctx.Err() != nil { // stopping: back at once, not when the lease ends
+				errs[i] = p.Store.ReleaseUnsent(context.WithoutCancel(ctx), ids(g.items), g.route, 0)
+				return
+			}
+			errs[i] = p.RunGroup(ctx, g, lane)
+		})
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 // withinShares narrows a claim of the route to what today's spend leaves
@@ -129,6 +168,7 @@ func (p *Pipeline) RunBatch(ctx context.Context) error {
 			}
 		}
 	}
+	wg.Go(func() { p.RunDirect(ctx) })
 	wg.Add(3)
 	go loop("posts to their route", time.Hour, p.PostsToTheirRoute)
 	go loop("batch submit", p.Cfg.Batch.SubmitEvery, p.SubmitBatches)
@@ -184,7 +224,7 @@ func (p *Pipeline) SubmitBatches(ctx context.Context) error {
 	var errs []error
 	for _, route := range routeOrder {
 		rc, ok := p.Cfg.Routes[route]
-		if !ok || !rc.On() || p.Providers.NoCredit(rc.Provider) {
+		if !ok || !rc.On() || p.Providers.NoCredit(rc.Provider) || p.direct(route) { // RunDirect's
 			continue
 		}
 		if err := p.submitRoute(ctx, route, rc.Provider, rc.Model); err != nil {
@@ -299,7 +339,7 @@ func (p *Pipeline) lineRound(ctx context.Context, line store.Line, route string,
 // take turns (byTurns), so the limit doesn't go to one platform. With
 // history.newest_first, old comments join only once the round has come to
 // their place in line (store.ClaimThreads).
-func (p *Pipeline) topUp(ctx context.Context, route string, claimed []store.Claimed, limit int) ([]store.Claimed, error) {
+func (p *Pipeline) topUp(ctx context.Context, route string, claimed []store.Claimed, limit int, lease time.Duration) ([]store.Claimed, error) {
 	per := p.Cfg.Grouping.MaxItems
 	if limit <= 0 || per <= 1 || route == core.RoutePost {
 		return claimed, nil
@@ -317,12 +357,12 @@ func (p *Pipeline) topUp(ctx context.Context, route string, claimed []store.Clai
 		}
 	}
 	tk, tr := threads.room(per)
-	more, err := p.Store.ClaimThreads(ctx, core.LaneBatch, route, tk, tr, limit, p.submitLease(), old)
+	more, err := p.Store.ClaimThreads(ctx, core.LaneBatch, route, tk, tr, limit, lease, old)
 	if err != nil {
 		return claimed, err
 	}
 	pk, pr := pages.room(per)
-	posts, err := p.Store.ClaimPages(ctx, core.LaneBatch, route, pk, pr, limit-len(more), p.submitLease(), old)
+	posts, err := p.Store.ClaimPages(ctx, core.LaneBatch, route, pk, pr, limit-len(more), lease, old)
 	claimed = append(append(claimed, more...), posts...)
 	if err != nil {
 		return claimed, err
@@ -454,31 +494,12 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 		slog.Info("analysis: batch round skipped: the budget is spent for today, or for this hour", "route", route)
 		return nil
 	}
-	ctx, err := p.withinShares(ctx, route)
-	if err != nil {
-		return err
-	}
-	// Old text has money of its own while the line for it pays.
-	if slices.Contains(oldLineRoutes, route) {
-		if pays, err := p.Budget.LinePays(ctx, store.LineOld); err != nil {
-			return err
-		} else if pays {
-			ctx = store.NoHistory(ctx)
-		}
-	}
-	// Shared across the platforms waiting, so a new collector's items
-	// aren't held behind an older backlog, and the recently published first
-	// (store.ClaimShared).
-	size, err := p.roundSize(ctx, route)
-	if err != nil {
-		return err
-	}
 	if route == core.RouteComment && p.Cfg.Batch.CommentsWait > 0 {
 		if _, err := p.Store.FullThreads(ctx, route, p.Cfg.Grouping.MaxItems); err != nil {
 			return err
 		}
 	}
-	claimed, err := p.Store.ClaimShared(ctx, core.LaneBatch, route, min(size, p.Cfg.Batch.MaxItems), p.submitLease(), p.Cfg.Batch.RecentFirst)
+	ctx, claimed, size, err := p.claimRound(ctx, route, 0, p.submitLease())
 	if err != nil {
 		return err
 	}
@@ -504,7 +525,7 @@ func (p *Pipeline) sendRound(ctx context.Context, route, prov, model string, cla
 		slog.Info("analysis: batch round", "route", route, "claimed", first, "items", len(claimed),
 			"requests_sent", sentRequests, "batches", batches, "line", cmp.Or(string(line), "day"), "seconds", int(p.now().Sub(start).Seconds()))
 	}()
-	if claimed, err = p.topUp(ctx, route, claimed, min(size, p.Cfg.Batch.TopUpItems)); err != nil {
+	if claimed, err = p.topUp(ctx, route, claimed, min(size, p.Cfg.Batch.TopUpItems), p.submitLease()); err != nil {
 		// What was claimed goes back now rather than waiting for its lease.
 		return false, errors.Join(err, p.Store.ReleaseUnsent(context.WithoutCancel(ctx), ids(claimedItems(claimed)), route, 0))
 	}

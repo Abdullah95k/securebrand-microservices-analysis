@@ -649,7 +649,10 @@ type sent struct {
 // retry alone, a refusal of one item sent to the fallback or stored as
 // refused.
 func (p *Pipeline) handle(ctx context.Context, s sent, items []core.Item, hashes [][]byte, resp *provider.Response) error {
-	cost := p.Pricing.Cost(s.model, resp.Usage, s.lane == core.LaneBatch)
+	var cost float64
+	if !p.own(s.provider) {
+		cost = p.Pricing.Cost(s.model, resp.Usage, s.lane == core.LaneBatch)
+	}
 	p.Budget.Add(s.route, cost)
 	p.account(s, resp, cost)
 	out := store.RequestOutcome{ID: s.id, Provider: s.provider, Model: s.model, Fallback: s.fallback,
@@ -921,6 +924,22 @@ func ids(items []core.Item) []string {
 	return out
 }
 
+// unavailableWait is how long items wait whose provider couldn't be reached.
+const unavailableWait = 2 * time.Minute
+
+// affords reports whether the day's money is there for a request's fallback.
+// Only after a server of our own is that still to be asked: nothing was, for the
+// request to it.
+func (p *Pipeline) affords(ctx context.Context, g group, b built, s, fb sent) bool {
+	if !p.own(s.provider) || p.own(fb.provider) {
+		return true
+	}
+	b.req.Model = fb.model
+	est, _ := p.estimate(ctx, g.route, b, false)
+	ok, err := p.Budget.AllowAt(ctx, g.route, est, g.priority)
+	return ok && err == nil
+}
+
 // RunGroup analyses one group in real time: budget, primary (or the
 // fallback when the primary's circuit is open or it fails), validation and
 // storage.
@@ -935,26 +954,37 @@ func (p *Pipeline) RunGroup(ctx context.Context, g group, lane string) error {
 			s = fb
 		}
 	}
-	b, err := p.build(ctx, g, s.model)
-	if err != nil {
-		return err
-	}
-	b.req.ID = s.id.String()
-	est, worst := p.estimate(ctx, g.route, b, false)
-	if ok, err := p.Budget.AllowAt(ctx, g.route, est, g.priority); err != nil || !ok {
-		if err == nil {
-			err = p.Store.ReleaseUnsent(ctx, ids(g.items), g.route, p.Budget.Wait(g.route, 10*time.Minute))
+	// notSent is for an end of the process before the request: the items go back
+	// at once, not when their lease ends.
+	notSent := func(err error) error {
+		if ctx.Err() != nil {
+			err = errors.Join(err, p.Store.ReleaseUnsent(context.WithoutCancel(ctx), ids(g.items), g.route, 0))
 		}
 		return err
 	}
+	b, err := p.build(ctx, g, s.model)
+	if err != nil {
+		return notSent(err)
+	}
+	b.req.ID = s.id.String()
+	var est, worst float64
+	if !p.own(s.provider) {
+		est, worst = p.estimate(ctx, g.route, b, false)
+		if ok, err := p.Budget.AllowAt(ctx, g.route, est, g.priority); err != nil || !ok {
+			if err == nil {
+				err = p.Store.ReleaseUnsent(ctx, ids(g.items), g.route, p.Budget.Wait(g.route, 10*time.Minute))
+			}
+			return err
+		}
+	}
 	if err := p.Store.StartRequest(ctx, store.RequestRow{ID: s.id, Route: g.route, Lane: core.LaneRealtime, Provider: s.provider,
 		Model: s.model, Fallback: s.fallback, ContentIDs: ids(b.items), InputHashes: b.hashes, EstCostUSD: est, EstMaxUSD: worst}); err != nil {
-		return err
+		return notSent(err)
 	}
 	start := p.now()
 	resp, err := p.Providers.Complete(ctx, s.provider, b.req)
 	if err != nil && provider.Retryable(err) {
-		if fb, ok := p.fallbackFor(s); ok {
+		if fb, ok := p.fallbackFor(s); ok && p.affords(ctx, g, b, s, fb) {
 			ametrics.Requests.WithLabelValues(s.provider, s.model, lane, "error").Inc()
 			s = fb
 			resp, err = p.Providers.Complete(ctx, s.provider, p.rebuildFor(ctx, s, b.items, s.model))
@@ -963,13 +993,18 @@ func (p *Pipeline) RunGroup(ctx context.Context, g group, lane string) error {
 	if err != nil {
 		ametrics.Requests.WithLabelValues(s.provider, s.model, lane, "error").Inc()
 		ametrics.ItemsFailed.WithLabelValues(g.route, "error").Add(float64(len(g.items)))
+		ctx := context.WithoutCancel(ctx) // the items go back, also as the process ends
 		if errors.Is(err, context.Canceled) {
 			// Shutting down: close the request (its estimate must not count
 			// against the budget) and return the items without an attempt.
-			return p.Store.AbortRequests(context.WithoutCancel(ctx), []uuid.UUID{s.id}, "cancelled", 0)
+			return p.Store.AbortRequests(ctx, []uuid.UUID{s.id}, "cancelled", 0)
 		}
 		if errors.Is(err, provider.ErrNoCredit) {
 			return p.Store.AbortRequests(ctx, []uuid.UUID{s.id}, err.Error(), registry.CreditRetry)
+		}
+		if errors.Is(err, provider.ErrUnavailable) || errors.Is(err, registry.ErrUnavailable) {
+			// Nobody was there to read it: that costs the items no try.
+			return p.Store.AbortRequests(ctx, []uuid.UUID{s.id}, err.Error(), unavailableWait)
 		}
 		return p.Store.FailRequest(ctx, s.id, err.Error(), p.Cfg.Limits.MaxAttempts)
 	}

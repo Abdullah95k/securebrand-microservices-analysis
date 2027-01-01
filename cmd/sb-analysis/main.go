@@ -94,6 +94,8 @@ func main() {
 		err = speechCompareCmd(args)
 	case "logos":
 		err = logosCmd(args)
+	case "server-load":
+		err = serverLoadCmd(args)
 	case "marks":
 		err = marksCmd(args)
 	case "places":
@@ -122,7 +124,7 @@ func main() {
 	}
 }
 
-const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|tracked-names|past-readings|full-read|comments|models|media-compare|speech-compare|logos] [flags]
+const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|tracked-names|past-readings|full-read|comments|models|media-compare|speech-compare|logos|marks|places|server-load] [flags]
   run            run the service (--roles ingest,pipeline,media,relay,rollup,embed,vectors; default all)
   migrate        apply the analysis migrations
   entities       import [--file f] | review [--min-seen n] | resolve --norm n --type t --action accept|merge|reject [--entity-id id] [--name n]
@@ -136,6 +138,8 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
   replay-failed  [--route r] [--reason TEXT] [--since 24h] [--limit n] [--count] items given up, put back in the queue (--count: only counted)
   agent-role     --client id --name "Name" --role sb_agent_x --password-file /run/secrets/f
   rollups        recompute --day YYYY-MM-DD
+  server-load    [--provider textserver] [--model M] [--at-once 4,8,16,32] [--rounds 3] [--comments 20] [--skip-empty] [--need N]: how much a
+                 model server of our own reads, with the comments' real instructions and made-up comments; nothing stored, no money
   topics         find <words, any language> | list [--status candidate|active|merged|rejected|all] [--min-seen n]
                  | approve --id t [--en --ar --parent p]
                  | rename --id t --en .. --ar .. | merge --from t --into t | reject --id t | curate | import --file f.yaml

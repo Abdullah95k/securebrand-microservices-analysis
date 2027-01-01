@@ -310,3 +310,51 @@ func TestTranscribeUnreachableIsUnavailable(t *testing.T) {
 		t.Fatalf("a server's 500: %v, want an error naming the server, with its status, that isn't ErrUnavailable", err)
 	}
 }
+
+// TestVLLM: a route that isn't to think says so to our own server in the only
+// way it takes for that: there, naming an effort turns the thinking on. And all
+// that comes before the texts is the same, byte for byte, in every request: the
+// server keeps what it has read of it.
+func TestVLLM(t *testing.T) {
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+		_, _ = io.WriteString(w, `{"choices":[{"finish_reason":"stop","message":{"content":"{}"}}]}`)
+	}))
+	defer srv.Close()
+	ask := func(vllm bool, thinking, user string) string {
+		t.Helper()
+		schema := map[string]any{"type": "object", "properties": map[string]any{"b": 1, "a": 2, "c": map[string]any{"z": 1, "y": 2}}}
+		if _, err := New(Config{BaseURL: srv.URL, VLLM: vllm}).Complete(context.Background(), provider.Request{Model: "m", System: "INSTRUCTIONS", User: user,
+			Schema: schema, MaxTokens: 100, Effort: "low", Thinking: thinking}); err != nil {
+			t.Fatal(err)
+		}
+		return bodies[len(bodies)-1]
+	}
+	const off = `"chat_template_kwargs":{"enable_thinking":false}`
+	first := ask(true, "off", "FIRST")
+	if !strings.Contains(first, off) || strings.Contains(first, "reasoning_effort") {
+		t.Errorf("our own server: %s", first)
+	}
+	if b := ask(true, "adaptive", "FIRST"); strings.Contains(b, off) || !strings.Contains(b, `"reasoning_effort":"low"`) {
+		t.Errorf("thinking on: %s", b)
+	}
+	if b := ask(false, "off", "FIRST"); strings.Contains(b, off) || !strings.Contains(b, `"reasoning_effort":"low"`) {
+		t.Errorf("another API: %s", b)
+	}
+	if got := strings.Replace(ask(true, "off", "SECOND"), "SECOND", "FIRST", 1); got != first || strings.Index(first, "INSTRUCTIONS") > strings.Index(first, "FIRST") {
+		t.Errorf("only the texts may differ:\n%s\n%s", first, got)
+	}
+}
+
+// TestChatServerUnreachable: nobody there is told apart from a request at fault.
+func TestChatServerUnreachable(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	url := srv.URL
+	srv.Close()
+	_, err := New(Config{BaseURL: url}).Complete(context.Background(), provider.Request{Model: "m", User: "U"})
+	if !errors.Is(err, provider.ErrUnavailable) || !provider.Retryable(err) {
+		t.Fatal(err)
+	}
+}
