@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 1 January 2027, 19:50 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 1 January 2027, 21:42 (Iraq time).*
 
 ## Where it stands
 
@@ -1787,3 +1787,11 @@
   - **Licences read:** none of the eight models on the list forbids learning from its answers (MIT, Apache 2.0, or a licence close to MIT). Whether we may do it is still for the lawyer, like every label from another model.
   - **Also fixed:** two readings that both gave no topic counted as different in the comparison of topics. They are the same now. The figures of 18:56 for comments may be a little too low for that reason.
   - **Not decided:** labels for 2,000 to 5,000 texts, and a topic model of our own. The owner decides with these figures.
+- **1 Jan, 20:07 Iraq time: that is merged** (#256, `7cc3ac1`), off. The platform runs it tomorrow after the free count of left-out names.
+- **1 Jan, 20:58 Iraq time: a small reader for the writing in pictures** (built and tested, off; [runbook](runbooks/analysis.md#text-in-pictures-a-small-reader-of-our-own)). PP-OCRv5's three small models (Apache 2.0, 21 MB) read the same pictures as the paid models in the trial of 300, on our own processors and without cost. On 48 made-up cards it found 82 of 100 words.
+  - **Both readers' answers for a line are joined by position:** the Arabic one leaves out western digits, the other one sees them in exactly that place. That took numbers from 48 to 72 of 100.
+  - **It must run in the same Job as the paid models:** a collector deletes a picture's file soon after the paid reading. So the 300 wait for this version.
+  - **A page for a person** (`models sheet --pictures 50`) shows each picture with the texts read in it, without saying whose they are. It stops at 30 minutes' worth and works on a phone. The run keeps small copies of 80 pictures for it (migration 00090); the score deletes them. A nightly copy of the database made in between keeps them for 30 days, so the page is best made and scored on the same day.
+  - **Not decided:** whether it takes anything over from the paid model. That needs the figures on real pictures.
+- **1 Jan, 21:38 Iraq time: the comments are marked in Excel** (the owner's D-212, through the platform). The first set of 500 comments exists since 21:31. The platform makes the file from our page and turns the filled one back into the page's lines.
+- **1 Jan, 21:42 Iraq time: three more things the person says of a comment** (built and tested; [runbook](runbooks/analysis.md#a-persons-marks); migration 00091): hate against a group, sarcasm, and whether it names someone or something. `marks report` measures every reading against them, and says how often today's reading and our own list of names take a comment with a name for one without.

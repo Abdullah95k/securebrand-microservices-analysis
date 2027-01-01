@@ -511,6 +511,8 @@ logoTrial:
 # has the marked run's read. They never leave the pod. No AI provider, no cost;
 # nothing live reads what it says. Off. Each run is a reviewed change that sets
 # run to a new value: the Job's name.
+# Another test runs in this Job too, with an image and args of its own: text in
+# pictures (analysis-ocr-trial; "Text in pictures: a small reader of our own").
 classifyTrial:
   enabled: false
   run: "1"

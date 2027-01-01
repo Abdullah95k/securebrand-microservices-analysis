@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{{.Policy}}">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Was the writing read right?</title>
+<style>{{.Style}}</style>
+</head>
+<body data-code="{{.Code}}">
+<header><button id="back" type="button">Back</button><p id="where" role="status"></p><button id="next" type="button">Next</button><div id="bar"><i></i></div></header>
+<main>
+<noscript><p>This page needs JavaScript. Open the file in a browser such as Chrome or Safari.</p></noscript>
+<section data-kind="start">
+<h1>Was the writing read right?</h1>
+<p>Several programs read the writing in {{len .Pictures}} pictures. You see each picture and what they read, without their names, and say how good each text is. It takes about {{.Minutes}} minutes. Every tap is saved, so you can stop and go on later. Tap a picture to see it larger.</p>
+<ul>
+<li><b>All right:</b> everything that matters is there and correct.</li>
+<li><b>Small mistakes:</b> a letter here and there, or something unimportant is missing. You would still find and understand it.</li>
+<li><b>Important mistakes:</b> a name, a number or the main message is wrong or missing.</li>
+<li><b>Useless:</b> hardly anything is right.</li>
+</ul>
+<p>The order of the lines doesn't matter. Logos, watermarks and the buttons of an app don't matter either. “No writing” is all right when there is none.</p>
+<p class="soft">The pictures show people. Keep this file to yourself and delete it when you are done.</p>
+<button class="big go" type="button">Start</button>
+</section>
+{{range .Pictures}}{{$n := .N}}<section data-kind="p" data-n="{{.N}}" hidden>
+<div class="picture"><button type="button" class="zoom" aria-pressed="false" aria-label="Picture {{.N}}: show it larger"><img src="{{.Copy}}" alt=""></button></div>
+{{range .Texts}}<div class="read" data-text="{{.N}}">
+<h2>Text {{.N}}</h2>
+{{if .Lines}}<blockquote>{{range .Lines}}<p dir="auto">{{.}}</p>{{end}}</blockquote>{{else}}<p class="none">No writing</p>{{end}}
+<div class="grades" role="group" aria-label="Text {{.N}} of picture {{$n}}"><button type="button" class="big" data-grade="a">All right</button><button type="button" class="big" data-grade="b">Small mistakes</button><button type="button" class="big" data-grade="c">Important mistakes</button><button type="button" class="big" data-grade="d">Useless</button></div>
+</div>
+{{end}}</section>
+{{end}}<section data-kind="end" hidden>
+<h1 id="done">Done</h1>
+<p>Copy this line and send it. It holds numbers and letters only, nothing of the pictures.</p>
+<textarea id="line" readonly rows="6" aria-label="The line to copy"></textarea>
+<button class="big" id="copy" type="button">Copy the line</button>
+<p id="copied" role="status"></p>
+<p class="soft">Then delete this file.</p>
+</section>
+</main>
+<script>{{.Script}}</script>
+</body>
+</html>

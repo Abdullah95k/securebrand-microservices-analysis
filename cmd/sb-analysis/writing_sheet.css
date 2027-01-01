@@ -1,0 +1,20 @@
+
+.picture{overflow:auto}
+.zoom{display:block;padding:0;border:0;background:none;cursor:zoom-in}
+.zoom.on{background:none;cursor:zoom-out}
+.zoom.on img{max-width:none;max-height:none!important}
+.read{background:var(--card);border:1px solid var(--line);border-radius:.6rem;padding:.25rem .75rem .75rem;margin:1rem 0}
+.read blockquote{margin:0 0 .75rem;font-size:1.15rem;line-height:1.7;max-height:22rem;overflow:auto;overflow-wrap:anywhere}
+.read blockquote p{margin:0}
+.none{color:var(--soft)}
+.grades{display:grid;grid-template-columns:repeat(2,1fr);gap:.5rem}
+@media (min-width:34rem){.grades{grid-template-columns:repeat(4,1fr)}}
+@media (min-width:64rem){
+main:has(section[data-kind=p]:not([hidden])){max-width:84rem}
+section[data-kind=p]{display:grid;grid-template-columns:1fr 1fr;gap:0 1.25rem;align-items:start}
+section[data-kind=p] .picture{grid-row:1/span 20;position:sticky;top:5rem}
+section[data-kind=p] .picture img{max-height:calc(100vh - 6.5rem)}
+section[data-kind=p] .read{grid-column:2}
+section[data-kind=p] .read:nth-child(2){margin-top:0}
+section[data-kind=p] .grades{grid-template-columns:repeat(2,1fr)}
+}

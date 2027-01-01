@@ -43,11 +43,11 @@ func (s *Store) SavePersonMarks(ctx context.Context, run string, ms []PersonMark
 	n := 0
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		for _, m := range ms {
-			tag, err := tx.Exec(ctx, `INSERT INTO analysis.person_marks (run, content_id, again, mood, advertising, spam, insult)
-				SELECT run, content_id, $3, $4, $5, $6, $7 FROM analysis.model_trial_texts WHERE run = $1 AND content_id = $2
+			tag, err := tx.Exec(ctx, `INSERT INTO analysis.person_marks (run, content_id, again, mood, advertising, spam, insult, hate, sarcasm, names)
+				SELECT run, content_id, $3, $4, $5, $6, $7, $8::boolean, $9::boolean, $10::boolean FROM analysis.model_trial_texts WHERE run = $1 AND content_id = $2
 				ON CONFLICT (run, content_id, again) DO UPDATE SET mood = excluded.mood, advertising = excluded.advertising,
-					spam = excluded.spam, insult = excluded.insult, marked_at = now()`,
-				run, m.ContentID, m.Again, m.Mood, m.Advertising, m.Spam, m.Insult)
+					spam = excluded.spam, insult = excluded.insult, hate = excluded.hate, sarcasm = excluded.sarcasm, names = excluded.names, marked_at = now()`,
+				run, m.ContentID, m.Again, m.Mood, m.Advertising, m.Spam, m.Insult, m.Hate, m.Sarcasm, m.Names)
 			if err != nil {
 				return err
 			}
@@ -60,12 +60,12 @@ func (s *Store) SavePersonMarks(ctx context.Context, run string, ms []PersonMark
 
 // PersonMarks lists a run's marks.
 func (s *Store) PersonMarks(ctx context.Context, run string) ([]PersonMark, error) {
-	rows, err := s.DB.Query(ctx, `SELECT content_id, again, mood, advertising, spam, insult, marked_at FROM analysis.person_marks
+	rows, err := s.DB.Query(ctx, `SELECT content_id, again, mood, advertising, spam, insult, hate, sarcasm, names, marked_at FROM analysis.person_marks
 		WHERE run = $1 ORDER BY content_id, again`, run)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (m PersonMark, err error) {
-		return m, r.Scan(&m.ContentID, &m.Again, &m.Mood, &m.Advertising, &m.Spam, &m.Insult, &m.MarkedAt)
+		return m, r.Scan(&m.ContentID, &m.Again, &m.Mood, &m.Advertising, &m.Spam, &m.Insult, &m.Hate, &m.Sarcasm, &m.Names, &m.MarkedAt)
 	})
 }

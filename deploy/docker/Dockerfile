@@ -242,6 +242,43 @@ COPY --from=build /out/sb-analysis /usr/local/bin/sb-analysis
 COPY deploy/classify/trial.sh /opt/classify/
 ENTRYPOINT ["/usr/bin/tini", "--", "/opt/classify/trial.sh"]
 
+# The reader of the writing in pictures (docs/runbooks/analysis.md, "Text in
+# pictures: a small reader of our own"): PP-OCRv5's small models (PaddlePaddle;
+# Apache 2.0), its makers' own ONNX files, each pinned to a commit and its
+# SHA-256. A test's image, run once as a Job (the chart's classifyTrial, with
+# this image in its place); it has the command beside the server.
+FROM debian:13-slim AS analysis-ocr-trial
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates libheif-examples python3 python3-venv tini \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --uid 65532 --create-home --home-dir /home/nonroot nonroot
+COPY deploy/ocr/requirements.txt /opt/ocr/requirements.txt
+# The folders first: --chmod below would give them the files' mode.
+RUN python3 -m venv /opt/ocr/venv \
+ && /opt/ocr/venv/bin/pip install --no-cache-dir --disable-pip-version-check --no-deps -r /opt/ocr/requirements.txt \
+ && mkdir -p /models/arabic /models/latin
+ADD --checksum=sha256:a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d --chmod=0444 \
+    https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.onnx \
+    /models/finder.onnx
+ADD --checksum=sha256:799113ebf267fbe742deb99eb36e8d42c9ddc5291ceacf92add41b4d52a59110 --chmod=0444 \
+    https://huggingface.co/PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx/resolve/14aaedcd75825982689ecf5cd64ab33ee083215a/inference.onnx \
+    /models/arabic/inference.onnx
+ADD --checksum=sha256:21368419e6c016c31db55d316d59e11c128e1913e6e6fe10287084710043d3a6 --chmod=0444 \
+    https://huggingface.co/PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx/resolve/14aaedcd75825982689ecf5cd64ab33ee083215a/inference.yml \
+    /models/arabic/inference.yml
+ADD --checksum=sha256:7888113072263cb471b93f66dd5e2ad70548dc526fa1ace760d0d973dd121498 --chmod=0444 \
+    https://huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx/resolve/89d3a50e2c27e2e7cceeab0e944c25c807d5db4f/inference.onnx \
+    /models/latin/inference.onnx
+ADD --checksum=sha256:0bbe984570f597af3638e50bdf2e8276f3ab26a61966096538b3b0d1849f5c84 --chmod=0444 \
+    https://huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx/resolve/89d3a50e2c27e2e7cceeab0e944c25c807d5db4f/inference.yml \
+    /models/latin/inference.yml
+COPY deploy/ocr/server.py deploy/ocr/test_server.py deploy/ocr/trial.sh /opt/ocr/
+COPY --from=build /out/sb-analysis /usr/local/bin/sb-analysis
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp ORT_DISABLE_TELEMETRY=1
+WORKDIR /opt/ocr
+USER 65532:65532
+ENTRYPOINT ["/usr/bin/tini", "--", "/opt/ocr/trial.sh"]
+
 FROM gcr.io/distroless/static-debian12:nonroot AS sb-analysis
 COPY --from=build /out/ /usr/local/bin/
 USER nonroot:nonroot

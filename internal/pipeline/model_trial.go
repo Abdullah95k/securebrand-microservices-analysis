@@ -154,7 +154,19 @@ type TrialQuestion struct {
 	// content or media ID (none: not what was asked for), and how many
 	// topics weren't on the list.
 	Check func(answer string) (readings map[string]any, dropped int)
+	// Picture: the picture it asks about, for who reads it without a request.
+	Picture *TrialPicture
 }
+
+// TrialPicture is a picture of a trial, as a JPEG.
+type TrialPicture struct {
+	MediaID string
+	JPEG    []byte
+}
+
+// TrialWriting begins the name of a way that gives a picture's writing and
+// nothing else.
+const TrialWriting = "writing:"
 
 // Plan draws the run's texts, or finds those it has, and returns them as
 // requests, without the texts that are gone since.

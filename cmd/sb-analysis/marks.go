@@ -22,7 +22,7 @@ import (
 )
 
 const marksUsage = `usage: sb-analysis marks sheet [--run measure-1] [--texts 500] [--twice 50] [--days 3] > marks.html
-       sb-analysis marks save "measure-1:500+50 1p 2nai 3o 4u"
+       sb-analysis marks save "measure-1:500+50 1p 2nai 3ohk 4um"
        sb-analysis marks classify [--run measure-1] [--url http://127.0.0.1:8080] [--name small-model]
        sb-analysis marks vectors [--run measure-1] [--url http://127.0.0.1:8080] [--name vectors] [--max-usd 0.10]
        sb-analysis marks report [--run measure-1]`

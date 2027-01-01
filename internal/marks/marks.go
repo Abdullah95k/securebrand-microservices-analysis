@@ -151,6 +151,9 @@ const Unclear = "unclear"
 type Mark struct {
 	Mood                      string
 	Advertising, Spam, Insult bool
+	// Hate is against a group; Names: the comment names someone or something.
+	// nil: the person wasn't asked, or left it open.
+	Hate, Sarcasm, Names *bool
 }
 
 var moods = map[byte]string{'p': "positive", 'n': "negative", 'o': "neutral", 'u': Unclear}
@@ -158,10 +161,13 @@ var moods = map[byte]string{'p': "positive", 'n': "negative", 'o': "neutral", 'u
 // Parse reads marks as the page writes them, such as
 // "1p 2nai 3o 4u": a card's number, the mood (positive, negative, o for
 // neutral, unclear), then a, s and i for advertising, spam and an insult.
+// Where hate, sarcasm and names were asked too, h and r say the first two,
+// and m that the comment names someone or something, k that it doesn't: "5nhm".
+// One of these four says that hate and sarcasm were asked.
 func Parse(words []string) (map[int]Mark, error) {
 	out := map[int]Mark{}
 	for _, w := range words {
-		bad := fmt.Errorf("%.20q isn't a mark: a card's number, then p, n, o or u, then a, s or i where it applies", w)
+		bad := fmt.Errorf("%.20q isn't a mark: a card's number, then p, n, o or u, then a, s, i, h or r where it applies, then m or k", w)
 		i := strings.IndexFunc(w, func(r rune) bool { return r < '0' || r > '9' })
 		if i < 1 {
 			return nil, bad
@@ -171,12 +177,22 @@ func Parse(words []string) (map[int]Mark, error) {
 		if err != nil || n < 1 || m.Mood == "" {
 			return nil, bad
 		}
+		var hate, sarcasm, names, none bool
 		for _, f := range w[i+1:] {
-			of := map[rune]*bool{'a': &m.Advertising, 's': &m.Spam, 'i': &m.Insult}[f]
+			of := map[rune]*bool{'a': &m.Advertising, 's': &m.Spam, 'i': &m.Insult, 'h': &hate, 'r': &sarcasm, 'm': &names, 'k': &none}[f]
 			if of == nil || *of {
 				return nil, bad
 			}
 			*of = true
+		}
+		if names && none {
+			return nil, bad
+		}
+		if hate || sarcasm || names || none {
+			m.Hate, m.Sarcasm = &hate, &sarcasm
+		}
+		if names || none {
+			m.Names = &names
 		}
 		if _, twice := out[n]; twice {
 			return nil, fmt.Errorf("card %d has two marks", n)
