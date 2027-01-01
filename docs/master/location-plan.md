@@ -50,6 +50,8 @@ Not wanted: posting hours, and tagged or mentioned people. Everything is off by 
   - A shared code gives its main country (+44 the UK), except +1 and +7, which need a valid number to tell the US from Canada, or Russia from Kazakhstan.
 - **Web domains:** a country domain counts (`.iq`, `.uk` for GB, `.krd` for Iraq: the Kurdistan Region's own). Generic ones (`.com`, `.net`), country domains used worldwide (`.tv`, `.io`, `.me`), link services (linktr.ee, bit.ly) and links to platforms don't.
 - **City** is the places list's standard English name ("Baghdad", "Erbil"), never the account's own text.
+- **The signs of January 2027** (the handle, the added names, the new cues, local and 964 numbers, landlines, `.krd`) are marked as not yet checked. They count like the others; the mark only tells a person's check of 200 accounts which are new (`sb-analysis places`, the runbook's "Account location").
+- **Accounts whose records left Kafka** (it keeps them for a week) are read once more from the platform's ClickHouse, by `analysis.location.reread` (off by default).
 
 ### Stated signals, the decision
 

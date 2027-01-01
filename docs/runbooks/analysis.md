@@ -1511,8 +1511,40 @@ Since 21 Dec 2026 (the owner's D-101; contracts v1.12.0; design note `docs/maste
 - **`analysis.location.publish`:** `all` (the default, the owner's choice of 21 Dec: every account with a known location, private people included) or `public`: only accounts with a record of their own on `content.account.v1` (the pages, channels and monitored accounts whose profiles the collectors read). Under `public`, an account known only by its name that went out before is withdrawn by a tombstone, and goes out once a record of its own arrives.
 - **Erasure (D-098):** an erased account's observations and location are deleted, a tombstone follows a record that went out, and what was sent is forgotten. Its later records and names are not stored.
 - **Off again:** `false` stops reading and publishing; what was kept stays. Display names of items stored before it was turned on are not read again.
-- **After a change of the rules or the place lists** (as in January 2027: handles, phone numbers written the local way, more districts), only what arrives afterwards is read with them. To read the account records of the last 7 days again, free of charge, give `analysis.location.consumer_group` a new name, such as `analysis-location-2`: a new group starts at the topic's beginning, and `content.account.v1` keeps 7 days (the platform's setting). Older records wait for the collectors' next one. A record read again with the same version is stored again. Changed places go out as new records; a record that says less than before can also take a place back. Names and handles in posts and comments aren't read again: they come with the account's next one. Leave the new name in place: going back to the old one reads only what came since.
-- **Watch:** `sb_analysis_location_records_total{outcome}` (read, stored, undecodable), `sb_analysis_location_decided_total{outcome}` (known, unknown, changed), `sb_analysis_location_published_total{outcome}` (record, tombstone, unchanged), `sb_analysis_location_decide_pending` and `sb_analysis_location_publish_queue` (both should stay near 0), `sb_analysis_published_total{topic="analysis.account_location.v1"}`; the log lines `analysis: account locations decided` and `analysis: account locations published` (counts only).
+- **After a change of the rules or the place lists** (as in January 2027: handles, phone numbers written the local way, more districts), only what arrives afterwards is read with them. To read the account records of the last 7 days again, free of charge, give `analysis.location.consumer_group` a new name, such as `analysis-location-2`: a new group starts at the topic's beginning, and `content.account.v1` keeps 7 days (the platform's setting). Older records come from the platform's ClickHouse (next point), or with the collectors' next one. A record read again with the same version is stored again. Changed places go out as new records; a record that says less than before can also take a place back. Names and handles in posts and comments aren't read again: they come with the account's next one. Leave the new name in place: going back to the old one reads only what came since.
+- **Every account's newest record once more** (off by default): `analysis.location.reread: 1`. The rollup role reads the table `accounts` in the platform's ClickHouse, platform by platform, and what the accounts state is stored as if it had just arrived. A number runs once; the next number reads all again.
+  - **It needs** `clickhouse.secret` with a login that may read `accounts` (`GRANT SELECT`, only that table). Without the login or the right it reads nothing, says so once an hour (`analysis: the accounts' records aren't read from ClickHouse`) and begins by itself once it may.
+  - **Limits:** at most 200 million rows an hour, 20,000 accounts a question, within the login's 60 seconds and 2 GB. Together with the comments' check (up to 600 million) that stays under the login's 1 billion. It goes on where it stopped after a restart.
+  - **Which record counts:** the newest whole one; a partial one (an Instagram commenter's handle and name) only for an account without a whole one. A partial record never takes a place back, and one that states nothing leaves no row. A record older than what is stored here is left out.
+  - **How far it is:** `analysis.location_rereads` (one row per number), and the log line `analysis: accounts' records read from ClickHouse` (counts only). Every whole record stored is decided again, so `sb_analysis_location_decide_pending` rises for a while; only places that change go out.
+- **Watch:** `sb_analysis_location_records_total{outcome}` (read, stored, undecodable; the reading from ClickHouse included), `sb_analysis_location_decided_total{outcome}` (known, unknown, changed), `sb_analysis_location_published_total{outcome}` (record, tombstone, unchanged), `sb_analysis_location_decide_pending` and `sb_analysis_location_publish_queue` (both should stay near 0), `sb_analysis_published_total{topic="analysis.account_location.v1"}`; the log lines `analysis: account locations decided` and `analysis: account locations published` (counts only).
+
+### Are the places right? A person's check
+
+200 accounts, drawn at random over the four platforms: half by the signs added in January 2027, half by those from before. Of each sign at least 8, where there are as many. Only accounts with a whole record are drawn, so no commenters. **At least 95 in 100 should be right, for each kind of sign too**, so that a weak one can go without the others.
+
+**1. Get the page,** from a computer with the server's SSH key. It needs `clickhouse.secret` as above. Only the page goes to standard output; the counts beside it name nobody.
+
+```bash
+ssh root@SERVER "k3s kubectl -n analysis exec deploy/<release>-analysis -- sb-analysis places sheet" > places.html
+```
+
+- It goes through all accounts once, at most 200 million rows an hour (`--rows-per-hour`), and waits when they are used up. Don't run it beside `location.reread`: both use the same login.
+- **The page holds account details** (names, bios, phone numbers). Keep it on that computer, out of git and chats and off GitHub, and delete it when the marks are sent.
+- It loads nothing from outside, but a link to each account's page opens the platform in a new tab. On an iPhone, open the file in a browser.
+
+**2. Somebody who reads Iraqi Arabic** says of each account whether the place is right, wrong, or can't be told. Every tap is saved, so the page can be closed and gone on with.
+
+**3. The marks:** the page ends with one line of numbers, nothing of the accounts. It can be sent in a chat.
+
+```bash
+sb-analysis places score 'places-1 handle=1243:17+1+2 bio=5210:24+0+1'
+```
+
+- For each sign: its accounts, then how many of those shown were right, wrong and not to be told. The score needs no database.
+- With 8 to 25 accounts a sign, the share is rough: the range beside it says how rough. A sign just below 95 isn't proven weak; one with several wrong is.
+
+**4. Afterwards:** a weak sign is taken out of `internal/location` or its weight lowered, and wrong names leave `configs/analysis/places.yaml`. Then the checked signs leave `Unchecked` in `internal/location/explain.go`, and the names lose their `+`.
 
 ## Comment network (D-101 L5a)
 

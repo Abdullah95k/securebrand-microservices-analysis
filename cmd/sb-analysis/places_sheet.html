@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{{.Policy}}">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Places check</title>
+<style>{{.Style}}</style>
+</head>
+<body data-key="{{.Key}}" data-found="{{.Found}}">
+<header><button id="back" type="button">Back</button><p id="where" role="status"></p><button id="next" type="button">Next</button><div id="bar"><i></i></div></header>
+<main>
+<noscript><p>This page needs JavaScript. Open the file in a browser such as Chrome or Safari.</p></noscript>
+<section data-kind="start">
+<h1>Are these accounts in the right place?</h1>
+<p>Our program says where {{len .Cards}} accounts are from, by what they write about themselves. You say whether it is right. It takes about {{.Minutes}} minutes, and you can stop and go on later: every tap is saved.</p>
+<ul>
+<li><b>Right:</b> the person, shop or page is in this place. If the card names a town, the town must be right too.</li>
+<li><b>Wrong:</b> it is somewhere else, or the word means something else, such as a family name.</li>
+<li><b>Can't tell:</b> nothing on the card or on the account's own page shows it.</li>
+</ul>
+<p>You may open the account's page to look. It opens in a new tab.</p>
+<p class="soft">This page holds details of accounts. Keep the file to yourself and delete it when you are done.</p>
+<button class="big go" type="button">Start</button>
+</section>
+{{range .Cards}}<section data-kind="a" data-n="{{.N}}" data-sign="{{.Sign}}" hidden>
+<div class="account">
+<p class="soft">{{.Platform}}</p>
+<h2 dir="auto">{{or .P.DisplayName .P.Handle}}</h2>
+{{if .P.Handle}}<p class="handle" dir="ltr">@{{.P.Handle}}</p>{{end}}
+{{if .P.Bio}}<p class="bio" dir="auto">{{.P.Bio}}</p>{{end}}
+<dl>
+{{if .Shown}}<dt>Location</dt><dd dir="auto">{{.Shown}}</dd>{{end}}
+{{if or .P.StatedCountry .P.StatedCountryCode}}<dt>Country</dt><dd dir="auto">{{or .P.StatedCountry .P.StatedCountryCode}}</dd>{{end}}
+{{range .P.Addresses}}<dt>Address</dt><dd dir="auto">{{.}}</dd>{{end}}
+{{range .P.Phones}}<dt>Phone</dt><dd dir="ltr">{{.}}</dd>{{end}}
+{{range .P.Links}}<dt>Link</dt><dd dir="ltr">{{or .URL .Domain}}</dd>{{end}}
+</dl>
+{{if .Link}}<p><a href="{{.Link}}" target="_blank" rel="noopener noreferrer">Open the account's page</a></p>{{end}}
+</div>
+<p class="soft ask">Our program says it is in</p>
+<p class="place">{{.Place}}</p>
+<p class="soft">Because of: {{.Means}}</p>
+<div class="answers"><button type="button" class="big" data-answer="r">Right</button><button type="button" class="big" data-answer="w">Wrong</button><button type="button" class="big" data-answer="u">Can't tell</button></div>
+</section>
+{{end}}<section data-kind="end" hidden>
+<h1 id="done">Done</h1>
+<p>Copy this line and send it. It holds numbers only, nothing of the accounts.</p>
+<textarea id="line" readonly rows="6" aria-label="The line to copy"></textarea>
+<button class="big" id="copy" type="button">Copy the line</button>
+<p id="copied" role="status"></p>
+<p class="soft">Then delete this file.</p>
+</section>
+</main>
+<script>{{.Script}}</script>
+</body>
+</html>

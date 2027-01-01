@@ -94,6 +94,8 @@ func main() {
 		err = speechCompareCmd(args)
 	case "logos":
 		err = logosCmd(args)
+	case "places":
+		err = placesCmd(args)
 	case "client-sources":
 		err = clientSourcesCmd(args)
 	case "tracked-names":
@@ -193,10 +195,12 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
   media-compare  report [--model m]: how far a second model agrees with today's on the same images (D-108,
                  analysis.media.compare; read-only; counts and scores only)
   speech-compare report | sheet | score "1A 2= 3B 4x" [--model m]: a second speech model beside today's on the same videos
-  logos run | report | sheet | score "CODE 1+0 2.1+1 g1s" | clear --run r: the test of the logo finder on at most 500 of our own pictures; no AI provider, no cost
                  (analysis.media.video.compare; read-only): report prints counts and speeds; sheet prints the page on
                  which a person marks the better text (the only one with what was said: > speech-sheet.html, never in
-                 chats or git); score says from the marks how often each model won and whether that decides it`
+                 chats or git); score says from the marks how often each model won and whether that decides it
+  logos run | report | sheet | score "CODE 1+0 2.1+1 g1s" | clear --run r: the test of the logo finder on at most 500 of our own pictures; no AI provider, no cost
+  places sheet > places.html | score "places-1 handle=1243:17+1+2": a person's check of the places our rules give accounts (D-101);
+                 sheet reads the platform's ClickHouse and holds account details (never in chats or git), score prints counts only`
 
 // withApp loads the config (flags parsed into fs first), opens the
 // analysis database and runs fn.
