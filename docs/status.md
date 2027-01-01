@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 1 January 2027, 15:35 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 1 January 2027, 15:40 (Iraq time).*
 
 ## Where it stands
 
@@ -1724,8 +1724,10 @@
   - **Found by the full test run:** if the comments' reader got into the consumer group first, posts and files waited for its first batch, up to 5 minutes. It now joins second.
   - **Order:** live and measured before the remaining pages are added.
 - **1 Jan, 15:14 Iraq time: the comments' own reader is merged** (#246, `88b4db2`), off. Wanted for the evening's release: `comments_apart: true`, `comment_workers: 4` and `postgres.max_conns: 8`, all three together.
-- **1 Jan, 15:35 Iraq time: text requests that cost less** (built and tested, off; [runbook](runbooks/analysis.md#requests-that-cost-less)). The owner asked for the AI's cost to come down; a day was about $51.
+- **1 Jan, 15:19 Iraq time: text requests that cost less** (built and tested, off; [runbook](runbooks/analysis.md#requests-that-cost-less)). The owner asked for the AI's cost to come down; a day was about $51.
   - **Where it goes:** every request pays for about 31,000 tokens of instructions, most of them the topic list, and most requests hold only a few comments.
   - **New:** comments of several posts in one request (`grouping.pack_items`), a topic list without the names that repeat the ID (`topics.short_names`), and answers that leave out empty fields (`answers.skip_empty`). All 477 topics and all fields stay. Estimated at about $12 a day less together, not measured yet.
   - **Before any is turned on:** `sb-analysis topics compare --cheaper` reads the same few hundred texts today's way twice and then each new way (about $0.50), and says for each whether it differs more than two equal readings do. The owner sees the figures first.
   - **Next:** the short list for pictures and videos too, a cover read together with its video, and videos of older posts through batches.
+- **1 Jan, 15:32 Iraq time: text requests that cost less are merged** (#247, `f42ef7e`), all off. The comparison Job (about $0.50) comes before any of the three is turned on.
+- **1 Jan, 15:40 Iraq time: the comment workers write shared rows in one order** (built and tested). The platform asked for it before the intake's release, having read the change. Two batches could have waited for each other over the day's counters, the places people's names state, or a page's own pictures. In the intake itself it didn't happen: every batch is stored a platform at a time and takes its accounts in order first, and 24 waves of comments from four platforms on four workers had no deadlock before the change either. The order no longer depends on that. New: `sb_analysis_ingest_retries_total`.

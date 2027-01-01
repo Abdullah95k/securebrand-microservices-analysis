@@ -321,6 +321,7 @@ func (c *Consumer) flushShare(ctx context.Context, recs []*kgo.Record) bool {
 			return false
 		}
 		// Never commit past unstored records: retry the same batch.
+		ametrics.IngestRetries.WithLabelValues(string(c.part)).Inc()
 		slog.Error("ingest: batch failed; retrying", "part", c.part, "records", len(recs), "err", err)
 		select {
 		case <-ctx.Done():

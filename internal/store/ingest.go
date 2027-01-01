@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"time"
@@ -669,9 +670,13 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 		}
 		// The day's counters last: every batch of a platform adds to the same
 		// few rows, and whoever holds them keeps the others waiting until it
-		// has committed (analysis.ingest.comment_workers).
+		// has committed (analysis.ingest.comment_workers). In one order, or two
+		// batches of several platforms would wait for each other.
 		last := &pgx.Batch{}
-		for k, c := range counts {
+		for _, k := range slices.SortedFunc(maps.Keys(counts), func(a, b dayPlatform) int {
+			return cmp.Or(cmp.Compare(a.day, b.day), cmp.Compare(a.platform, b.platform))
+		}) {
+			c := counts[k]
 			last.Queue(`INSERT INTO analysis.comment_sample_daily (day, platform, received, sampled, urgent, share,
 				read_brand, read_hot, read_top, read_sample, held)
 				VALUES ($1::date, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)

@@ -231,6 +231,7 @@ analysis:
 - **`comments_apart`:** posts, media announcements, erasures and account profiles no longer wait behind comments. Both readers are in the same consumer group (`sb-analysis`), so turning it on or off goes on where the last reader stopped, and nothing is read again.
 - **At a start** the comments' reader joins the group only once the other one is in (or after a minute), because a group takes nobody in while one of its readers stores a batch. If a reader drops out later, it gets back in when the other one's batch is stored, after 5 minutes at the latest.
 - **`comment_workers`:** a batch is split by the records' key, the post. A post's comments and counts stay with one worker and in their order. A share that can't be stored is tried again by itself, every 2 seconds; the offsets are committed once every share is stored.
+- **Workers don't block each other:** rows that several posts share (the day's counters, accounts, the places people's names state) are written in one fixed order, and a page's picture that somebody else holds is left to the page's next comment. `sb_analysis_ingest_retries_total` stays at 0; PostgreSQL's log would name a `deadlock detected` (`40P01`).
 - **Measured** on a small test machine with 40,000 comments and as many counts: 1,500 records a second with one reader, 5,100 with four workers. With a slow disk made up it was 2.4 times as much. A file announced in the middle waited about a second instead of the whole wave. Memory rose from 214 to 350 MiB at the most.
 - **What it can't do:** if the database itself waits for the disk, more workers help less. Look at what its connections wait for before raising the number.
 - **Turning a worker count up:** try 4, look at the three metrics for an hour with many comments, then decide. Turn both settings off to go back.
@@ -240,6 +241,7 @@ analysis:
 | `sb_analysis_ingest_delay_seconds{part}` | how old the oldest record of the batch being stored is; 0 when nothing waits |
 | `rate(sb_analysis_ingest_store_seconds_total{part}[5m])` | the share of the time a reader was storing; close to 1 means it can't take more |
 | `rate(sb_analysis_ingest_records_total{part}[5m])` | records stored a second |
+| `increase(sb_analysis_ingest_retries_total{part}[1h])` | shares that couldn't be stored at once; 0 unless the database is down or refuses something (the log says what) |
 
 `part` is `all` with one reader, otherwise `first` (posts, media, erasures, profiles) and `comments`.
 
@@ -2260,7 +2262,7 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 | `sb_analysis_items_ingested_total{outcome}` | new, edited, unchanged, skipped, deleted, redacted, suppressed; refiled (a post that took its real ID) and moved (a comment that changed post) |
 | `sb_analysis_comment_reads_total{platform,reason}` | new comments queued to be read, by reason: brand, hot, top, sample ([Reading the loud comments](#reading-the-loud-comments)) |
 | `sb_analysis_comments_left_out_total{platform}`, `sb_analysis_comments_holding` | comments of the sample held unread because the queue was full, and 1 while that happens ([Queue backlog](#queue-backlog)) |
-| `sb_analysis_ingest_delay_seconds{part}`, `sb_analysis_ingest_store_seconds_total{part}`, `sb_analysis_ingest_records_total{part}` | each reader of the input topics: the age of its oldest record, its time spent storing, its records ([Comments that arrive faster than they are stored](#comments-that-arrive-faster-than-they-are-stored)) |
+| `sb_analysis_ingest_delay_seconds{part}`, `sb_analysis_ingest_store_seconds_total{part}`, `sb_analysis_ingest_records_total{part}`, `sb_analysis_ingest_retries_total{part}` | each reader of the input topics: the age of its oldest record, its time spent storing, its records, the shares it had to store again ([Comments that arrive faster than they are stored](#comments-that-arrive-faster-than-they-are-stored)) |
 | `sb_analysis_posts_waiting`, `sb_analysis_comment_tops_waiting_total{platform}` | posts waiting for analysis (with `max_waiting_posts`); old comments among their post's top ones that stay held for want of room, each time the post is ranked (with `hold_old_top`; [Queue backlog](#queue-backlog)) |
 | `sb_analysis_comments_read_back_total{outcome}` | older comments the sample takes in since its share went up, looked for in ClickHouse: `known` (read before), `missing`, `read` ([Reading older comments](#reading-older-comments-after-the-share-went-up)) |
 | `sb_analysis_comment_ranks_trimmed_total` | rows below their post's best, or of posts nobody counted for long, taken out of the ranking ([A shorter ranking](#a-shorter-ranking)) |

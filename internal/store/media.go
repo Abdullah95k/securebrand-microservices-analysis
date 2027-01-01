@@ -920,7 +920,9 @@ func (s *Store) HoldMediaForAccount(ctx context.Context, mediaID, accountID stri
 // accounts as a page's (media_jobs.page) and makes them due now: called once
 // an item of the accounts is stored, with PagesFirst. A picture marked before
 // is left as it is, so one that waits for the budget isn't woken by each new
-// post. It returns how many it marked.
+// post. One that somebody else holds is left to the account's next item: two
+// who mark the same pictures at once would else wait for each other
+// (analysis.ingest.comment_workers). It returns how many it marked.
 func (s *Store) WakePageMedia(ctx context.Context, accountIDs []string) (int64, error) {
 	if !s.PagesFirst || len(accountIDs) == 0 {
 		return 0, nil
@@ -930,7 +932,8 @@ func (s *Store) WakePageMedia(ctx context.Context, accountIDs []string) (int64, 
 		ids = append(ids, core.AccountForms(id)...)
 	}
 	tag, err := s.DB.Exec(ctx, `UPDATE analysis.media_jobs SET page = true, not_before = least(not_before, now())
-		WHERE owner_content_id = ANY($1) AND state = 'pending' AND NOT page AND `+mediaOwn+` = 1`, ids)
+		WHERE media_id IN (SELECT media_id FROM analysis.media_jobs WHERE owner_content_id = ANY($1) AND state = 'pending'
+			AND NOT page AND `+mediaOwn+` = 1 FOR UPDATE SKIP LOCKED)`, ids)
 	return tag.RowsAffected(), err
 }
 
@@ -961,13 +964,15 @@ func (s *Store) WakeCommentMedia(ctx context.Context) (int64, error) {
 
 // WakeMediaOf makes the waiting jobs of these owner items due now: called
 // once the items are stored, so files held for their post go ahead with it.
-// It returns how many jobs it woke.
+// One that somebody else holds comes back on its own. It returns how many jobs
+// it woke.
 func (s *Store) WakeMediaOf(ctx context.Context, ownerIDs []string) (int64, error) {
 	if len(ownerIDs) == 0 {
 		return 0, nil
 	}
 	tag, err := s.DB.Exec(ctx, `UPDATE analysis.media_jobs SET not_before = now()
-		WHERE owner_content_id = ANY($1) AND state = 'pending' AND not_before > now() AND lease_until IS NULL`, ownerIDs)
+		WHERE media_id IN (SELECT media_id FROM analysis.media_jobs WHERE owner_content_id = ANY($1) AND state = 'pending'
+			AND not_before > now() AND lease_until IS NULL FOR UPDATE SKIP LOCKED)`, ownerIDs)
 	return tag.RowsAffected(), err
 }
 
