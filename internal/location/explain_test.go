@@ -85,7 +85,7 @@ func TestUncheckedNames(t *testing.T) {
 		}
 	}
 	// Spellings that come to the same after Normalize are one.
-	if n < 300 || n > 378 {
+	if n < 300 || n > 420 {
 		t.Errorf("%d unchecked names", n)
 	}
 	if l.index[textnorm.Normalize("karada")][0].added != true || l.Governorate("IQ-BA") != "Basra" {

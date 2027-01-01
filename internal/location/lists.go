@@ -157,7 +157,8 @@ func Load(placesYAML, countriesYAML []byte) (*Lists, error) {
 		}
 		l.governorates[g.Code] = g.Name
 		for _, n := range g.Governorate {
-			b.add(n, target{country: "IQ", sub: g.Code, role: rolePlace, cue: g.CuesForGovernorate})
+			n, added := strings.CutPrefix(n, "+")
+			b.add(n, target{country: "IQ", sub: g.Code, role: rolePlace, cue: g.CuesForGovernorate, added: added})
 		}
 		for _, c := range g.Cities {
 			if c.City == "" {
