@@ -36,7 +36,7 @@ func TestServerLoad(t *testing.T) {
 	if got.Requests != 15 || got.Failed != 0 || got.Asked != 300 || got.Unread != 0 || f.most != 5 {
 		t.Errorf("%+v, %d at once", got, f.most)
 	}
-	if got.PerSecond <= 0 || got.Median < 30*time.Millisecond || got.Slow < got.Median || got.CommentsPerDay() <= 0 || got.TokensPerComment() <= 0 {
+	if got.PerSecond <= 0 || got.Median < 30*time.Millisecond || got.Slow < got.Median || got.PerDay() <= 0 || got.TokensEach() <= 0 {
 		t.Errorf("%+v", got)
 	}
 	users := map[string]bool{}

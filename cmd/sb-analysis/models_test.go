@@ -332,6 +332,23 @@ func (f pictureFiles) Fetch(_ context.Context, _, key string, _ int64, dst io.Wr
 	return int64(n), err
 }
 
+// trialPosts are n posts with a picture each, every other one TikTok's.
+func trialPosts(n int) (posts []*core.Item, jobs []*core.MediaJob) {
+	at := time.Now().Add(-3 * time.Hour)
+	for i := range n {
+		platform, code := "facebook", "fb"
+		if i%2 == 1 {
+			platform, code = "tiktok", "tt"
+		}
+		post := fmt.Sprintf("%s:post:%d", code, 100000000000000+i)
+		posts = append(posts, &core.Item{ContentID: post, Platform: platform, Kind: core.KindPost, SourceID: code + ":page:1", ThreadID: post,
+			AuthorKey: []byte{1}, CreatedAt: at, ObservedAt: at, Text: fmt.Sprint("افتتاح جسر رقم ", i), Status: core.StatusVisible, Version: 1})
+		jobs = append(jobs, &core.MediaJob{MediaID: fmt.Sprintf("%s:media:%d", code, i), OwnerContentID: post, Platform: platform, SourceID: code + ":page:1",
+			Kind: "photo", Bucket: "b", Key: "k", DeleteAfter: time.Now().Add(72 * time.Hour), AckFormat: core.AckFB})
+	}
+	return posts, jobs
+}
+
 func TestModelsPictures(t *testing.T) {
 	var mu sync.Mutex
 	asked := map[string]int{}
@@ -368,20 +385,7 @@ func TestModelsPictures(t *testing.T) {
 		return `{"ocr":"خصم كبير جدا اليوم","desc":"x","people":3,"sent":"negative","conf":80,"topics":["other"],"flags":[]}`
 	}
 	st, ctx := p.Store, context.Background()
-	at := time.Now().Add(-3 * time.Hour)
-	var posts []*core.Item
-	var jobs []*core.MediaJob
-	for i := range 8 {
-		platform, code := "facebook", "fb"
-		if i%2 == 1 {
-			platform, code = "tiktok", "tt"
-		}
-		post := fmt.Sprintf("%s:post:%d", code, 100000000000000+i)
-		posts = append(posts, &core.Item{ContentID: post, Platform: platform, Kind: core.KindPost, SourceID: code + ":page:1", ThreadID: post,
-			AuthorKey: []byte{1}, CreatedAt: at, ObservedAt: at, Text: "افتتاح جسر", Status: core.StatusVisible, Version: 1})
-		jobs = append(jobs, &core.MediaJob{MediaID: fmt.Sprintf("%s:media:%d", code, i), OwnerContentID: post, Platform: platform, SourceID: code + ":page:1",
-			Kind: "photo", Bucket: "b", Key: "k", DeleteAfter: time.Now().Add(72 * time.Hour), AckFormat: core.AckFB})
-	}
+	posts, jobs := trialPosts(8)
 	// Never asked about: a video, an account's own picture, a file that is
 	// gone, a picture whose post isn't stored.
 	for name, edit := range map[string]func(*core.MediaJob){

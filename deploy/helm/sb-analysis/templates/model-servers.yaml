@@ -112,6 +112,10 @@ data:
 }}
 {{- if .cuda }}
 {{- $_ := set $env "GPU_MEMORY_SHARE" (toString $s.gpuMemoryShare) }}
+{{- /* vLLM reports its model, card and settings to its makers unless told not
+to. Only here: a new variable would restart the servers running on CPU. */}}
+{{- $_ := set $env "DO_NOT_TRACK" "1" }}
+{{- $_ := set $env "VLLM_NO_USAGE_STATS" "1" }}
 {{- end }}
 {{- range $k, $v := $s.env }}{{ $_ := set $env $k (toString $v) }}{{ end }}
 ---

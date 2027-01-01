@@ -95,6 +95,36 @@ modelServers:
     splitSeconds: 34
     storage: {size: 15Gi, storageClassName: ""}
     resources: {requests: {cpu: "4", memory: 6Gi}, limits: {cpu: "5", memory: 10Gi}}
+  # Two servers that share a graphics card, for the test days on a rented one
+  # (January 2027). Both off, and neither has run on a card yet: turn on
+  # speech-card first and textserver once that is Ready
+  # (docs/runbooks/analysis.md, "Two servers on one card").
+  speech-card:
+    enabled: false
+    device: cuda
+    gpuMemoryShare: 0.28 # of 20 GB; an estimate: the model alone is 4.3 GB
+    image: &vllm
+      repository: vllm/vllm-openai
+      digest: sha256:690e6f539ad5745f0637f6eb0aff180733778e80c3a15fbed66952b131456aa2 # v0.36.0
+    model: {id: CohereLabs/cohere-transcribe-2.0-vllm, revision: faabecdb2427a8a7d2ea1715927cb8cf8caf4f25} # Apache 2.0
+    files: ["*.json", "*.jinja", "*.safetensors"] # not the sample sounds
+    # Never --enable-log-requests, --enable-log-outputs or --log-error-stack:
+    # they can write what people said into the log.
+    args: ["--model=$(MODEL_PATH)", "--served-model-name=$(MODEL_ID)", "--gpu-memory-utilization=$(GPU_MEMORY_SHARE)"]
+    # Our sound is cut at 600 seconds, its own limit: a little more room, so
+    # that the padding of an MP3 doesn't get one refused.
+    env: {VLLM_MAX_AUDIO_DECODE_DURATION_S: "900"}
+    storage: {size: 15Gi, storageClassName: ""}
+  # The name of the provider in configs/default.yaml, which then points here.
+  textserver:
+    enabled: false
+    device: cuda
+    gpuMemoryShare: 0.66 # of 20 GB; an estimate: the model alone is 10.3 GB
+    image: *vllm
+    model: {id: google/gemma-4-12B-it-qat-w4a16-ct, revision: 1d2c2d7f2466070e69d6fb3fd5ce9a7d75f2f6ee} # Apache 2.0
+    args: ["--model=$(MODEL_PATH)", "--served-model-name=$(MODEL_ID)", "--gpu-memory-utilization=$(GPU_MEMORY_SHARE)",
+           "--max-model-len=32768", "--enable-prompt-tokens-details"]
+    storage: {size: 40Gi, storageClassName: ""}
 
 # Model servers on a graphics card go to the GPU server, by the platform's
 # label (the master, 22 December 2026). None run there yet.

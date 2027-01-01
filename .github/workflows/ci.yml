@@ -496,6 +496,10 @@ jobs:
           test "$(grep -c 'securebrand.io/role: gpu' /tmp/models.yaml)" = 2
           test "$(grep -c 'key: nvidia.com/gpu' /tmp/models.yaml)" = 2
           grep -q 'name: GPU_MEMORY_SHARE, value: "0.8"}' /tmp/models.yaml
+          # A server on a card reports nothing to its engine's makers; the ones
+          # on CPU get no new variable.
+          test "$(grep -c 'name: DO_NOT_TRACK, value: "1"}' /tmp/models.yaml)" = 2
+          test "$(grep -c 'name: VLLM_NO_USAGE_STATS, value: "1"}' /tmp/models.yaml)" = 2
           grep -q 'snapshots/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}' /tmp/models.yaml
           grep -q 'WHISPER_MODEL_FILES, value: "\*Q4_K_M.gguf,mmproj\*.gguf"}' /tmp/models.yaml
           grep -q 'base_url: http://sba-model-post-model:8000/v1' /tmp/models.yaml
@@ -506,6 +510,14 @@ jobs:
             speech.image.digest=latest speech.gpuShare=0.1 openai.enabled=true; do
             ! helm template sba $m --set "modelServers.$bad" > /dev/null 2>&1 || { echo "accepted: $bad"; exit 1; }
           done
+          # The two ready for a rented card: they fit on one together, and no log
+          # of theirs may hold a text.
+          helm template sba $c -f $c/values-production.yaml --set modelServers.speech-card.enabled=true,modelServers.textserver.enabled=true > /tmp/card.yaml
+          ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/card.yaml
+          test "$(grep -c 'nvidia.com/gpu: 1' /tmp/card.yaml)" = 2
+          test "$(grep -c 'securebrand.io/role: gpu' /tmp/card.yaml)" = 2
+          grep -q 'base_url: http://sba-model-textserver:8000/v1' /tmp/card.yaml
+          ! grep -qE 'enable-log-requests|enable-log-outputs|log-error-stack|VLLM_LOGGING_LEVEL|VLLM_DEBUG_LOG|trust-remote-code' /tmp/card.yaml || exit 1
           # The speech model (speechServer): Whisper until the one value names
           # another server; that server must be on, and Whisper stays up.
           grep -q 'stt_provider: whisper' /tmp/production.yaml

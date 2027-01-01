@@ -19,7 +19,8 @@ import (
 
 // ServerLoad measures how much a server of our own reads: requests as the
 // comments' route sends them, but about comments made up here (no text of
-// anybody goes along), so many at once. Nothing is stored.
+// anybody goes along), so many at once. Or requests as the pictures' route
+// sends them, about Pictures. Nothing is stored.
 type ServerLoad struct {
 	P               *Pipeline
 	Provider, Model string
@@ -29,13 +30,17 @@ type ServerLoad struct {
 	// analysis.answers.skip_empty is.
 	SkipEmpty bool
 	Seed      uint64
+	// Pictures: one a request, each used once, since a server knows a picture
+	// again; the levels take them one after another.
+	Pictures []TrialQuestion
+	used     int
 }
 
 // LoadLevel is what ServerLoad measured with so many requests at once.
 type LoadLevel struct {
 	AtOnce, Requests, Failed int
-	// Asked is the comments of the requests answered, Unread those of them
-	// without a readable answer.
+	// Asked is the comments (or pictures) of the requests answered, Unread
+	// those of them without a readable answer.
 	Asked, Unread int
 	Usage         provider.Usage
 	// PerSecond is the output tokens a second while every place was taken.
@@ -47,17 +52,17 @@ type LoadLevel struct {
 	Err error
 }
 
-// TokensPerComment is what an answer writes about a comment.
-func (l LoadLevel) TokensPerComment() float64 {
+// TokensEach is what an answer writes about a comment, or a picture.
+func (l LoadLevel) TokensEach() float64 {
 	if l.Asked == 0 {
 		return 0
 	}
 	return float64(l.Usage.OutputTokens) / float64(l.Asked)
 }
 
-// CommentsPerDay is what the server reads in a day at this pace.
-func (l LoadLevel) CommentsPerDay() float64 {
-	if t := l.TokensPerComment(); t > 0 {
+// PerDay is how many the server reads in a day at this pace.
+func (l LoadLevel) PerDay() float64 {
+	if t := l.TokensEach(); t > 0 {
 		return l.PerSecond / t * (24 * time.Hour).Seconds()
 	}
 	return 0
@@ -73,7 +78,7 @@ func (l *ServerLoad) Check() error {
 		return fmt.Errorf("the provider %q isn't set up", l.Provider)
 	case l.Model == "":
 		return errors.New("name the model the server runs")
-	case l.Comments < 1 || l.Comments > l.P.Cfg.Grouping.MaxItems:
+	case len(l.Pictures) == 0 && (l.Comments < 1 || l.Comments > l.P.Cfg.Grouping.MaxItems):
 		return fmt.Errorf("a request holds 1 to %d comments", l.P.Cfg.Grouping.MaxItems)
 	}
 	return nil
@@ -83,6 +88,55 @@ func (l *ServerLoad) Check() error {
 type answered struct {
 	start, end time.Time
 	tokens     int
+}
+
+// loadRequest is one request of the test: how many it asks about, and how many
+// of them an answer leaves without a reading.
+type loadRequest struct {
+	provider.Request
+	size   int
+	unread func(answer string) int
+}
+
+// comments are requests about made-up comments, the nth of a level.
+func (l *ServerLoad) comments(atOnce int) func(ctx context.Context, n int) (loadRequest, error) {
+	form := l.P.Form()
+	form.SkipEmpty = form.SkipEmpty || l.SkipEmpty
+	ask, tax, reg := newTextAsk(l.P.Taxonomy(), form), l.P.Taxonomy(), l.P.Entities()
+	rc := l.P.Cfg.Routes[core.RouteComment]
+	want := make([]int, l.Comments)
+	for i := range want {
+		want[i] = i
+	}
+	return func(_ context.Context, n int) (loadRequest, error) {
+		rnd := rand.New(rand.NewPCG(l.Seed, uint64(atOnce)<<32|uint64(n))) //nolint:gosec // made-up comments, not a secret
+		req := provider.Request{ID: uuid.NewString(), Model: l.Model, System: ask.system, Schema: ask.schema, SchemaName: "items",
+			User: prompt.TextThreads(madeUp(rnd, l.Comments, form.Threads)), MaxTokens: rc.MaxTokens, Effort: rc.Effort, Thinking: rc.Thinking}
+		return loadRequest{req, len(want), func(answer string) int {
+			_, unread, _, _ := prompt.ParseText(answer, want, tax, reg)
+			return len(unread)
+		}}, nil
+	}
+}
+
+// pictures are requests about the next pictures.
+func (l *ServerLoad) pictures(requests int) (func(ctx context.Context, n int) (loadRequest, error), error) {
+	from := l.used
+	if left := len(l.Pictures) - from; left < requests {
+		return nil, fmt.Errorf("%d pictures left for %d requests", left, requests)
+	}
+	l.used += requests
+	return func(ctx context.Context, n int) (loadRequest, error) {
+		q := l.Pictures[from+n]
+		req, err := q.Build(ctx, l.Model)
+		req.ID = uuid.NewString()
+		return loadRequest{req, 1, func(answer string) int {
+			if r, _ := q.Check(answer); len(r) == 0 {
+				return 1
+			}
+			return 0
+		}}, err
+	}, nil
 }
 
 // Level sends requests requests, atOnce of them at a time. It doesn't wait for
@@ -96,13 +150,14 @@ func (l *ServerLoad) Level(ctx context.Context, atOnce, requests int) (LoadLevel
 		return out, errors.New("at least one request, one at a time")
 	}
 	prov, _ := l.P.Providers.Get(l.Provider)
-	form := l.P.Form()
-	form.SkipEmpty = form.SkipEmpty || l.SkipEmpty
-	ask, tax, reg := newTextAsk(l.P.Taxonomy(), form), l.P.Taxonomy(), l.P.Entities()
-	rc := l.P.Cfg.Routes[core.RouteComment]
-	want := make([]int, l.Comments)
-	for i := range want {
-		want[i] = i
+	var build func(ctx context.Context, n int) (loadRequest, error)
+	if len(l.Pictures) == 0 {
+		build = l.comments(atOnce)
+	} else {
+		var err error
+		if build, err = l.pictures(requests); err != nil {
+			return out, err
+		}
 	}
 	var mu sync.Mutex
 	var times []answered
@@ -111,22 +166,23 @@ func (l *ServerLoad) Level(ctx context.Context, atOnce, requests int) (LoadLevel
 	for range atOnce {
 		wg.Go(func() {
 			for n := range next {
-				rnd := rand.New(rand.NewPCG(l.Seed, uint64(atOnce)<<32|uint64(n))) //nolint:gosec // made-up comments, not a secret
-				req := provider.Request{ID: uuid.NewString(), Model: l.Model, System: ask.system, Schema: ask.schema, SchemaName: "items",
-					User: prompt.TextThreads(madeUp(rnd, l.Comments, form.Threads)), MaxTokens: rc.MaxTokens, Effort: rc.Effort, Thinking: rc.Thinking}
+				req, err := build(ctx, n)
 				a := answered{start: time.Now()}
-				resp, err := prov.Complete(ctx, req)
+				var resp *provider.Response
+				if err == nil {
+					resp, err = prov.Complete(ctx, req.Request)
+				}
 				a.end = time.Now()
-				var unread []int
+				unread := 0
 				if err == nil {
 					a.tokens = resp.Usage.OutputTokens
-					_, unread, _, _ = prompt.ParseText(resp.Text, want, tax, reg)
+					unread = req.unread(resp.Text)
 				}
 				mu.Lock()
 				if err != nil {
 					out.Failed, out.Err = out.Failed+1, err
 				} else {
-					out.Asked, out.Unread = out.Asked+len(want), out.Unread+len(unread)
+					out.Asked, out.Unread = out.Asked+req.size, out.Unread+unread
 					out.Usage = out.Usage.Add(resp.Usage)
 				}
 				times = append(times, a)

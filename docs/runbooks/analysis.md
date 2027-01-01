@@ -967,7 +967,7 @@ It says how often each model won, and in words whether that decides it. With 30 
 
 ## Model servers of our own
 
-Built 22 December 2026 (the master's request), to test open models and later run them in place of paid ones. **None run by default, and no route uses one.** The template has never run on a real card yet. The first two entries are speech models ("Changing the speech model").
+Built 22 December 2026 (the master's request), to test open models and later run them in place of paid ones. **None run by default, and no route uses one.** The template has never run on a real card yet. The first two entries are speech models on CPU ("Changing the speech model"); two more wait for a card ([Two servers on one card](#two-servers-on-one-card)).
 
 One entry under `modelServers` in the chart's values is one server, with its own Deployment, volume and Service (`http://<release>-model-<name>:8000`). The engine is any public image with an HTTP health check: vLLM on a graphics card, llama.cpp on CPU.
 
@@ -1053,6 +1053,57 @@ archiveReport.args: ["--model", "<the served name>", "--skip-empty", "--need", "
 - **`--need`** is the comments a day it must read (454,000 on 1 January). `its time` is the share of the day they take: over about 70 % leaves nothing for a busy evening.
 - **Read it like this:** take the number at once after which tokens a second hardly grow, and put it in `concurrent`. More than 1 in 100 unreadable: not good enough, whatever the speed.
 - **Run it with and without `--skip-empty`** to see what short answers save with this model.
+
+**The same for pictures and videos.** `--pictures` sends our own stored pictures of the last three days (`--days`), one a request, as the image route does:
+
+```yaml
+archiveReport.run: "load-pictures-1"
+archiveReport.report: server-load
+archiveReport.activeDeadlineSeconds: 7200
+archiveReport.args: ["--model", "<the served name>", "--pictures", "--need", "43000"]
+```
+
+- **The pictures go to our own server alone,** since the test refuses any other. Nothing is kept and nothing is paid.
+- **Each is asked about once,** because vLLM keeps what it has read of a picture. The usual 4, 8, 16 and 32 at once with three rounds need 181 pictures whose files are still there; the test says so if there are fewer.
+- **`--need`** is the pictures a day (about 43,000 on 1 January). A video's request has up to 8 frames and isn't measured here: count on more reading for each.
+
+**How good the model is with pictures,** beside today's model ([Other models beside today's](#other-models-beside-todays)):
+
+```yaml
+archiveReport.run: "pictures-own-1"
+archiveReport.report: models
+archiveReport.activeDeadlineSeconds: 10800
+archiveReport.args: ["--run", "pictures-own-1", "--pictures", "300", "--provider", "textserver", "--models", "<the served name>"]
+```
+
+- **A new `--run`:** an earlier run's files are mostly deleted by the next day. Only today's model is paid, in real time and twice for each picture; the Job prints the most it can cost before it asks.
+- **Our own server's model needs no price** and costs nothing, also when `analysis.pricing` has one for the same name at DeepInfra. It is told not to think, as a route does; `@low` and the like let it think.
+- **Small writing:** Gemma 4 sees a picture as at most 280 tokens unless it is told otherwise. vLLM's `--mm-processor-kwargs '{"max_soft_tokens": 560}'` (or 1120) shows it more, and takes longer. Try the trial with both before judging how it reads writing.
+
+### Two servers on one card
+
+Built 2 January 2027 for the test days on a rented card (the owner: "i need to move to the gpu server"). **Both are off in `values-production.yaml`, and neither has run on a card yet.** They share one card of 20 GB or more: `speech-card` (Cohere Transcribe 2.0, the large one) and `textserver` (Gemma 4 12B in Google's own 4-bit files, for texts and pictures). Both use vLLM v0.36.0 from Docker Hub, and both models are Apache 2.0 and public.
+
+Turn on one after the other, because each measures the card's free memory while it starts:
+
+```yaml
+modelServers.speech-card.enabled: "true"
+```
+
+Once that one is Ready:
+
+```yaml
+modelServers.textserver.enabled: "true"
+```
+
+- **Each of these changes restarts the workers,** because a server becomes a provider in their config file. Nothing is sent to either until a test or a route names it.
+- **The first start takes a while:** about 10 GB for the image, then 4.3 GB and 10.3 GB for the models.
+- **Then, in this order:** the load test with `--model google/gemma-4-12B-it-qat-w4a16-ct`, the one with `--pictures`, and the 300 pictures (all in [Comments on a server of our own](#comments-on-a-server-of-our-own)); for speech, `speechCompare: speech-card` ([The check before the switch](#the-check-before-the-switch), with its name in place of `cohere`).
+- **The parts of the card's memory (0.28 and 0.66) are estimates.** If a server says it has no room for its cache, the model and its part don't fit: on a card with more memory, lower the parts only if something else shares it.
+- **After a restart of the whole machine both start at once.** One of them may then stop for lack of free memory; Kubernetes starts it again.
+- **No texts in the log:** vLLM writes one line a request, with address, path and status. It writes texts only if told to (`--enable-log-requests` with the log level DEBUG, `--enable-log-outputs`, `VLLM_DEBUG_LOG_API_SERVER_RESPONSE`), and an error's details with `--log-error-stack`. Never set these. This comes from reading v0.36.0: look at the log after the first test request.
+- **Nothing is reported to vLLM's makers:** by default it sends them the model, the card and its settings. The chart turns that off for every server on a card (`DO_NOT_TRACK`, `VLLM_NO_USAGE_STATS`).
+- **Another model in its place:** one at a time, by `modelServers.textserver.model` (`id` and `revision`, the commit). It downloads beside the old one, so `storage.size` must hold both.
 
 **Check first on a real card:** the pod becomes Ready; `nvidia-smi` shows the memory each server really takes next to its share; and a server restarted while the others run still finds its share free.
 
