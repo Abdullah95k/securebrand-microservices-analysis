@@ -1,13 +1,13 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 1 January 2027, 16:15 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 1 January 2027, 17:40 (Iraq time).*
 
 ## Where it stands
 
 | Area | State |
 |---|---|
 | Code | Built and tested: unit and integration tests with race detection against real Postgres, Redpanda and Valkey. In `main` of the public repository `Abdullah95k/securebrand-microservices-analysis`. **A repository of its own since 6 Nov** (REQ-011 fix 1, `b080a72`): fbs's code is removed, and fbs's module is a dependency for the fb protos only. |
-| Running | **Running on the dedicated server** at `af9e2c9` since about 13:50 on 1 Jan (the platform). Collection has run again since 23 Dec, 04:13. AI budget $60 a day in all since 30 Dec, vectors included. Our PostgreSQL there is new; November's data is in the platform's ClickHouse. It hadn't run since 17 Dec. Before that, on DigitalOcean: **started in production (7 Nov, 06:39 Iraq time)** at `5df7e33`: the migrate hook passed and svc-analysis synced. It read `[content, fb]` (`[content, fb-media]` since 11 Nov, 21:45 Iraq time), with a $10 daily hard stop and Claude Haiku. Running at `fdf8e73` since 10:47 Iraq time, 7 Nov (less database use while idle). The whisper server is up: the model download finished and it is Ready. PostgreSQL now allows 200 connections (was 50), since 14:32 Iraq time. No new runs on the shared server (owner's D-026). |
+| Running | **Running on the dedicated server** at `4854a28` since 16:21 on 1 Jan (the platform). Collection has run again since 23 Dec, 04:13. AI budget $45 a day in all since 15:05 on 1 Jan, vectors included. Our PostgreSQL there is new; November's data is in the platform's ClickHouse. It hadn't run since 17 Dec. Before that, on DigitalOcean: **started in production (7 Nov, 06:39 Iraq time)** at `5df7e33`: the migrate hook passed and svc-analysis synced. It read `[content, fb]` (`[content, fb-media]` since 11 Nov, 21:45 Iraq time), with a $10 daily hard stop and Claude Haiku. Running at `fdf8e73` since 10:47 Iraq time, 7 Nov (less database use while idle). The whisper server is up: the model download finished and it is Ready. PostgreSQL now allows 200 connections (was 50), since 14:32 Iraq time. No new runs on the shared server (owner's D-026). |
 | Pilot server | **No new runs there** (owner's D-026, 6 Nov). The Compose deployment next to the fbs pilot (`deploy/analysis/compose.yml`) stays in the repository; it was never started. |
 | Quality | **Not measured, and on hold.** The owner (7 Nov): "just Haiku for now", so the one-off check with Opus labels (about $3–5) doesn't run. Haiku can still be measured at no AI cost if a person labels the sample (`docs/analysis/evaluation.md`, section 2). |
 | Contract | **Contract v1.2.0** (owner, 7 Nov; REQ-022 done on v1.0.0, `fe0dc52`). sb-analysis reads the contract's `content.post.v1`, `content.comment.v1`, `content.media.ready.v1` and `content.media.deleted.v1`, and publishes the contract's `analysis.*` and `content.media.processed.v1` (as `sb-analysis`). In CI, every kind it produces passes the contract's own conformance checks (production mode). It also reads fbs's `fb.*`, whose results stay in Postgres. Record: [`analysis-contract-adoption.md`](master/analysis-contract-adoption.md). |
@@ -1760,3 +1760,8 @@
   - **Names by our own list alone:** how many of today's names code finds, by clear and by ambiguous spellings, what it finds besides, what the list doesn't have, and how often the mood toward a name is simply the text's.
   - Paid: at most $1 a run, inside the $15 for all trials. Counts only.
   - **Next:** the small own model for the mood of comments, trained at its server's start from public comments that people marked, as one more reader beside a person's marks.
+- **1 Jan, 17:28 Iraq time: the first trial of a method for each task is merged** (#252, `b385e17`), off. The platform runs it once the owner says yes (at most $1).
+- **1 Jan, 17:40 Iraq time: no file is lost while the object storage is down** (built and tested; [runbook](runbooks/analysis.md#the-object-storage-is-down)). The platform plans to switch its storage off for 20 to 30 minutes and asked what happens here. Each file would have used its five tries in about 15 minutes and been given up, and commenters' pictures would have been acknowledged without their faces.
+  - **Now** files and pictures wait with every try they had while the storage answers for none, and go on by themselves. One broken file still loses its tries.
+  - A media worker that starts meanwhile waits for the storage instead of running without faces.
+  - **Until this version is live:** the media workers are switched off for the stop (`components.analysis-media.replicas: "0"`; told the platform at 17:33).
