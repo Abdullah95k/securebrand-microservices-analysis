@@ -44,6 +44,10 @@ type Store struct {
 	// picture is marked (media_jobs.page), so the workers can take it before
 	// all commenters' pictures.
 	PagesFirst bool
+	// ChosenPictures are the platforms whose pictures on comments are read
+	// only once their comment is chosen for reading (analysis.media.
+	// chosen_comments); storing such a comment wakes its pictures.
+	ChosenPictures []string
 	// CommentShare is analysis.comments.sample_share: the share of new
 	// comments stored and analysed (0 = all).
 	CommentShare float64

@@ -1126,6 +1126,22 @@ type BudgetSpread struct {
 	UrgentShare float64 `koanf:"urgent_share"`
 }
 
+// ChosenComments configures which pictures on comments are read (the owner's
+// D-217): only those of a comment chosen for reading, one of its post's top
+// comments or of the sample, say, which is a comment stored here. Any other is
+// acknowledged SKIPPED with reason "policy:comment_not_chosen", so its
+// collector deletes the file.
+type ChosenComments struct {
+	Enabled bool `koanf:"enabled"`
+	// Platforms it holds for.
+	Platforms []string `koanf:"platforms"`
+	// Wait: how long after it arrived a picture waits for its comment to be
+	// chosen: it may be announced before its comment, and a comment can climb
+	// into the top ones later, when a skipped picture's file is gone. 0 = no
+	// wait.
+	Wait time.Duration `koanf:"wait"`
+}
+
 // AnalysisMedia configures image and video analysis.
 type AnalysisMedia struct {
 	Enabled bool `koanf:"enabled"`
@@ -1151,6 +1167,9 @@ type AnalysisMedia struct {
 	// is skipped: a followed account's own picture can be announced before
 	// its first post is stored. 0 = no wait.
 	MonitoredWait time.Duration `koanf:"monitored_wait"`
+	// ChosenComments: pictures on comments go to the AI only with a comment
+	// chosen for reading.
+	ChosenComments ChosenComments `koanf:"chosen_comments"`
 	// ThumbnailMaxSide caps a thumbnail's longer side (0 = image_max_side):
 	// a video's thumbnail needs less detail than a post's photo.
 	ThumbnailMaxSide int `koanf:"thumbnail_max_side"`
@@ -1570,6 +1589,11 @@ func (a *Analysis) Validate() error {
 	}
 	if a.Media.MonitoredWait < 0 {
 		errs = append(errs, errors.New("analysis.media.monitored_wait must be >= 0"))
+	}
+	if c := a.Media.ChosenComments; c.Wait < 0 {
+		errs = append(errs, errors.New("analysis.media.chosen_comments.wait must be >= 0"))
+	} else if c.Enabled && len(c.Platforms) == 0 {
+		errs = append(errs, errors.New("analysis.media.chosen_comments.platforms must name a platform when it is enabled"))
 	}
 	if a.Comments.AlwaysTop > 0 && a.Comments.RankEvery <= 0 {
 		errs = append(errs, errors.New("analysis.comments.rank_every must be > 0 when always_top is set"))

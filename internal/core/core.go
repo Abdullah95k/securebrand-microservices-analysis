@@ -259,6 +259,9 @@ type MediaJob struct {
 	// BatchOff: a batch gave no usable answer for this picture, so it goes
 	// alone, in real time (set when claimed).
 	BatchOff bool
+	// NotChosen: acknowledged without being read, as its comment wasn't
+	// chosen for reading; the comment has been chosen since (set when claimed).
+	NotChosen bool
 }
 
 // Media acknowledgement formats.
