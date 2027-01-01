@@ -6,6 +6,10 @@
 #   names: common names x/text doesn't give;
 #   nationality: nationality words, treated like flags (they count only when
 #     no other stated signal disagrees);
+#   cities: large cities abroad where many Iraqis live, and some that Iraqis
+#     often name. They stand for their country, and count after a cue or alone
+#     in a part of the bio ("Iraqi | Berlin"). A + before one: no person has
+#     checked it yet, as in places.yaml;
 #   cue: names that are also common words or personal names, or that are
 #     named in solidarity or politics; they count only after a cue (من, في,
 #     an attached ب, 📍, "from", "in", ...) or in an address. In a bio, any
@@ -20,45 +24,86 @@ countries:
   IQ: {names: [عراق, iraq, irak, عێراق], nationality: [عراقي, عراقيه, عراقية, iraqi, عێراقی]}
   SA: {names: [السعودية, السعوديه, saudi, saudi arabia, ksa], nationality: [سعودي, سعودية, saudi]}
   KW: {names: [الكويت, kuwait], nationality: [كويتي, كويتية, kuwaiti]}
-  AE: {names: [الامارات, الإمارات, emirates, uae, دبي, dubai, ابوظبي, ابو ظبي, abu dhabi], nationality: [اماراتي, اماراتية, emirati]}
+  AE: {names: [الامارات, الإمارات, emirates, uae], nationality: [اماراتي, اماراتية, emirati],
+    cities: [دبي, dubai, ابوظبي, ابو ظبي, abu dhabi, +الشارقة, +sharjah]}
   QA: {names: [قطر, qatar], nationality: [قطري, قطرية, qatari]}
   BH: {names: [البحرين, bahrain], nationality: [بحريني, بحرينية, bahraini]}
   OM: {names: [oman, sultanate of oman, سلطنة عمان], nationality: [omani]}
   YE: {names: [اليمن, yemen], nationality: [يمني, يمنية, yemeni]}
-  SY: {names: [سوريا, سورية, syria], nationality: [سوري, syrian]}
-  LB: {names: [لبنان, lebanon], nationality: [لبناني, لبنانية, lebanese]}
-  JO: {names: [الاردن, الأردن, jordan], nationality: [اردني, أردني, اردنية, jordanian]}
+  SY: {names: [سوريا, سورية, syria], nationality: [سوري, syrian],
+    cities: [+damascus, +دمشق, +aleppo, +حلب]}
+  LB: {names: [لبنان, lebanon], nationality: [لبناني, لبنانية, lebanese],
+    cities: [+beirut, +بيروت]}
+  JO: {names: [الاردن, الأردن, jordan], nationality: [اردني, أردني, اردنية, jordanian],
+    cities: [+amman, +irbid, +اربد, +إربد]}
   PS: {names: [فلسطين, palestine], nationality: [فلسطيني, فلسطينية, palestinian]}
-  EG: {names: [مصر, egypt], nationality: [مصري, مصرية, egyptian]}
+  EG: {names: [مصر, egypt], nationality: [مصري, مصرية, egyptian],
+    cities: [+cairo, +القاهرة]}
   LY: {names: [ليبيا, libya], nationality: [ليبي, ليبية, libyan]}
   TN: {names: [تونس, tunisia], nationality: [تونسي, تونسية, tunisian]}
   DZ: {names: [الجزائر, algeria], nationality: [جزائري, جزائرية, algerian]}
   MA: {names: [المغرب, morocco], nationality: [مغربي, مغربية, moroccan]}
   SD: {names: [السودان, sudan], nationality: [سوداني, سودانية, sudanese]}
-  TR: {names: [تركيا, turkey, türkiye, turkiye, istanbul, اسطنبول, إسطنبول], nationality: [تركي, turkish]}
-  IR: {names: [ايران, إيران, iran], nationality: [ايراني, إيراني, iranian]}
-  US: {names: [امريكا, أمريكا, america, usa, united states of america], nationality: [امريكي, أمريكي, american]}
-  GB: {names: [بريطانيا, انكلترا, انجلترا, england, britain, great britain, uk, scotland, wales, london, لندن], nationality: [بريطاني, british]}
-  DE: {names: [المانيا, ألمانيا, germany, deutschland], nationality: [الماني, ألماني, german]}
-  SE: {names: [السويد, sweden, sverige], nationality: [سويدي, swedish]}
-  NL: {names: [هولندا, netherlands, holland], nationality: [هولندي, dutch]}
-  FI: {names: [فنلندا, finland], nationality: [finnish]}
-  DK: {names: [الدنمارك, denmark], nationality: [danish]}
-  NO: {names: [النرويج, norway], nationality: [norwegian]}
-  AT: {names: [النمسا, austria], nationality: [austrian]}
-  CA: {names: [كندا, canada], nationality: [كندي, canadian]}
-  AU: {names: [استراليا, أستراليا, australia], nationality: [استرالي, australian]}
+  TR: {names: [تركيا, turkey, türkiye, turkiye], nationality: [تركي, turkish],
+    cities: [istanbul, اسطنبول, إسطنبول, +ankara, +أنقرة, +انقرة, +antalya, +gaziantep, +غازي عنتاب, +mersin, +samsun, +سامسون, +eskisehir, +eskişehir, +izmir, +konya, +bursa]}
+  IR: {names: [ايران, إيران, iran], nationality: [ايراني, إيراني, iranian],
+    cities: [+tehran, +طهران, +mashhad, +مشهد, +ahvaz, +ahwaz, +الاهواز, +الأهواز]}
+  US: {names: [امريكا, أمريكا, america, usa, united states of america], nationality: [امريكي, أمريكي, american],
+    cities: [+detroit, +ديترويت, +dearborn, +michigan, +ميشيغان, +ميشغان, +chicago, +شيكاغو, +san diego, +el cajon, +california, +كاليفورنيا, +texas, +تكساس,
+      +houston, +dallas, +phoenix, +nashville, +new york, +نيويورك, +florida, +virginia, +los angeles]}
+  GB: {names: [بريطانيا, انكلترا, انجلترا, england, britain, great britain, uk, scotland, wales], nationality: [بريطاني, british],
+    cities: [london, لندن, +birmingham, +برمنغهام, +manchester, +مانشستر, +leeds, +sheffield, +glasgow, +cardiff, +liverpool, +nottingham, +leicester]}
+  DE: {names: [المانيا, ألمانيا, germany, deutschland], nationality: [الماني, ألماني, german],
+    cities: [+berlin, +برلين, +hamburg, +هامبورغ, +munich, +münchen, +muenchen, +ميونخ, +cologne, +köln, +koeln, +كولن, +frankfurt, +فرانكفورت, +stuttgart, +شتوتغارت,
+      +düsseldorf, +dusseldorf, +duesseldorf, +دوسلدورف, +dortmund, +essen, +duisburg, +bochum, +hannover, +hanover, +هانوفر, +leipzig, +لايبزغ, +dresden, +bremen, +بريمن,
+      +nuremberg, +nürnberg, +nuernberg, +mannheim, +karlsruhe, +augsburg, +bielefeld, +kassel, +bonn, +wuppertal, +freiburg, +osnabrück, +braunschweig, +magdeburg]}
+  SE: {names: [السويد, sweden, sverige], nationality: [سويدي, swedish],
+    cities: [+stockholm, +ستوكهولم, +gothenburg, +göteborg, +goteborg, +غوتنبرغ, +يوتوبوري, +malmö, +malmo, +مالمو, +södertälje, +sodertalje, +uppsala, +linköping, +linkoping,
+      +norrköping, +norrkoping, +örebro, +orebro, +västerås, +vasteras, +jönköping, +jonkoping, +helsingborg]}
+  NL: {names: [هولندا, netherlands, holland], nationality: [هولندي, dutch],
+    cities: [+amsterdam, +امستردام, +أمستردام, +rotterdam, +روتردام, +den haag, +the hague, +لاهاي, +utrecht, +eindhoven, +groningen, +arnhem]}
+  FI: {names: [فنلندا, finland], nationality: [finnish],
+    cities: [+helsinki, +هلسنكي, +tampere, +turku, +espoo, +vantaa]}
+  DK: {names: [الدنمارك, denmark], nationality: [danish],
+    cities: [+copenhagen, +københavn, +kobenhavn, +كوبنهاغن, +aarhus, +odense, +aalborg]}
+  NO: {names: [النرويج, norway], nationality: [norwegian],
+    cities: [+oslo, +أوسلو, +اوسلو, +bergen, +trondheim, +stavanger]}
+  AT: {names: [النمسا, austria], nationality: [austrian],
+    cities: [+vienna, +wien, +فيينا, +graz, +linz, +salzburg, +innsbruck]}
+  CA: {names: [كندا, canada], nationality: [كندي, canadian],
+    cities: [+toronto, +تورنتو, +montreal, +مونتريال, +ottawa, +calgary, +edmonton, +mississauga, +vancouver, +winnipeg]}
+  AU: {names: [استراليا, أستراليا, australia], nationality: [استرالي, australian],
+    cities: [+sydney, +سيدني, +سدني, +melbourne, +ملبورن, +brisbane, +perth, +adelaide]}
+  BE: {names: [belgium, بلجيكا],
+    cities: [+brussels, +bruxelles, +brussel, +بروكسل, +antwerp, +antwerpen, +liège, +ghent]}
+  CH: {names: [switzerland, سويسرا],
+    cities: [+zurich, +zürich, +زيورخ, +geneva, +جنيف, +basel, +lausanne]}
+  FR: {names: [france, فرنسا],
+    cities: [+paris, +باريس, +marseille, +lyon, +lille, +strasbourg, +nantes, +toulouse]}
 
 cue: [jordan, turkey, turkish, تركي, مصر, قطر, المغرب, مالي, بنين, german, swedish, dutch, danish, finnish, chad, georgia, china, niger, mali,
   togo, guinea, jersey, جيرسي, بليز, american, british, chile, india, dominica,
   # Named in solidarity or politics far more often than as a home.
-  فلسطين, palestine, امريكا, أمريكا, اسرائيل, إسرائيل, israel]
+  فلسطين, palestine, امريكا, أمريكا, اسرائيل, إسرائيل, israel,
+  # Cities that are also people's names, words, or football clubs.
+  manchester, مانشستر, liverpool, leeds, leicester, essen, dortmund, كولن, bremen, bergen, sydney, سيدني, perth, paris, باريس, lyon, marseille, lille,
+  phoenix, dallas, houston, virginia, florida, bursa, konya, samsun, سامسون, حلب, مشهد, linz, basel]
 
 never: [عمان, عماني, عمانية]
 
 not_countries: [AC, AN, CP, CQ, CS, DG, EA, EZ, FQ, IC, NT, PC, SU, TA, UN, XA, XB, YU, ZZ]
 
-generic_domains: [tv, io, co, me, ly, fm, ai, gg, to, cc, ws, la, sh, ac, vc, gl, so, am, im, nu, ms, cd, mu, tk, ml, ga, cf, gq, bz, sx, st, gd, lc, eu, su, cx]
+generic_domains: [tv, io, co, me, ly, fm, ai, gg, to, cc, ws, la, sh, ac, vc, gl, so, am, im, nu, ms, cd, mu, tk, ml, ga, cf, gq, bz, sx, st, gd, lc, eu, su, cx, pw, gy, vg, gs, tc, ag, sc]
 
-link_services: [linktr.ee, bit.ly, t.co, t.me, wa.me, youtu.be, goo.gl, fb.me, instagr.am, shorturl.at, cutt.ly, bio.link, linkin.bio,
-  taplink.cc, msha.ke, campsite.bio, solo.to, beacons.ai, lnk.to, linkr.ee, snipfeed.co, tap.bio, direct.me, hoo.be, flow.page]
+# Link services, app shops and big shops of many countries: their country
+# ending says nothing. Names of one or two letters (rb.gy, t.co) say nothing
+# anyway, except under .iq.
+link_services: [linktr.ee, tr.ee, bit.ly, bit.do, t.co, t.me, telegra.ph, wa.me, wa.link, m.me, youtu.be, goo.gl, forms.gle, g.page, fb.me, ig.me, instagr.am,
+  shorturl.at, tinyurl.com, tiny.cc, cutt.ly, cutt.us, rebrand.ly, short.gy, short.io, shrtco.de, is.gd, v.gd, soo.gd, adf.ly, ouo.io, clck.ru, goo.su, urlz.fr, n9.cl,
+  s.id, kutt.it, han.gl, 2u.pw, gg.gg, u.to, t.ly, ow.ly, buff.ly, hubs.ly, hubs.la, spr.ly, dlvr.it, trib.al, ift.tt, lnkd.in, pin.it, redd.it, flip.it, wp.me,
+  tmblr.co, vk.cc, smarturl.it, chng.it, gofund.me, apple.co, spoti.fi, deezer.page.link, sptfy.com, fanlink.to, fanlink.tv, ffm.to, ffm.bio, orcd.co, found.ee,
+  sten.to, lnk.to, song.link, qrco.de, qr1.be, me-qr.com, scan.page, amzn.to, amzn.eu, amzn.in, amzn.asia, shope.ee,
+  amazon.ae, amazon.sa, amazon.eg, amazon.de, amazon.fr, amazon.it, amazon.es, amazon.in, amazon.ca, amazon.co.uk, amazon.com.tr, ebay.de, ebay.co.uk,
+  bio.link, linkin.bio, lnk.bio, tap.bio, bio.site, taplink.cc, taplink.at, taplink.ws, tap.link, msha.ke, campsite.bio, solo.to, beacons.ai, beacons.page, linkr.ee, linkr.bio,
+  snipfeed.co, direct.me, hoo.be, flow.page, heylink.me, biolinky.co, allmylinks.com, znap.link, carrd.co, contactin.bio, linkpop.com, zaap.bio, bento.me, mssg.me,
+  onelink.to, onelink.me, app.link, page.link]

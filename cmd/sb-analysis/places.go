@@ -25,7 +25,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/places"
 )
 
-const placesUsage = `usage: sb-analysis places sheet [--cards 200] [--few 8] [--seed 1] [--rows-per-hour 200000000] > places.html
+const placesUsage = `usage: sb-analysis places sheet [--cards 200] [--few 8] [--signs handle,flag] [--seed 1] [--rows-per-hour 200000000] > places.html
        sb-analysis places score "places-1 handle=1243:17+1+2 bio=5210:24+0+1"`
 
 // placesBar: of a sign's places, so many of 100 must be right.
@@ -46,6 +46,7 @@ func placesCmd(args []string) error {
 	fs := flag.NewFlagSet("places sheet", flag.ExitOnError)
 	cards := fs.Int("cards", 200, "accounts on the page")
 	few := fs.Int("few", 8, "of each sign at least so many, where there are")
+	signs := fs.String("signs", "", "only accounts placed by these signs, with a comma between them")
 	seed := fs.Uint64("seed", 1, "another seed draws other accounts")
 	rows := fs.Uint64("rows-per-hour", places.RowsPerHour, "the most rows read in an hour; it waits when they are used up")
 	if err := fs.Parse(args[1:]); err != nil {
@@ -53,6 +54,10 @@ func placesCmd(args []string) error {
 	}
 	if *cards < 2 || *cards > 500 || *few < 0 || *rows < 1_000_000 || fs.NArg() > 0 {
 		return errors.New("places sheet: --cards 2 to 500, --few 0 or more, --rows-per-hour at least 1000000\n" + placesUsage)
+	}
+	only, err := placesSigns(*signs)
+	if err != nil {
+		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -70,16 +75,39 @@ func placesCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	return placesSheet(ctx, db, lists, places.NewSample(lists, *seed, *cards), *cards, *few, *rows, os.Stdout, os.Stderr)
+	return placesSheet(ctx, db, lists, places.NewSample(lists, *seed, *cards), *cards, *few, only, *rows, os.Stdout, os.Stderr)
+}
+
+// placesSigns reads the signs to draw from; none means all.
+func placesSigns(list string) ([]location.Sign, error) {
+	var out []location.Sign
+	for _, s := range strings.FieldsFunc(list, func(r rune) bool { return r == ',' || r == ' ' }) {
+		if !knownSign(location.Sign(s)) {
+			return nil, fmt.Errorf("places sheet: %.20q isn't a sign", s)
+		}
+		if !slices.Contains(out, location.Sign(s)) {
+			out = append(out, location.Sign(s))
+		}
+	}
+	return out, nil
+}
+
+func knownSign(sign location.Sign) bool {
+	for _, x := range location.Signs {
+		if x.Sign == sign {
+			return true
+		}
+	}
+	return false
 }
 
 // placesSheet draws the accounts and writes the page to w, and counts to log.
-func placesSheet(ctx context.Context, db places.Archive, lists *location.Lists, s *places.Sample, cards, few int, rows uint64, w, log io.Writer) error {
+func placesSheet(ctx context.Context, db places.Archive, lists *location.Lists, s *places.Sample, cards, few int, only []location.Sign, rows uint64, w, log io.Writer) error {
 	unreadable, err := places.Walk(ctx, db, rows, s.Add)
 	if err != nil {
 		return err
 	}
-	drawn := s.Draw(cards, few)
+	drawn := s.Draw(cards, few, only...)
 	if len(drawn) == 0 {
 		return errors.New("places sheet: no account with a place: no page made")
 	}
@@ -88,6 +116,16 @@ func placesSheet(ctx context.Context, db places.Archive, lists *location.Lists, 
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d accounts with a whole record, %d of them with a place; %d records couldn't be read.\n", s.Accounts, s.Known, unreadable)
+	n, often := 0, []string{}
+	for name, c := range s.Unread {
+		n += c
+		if c >= 5 { // a country, not something an account wrote
+			often = append(often, fmt.Sprintf("%.40q %d", name, c))
+		}
+	}
+	slices.Sort(often)
+	fmt.Fprintf(&b, "%d accounts have a country from their platform; our list doesn't know %d of them%s.\n", s.Named, n,
+		map[bool]string{true: ": " + strings.Join(often[:min(20, len(often))], ", ")}[len(often) > 0])
 	on := map[location.Sign]int{}
 	for _, c := range drawn {
 		on[c.Sign]++
@@ -189,13 +227,7 @@ func parsePlacesMarks(line string) (map[location.Sign]placesMarks, error) {
 		found, rest, ok2 := strings.Cut(rest, ":")
 		f := append([]string{found}, strings.Split(rest, "+")...)
 		sign := location.Sign(name)
-		known := slices.ContainsFunc(location.Signs, func(s struct {
-			Sign  location.Sign
-			Means string
-		}) bool {
-			return s.Sign == sign
-		})
-		if _, twice := out[sign]; !ok1 || !ok2 || !known || twice || len(f) != 4 {
+		if _, twice := out[sign]; !ok1 || !ok2 || !knownSign(sign) || twice || len(f) != 4 {
 			return nil, bad
 		}
 		var n [4]int

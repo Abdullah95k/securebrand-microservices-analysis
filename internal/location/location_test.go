@@ -150,8 +150,9 @@ func TestBio(t *testing.T) {
 		// Branches and addresses are cues; a business beside some cities' names.
 		{"فرع المنصور", []string{"IQ/IQ-BG/Baghdad"}},
 		{"العنوان: اليرموك", []string{"IQ/IQ-BG/Baghdad"}},
-		{"عنوان الدورة", []string{}}, // a course's title
-		{"جامعة الكوفة", []string{"IQ/IQ-NA/Kufa"}},
+		{"عنوان الدورة", []string{}},           // a course's title
+		{"جامعة الكوفة", []string{"IQ/IQ-NA"}}, // a campus may lie outside its town
+		{"طالب في جامعة بغداد", []string{"IQ/IQ-BG"}},
 		{"مطعم النجف", []string{"IQ/IQ-NA/Najaf"}},
 		{"Kut News", []string{"IQ/IQ-WA/Kut"}},
 		{"شركة الزبير", []string{}},
@@ -165,6 +166,37 @@ func TestBio(t *testing.T) {
 		{"احمد بامرني", []string{}},
 		{"جسر ديالى", []string{"IQ/IQ-BG/Baghdad"}},
 		{"مدينة الصويرة", []string{"IQ/IQ-WA/Suwaira"}},
+		// Towns of their own, beside their governorate's first city too.
+		{"سبع البور", []string{"IQ/IQ-BG/Saba al-Bour"}},
+		{"ناحية النهروان", []string{"IQ/IQ-BG/Nahrawan"}},
+		{"كربلاء - الهندية", []string{"IQ/IQ-KA", "IQ/IQ-KA/Hindiya"}},
+		{"البصرة / الزبير", []string{"IQ/IQ-BA", "IQ/IQ-BA/Zubair"}},
+		{"البصرة، قضاء الزبير", []string{"IQ/IQ-BA", "IQ/IQ-BA/Zubair"}},
+		{"القرنة، البصرة", []string{"IQ/IQ-BA", "IQ/IQ-BA/Qurna"}},
+		{"بغداد المنصور", []string{"IQ/IQ-BG/Baghdad"}},
+		{"البصرة الحلة", []string{"IQ/IQ-BA/Basra"}},
+		{"الهندية", []string{}},
+		{"عرصات الهندية", []string{"IQ/IQ-BG/Baghdad"}},
+		// A pin after a name, and one for the next line.
+		{"Zubair 🇮🇶📍\nKufa", []string{"IQ/IQ-BA/Zubair", "~IQ"}},
+		{"🌹📍\nZubair", []string{"IQ/IQ-BA/Zubair"}},
+		// A nationality word may describe a thing.
+		{"اكلات عراقية", []string{}},
+		{"وصفات من المطبخ العراقي", []string{}},
+		{"للأمثال الشعبية العراقية", []string{}},
+		{"Iraqi street food", []string{}},
+		{"ملابس تركية", []string{}},
+		{"Iraqi girl, food lover", []string{"~IQ"}},
+		{"شاعر عراقي", []string{"~IQ"}},
+		{"مطعم عراقي", []string{"~IQ"}},
+		// Addresses and other accounts' names aren't the account's place.
+		{"https://example.com/news/baghdad", []string{}},
+		{"اخبار example.iq/النجف", []string{}},
+		{"radio: example.net/najaf-radio", []string{}},
+		{"info@basra-example.com", []string{}},
+		{"my shop @erbil.shop", []string{}},
+		{"Baghdad.Iraq", []string{"IQ/IQ-BG/Baghdad", "~IQ"}},
+		{"بغداد https://example.com/mosul", []string{"IQ/IQ-BG/Baghdad"}},
 		{"", []string{}},
 	}
 	for _, c := range cases {
@@ -187,6 +219,13 @@ func TestName(t *testing.T) {
 		{"فلسطين حرة", []string{}},
 		{"مطعم بغداد", []string{"IQ/IQ-BG/Baghdad"}},
 		{"Rania", []string{}},
+		// A quarter no person has checked yet is often part of a person's name.
+		{"علي الحارثية", []string{}},
+		{"zayona ali", []string{}},
+		{"مطعم الحارثية", []string{"IQ/IQ-BG/Baghdad"}},
+		{"حي الحارثية", []string{"IQ/IQ-BG/Baghdad"}},
+		{"من الحارثية", []string{"IQ/IQ-BG/Baghdad"}},
+		{"المطبخ العراقي", []string{}},
 	}
 	for _, c := range cases {
 		got := l.Name(c.name, "")
@@ -213,9 +252,20 @@ func TestHandle(t *testing.T) {
 		{"", "@erbil_2024", []string{"IQ/IQ-AR/Erbil"}},
 		{"", "mosul2020", []string{"IQ/IQ-NI/Mosul"}},
 		{"", "flowers.iq", []string{"~IQ"}},
-		{"", "flowers_iq1", []string{"~IQ"}},
+		{"", "flowers_iq1", []string{}},
+		{"", "flowers_iraq1", []string{"~IQ"}},
 		{"", "iq_test", []string{}},
-		{"", "iraqnews", []string{"~IQ"}},
+		// Only whole parts count, and none that the platform made up.
+		{"", "iraqnews", []string{}},
+		{"", "iraq.news", []string{"~IQ"}},
+		{"", "miraqle", []string{}},
+		{"", "ali-iq7xz", []string{}},
+		{"", "user-3k8uk", []string{}},
+		{"", "user-uk4", []string{}},
+		{"", "a1iraq2b", []string{}},
+		{"", "shop_uk", []string{"~GB"}},
+		{"", "new_x7_york", []string{}},
+		{"", "zayona_ali", []string{}},
 		{"", "germany.iraq", []string{"~DE", "~IQ"}},
 		{"", "ali_baghdadi", []string{}},
 		{"", "hit.songs", []string{}},
@@ -271,6 +321,8 @@ func TestStatedFields(t *testing.T) {
 		{"a quarter's name, another country's code", Profile{Location: Place{CountryCode: "SA", Name: "حي اليرموك"}}, kindStatedLocation, []string{"SA"}},
 		{"branches in several governorates", Profile{Addresses: []string{"بغداد: الكرادة، البصرة: العشار، أربيل"}}, kindContactAddress, []string{"IQ"}},
 		{"branches in one governorate", Profile{Addresses: []string{"بغداد: الكرادة، زيونة"}}, kindContactAddress, []string{"IQ/IQ-BG/Baghdad"}},
+		{"a town beside its governorate's first city", Profile{Addresses: []string{"كربلاء - الهندية - شارع المحكمة"}}, kindContactAddress, []string{"IQ/IQ-KA/Hindiya"}},
+		{"the town first", Profile{Location: Place{Name: "Zubair, Basra, Iraq"}}, kindStatedLocation, []string{"IQ/IQ-BA/Zubair"}},
 		{"two addresses", Profile{Addresses: []string{"الكوت", "Dubai, UAE"}}, kindContactAddress, []string{"AE", "IQ/IQ-WA/Kut"}},
 	}
 	for _, c := range cases {
@@ -315,6 +367,9 @@ func TestPhones(t *testing.T) {
 		{"bio, an age limit", Profile{Bio: "+18 فقط"}, []string{}},
 		{"WhatsApp link", Profile{Links: []Link{{URL: "https://wa.me/9647700000000", Domain: "wa.me"}}}, []string{"IQ"}},
 		{"WhatsApp in the bio", Profile{Bio: "api.whatsapp.com/send?phone=962790000000"}, []string{"JO"}},
+		{"two countries' numbers", Profile{Phones: []string{"+964 770 000 0000", "+90 532 000 0000"}}, []string{"~IQ", "~TR"}},
+		{"a local number and another country's", Profile{Bio: "حجز 07701234567 او +905320000000"}, []string{"~IQ", "~TR"}},
+		{"one of them can't be told", Profile{Bio: "+7 000 000 0000, +998 90 123 45 67"}, []string{}},
 		{"one number seen twice", Profile{Phones: []string{"+964 770 000 0000"}, Bio: "+9647700000000"}, []string{"IQ"}},
 	}
 	for _, c := range cases {
@@ -339,9 +394,16 @@ func TestDomains(t *testing.T) {
 		{Domain: "example.de", TargetPlatform: "youtube"},
 		{URL: "https://www.store.jo/x"},
 		{URL: "not a url"},
+		// Link services and big shops.
+		{URL: "https://rb.gy/abc"},
+		{URL: "https://pin.it/abc"},
+		{Domain: "xy.de"},
+		{Domain: "amazon.ae"},
+		{Domain: "telegra.ph"},
+		{Domain: "ab.iq"},
 	}
 	got := short(kinds(l.Stated(Profile{Links: links}), kindWebDomain))
-	if want := []string{"GB", "IQ", "IQ", "IQ", "JO"}; !slices.Equal(got, want) {
+	if want := []string{"GB", "IQ", "IQ", "IQ", "IQ", "JO"}; !slices.Equal(got, want) {
 		t.Errorf("domains = %v, want %v", got, want)
 	}
 }
@@ -477,6 +539,39 @@ func TestStatedEndToEnd(t *testing.T) {
 	if r.Country != "DE" {
 		t.Errorf("person: %+v", r)
 	}
+	for _, c := range []struct {
+		name string
+		p    Profile
+		want string
+	}{
+		// A country alone in a part of the bio beats flags and nationality words.
+		{"lives in Germany", Profile{DisplayName: "علي العراقي 🇮🇶", Bio: "عراقي | المانيا"}, "DE"},
+		{"the same in English", Profile{DisplayName: "Ali 🇮🇶", Bio: "Iraqi 🌹 Germany"}, "DE"},
+		{"writes about Syria", Profile{DisplayName: "علي 🇮🇶", Bio: "صحفي عراقي يتابع اخبار سوريا"}, "IQ"},
+		{"two countries", Profile{DisplayName: "علي 🇮🇶", Bio: "عراقي | المانيا | السويد"}, "IQ"},
+		{"Palestine in solidarity", Profile{DisplayName: "علي 🇮🇶", Bio: "عراقي | Palestinian Territories"}, "IQ"},
+		// The platform's country against numbers and web addresses.
+		{"a number and a site abroad", Profile{StatedCountryCode: "IQ", Phones: []string{"+90 532 000 0000"}, Links: []Link{{Domain: "example.tr"}}}, "IQ"},
+		{"a number, a site and a city", Profile{StatedCountryCode: "US", Bio: "بغداد", Phones: []string{"+964 770 000 0000"}, Links: []Link{{Domain: "example.iq"}}}, "IQ IQ-BG Baghdad"},
+		// A channel's country in Arabic, its numbers and site in the next one.
+		{"the platform in Arabic", Profile{StatedCountry: "كازاخستان", Phones: []string{"+998 90 123 45 67", "+990 90 123 45 67"}, Links: []Link{{URL: "https://example.uz"}}}, "KZ"},
+		// Large cities abroad.
+		{"living in a city", Profile{DisplayName: "علي العراقي 🇮🇶", Bio: "Iraqi\nLiving in Berlin 📍"}, "DE"},
+		{"a pin after it", Profile{Bio: "Iraqi 🇮🇶\nEssen 📍\n1998"}, "DE"},
+		{"alone in a part", Profile{DisplayName: "علي 🇮🇶", Bio: "عراقي | برلين"}, "DE"},
+		{"alone, without a flag", Profile{Bio: "Photographer | Stockholm"}, "SE"},
+		{"a club", Profile{DisplayName: "علي 🇮🇶", Bio: "عراقي | مانشستر"}, "IQ"},
+		{"two cities", Profile{DisplayName: "علي 🇮🇶", Bio: "برلين | ستوكهولم"}, "IQ"},
+		{"a shop called after one", Profile{DisplayName: "عطور باريس"}, ""},
+		{"a mall called after one", Profile{Addresses: []string{"بغداد، زيونة، مجمع دبي"}}, "IQ IQ-BG Baghdad"},
+		{"a town's campus", Profile{DisplayName: "جامعة الكوفة"}, "IQ IQ-NA"},
+		{"a town beside the first city", Profile{Bio: "كربلاء / الهندية"}, "IQ IQ-KA Hindiya"},
+	} {
+		r := Decide(l.Stated(c.p))
+		if got := strings.TrimSpace(r.Country + " " + r.Subdivision + " " + r.City); got != c.want {
+			t.Errorf("%s: %q, want %q: %+v", c.name, got, c.want, r)
+		}
+	}
 	// Nothing stated.
 	if r := Decide(l.Stated(Profile{DisplayName: "علي", Bio: "الحمد لله"})); r.Basis != analysisv1.LocationBasis_LOCATION_BASIS_UNKNOWN || len(r.Signals) != 0 {
 		t.Errorf("nothing stated: %+v", r)
@@ -523,7 +618,8 @@ func TestEveryListedNameIsFound(t *testing.T) {
 		}
 	}
 	for code, c := range cf.Countries {
-		for _, n := range append(append([]string{}, c.Names...), c.Nationality...) {
+		for _, n := range slices.Concat(c.Names, c.Nationality, c.Cities) {
+			n = strings.TrimPrefix(n, "+")
 			if never[textnorm.Normalize(n)] {
 				continue
 			}

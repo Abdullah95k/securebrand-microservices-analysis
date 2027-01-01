@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 1 January 2027, 21:42 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 1 January 2027, 22:38 (Iraq time).*
 
 ## Where it stands
 
@@ -1795,3 +1795,13 @@
   - **Not decided:** whether it takes anything over from the paid model. That needs the figures on real pictures.
 - **1 Jan, 21:38 Iraq time: the comments are marked in Excel** (the owner's D-212, through the platform). The first set of 500 comments exists since 21:31. The platform makes the file from our page and turns the filled one back into the page's lines.
 - **1 Jan, 21:42 Iraq time: three more things the person says of a comment** (built and tested; [runbook](runbooks/analysis.md#a-persons-marks); migration 00091): hate against a group, sarcasm, and whether it names someone or something. `marks report` measures every reading against them, and says how often today's reading and our own list of names take a comment with a name for one without.
+- **1 Jan, 22:37 Iraq time: the picture reader and the three more marks are merged** (#257, `2239d31`), off. The platform runs the 300 pictures tomorrow.
+- **1 Jan, 22:27 Iraq time: the first check of 200 places** (the platform): 94 right, 17 wrong, 89 not to be told; of the 17, four had the right governorate. No sign reaches 95 of 100 by itself yet. **No older account is read again before the mended signs are checked anew.**
+- **1 Jan, 22:38 Iraq time: the rules behind those mistakes are mended** (built and tested; [design note](master/location-plan.md), section 2). They apply to every account that arrives from then on.
+  - **Handles:** only whole parts count, never letters inside a longer word or a made-up ending.
+  - **Nationality words** beside food, proverbs, songs or goods say nothing; a country or a large city that stands alone in the bio, or after "living in", comes before them. About 150 cities abroad are new.
+  - **Quarters in a display name** need a word beside them. Saba al-Bour, Nahrawan and Hindiya are towns of their own. A university beside a town's name gives the governorate only.
+  - **Link services and shops of many countries** say nothing about a country, and places inside web addresses aren't read.
+  - **The platform's own country** comes before phone numbers and web addresses.
+  - `places sheet --signs` draws a page for some signs only, and it says which countries' names our list doesn't know.
+- **1 Jan, 22:27 Iraq time: the first 550 marked comments don't count:** an AI filled in the file. A person marks a shorter list of about 150. Nothing of ours learns from those answers.

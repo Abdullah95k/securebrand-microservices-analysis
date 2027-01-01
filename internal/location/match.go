@@ -1,6 +1,8 @@
 package location
 
 import (
+	"regexp"
+	"slices"
 	"strings"
 
 	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
@@ -10,6 +12,13 @@ import (
 
 // pinToken stands for 📍 after normalisation, which drops emoji.
 const pinToken = "pinmark"
+
+// pinAfter stands for a 📍 at the end of a line, which is the cue of the name
+// before it: "Living in Berlin 📍". One with no word before it in its line is
+// the next line's.
+const pinAfter = "pinafter"
+
+var pinAfterRe = regexp.MustCompile(`(?m)([\p{L}\p{N}][^\p{L}\p{N}\n📍]*)📍\x{FE0F}?[ \t]*$`)
 
 // cueWords, when one of the two words before a name, say the name is where
 // someone is: "من الكوت", "ساكن في الحلة", "based in Erbil", "📍 Kut".
@@ -25,7 +34,7 @@ var addressWords = normSet("فرع", "العنوان", "عنواننا", "موق
 
 // kindsAfter are cues after a name: "Najaf Governorate", "Kufa city". No
 // person has checked them yet either (SignCue).
-var kindsAfter = normSet("governorate", "province", "city", "district")
+var kindsAfter = normSet("governorate", "province", "city", "district", pinAfter)
 
 // tradeWords beside some cities' names (trade in places.yaml) make the city
 // out of a name that is otherwise a word or a prayer's: "جامعة الكوفة",
@@ -38,6 +47,34 @@ var tradeWords = normSet(
 	"زانکۆی", "نەخۆشخانەی", "چێشتخانەی", "فڕۆکەخانەی",
 	"restaurant", "cafe", "pharmacy", "hospital", "clinic", "university", "college", "mall", "market", "club", "news", "tv", "radio",
 	"airport", "center", "centre",
+)
+
+// campusWords are trade words whose place often lies outside the town it is
+// named after: they give the governorate only.
+var campusWords = normSet("جامعة", "كلية", "معهد", "مطار", "زانکۆی", "فڕۆکەخانەی", "university", "college", "airport")
+
+// thingWords beside a nationality word make it describe a thing the account
+// writes about or sells, not the account: "أكلات عراقية", "Turkish clothes".
+// In Arabic they come before it, in English after it, with at most one of
+// middleWords between them: "امثال شعبية عراقية", "Iraqi street food".
+var (
+	middleWords = normSet(
+		"شعبي", "شعبية", "قديم", "قديمة", "تراثي", "تراثية", "تقليدي", "تقليدية", "بيتي", "بيتية", "منزلية", "اصلي", "اصلية", "نسائية", "رجالية", "اطفال", "حديثة",
+		"street", "traditional", "home", "homemade", "folk", "popular", "old", "authentic", "original", "pop", "classic", "modern",
+	)
+	thingWords = normSet(
+		"اكل", "اكلة", "اكلات", "طبخ", "طبخة", "طبخات", "مطبخ", "وصفة", "وصفات", "طعام", "اطباق", "حلويات", "معجنات", "قهوة", "شاي",
+		"امثال", "مثل", "حكم", "اقوال", "شعر", "اشعار", "قصائد", "قصيدة", "ابوذية", "دارمي", "قصص", "حكايات", "نكت", "نكات", "ميمز", "تحشيش",
+		"اغاني", "اغنية", "موسيقى", "مقام", "مسلسل", "مسلسلات", "افلام", "فلم", "فيلم", "دراما", "لغة", "لهجة", "لهجات", "كلمات", "تراث", "فلكلور",
+		"تاريخ", "ملابس", "ازياء", "فساتين", "عبايات", "احذية", "حقائب", "اقمشة", "بضاعة", "بضائع", "منتجات", "اجهزة", "اثاث", "ستائر", "سجاد",
+		"عطور", "مكياج", "دولار",
+	)
+	thingsAfter = normSet(
+		"food", "foods", "cuisine", "kitchen", "recipe", "recipes", "dish", "dishes", "cooking", "sweets", "coffee", "tea", "proverbs", "sayings", "quotes",
+		"poetry", "poems", "music", "song", "songs", "maqam", "language", "dialect", "culture", "heritage", "folklore", "history", "stories",
+		"jokes", "memes", "series", "drama", "movies", "films", "clothes", "clothing", "fashion", "abayas", "shoes", "bags", "fabrics", "products",
+		"furniture", "carpets", "perfume", "perfumes", "makeup", "dollar", "dollars",
+	)
 )
 
 // streetWords before a name make it a street, square or hotel, not where the
@@ -68,6 +105,14 @@ type hit struct {
 	cued bool
 	// by is the unchecked rule that cued it; none when a checked one did.
 	by Sign
+	// beside: a word of business or "quarter" is beside it, a cue in a name.
+	beside bool
+	// campus: it gives the governorate, not the town.
+	campus bool
+	// thing: a nationality word that describes a thing.
+	thing bool
+	// from and to are its first token and the one after its last.
+	from, to int
 }
 
 // sign is the rule by which an alias counts in a text of a kind.
@@ -121,7 +166,10 @@ func (f form) attachedBa() bool {
 // scan finds the aliases in a raw text, longest first, skipping streets and
 // products' origins. The text is not kept.
 func (l *Lists) scan(raw string) []hit {
-	raw = strings.ReplaceAll(raw, "📍", " "+pinToken+" ")
+	if strings.Contains(raw, "📍") {
+		raw = pinAfterRe.ReplaceAllString(raw, "$1 "+pinAfter+" ")
+		raw = strings.ReplaceAll(raw, "📍", " "+pinToken+" ")
+	}
 	toks := textnorm.Tokens(textnorm.Normalize(raw))
 	var hits []hit
 	for i := 0; i < len(toks); {
@@ -150,12 +198,17 @@ func (l *Lists) scan(raw string) []hit {
 			(best.role != rolePlace && (in(quarterWords, toks, i-1) || in(madeWords, toks, i-1) ||
 				(in(madeWords, toks, i-2) && (in(cueWords, toks, i-1) || in(addressWords, toks, i-1)))))
 		if !skip {
-			h := hit{t: best, cued: bestForm.attachedBa() || cueBefore(cueWords, toks, i)}
+			h := hit{t: best, cued: bestForm.attachedBa() || cueBefore(cueWords, toks, i), from: i, to: end}
+			trade := in(tradeWords, toks, i-1) || in(tradeWords, toks, end)
+			h.beside = trade || in(quarterWords, toks, i-1)
+			h.campus = in(campusWords, toks, i-1) || in(campusWords, toks, end)
+			h.thing = best.role == roleNationality && (stem(thingWords, toks, i-1) || stem(middleWords, toks, i-1) && stem(thingWords, toks, i-2) ||
+				in(thingsAfter, toks, end) || in(middleWords, toks, end) && in(thingsAfter, toks, end+1))
 			switch {
 			case h.cued:
 			case cueBefore(addressWords, toks, i), in(kindsAfter, toks, end), len(best.rest) > 0 && in(kindsAfter, toks, end-1):
 				h.cued, h.by = true, SignCue
-			case best.trade && (in(tradeWords, toks, i-1) || in(tradeWords, toks, end)):
+			case best.trade && trade:
 				h.cued, h.by = true, SignTrade
 			}
 			hits = append(hits, h)
@@ -184,6 +237,11 @@ func cueBefore(cues map[string]bool, toks []string, i int) bool {
 
 func in(words map[string]bool, toks []string, i int) bool {
 	return i >= 0 && i < len(toks) && words[toks[i]]
+}
+
+// stem is in, for a word that may carry clitics or ال: "والأكلات".
+func stem(words map[string]bool, toks []string, i int) bool {
+	return i >= 0 && i < len(toks) && slices.ContainsFunc(forms(toks[i]), func(f form) bool { return words[f.s] })
 }
 
 func equal(a, b []string) bool {
