@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 30 December 2026, 03:45 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 1 January 2027, 10:00 (Iraq time).*
 
 ## Where it stands
 
@@ -1684,3 +1684,7 @@
   - **This database grew from 133 to 170 GB in 34 hours,** about a sixth of it. Most is `comment_holds` (73 GB, about 7 GB a day), then `comment_ranks` (21 GB, about 3.4 GB a day).
   - **The plan, with sizes, is with the platform:** put the held comments in pieces (deletes nothing), connect the ClickHouse login, count, and only then drop what ClickHouse has. Any deletion waits for the daily copy, run and read back.
   - **A fault in the first step, fixed before anyone turned it on:** the job that puts the held comments in pieces took a lock that belongs to a session. Through PgBouncer that lock could stay behind on another connection, and every later run would have done nothing, without an error. It is a transaction's lock now, like all others, and a test looks for session locks in the whole code. **Turn `analysis.comments.pieces.enabled` on only with this version or a later one.**
+- **1 Jan, 10:00 Iraq time: an empty balance at Claude is a pause now, not a failure.** Built and tested; live with the next release.
+  - **Until then** each refused request took a try: a picture or video read at once was given up after five (about 15 minutes), and its collector deletes the file after the fourth such answer. Urgent texts went to the dead letters. Batches that weren't taken lost nothing.
+  - **Now** nothing is marked as read or failed. One request goes out every 5 minutes, and reading goes on by itself after a top-up. The alert `AnalysisNoCredit` says that somebody has to pay ([runbook](runbooks/analysis.md#no-credit-at-the-provider)). Reaching a spending limit counts as the same.
+  - **Until it is live:** a daily budget of $0.01 as soon as the balance is nearly used up has the same effect.

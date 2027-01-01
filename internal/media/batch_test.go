@@ -292,6 +292,30 @@ func TestBatchNotSent(t *testing.T) {
 	e.state(t, "a", "done")
 }
 
+// TestBatchRefusedForCredit: a picture whose request in a batch is refused
+// because the account has no credit waits with every try, for another batch:
+// it isn't sent alone at twice the price.
+func TestBatchRefusedForCredit(t *testing.T) {
+	e := newBatchEnv(t, nil)
+	e.announce(t, "", "a", "b")
+	e.work(t, 2)
+	e.w.SendBatch(context.Background(), 0)
+	e.fp.Fail = func(provider.Request) error {
+		return &provider.Error{NoCredit: true, Err: errors.New("credit balance is too low")}
+	}
+	e.poll(t)
+	if n := e.count(t, `SELECT count(*) FROM analysis.media_jobs WHERE NOT batch_off AND state = 'pending' AND tries = 0
+		AND batch_request IS NULL AND not_before > now() + interval '20 minutes'`); n != 2 {
+		t.Fatalf("%d pictures wait for another batch, want 2", n)
+	}
+	if n := e.count(t, `SELECT count(*) FROM analysis.provider_requests WHERE status = 'failed' AND cost_usd IS NULL`); n != 2 {
+		t.Fatalf("%d requests closed, want 2", n)
+	}
+	if !e.w.P.Providers.NoCredit(e.w.P.Cfg.Routes[core.RouteImage].Provider) {
+		t.Fatal("the provider isn't known to have no credit")
+	}
+}
+
 // TestDeletedWhileInBatch: a file deleted before its batch is accepted is
 // gone, as any other; one deleted after it still gets its result.
 func TestDeletedWhileInBatch(t *testing.T) {

@@ -50,6 +50,16 @@ groups:
           summary: "Text batches of the route {{ $labels.route }} come back without a single answer"
           description: "Every request of the last batch failed for the same reason. The log says which (\"a whole batch came back without an answer\"). No text is lost or loses a try; the route sends its next batch 15 minutes later, or after a restart."
           runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#lanes-real-time-or-batch
+      # Whoever pays has to act: nothing is read until the account is topped
+      # up or its limit raised. Each process asks every 5 minutes, so the
+      # alert ends within 15 minutes of the first request taken.
+      - alert: AnalysisNoCredit
+        expr: time() - max by (provider) (sb_analysis_provider_no_credit_timestamp_seconds) < 900
+        labels: {severity: warning}
+        annotations:
+          summary: "The account at {{ $labels.provider }} has no credit left: the paid AI reads nothing"
+          description: "Top up the account, or raise its spending limit. Nothing is lost or marked as failed meanwhile, and reading goes on by itself within about 5 minutes of a top-up, pictures and videos within half an hour. Only files that reach their 72 hours before that are lost."
+          runbook_url: https://github.com/abdullah95k/securebrand-microservices-analysis/blob/main/docs/runbooks/analysis.md#no-credit-at-the-provider
       - alert: AnalysisMediaTTLAtRisk
         expr: max(sb_analysis_media_ttl_at_risk_new) > 0
         for: 15m

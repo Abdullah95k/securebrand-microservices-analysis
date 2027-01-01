@@ -17,6 +17,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/run"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider/registry"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
 
@@ -62,7 +63,7 @@ func (p *Pipeline) RealtimeOnce(ctx context.Context) (int, error) {
 	// round, errors are reported together.
 	var errs []error
 	for _, route := range routeOrder {
-		if rc, ok := p.Cfg.Routes[route]; !ok || !rc.On() {
+		if rc, ok := p.Cfg.Routes[route]; !ok || !rc.On() || p.Providers.NoCredit(rc.Provider) {
 			continue
 		}
 		cctx, err := p.withinShares(ctx, route)
@@ -183,7 +184,7 @@ func (p *Pipeline) SubmitBatches(ctx context.Context) error {
 	var errs []error
 	for _, route := range routeOrder {
 		rc, ok := p.Cfg.Routes[route]
-		if !ok || !rc.On() {
+		if !ok || !rc.On() || p.Providers.NoCredit(rc.Provider) {
 			continue
 		}
 		if err := p.submitRoute(ctx, route, rc.Provider, rc.Model); err != nil {
@@ -850,11 +851,18 @@ func (p *Pipeline) collect(ctx context.Context, kind BatchKind, b store.OpenBatc
 		slog.Warn("analysis: batch requests failed", "batch", b.ID, "route", b.Route, "model", b.Model, "requests", f.requests,
 			"of", total, "reason", f.reason)
 	}
+	// A batch sent before the account's credit was used up can come back
+	// refused for it. That is known already as its reason, so its requests go
+	// back one by one and the route needs no pause of its own.
+	refused := slices.IndexFunc(results, func(r provider.BatchResult) bool { return errors.Is(r.Err, provider.ErrNoCredit) })
+	if refused >= 0 {
+		p.Providers.Observe(b.Provider, results[refused].Err)
+	}
 	if kind.Unanswered != nil {
 		switch {
 		case answered > 0:
 			p.answered(b.Route)
-		case len(reasons) == 1 && total >= unansweredMin:
+		case len(reasons) == 1 && total >= unansweredMin && refused < 0:
 			if err := kind.Unanswered(ctx, b, results, reasons[0].reason); err != nil {
 				return true, fmt.Errorf("without an answer: %w", err)
 			}
@@ -944,6 +952,9 @@ func (p *Pipeline) collectOne(ctx context.Context, r provider.BatchResult) error
 	}
 	if r.Err != nil {
 		ametrics.Requests.WithLabelValues(req.Provider, req.Model, core.LaneBatch, "error").Inc()
+		if errors.Is(r.Err, provider.ErrNoCredit) {
+			return p.Store.AbortRequests(ctx, []uuid.UUID{id}, r.Err.Error(), registry.CreditRetry)
+		}
 		return p.Store.FailRequest(ctx, id, r.Err.Error(), p.Cfg.Limits.MaxAttempts)
 	}
 	byID, err := p.Store.ItemsByID(ctx, req.ContentIDs)

@@ -830,6 +830,9 @@ func ids(items []core.Item) []string {
 func (p *Pipeline) RunGroup(ctx context.Context, g group, lane string) error {
 	rc := p.Cfg.Routes[g.route]
 	s := sent{id: uuid.New(), route: g.route, lane: core.LaneRealtime, provider: rc.Provider, model: rc.Model, urgent: g.urgent}
+	if p.Providers.NoCredit(rc.Provider) {
+		return p.Store.ReleaseUnsent(ctx, ids(g.items), g.route, registry.CreditRetry)
+	}
 	if !p.Providers.Available(rc.Provider) {
 		if fb, ok := p.fallbackFor(s); ok {
 			s = fb
@@ -867,6 +870,9 @@ func (p *Pipeline) RunGroup(ctx context.Context, g group, lane string) error {
 			// Shutting down: close the request (its estimate must not count
 			// against the budget) and return the items without an attempt.
 			return p.Store.AbortRequests(context.WithoutCancel(ctx), []uuid.UUID{s.id}, "cancelled", 0)
+		}
+		if errors.Is(err, provider.ErrNoCredit) {
+			return p.Store.AbortRequests(ctx, []uuid.UUID{s.id}, err.Error(), registry.CreditRetry)
 		}
 		return p.Store.FailRequest(ctx, s.id, err.Error(), p.Cfg.Limits.MaxAttempts)
 	}

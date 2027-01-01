@@ -240,6 +240,10 @@ func (j *Job) expand(ctx context.Context, kws []store.Keyword, st *Stats) (bool,
 	start := time.Now()
 	st.Requests++
 	resp, err := j.Providers.Complete(ctx, rc.Provider, req)
+	if errors.Is(err, provider.ErrNoCredit) {
+		slog.Warn("analysis: keyword variants wait, the provider's account has no credit", "keywords", len(kws))
+		return false, j.Store.ReleaseKeywords(ctx, ids)
+	}
 	if err != nil {
 		ametrics.KeywordRuns.WithLabelValues("failed").Add(float64(len(kws)))
 		st.Failed += len(kws)

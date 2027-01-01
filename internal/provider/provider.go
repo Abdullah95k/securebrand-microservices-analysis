@@ -9,6 +9,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -128,12 +131,21 @@ type PieceTranscriber interface {
 // without counting it against the file.
 var ErrUnavailable = errors.New("provider: no server reachable")
 
+// ErrNoCredit: the provider takes no paid request now, because the account's
+// money is used up or a spending limit of it is reached. Nothing is wrong with
+// the request: whoever has one keeps it, without counting a try, until the
+// provider takes requests again.
+var ErrNoCredit = errors.New("provider: the account has no credit left")
+
 // Error classifies provider failures for retries and circuit breakers.
 type Error struct {
 	Status int
 	// Retryable: rate limits, overload, server and network errors.
 	Retryable bool
-	Err       error
+	// NoCredit: the error is ErrNoCredit. It isn't Retryable: no other
+	// provider steps in, and no circuit opens.
+	NoCredit bool
+	Err      error
 }
 
 func (e *Error) Error() string {
@@ -144,6 +156,34 @@ func (e *Error) Error() string {
 }
 
 func (e *Error) Unwrap() error { return e.Err }
+
+// Is makes an error about the account's money ErrNoCredit.
+func (e *Error) Is(target error) bool { return e.NoCredit && target == ErrNoCredit }
+
+// Refused is the error for a provider's answer with status (0 inside a
+// batch's results), its error's kind, its code and its message.
+func Refused(status int, kind, code, message string, err error) *Error {
+	if noCredit(status, kind, code, message) {
+		return &Error{Status: status, NoCredit: true, Err: err}
+	}
+	return &Error{Status: status, Retryable: StatusRetryable(status), Err: err}
+}
+
+// noCreditSays are what Anthropic's messages say when the account's credit, or
+// a limit its owner set, is used up. Those come as a 400 like any request at
+// fault, without a code of their own, so only the words tell.
+var noCreditSays = []string{"credit balance is too low", "specified api usage limits", "specified workspace api usage limits"}
+
+func noCredit(status int, kind, code, message string) bool {
+	if status == http.StatusPaymentRequired || kind == "billing_error" || code == "enforced_spend_limit_reached" {
+		return true
+	}
+	if status != 0 && status != http.StatusBadRequest {
+		return false
+	}
+	message = strings.ToLower(message)
+	return slices.ContainsFunc(noCreditSays, func(says string) bool { return strings.Contains(message, says) })
+}
 
 // Retryable reports whether err is worth retrying later. Unknown errors
 // count as retryable (network trouble); only a provider's explicit

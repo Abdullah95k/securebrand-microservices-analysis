@@ -799,6 +799,17 @@ API keys come from the environment: `SB_ANALYSIS_ANALYSIS__PROVIDERS__ANTHROPIC_
 
 A 401 in the logs means the key is missing or revoked.
 
+## No credit at the provider
+
+`AnalysisNoCredit`: the provider refuses every paid request, because the account's balance is used up or one of its spending limits is reached. **Top up the account or raise the limit.** Nothing else is to be done: no restart, no setting.
+- **Meanwhile nothing is read, and nothing is marked as read or failed.** Texts, pictures, videos and keywords go back to their queues with every try they had. No other provider steps in. Faces, speech to text and the vectors go on.
+- **It goes on by itself.** Each process asks again with one request every 5 minutes. The first one taken lets all go again. A picture or video looked at during the pause comes back within half an hour. The alert ends up to 15 minutes later.
+- **What can be lost:** a picture or video whose 72 hours end during the pause, since its collector deletes it then.
+- **A batch sent before the pause:** the answers it has are stored. Its requests refused for the balance go back like the rest, and its pictures wait for another batch instead of being read alone at twice the price.
+- **How it is recognised** (`provider.Refused`): status 402 or a `billing_error`; a 400 that says "credit balance is too low" or that the "specified API usage limits" (also the workspace's) are reached; a 429 with the code `enforced_spend_limit_reached` (the month's limit of the account's tier, until the 1st of the next month). The provider doesn't document the words of the 400s. If it changes them, requests fail as any other 400 does: look for `status 400` in the log.
+- **To see it:** `the provider's account has no credit left` in the log, once, and `the provider takes paid requests again` at the end; `sb_analysis_provider_no_credit_timestamp_seconds{provider}` is when a request was last refused for it; `sb_analysis_media_total{outcome="no_credit"}` counts files put back.
+- **The budget** is another matter: `analysis.budget.daily_usd` is our own limit for a day ([Budget](#budget)).
+
 ## Rate limits
 
 `analysis.providers.<name>.rps` caps the requests a second to a provider. With `valkey` set (production: the platform's `VALKEY_*`), the cap is shared by every pod: four pods together send at most `rps`. Valkey's own clock decides, so the pods' clocks don't matter. Without Valkey, each process limits itself.
@@ -2187,6 +2198,7 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 | `sb_analysis_tracked_names_common`, `sb_analysis_tracked_names_extra_per_day`, `sb_analysis_tracked_names_est_usd_per_day` | refreshed daily: names in more than 1% of all comments, extra comments a day and what reading them would cost (NaN: not measured yet); the same in every ingest pod (`max()`) |
 | `sb_analysis_queue_depth`, `sb_analysis_queue_oldest_seconds` | queue by lane and route |
 | `sb_analysis_spent_today_usd`, `sb_analysis_budget_paused` | budget |
+| `sb_analysis_provider_no_credit_timestamp_seconds{provider}` | when the provider last refused a request because the account has no credit ([No credit at the provider](#no-credit-at-the-provider)) |
 | `sb_analysis_media_total`, `sb_analysis_media_ttl_at_risk`, `sb_analysis_media_ttl_at_risk_new` | media outcomes and deadlines (`_new`: without old posts' files) |
 | `sb_analysis_output_repairs_total` | values validation fixed (invalid topics, private persons dropped) |
 | `sb_analysis_fallback_total`, `sb_analysis_refusals_total` | fallback use and refusals |

@@ -123,6 +123,11 @@ var errSTTBusy = errors.New("media: speech-to-text busy")
 // is open: about the circuit's first cooldown.
 const providerRetryAfter = 2 * time.Minute
 
+// creditHold is how long a file waits when the provider's account has no
+// credit: long enough, as facesHold, that files whose faces are still to be
+// looked for get their turn meanwhile.
+const creditHold = 30 * time.Minute
+
 // notReadYetRetry and notReadYetMargin: an image in a known format this
 // service can't read yet (ErrNotReadYet: HEIC, AVIF...) goes back for
 // notReadYetRetry without losing a try, while its deadline is more than
@@ -654,6 +659,14 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 			}
 			return
 		}
+		if errors.Is(err, provider.ErrNoCredit) {
+			// The account's money is used up: no file loses a try for it.
+			ametrics.Media.WithLabelValues(j.Kind, "no_credit").Inc()
+			if rerr := w.P.Store.ReleaseMedia(context.WithoutCancel(ctx), j.MediaID, creditHold); rerr != nil {
+				slog.Error("analysis: media job not released", "media", j.MediaID, "err", rerr)
+			}
+			return
+		}
 		if errors.Is(err, registry.ErrUnavailable) {
 			// The provider's circuit is open (its calls have been failing):
 			// not this file's fault. It comes back after the circuit's
@@ -809,6 +822,10 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 		return nil, provider.Request{}, err
 	} else if spent {
 		return nil, provider.Request{}, w.facesMeanwhile(ctx, j, errBudget)
+	}
+	// The same when the provider's account has no credit left.
+	if w.P.Providers.NoCredit(rc.Provider) {
+		return nil, provider.Request{}, w.facesMeanwhile(ctx, j, provider.ErrNoCredit)
 	}
 	// Its post isn't stored yet: the file waits for it, so the post's text
 	// and captions go with it, before anything is fetched.
@@ -1269,7 +1286,7 @@ func (w *Worker) video(ctx context.Context, j core.MediaJob, path string, large 
 func (w *Worker) call(ctx context.Context, route string, rc config.Route, req provider.Request) (*provider.Response, string, string, bool, error) {
 	prov, model, fallback := rc.Provider, rc.Model, false
 	hasFallback := rc.FallbackProvider != "" && w.P.Providers.Has(rc.FallbackProvider)
-	if !w.P.Providers.Available(prov) && hasFallback {
+	if !w.P.Providers.Available(prov) && !w.P.Providers.NoCredit(prov) && hasFallback {
 		prov, model, fallback = rc.FallbackProvider, rc.FallbackModel, true
 		req.Model = model
 	}

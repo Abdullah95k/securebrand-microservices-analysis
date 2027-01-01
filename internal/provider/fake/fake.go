@@ -43,8 +43,8 @@ type Provider struct {
 	// Unfinished, when set, makes BatchDone report the batches it matches
 	// as still running.
 	Unfinished func(id string) bool
-	// Submitting, when set, runs before a batch file is taken; a non-nil
-	// error is returned instead.
+	// Submitting, when set, runs before a batch is taken (its size is 0
+	// unless it comes as a file); a non-nil error is returned instead.
 	Submitting func(size int64, requests int) error
 
 	mu      sync.Mutex
@@ -325,6 +325,11 @@ func isLatin(s string) bool {
 
 // SubmitBatch stores the requests; the batch is done at once.
 func (p *Provider) SubmitBatch(_ context.Context, reqs []provider.Request) (string, error) {
+	if p.Submitting != nil {
+		if err := p.Submitting(0, len(reqs)); err != nil {
+			return "", err
+		}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.seq++

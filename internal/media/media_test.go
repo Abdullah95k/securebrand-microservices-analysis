@@ -940,6 +940,36 @@ func TestOpenCircuitCostsNoTry(t *testing.T) {
 	}
 }
 
+// TestNoCreditCostsNoTry: when the provider's account has no credit, a file
+// goes back to the queue without losing a try, and the next ones aren't even
+// fetched.
+func TestNoCreditCostsNoTry(t *testing.T) {
+	st, w, fp, objs := setup(t)
+	ctx := context.Background()
+	objs["b/p1"], objs["b/p2"] = pngBytes(t, 100, 100), pngBytes(t, 90, 90)
+	asked := 0
+	fp.Fail = func(provider.Request) error {
+		asked++
+		return &provider.Error{Status: 400, NoCredit: true, Err: errors.New("credit balance is too low")}
+	}
+	if _, err := st.InsertMediaJobs(ctx, []*core.MediaJob{job("p1", "photo"), job("p2", "photo")}, "analysis"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := w.Once(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var waiting int
+	if err := st.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.media_jobs WHERE state = 'pending' AND tries = 0
+		AND last_error IS NULL AND lease_until IS NULL AND not_before > now() + interval '20 minutes'`).Scan(&waiting); err != nil {
+		t.Fatal(err)
+	}
+	if waiting != 2 || asked != 1 {
+		t.Fatalf("%d of 2 files wait with every try, the provider was asked %d times; want 2 and once", waiting, asked)
+	}
+}
+
 // TestNewestFilesFirst: with media.recent_first (the owner's D-060), the
 // newest files announced within it are analysed first; deadline_share of
 // the claims go first to the files in their last deadline_within hours, so

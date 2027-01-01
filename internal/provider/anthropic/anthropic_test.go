@@ -1,6 +1,7 @@
 package anthropic
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,8 @@ type fakeAPI struct {
 	// lengths are the requests' announced body lengths (-1: not announced).
 	lengths []int64
 	status  int
+	// refusal, when set, is the body sent with status.
+	refusal string
 	stop    string
 }
 
@@ -36,8 +39,9 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if f.status != 0 {
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(f.status)
-		_, _ = io.WriteString(w, `{"type":"error","error":{"type":"invalid_request_error","message":"nope"}}`)
+		_, _ = io.WriteString(w, cmp.Or(f.refusal, `{"type":"error","error":{"type":"invalid_request_error","message":"nope"}}`))
 		return
 	}
 	var body map[string]any
@@ -69,6 +73,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			`{"custom_id":"r1","result":{"type":"succeeded","message":` + strings.ReplaceAll(msg("claude-haiku-5-5"), "\n", "") + `}}`,
 			`{"custom_id":"r2","result":{"type":"errored","error":{"type":"error","error":{"type":"overloaded_error","message":"busy"}}}}`,
 			`{"custom_id":"r3","result":{"type":"expired"}}`,
+			`{"custom_id":"r4","result":{"type":"errored","error":{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}}}`,
 		}
 		_, _ = io.WriteString(w, strings.Join(lines, "\n")+"\n")
 	default:
@@ -183,7 +188,7 @@ func TestBatchFlow(t *testing.T) {
 		t.Fatalf("done %v %v", done, err)
 	}
 	res, err := p.BatchResults(ctx, id)
-	if err != nil || len(res) != 3 {
+	if err != nil || len(res) != 4 {
 		t.Fatalf("results %d %v", len(res), err)
 	}
 	if res[0].ID != "r1" || res[0].Response == nil || res[0].Response.Usage.OutputTokens != 40 || res[0].Err != nil {
@@ -229,5 +234,51 @@ func TestBatchFromFile(t *testing.T) {
 	}
 	if n := api.lengths[len(api.lengths)-1]; n < f.Size() {
 		t.Fatalf("announced %d bytes of at least %d", n, f.Size())
+	}
+}
+
+// TestNoCredit: an account without credit, or at a spending limit, is told
+// apart from a request at fault, one at a time and in a batch.
+func TestNoCredit(t *testing.T) {
+	refusal := func(kind, message, details string) string {
+		return `{"type":"error","error":{"type":"` + kind + `","message":"` + message + `"` + details + `},"request_id":"req_1"}`
+	}
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}{
+		{"balance", 400, refusal("invalid_request_error", "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing.", ""), true},
+		{"the owner's limit", 400, refusal("invalid_request_error", "You have reached your specified API usage limits.", ""), true},
+		{"the workspace's limit", 400, refusal("invalid_request_error", "You have reached your specified workspace API usage limits.", ""), true},
+		{"billing", 402, refusal("billing_error", "Payment required", ""), true},
+		{"the month's limit", 429, refusal("rate_limit_error", "Too much", `,"details":{"error_code":"enforced_spend_limit_reached"}`), true},
+		{"too fast", 429, refusal("rate_limit_error", "Too fast", ""), false},
+		{"the request's fault", 400, refusal("invalid_request_error", "max_tokens: too large", ""), false},
+		{"the words elsewhere", 500, refusal("api_error", "credit balance is too low", ""), false},
+		{"no answer of the API's own", 502, "<html>", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, api := newTest(t)
+			api.status, api.refusal = tc.status, tc.body
+			_, err := p.Complete(context.Background(), req("claude-haiku-5-5", "off"))
+			if got := errors.Is(err, provider.ErrNoCredit); got != tc.want {
+				t.Fatalf("no credit %v, want %v: %v", got, tc.want, err)
+			}
+			if tc.want && provider.Retryable(err) {
+				t.Error("retryable: another provider would step in")
+			}
+		})
+	}
+	p, _ := newTest(t)
+	res, err := p.BatchResults(context.Background(), "msgbatch_1")
+	if err != nil || len(res) != 4 {
+		t.Fatalf("%d results, %v", len(res), err)
+	}
+	for i, want := range []bool{false, false, false, true} {
+		if got := errors.Is(res[i].Err, provider.ErrNoCredit); got != want {
+			t.Errorf("result %s: no credit %v, want %v: %v", res[i].ID, got, want, res[i].Err)
+		}
 	}
 }
