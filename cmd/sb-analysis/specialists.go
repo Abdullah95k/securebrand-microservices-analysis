@@ -24,6 +24,7 @@ type specialistsAsk struct {
 	run, provider, rerank string
 	maxUSD, allUSD        float64
 	pause                 time.Duration // before a request is tried again
+	namesOnly             bool
 }
 
 // specialistsCmd measures what methods made for one task find in the texts of
@@ -35,6 +36,7 @@ func specialistsCmd(args []string) error {
 	fs.StringVar(&c.run, "run", "", `the trial whose texts are measured ("sb-analysis models ask --run")`)
 	fs.StringVar(&c.provider, "provider", "deepinfra", "where the vectors and the rerankers come from (analysis.providers)")
 	fs.StringVar(&c.rerank, "rerank", "Qwen/Qwen3-Reranker-0.6B,Qwen/Qwen3-Reranker-4B", `the rerankers, comma-separated; "" for none`)
+	fs.BoolVar(&c.namesOnly, "names-only", false, "measure only our list of names, which costs nothing")
 	fs.Float64Var(&c.maxUSD, "max-usd", 1, "the run stops once it has cost this much")
 	fs.Float64Var(&c.allUSD, "all-usd", 15, "what all trials together may cost")
 	return withApp("specialists", args, fs, func(ctx context.Context, a *app.App) error {
@@ -52,8 +54,11 @@ func specialistsCmd(args []string) error {
 const whatReranker = "The query is a social media post or comment from Iraq, the document a topic. Judge whether the text is about the topic, said directly or only implied"
 
 func (c specialistsAsk) measure(ctx context.Context, p *pipeline.Pipeline, w io.Writer) error {
-	if c.run == "" || c.maxUSD <= 0 {
+	if c.run == "" || c.maxUSD <= 0 && !c.namesOnly {
 		return errors.New("--run names a trial of models, and --max-usd is above 0")
+	}
+	if c.namesOnly {
+		return c.names(ctx, p, w)
 	}
 	pc, ok := p.Cfg.Providers[c.provider]
 	if !ok || pc.Kind != "openai_compat" || pc.BaseURL == "" {
@@ -102,6 +107,23 @@ func (c specialistsAsk) measure(ctx context.Context, p *pipeline.Pipeline, w io.
 	}
 	o.line("cost of this run: $%.3f", t.Spent())
 	return errors.Join(err, o.err)
+}
+
+// names measures our list alone: nobody outside is asked.
+func (c specialistsAsk) names(ctx context.Context, p *pipeline.Pipeline, w io.Writer) error {
+	t := &specialists.Trial{P: p, Run: c.run}
+	texts, err := t.Texts(ctx)
+	if err != nil {
+		return err
+	}
+	r, err := t.Measure(ctx, texts)
+	if err != nil {
+		return err
+	}
+	o := &numbered{ew: ew{w: w}}
+	o.line("run %s: only the names, at no cost", c.run)
+	writeSpecialists(o, r, texts)
+	return o.err
 }
 
 // numbered writes lines with their number in front.
@@ -174,6 +196,10 @@ func writeSpecialists(o *numbered, r *specialists.Report, texts []specialists.Te
 			n.Kind, n.Texts, n.Both, of(n.Clear, n.Both), of(n.Unsure, n.Both), of(n.Around, n.Both), of(n.Nowhere, n.Both))
 		o.line("names | %s | code finds %d by a clear name: %d of them one reading gave, %d neither | %d by an ambiguous one: %d one reading, %d neither",
 			n.Kind, n.ClearAll, n.ClearOne, n.ClearNone, n.UnsureAll, n.UnsureOne, n.UnsureNone)
+		for _, l := range n.Left {
+			o.line("names | %s | clear finds that neither reading gave | %s: %d of %d", n.Kind, l.What, l.None, l.All)
+		}
+		o.line("names | %s | clear finds that neither reading gave | %d different names, the ten most frequent are %d of the %d", n.Kind, n.Different, n.Ten, n.ClearNone)
 		o.line("names | %s | names that both readings gave and our list doesn't have: %d", n.Kind, n.OffList)
 		o.line("names | %s | all the same as today's first reading: today's again %s | code, clear names %s | code, all it finds %s", n.Kind, share(n.Again), share(n.ListClear), share(n.ListAll))
 		o.line("names | %s | mood toward the names both gave: the same as the whole text's %s, the same in both readings %s", n.Kind, of(n.MoodAsText, n.Both), of(n.MoodAgain, n.Both))

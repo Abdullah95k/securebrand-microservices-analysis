@@ -24,6 +24,7 @@ import (
 const marksUsage = `usage: sb-analysis marks sheet [--run measure-1] [--texts 500] [--twice 50] [--days 3] > marks.html
        sb-analysis marks save "measure-1:500+50 1p 2nai 3o 4u"
        sb-analysis marks classify [--run measure-1] [--url http://127.0.0.1:8080] [--name small-model]
+       sb-analysis marks vectors [--run measure-1] [--url http://127.0.0.1:8080] [--name vectors] [--max-usd 0.10]
        sb-analysis marks report [--run measure-1]`
 
 // marksPart is how many cards of the page go into one line to send.
@@ -33,9 +34,13 @@ const marksPart = 100
 // measured against (owner D-172; docs/runbooks/analysis.md "A person's marks").
 // sheet prints comments: only on standard output, never in a Job. The others
 // print counts. classify has our own small model read the same comments
-// (marks_classify.go); other models read them with "sb-analysis models ask
+// (marks_classify.go), vectors a plain classifier on their vectors
+// (marks_vectors.go); other models read them with "sb-analysis models ask
 // --run", under the same name.
 func marksCmd(args []string) error {
+	if len(args) > 0 && args[0] == "vectors" {
+		return marksVectorsCmd(args[1:])
+	}
 	if len(args) == 0 || !slices.Contains([]string{"sheet", "save", "classify", "report"}, args[0]) {
 		return errors.New(marksUsage)
 	}

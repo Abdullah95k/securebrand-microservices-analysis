@@ -519,6 +519,10 @@ classifyTrial:
     pullPolicy: IfNotPresent
   # The marked run's name (marks sheet --run).
   args: ["--run", "measure-1"]
+  # Also read by a plain classifier on vectors of the provider that makes ours
+  # ("marks vectors"; about a cent, at most ten): it gets the public comments
+  # and the marked ones, whose vectors it has made before.
+  vectors: false
   threads: 4
   # A low share of the processors when others want them: requests.cpu.
   priorityClassName: ""

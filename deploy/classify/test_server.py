@@ -106,7 +106,7 @@ class Stand:
 
 class Serving(unittest.TestCase):
     def setUp(self):
-        self.state = {"ready": False, "models": {"sentiment": Stand(), "toxicity": Stand()}, "lock": threading.Lock()}
+        self.state = {"ready": False, "sets": None, "models": {"sentiment": Stand(), "toxicity": Stand()}, "lock": threading.Lock()}
         self.srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(self.state))
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
@@ -127,6 +127,11 @@ class Serving(unittest.TestCase):
         self.assertEqual(self.ask("POST", "/v1/classify", '{"texts":["x"]}')[0], 503)
         self.state["ready"] = True
         self.assertEqual(self.ask("GET", "/healthz"), (200, {"ready": True}))
+
+    def test_gives_what_it_learns_from_before_it_has_learnt(self):
+        self.assertEqual(self.ask("GET", "/v1/sets")[0], 503)
+        self.state["sets"] = {"sentiment": {"labels": ["positive"], "test": [("a", 0)], "learn": [("b", 0)]}}
+        self.assertEqual(self.ask("GET", "/v1/sets"), (200, {"sentiment": {"labels": ["positive"], "test": [["a", 0]], "learn": [["b", 0]]}}))
 
     def test_answers(self):
         self.state["ready"] = True

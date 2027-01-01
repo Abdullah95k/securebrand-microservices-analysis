@@ -451,6 +451,8 @@ jobs:
           grep -q "name: sba-classify-trial-2" /tmp/ct.yaml
           grep -q '\["--run","measure-1"\]' /tmp/ct.yaml
           grep -q '{name: CLASSIFY_THREADS, value: "4"}' /tmp/ct.yaml
+          ! grep -q CLASSIFY_VECTORS /tmp/ct.yaml || exit 1
+          helm template sba $c --set classifyTrial.enabled=true,classifyTrial.vectors=true,classifyTrial.image.repository=example/ct | grep -A1 CLASSIFY_VECTORS | grep -q '"1"'
           ! helm template sba $c --set classifyTrial.enabled=true 2> /dev/null || exit 1
           grep -q -- "- http://sba-whisper-1:8000/v1" /tmp/whisper2.yaml && grep -q "stt_concurrency: 2" /tmp/whisper2.yaml || exit 1
           # The whisper server: image by digest, Recreate (one volume), and

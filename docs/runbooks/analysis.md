@@ -726,6 +726,9 @@ classifyTrial.image.repository: <the platform's registry>/sb-analysis-classify-t
 
 - **Insults:** of the public comments it left out it found 73 of 100, and 64 of 100 that it called an insult were one. The comments are about news and partly in other dialects, so a person's marks decide. It says only whether, not how bad: `mild` for every insult.
 - **`-`** in the last table: it was never asked for that (advertising and spam).
+- **One more reader, `classifyTrial.vectors: true`:** a plain classifier on vectors (`marks vectors`), learnt from the same public comments and measured on the same ones left out. We make a vector of every comment anyway, so if this reads moods well enough, they cost nothing more. It stands in the report twice: `vectors-512` with the part of a comment's vector that ClickHouse keeps, `vectors-1024` with all of it.
+  - It costs about a cent, at most ten (`--max-usd`). The public comments and the marked ones go to DeepInfra, which has made the marked ones' vectors before; nothing else does.
+  - It runs while the small model learns, in a few minutes. If it fails, the log says so and the small model still reads.
 - **Another reader:** `marks classify --run R --url URL --name NAME` asks any server that answers `POST /v1/classify` as [`internal/eval`](../../internal/eval/classifier.go) describes. A name asked again is replaced.
 
 ## A method for each task
@@ -762,6 +765,8 @@ archiveReport.args: ["--run", "full"]
 
 - **`by a clear name`:** a spelling that means only this one. **`by an ambiguous one`:** it can mean something else ("زين" is also "fine").
 - **`neither`** counts what code finds and both readings left out. With clear names, either today's model missed it or the spelling isn't as clear as the list says; with ambiguous ones, the word may simply mean something else there.
+- **`clear finds that neither reading gave | place: 900 of 1200`** says what these are, by sort: the name's type, how long its spelling is, whether it stands only in hashtags, also in the page's own name, or only after the first 1,500 letters, and whether it is found in over 5 % of the texts. The last of these lines says whether a few names make up most of them. Long or several words are hardly ordinary words; one word of up to 3 letters may be.
+- **`--names-only`** measures only this part. It asks nobody and costs nothing: `["--run", "full", "--names-only"]`.
 - **`only around it`:** the name stands in the post, the page's name or the comment it answers. **`our list doesn't have`:** lost without a model.
 - **Today's model sees what code finds** before it answers, so it agrees with the list more than a person might.
 - **The mood toward a name** has no method of its own. The last line says how often it is simply the whole text's mood.

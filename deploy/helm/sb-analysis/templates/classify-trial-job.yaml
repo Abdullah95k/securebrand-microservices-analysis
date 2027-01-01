@@ -4,9 +4,10 @@
 classify" beside the classifier's own server (deploy/classify/trial.sh), which
 learns from public comments first. The comments never leave the pod; the
 readings go to the trial's own tables and the log has counts only. No AI
-provider, no cost. Each run is a reviewed change that sets classifyTrial.run to
-a new value: the Job's name. Old Jobs are kept, not pruned (their logs hold the
-counts, also in Loki). */}}
+provider, no cost. Only with classifyTrial.vectors do the comments also go to
+the provider of our vectors, for about a cent. Each run is a reviewed change
+that sets classifyTrial.run to a new value: the Job's name. Old Jobs are kept,
+not pruned (their logs hold the counts, also in Loki). */}}
 {{- $c := .Values.classifyTrial }}
 apiVersion: batch/v1
 kind: Job
@@ -42,6 +43,9 @@ spec:
           env:
             {{- include "sba.env" . | nindent 12 }}
             - {name: CLASSIFY_THREADS, value: {{ $c.threads | quote }}}
+            {{- if $c.vectors }}
+            - {name: CLASSIFY_VECTORS, value: "1"}
+            {{- end }}
           {{- if .Values.secretEnv.existingSecret }}
           envFrom:
             - secretRef:

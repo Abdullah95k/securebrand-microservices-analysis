@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/taxonomy"
 )
 
@@ -35,9 +36,9 @@ func TestNearestTo(t *testing.T) {
 	near := func(dims, n int) []int {
 		var units [][]float32
 		for _, v := range topics {
-			units = append(units, unit(v, dims))
+			units = append(units, Unit(v, dims))
 		}
-		return nearestTo(unit([]float32{5, 0, 0}, dims), units, n)
+		return nearestTo(Unit([]float32{5, 0, 0}, dims), units, n)
 	}
 	if got := near(3, 5); !slices.Equal(got, []int{1, 2, 0}) {
 		t.Errorf("all values: %v", got)
@@ -46,7 +47,7 @@ func TestNearestTo(t *testing.T) {
 	if got := near(2, 2); !slices.Equal(got, []int{2, 1}) {
 		t.Errorf("two values: %v", got)
 	}
-	if v := unit([]float32{0, 0}, 2); v[0] != 0 || v[1] != 0 {
+	if v := Unit([]float32{0, 0}, 2); v[0] != 0 || v[1] != 0 {
 		t.Errorf("nothing: %v", v)
 	}
 }
@@ -101,5 +102,32 @@ func TestRead(t *testing.T) {
 	r := read(Posts, "w", of, func(i int) []string { return picks[i] })
 	if r.Texts != 4 || r.InCommon.Same != 0.5 || r.Same.Same != 0.5 || r.Area.Same != 0.75 || r.Given.Today != 5 || r.Given.Both != 2 || r.Given.Only != 3 {
 		t.Errorf("%+v", r)
+	}
+}
+
+// TestLeft: what the names are that the list finds and today's model leaves
+// out, by sort. Ambiguous finds don't count.
+func TestLeft(t *testing.T) {
+	reg := entities.New([]entities.Entity{{ID: "iraq", Name: "Iraq", Type: "place"}, {ID: "korek", Name: "Korek Telecom", Type: "brand"}, {ID: "zain", Name: "Zain", Type: "brand"}, {ID: "news", Name: "News One", Type: "media_outlet"}},
+		[]entities.Alias{{Alias: "العراق", EntityID: "iraq"}, {Alias: "كورك", EntityID: "korek"}, {Alias: "كورك تيليكوم", EntityID: "korek"}, {Alias: "زين", EntityID: "zain", Ambiguous: true}, {Alias: "نيوز", EntityID: "news"}}, nil)
+	text := func(s, page string) Text {
+		return Text{own: reg.Find(s), spelt: reg.Spellings(s), page: namedIn(reg, page), begin: namedIn(reg, s[:min(len(s), 60)]), untagd: namedIn(reg, hashtag.ReplaceAllString(s, " "))}
+	}
+	of := []Text{
+		text("خبر #العراق", "نيوز"),
+		text("كورك تيليكوم في العراق زين", "نيوز"),
+		text("تابعوا نيوز", "نيوز"),
+		text("كلام كثير كلام كثير كلام كثير كلام كثير كلام كثير كورك", ""),
+	}
+	for range 36 {
+		of = append(of, text("شي", ""))
+	}
+	given := make([]map[string]bool, len(of))
+	given[1] = map[string]bool{"iraq": true}
+	var n Names
+	n.left(reg, of, given)
+	want := []Left{{"brand", 2, 2}, {"place", 1, 2}, {"media_outlet", 1, 1}, {sorts[1], 2, 2}, {sorts[2], 1, 2}, {sorts[3], 1, 1}, {sorts[4], 1, 1}, {sorts[5], 1, 1}, {sorts[6], 1, 1}}
+	if !slices.Equal(n.Left, want) || n.Different != 3 || n.Ten != 4 {
+		t.Errorf("%v, %d different, %d; want %v", n.Left, n.Different, n.Ten, want)
 	}
 }

@@ -308,11 +308,10 @@ func (r *Registry) Find(text string) []Match {
 	if r == nil || len(r.aliases) == 0 {
 		return nil
 	}
-	toks := textnorm.Tokens(textnorm.Normalize(text))
 	at := map[string]int{}
 	var out []Match
 	var by []foundBy
-	hit := func(key string) {
+	r.walk(text, func(key string) {
 		for _, id := range r.aliases[key] {
 			e, ok := r.Get(id)
 			if !ok {
@@ -334,7 +333,37 @@ func (r *Registry) Find(text string) []Match {
 				by[i].ownGeneric = true
 			}
 		}
+	})
+	for i, b := range by {
+		// An unambiguous alias anywhere in the text settles it.
+		out[i].Ambiguous = !b.ownSure && !b.portalSure
+		out[i].Tracked = out[i].Tracked && (b.ownSure || b.ownGeneric && !b.portalSure)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].EntityID < out[j].EntityID })
+	return out
+}
+
+// Spellings returns by which unambiguous names, normalised, a text names the
+// entities that Find finds in it.
+func (r *Registry) Spellings(text string) map[string][]string {
+	out := map[string][]string{}
+	if r == nil || len(r.aliases) == 0 {
+		return out
+	}
+	r.walk(text, func(key string) {
+		for _, id := range r.aliases[key] {
+			if e, ok := r.Get(id); ok && !r.ambiguous[pairKey(key, id)] && !slices.Contains(out[e.ID], key) {
+				out[e.ID] = append(out[e.ID], key)
+			}
+		}
+	})
+	return out
+}
+
+// walk calls hit with every run of words of a text that could be a name, also
+// without its first word's leading clitic.
+func (r *Registry) walk(text string, hit func(key string)) {
+	toks := textnorm.Tokens(textnorm.Normalize(text))
 	for i := range toks {
 		first := []string{toks[i]}
 		if s := textnorm.StripClitic(toks[i]); s != "" {
@@ -350,13 +379,6 @@ func (r *Registry) Find(text string) []Match {
 			}
 		}
 	}
-	for i, b := range by {
-		// An unambiguous alias anywhere in the text settles it.
-		out[i].Ambiguous = !b.ownSure && !b.portalSure
-		out[i].Tracked = out[i].Tracked && (b.ownSure || b.ownGeneric && !b.portalSure)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].EntityID < out[j].EntityID })
-	return out
 }
 
 // foundBy is what found an entity in a text: aliases of its own, or

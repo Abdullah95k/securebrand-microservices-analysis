@@ -121,8 +121,8 @@ func given(x Text) (both, single map[string]bool) {
 	return both, single
 }
 
-// unit cuts a vector to dims values and makes it one long.
-func unit(v []float32, dims int) []float32 {
+// Unit cuts a vector to dims values and makes it one long.
+func Unit(v []float32, dims int) []float32 {
 	v = v[:min(dims, len(v))]
 	var sum float64
 	for _, x := range v {
@@ -213,14 +213,14 @@ func (t *Trial) nearest(ctx context.Context, texts []Text, r *Report) ([][]strin
 			}
 			units := make([][]float32, len(tv))
 			for i, v := range tv {
-				units[i] = unit(v, dims)
+				units[i] = Unit(v, dims)
 			}
 			of, at := make([]Text, 0, len(texts)), make([][]string, 0, len(texts))
 			n := 0 // the text's place in its set
 			for _, x := range texts {
 				if x.Kind == kind {
 					ids := make([]string, 0, candidates)
-					for _, i := range nearestTo(unit(xv[n], dims), units, candidates) {
+					for _, i := range nearestTo(Unit(xv[n], dims), units, candidates) {
 						ids = append(ids, list[i].id)
 					}
 					of, at = append(of, x), append(at, ids)
