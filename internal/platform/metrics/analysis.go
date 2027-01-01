@@ -80,7 +80,8 @@ var (
 	AnalysisScreenshots       = analysisCounter("screenshots_total", "Customers' screenshots found in images and videos, by kind.", "kind")
 	AnalysisNewsCards         = analysisCounter("news_cards_total", "News and quote cards found in images and videos, by kind.", "kind")
 	AnalysisMediaAtRisk       = analysisGauge("media_ttl_at_risk", "Pending media jobs within 6h of deletion.")
-	AnalysisMediaAtRiskNew    = analysisGauge("media_ttl_at_risk_new", "Of them, those not marked as an old post's or comment's file: what the budget is meant to reach.")
+	AnalysisMediaAtRiskNew    = analysisGauge("media_ttl_at_risk_new", "Of them, the files of posts and comments not marked as old, and followed pages' own pictures: what is meant to be read.")
+	AnalysisMediaAtRiskOwn    = analysisGauge("media_ttl_at_risk_accounts", "Of them, other accounts' own pictures, nearly all commenters': they come after every file of a post or comment.")
 	AnalysisMediaPending      = analysisGaugeVec("media_pending", "Media jobs waiting to be analysed, by type (image, video); not the pictures in a batch.", "type")
 	// Old posts' pictures through the provider's batch API (analysis.media.batch).
 	AnalysisMediaBatches = analysisGauge("media_batches_open", "Batches of old posts' pictures sent and not collected yet.")

@@ -156,7 +156,20 @@ type MediaOrder struct {
 	// Files leaves out the files marked as history (NewFiles), or all
 	// others (OldFiles).
 	Files MediaFiles
+	// Whose leaves out the accounts' own pictures (PostFiles), or all others
+	// (AccountPictures). Turns say it themselves.
+	Whose MediaWhose
 }
+
+// MediaWhose says whose files a claim takes.
+type MediaWhose int
+
+// Everybody's, those of posts and comments, or the accounts' own pictures.
+const (
+	Everybodys MediaWhose = iota
+	PostFiles
+	AccountPictures
+)
 
 // MediaFiles says which files a claim takes by the age of their post or
 // comment (MarkMediaHistory).
@@ -176,41 +189,31 @@ type MediaTurn struct {
 	Own      bool
 }
 
-// mediaOwn is 1 for an account's own picture, as media_jobs_new_turns_idx
-// has it.
+// mediaOwn is 1 for an account's own picture, as media_jobs_new_turns_idx,
+// media_jobs_posts_due_idx and media_jobs_accounts_due_idx have it.
 const mediaOwn = `(CASE WHEN role IN ('profile_picture', 'banner') THEN 1 ELSE 0 END)`
 
 // MediaTurns is the order in which turn n (0, 1, ...) asks the platforms for
-// their newest file. Each platform's files of posts and comments have a turn
-// each, one after another, and all the accounts' own pictures together have
-// one, which goes round the platforms. A turn whose files are all done goes to
-// the next.
-func MediaTurns(platforms []string, n uint64) []MediaTurn {
+// their newest file: of posts and comments, or (own) of the accounts' own
+// pictures. A turn whose files are all done goes to the next.
+func MediaTurns(platforms []string, n uint64, own bool) []MediaTurn {
 	k := uint64(len(platforms))
-	if k == 0 {
-		return nil
+	var out []MediaTurn
+	for i := range k {
+		out = append(out, MediaTurn{Platform: platforms[(n%k+i)%k], Own: own})
 	}
-	turn, round := n%(k+1), n/(k+1)
-	list := func(from uint64, own bool) (out []MediaTurn) {
-		for i := range k {
-			out = append(out, MediaTurn{Platform: platforms[(from+i)%k], Own: own})
-		}
-		return out
-	}
-	if turn == k {
-		return append(list(round, true), list(round, false)...)
-	}
-	return append(list(turn, false), list(round, true)...)
+	return out
 }
 
-// MediaPlatforms lists the platforms with pending files, skipping from one to
-// the next through media_jobs_turns_idx rather than reading every file.
+// MediaPlatforms lists the platforms with pending files not marked as
+// history, skipping from one to the next through media_jobs_new_turns_idx
+// rather than reading every file.
 func (s *Store) MediaPlatforms(ctx context.Context) ([]string, error) {
 	rows, err := s.DB.Query(ctx, `
 		WITH RECURSIVE p AS (
-			(SELECT platform FROM analysis.media_jobs WHERE state = 'pending' ORDER BY platform LIMIT 1)
+			(SELECT platform FROM analysis.media_jobs WHERE state = 'pending' AND NOT history ORDER BY platform LIMIT 1)
 			UNION ALL
-			SELECT (SELECT m.platform FROM analysis.media_jobs m WHERE m.state = 'pending' AND m.platform > p.platform
+			SELECT (SELECT m.platform FROM analysis.media_jobs m WHERE m.state = 'pending' AND NOT m.history AND m.platform > p.platform
 			        ORDER BY m.platform LIMIT 1)
 			FROM p WHERE p.platform IS NOT NULL)
 		SELECT platform FROM p WHERE platform IS NOT NULL`)
@@ -231,13 +234,14 @@ func (s *Store) MediaPlatforms(ctx context.Context) ([]string, error) {
 func (s *Store) ClaimMediaJobs(ctx context.Context, limit int, lease time.Duration, imagesOnly bool, framesDue time.Duration, o MediaOrder) ([]core.MediaJob, error) {
 	// Each order has its own partial index on the pending files:
 	// media_jobs_recent_idx (received_at) and media_jobs_due_idx
-	// (delete_after), and with o.Files media_jobs_new_turns_idx,
-	// media_jobs_new_due_idx and media_jobs_old_due_idx, so that a claim of
-	// new files doesn't read past the many old ones held for the budget. A
-	// window is in the statement only when set, as a
-	// plain range on the indexed column, so even a reused (generic) plan
-	// stops at the window's end rather than reading every pending file
-	// when none is in it.
+	// (delete_after), media_jobs_new_turns_idx for o.Turns, and with o.Whose
+	// media_jobs_posts_due_idx (with o.Files) and
+	// media_jobs_accounts_due_idx, so that a claim of new files doesn't read
+	// past the many old ones held for the budget, nor one of posts' files
+	// past a million accounts' pictures. A window is in the statement only
+	// when set, as a plain range on the indexed column, so even a reused
+	// (generic) plan stops at the window's end rather than reading every
+	// pending file when none is in it.
 	args := []any{limit, lease.Seconds(), imagesOnly, framesDue.Seconds()}
 	order, window := "delete_after NULLS LAST, received_at", ""
 	const newest = "AND received_at >= now() - make_interval(secs => $5)"
@@ -268,6 +272,12 @@ func (s *Store) ClaimMediaJobs(ctx context.Context, limit int, lease time.Durati
 		window += " AND NOT history"
 	case OldFiles:
 		window += " AND history"
+	}
+	switch o.Whose {
+	case PostFiles:
+		window += " AND " + mediaOwn + " = 0"
+	case AccountPictures:
+		window += " AND " + mediaOwn + " = 1"
 	}
 	claim := `SELECT media_id FROM analysis.media_jobs
 			WHERE state = 'pending' AND not_before <= now() AND (lease_until IS NULL OR lease_until < now())
@@ -796,12 +806,24 @@ func (s *Store) PendingMedia(ctx context.Context) (map[string]int64, error) {
 	return out, rows.Err()
 }
 
-// TTLAtRisk counts pending media jobs within margin of their deletion, and
-// of them those not marked as history. A picture in a batch isn't at risk.
-func (s *Store) TTLAtRisk(ctx context.Context, margin time.Duration) (all, newer int64, err error) {
-	err = s.DB.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE NOT history) FROM analysis.media_jobs WHERE state = 'pending'
-		AND delete_after < now() + make_interval(secs => $1) AND NOT `+mediaInBatch, margin.Seconds()).Scan(&all, &newer)
-	return all, newer, err
+// MediaAtRisk counts files near their deletion.
+type MediaAtRisk struct {
+	All int64
+	// New are those of posts and comments not marked as history, and a
+	// followed page's own pictures: what is meant to be read.
+	New int64
+	// Accounts are the other accounts' own pictures, nearly all commenters'.
+	Accounts int64
+}
+
+// TTLAtRisk counts pending media jobs within margin of their deletion. A
+// picture in a batch isn't at risk.
+func (s *Store) TTLAtRisk(ctx context.Context, margin time.Duration) (r MediaAtRisk, err error) {
+	const account = "(" + mediaOwn + " = 1 AND NOT page)"
+	err = s.DB.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE NOT history AND NOT `+account+`), count(*) FILTER (WHERE `+account+`)
+		FROM analysis.media_jobs WHERE state = 'pending'
+		AND delete_after < now() + make_interval(secs => $1) AND NOT `+mediaInBatch, margin.Seconds()).Scan(&r.All, &r.New, &r.Accounts)
+	return r, err
 }
 
 // MarkMediaHistory marks a claimed job as an old post's or comment's file

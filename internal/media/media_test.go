@@ -1038,6 +1038,62 @@ func TestNewestFilesFirst(t *testing.T) {
 	}
 }
 
+// TestPostFilesBeforeAccounts: a file of a post goes before every account's
+// own picture, also when its post is old and the picture is newer or nearer
+// its deadline; a followed page's own picture still goes before all.
+func TestPostFilesBeforeAccounts(t *testing.T) {
+	for _, recent := range []time.Duration{6 * time.Hour, 0} {
+		t.Run(recent.String(), func(t *testing.T) {
+			st, w, _, objs := setupWith(t, func(c *config.Analysis) {
+				c.Media.RecentFirst, c.Media.DeadlineShare, c.Media.DeadlineWithin = recent, 0.25, 12*time.Hour
+				c.Media.PagesFirst = true
+			})
+			ctx := context.Background()
+			for i, f := range []struct {
+				id, role  string
+				ago, left time.Duration
+				set       string
+			}{
+				{"avatar-due", "profile_picture", 71 * time.Hour, time.Hour, ""},
+				{"avatar-new", "profile_picture", 0, 72 * time.Hour, ""},
+				{"old", "content", 50 * time.Hour, 22 * time.Hour, "history = true"},
+				{"new", "content", 20 * time.Hour, 52 * time.Hour, ""},
+				{"due", "content", 64 * time.Hour, 8 * time.Hour, ""},
+				{"page", "profile_picture", time.Hour, 71 * time.Hour, "page = true"},
+			} {
+				objs["b/"+f.id] = pngBytes(t, 100+i, 100)
+				if _, err := st.InsertMediaJobs(ctx, []*core.MediaJob{contractJob(f.id, f.role, "", f.left)}, "analysis"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := st.DB.Exec(ctx, `UPDATE analysis.media_jobs SET received_at = now() - make_interval(secs => $2) WHERE media_id = $1`,
+					f.id, f.ago.Seconds()); err != nil {
+					t.Fatal(err)
+				}
+				if f.set != "" {
+					if _, err := st.DB.Exec(ctx, `UPDATE analysis.media_jobs SET `+f.set+` WHERE media_id = $1`, f.id); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			var got []string
+			for range 6 {
+				jobs, err := w.Claim(ctx)
+				if err != nil || len(jobs) != 1 {
+					t.Fatalf("%d jobs (%v) after %v", len(jobs), err, got)
+				}
+				got = append(got, jobs[0].MediaID)
+			}
+			want := []string{"page", "due", "new", "old", "avatar-new", "avatar-due"}
+			if recent == 0 {
+				want = []string{"page", "due", "new", "old", "avatar-due", "avatar-new"}
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("claimed %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 // TestNewFilesTakeTurns: with media.recent_first the platforms take turns for
 // new files, so one with many new files leaves the others theirs; and stats
 // can say what each platform's pictures cost.
@@ -1075,8 +1131,7 @@ func TestNewFilesTakeTurns(t *testing.T) {
 		}
 		got = append(got, id)
 	}
-	// Facebook, Instagram, TikTok, then the accounts' pictures' turn (there
-	// are none: Facebook), and Facebook again.
+	// Facebook, Instagram, TikTok, and Facebook again.
 	if want := []string{"fb3", "ig1", "tt1", "fb2", "fb1"}; !slices.Equal(got, want) {
 		t.Fatalf("analysed in the order %v, want %v", got, want)
 	}

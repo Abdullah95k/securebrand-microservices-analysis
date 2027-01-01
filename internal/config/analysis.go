@@ -1127,11 +1127,12 @@ type AnalysisMedia struct {
 	// first for all, as before. DeadlineShare of the claims (0 to 1) go
 	// first to the files due within DeadlineWithin, nearest deadline first,
 	// so a file in its last hours isn't starved while new files arrive
-	// faster than the workers take them.
+	// faster than the workers take them. All of this for the files of posts
+	// and comments; the accounts' own pictures come after them (1 Jan 2027).
 	RecentFirst time.Duration `koanf:"recent_first"`
 	// PagesFirst: the profile pictures and banners of pages (accounts with a
 	// stored item) are claimed before every other file. Otherwise they stand
-	// in one line with all commenters' pictures.
+	// in one line with all commenters' pictures, after posts' files.
 	PagesFirst bool `koanf:"pages_first"`
 	// DeadlineOld: deadline_share's claims take old posts' files too
 	// (history), not only new ones: while there is money for more than what

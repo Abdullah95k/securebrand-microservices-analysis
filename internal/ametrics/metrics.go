@@ -55,6 +55,7 @@ var (
 	NewsCards         = metrics.AnalysisNewsCards
 	MediaAtRisk       = metrics.AnalysisMediaAtRisk
 	MediaAtRiskNew    = metrics.AnalysisMediaAtRiskNew
+	MediaAtRiskOwn    = metrics.AnalysisMediaAtRiskOwn
 	MediaPending      = metrics.AnalysisMediaPending
 	MediaBatches      = metrics.AnalysisMediaBatches
 	MediaInBatch      = metrics.AnalysisMediaInBatch

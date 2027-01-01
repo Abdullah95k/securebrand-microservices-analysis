@@ -37,6 +37,8 @@ func TestMediaDeadlines(t *testing.T) {
 		{"marked", "fb:post:none", "history = true, delete_after = now() + interval '1 hour'"},
 		{"unknown", "fb:comment:none", "delete_after = now() + interval '1 hour'"},
 		{"own", "fb:page:1", "delete_after = now() + interval '1 hour'"},
+		{"commenter", "fb:account:2", "role = 'profile_picture', delete_after = now() + interval '1 hour'"},
+		{"page", "fb:account:1", "role = 'profile_picture', page = true, delete_after = now() + interval '1 hour'"},
 		{"later", "fb:post:new", "delete_after = now() + interval '13 hours'"},
 		{"gone", "fb:comment:old", "state = 'gone', done_at = now(), delete_after = now() - interval '1 hour'"},
 		{"failed", "fb:post:new", "received_at = now() - interval '73 hours', state = 'failed', done_at = now(), last_error = 'media: object not found'"},
@@ -55,13 +57,13 @@ func TestMediaDeadlines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (MediaAges{"new posts": 1, "old posts": 3, "comments, date not known": 1, "accounts and others": 1}); !maps.Equal(due["facebook"], want) {
+	if want := (MediaAges{"new posts": 1, "old posts": 3, "comments, date not known": 1, "accounts and others": 3}); !maps.Equal(due["facebook"], want) {
 		t.Errorf("due: %v, want %v", due["facebook"], want)
 	}
 	if want := (MediaAges{"old comments": 1, "new posts": 1}); !maps.Equal(lost["facebook"], want) {
 		t.Errorf("deleted first: %v, want %v", lost["facebook"], want)
 	}
-	if all, newer, err := s.TTLAtRisk(ctx, 6*time.Hour+time.Minute); err != nil || all != 6 || newer != 5 {
-		t.Errorf("at risk: %d, of them %d not marked (%v), want 6 and 5", all, newer, err)
+	if got, err := s.TTLAtRisk(ctx, 6*time.Hour+time.Minute); err != nil || got != (MediaAtRisk{All: 8, New: 6, Accounts: 1}) {
+		t.Errorf("at risk: %+v (%v), want 8, of them 6 meant to be read and 1 commenter's picture", got, err)
 	}
 }

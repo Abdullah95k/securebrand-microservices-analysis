@@ -354,7 +354,8 @@ Steps:
 ## Media
 
 `sb_analysis_media_ttl_at_risk > 0` means files are within 6h of deletion (`delete_after`). Files deleted before analysis are lost for it: fbs logs `ttl_expired`.
-- **`sb_analysis_media_ttl_at_risk_new`** counts those of them that aren't an old post's or comment's (since 25 Dec). The alert looks at this one: old files are left on purpose when the money doesn't reach.
+- **`sb_analysis_media_ttl_at_risk_new`** counts the files that are meant to be read: those of posts and comments that aren't old, and followed pages' own pictures. The alert looks at this one: old files are left on purpose when the money doesn't reach.
+- **`sb_analysis_media_ttl_at_risk_accounts`** counts other accounts' own pictures, nearly all commenters'. They were in `_new` until 1 Jan 2027: 1.9 million a day expire, so the alert was always on.
 - **Which they are:** `sb-analysis stats` prints, per platform, the files due within 12 hours and those deleted before they were analysed, by new or old posts, comments and accounts.
 - Scale `analysis-media`, or raise `analysis.media.workers`.
 - `failed_permanent` acks for videos with "ffmpeg not found" mean the media workers run the default image: use the media image `sb-analysis-media:dev` (`make docker-analysis-media`; Compose: `SB_ANALYSIS_IMAGE=sb-analysis-media:dev`).
@@ -378,6 +379,11 @@ Steps:
   - So a TikTok file (72 h deadline) waits at most 60 hours for its post.
   - An identical file analysed before is reused only once its own post is stored, so the copy is dated by its own post.
   - **A comment outside the comment sample** (`analysis.comments.sample_share`) is counted, never stored, so its files don't wait for it (since 13 Nov): they are analysed at once, without its text. At start the media process makes the comments' waiting files due again (`analysis: comments' media woken`).
+- **Files of posts and comments before accounts' own pictures** (since 1 Jan 2027; no setting; migration 00087). A claim takes a commenter's picture only when no file of a post or comment is due, whatever the age of either, old posts' files included. Only a followed page's own picture goes before (`media.pages_first`).
+  - **Why:** in 24 hours 11,599 files of posts and comments were deleted unread. The quarter of the claims for files in their last 12 hours went to the nearest deadlines, and those were always commenters' pictures.
+  - **A file that waits** (for its post, for the budget, in a batch) isn't due, so it holds nothing back: meanwhile commenters' pictures get their face check, which costs no money. Once no post's file was due, a worker process looks for one again after 5 seconds.
+  - **Expect more commenters' pictures to expire** while posts' files fill the workers' time: `sb_analysis_media_ttl_at_risk_accounts`.
+  - **An older version** works with the new indexes, but slower: its own two are gone.
 - **Which files first** (since 13 Nov, the owner's D-060): with `media.recent_first` (production 6h; off by default), files announced in that window are claimed first, newest first, and the rest after them, nearest deadline first. A quarter of the claims (`deadline_share` 0.25) go first to the files in their last 12 hours (`deadline_within`), so those aren't starved while new files arrive faster than the workers take them. With it off, every file goes nearest deadline first. Before, with more files than the budget allows, every file analysed was a day or more old. While the image cap is spent the order makes no difference: nothing is claimed.
 - **Old posts' files after new ones** (since 25 Dec; no setting, only with `media.recent_first`; migration 00065). Before, a new post's picture that had waited for the budget longer than `recent_first` stood in one line with all the old posts' pictures.
   - **How:** at its first look, a file whose post or comment is history (`analysis.history.after`) is marked (`media_jobs.history`), its faces are looked for, and it goes back, due at once (`sb_analysis_media_total{outcome="history_marked"}`). Every claim above takes unmarked files only. A marked one is taken when no unmarked file is due, nearest deadline first.
@@ -395,8 +401,8 @@ Steps:
   - **No usable answer** (an error, none, or one that can't be read): the picture is read alone in real time, with all its tries (`batch_failed`). A batch that can't be sent gives its pictures back without a try lost, after 2 or 10 minutes.
   - **The same picture again** while the first is in a batch waits 30 minutes at a time (`waiting_for_twin`) and takes over its result.
   - **Turning it off loses nothing:** no picture goes into a new batch, the one being filled is sent, and those sent are collected as long as the `media` process runs. **Before going back to a version older than this one**, turn it off and wait until `sb_analysis_media_in_batch` is 0: an older version doesn't collect them, and would read those pictures again, paid twice, 26 hours after they were sent.
-- **The platforms take turns** (since 25 Dec; no setting, only with `media.recent_first`): a claim of new files takes the newest file of the platform whose turn it is. Before, it took the newest of all, so the platform announcing the most got nearly all the work and the money.
-  - **Profile pictures and banners** (`role`) have one turn together, which goes round the platforms. With four platforms, a fifth of the claims: most are commenters' pictures, which cost nothing but time.
+- **The platforms take turns** (since 25 Dec; no setting, only with `media.recent_first`): a claim of a post's or comment's new file takes the newest file of the platform whose turn it is. Before, it took the newest of all, so the platform announcing the most got nearly all the work and the money.
+  - **Profile pictures and banners** (`role`) have turns of their own, once no post's file is due. Until 1 Jan 2027 they had a fifth of these claims.
   - **A turn whose platform has nothing new** goes to the next, so no time and no money is lost.
   - **Equal turns, not exactly equal money:** a video costs more than a picture, and each route has its own cap. `sb-analysis stats` prints what the picture and video routes spent by platform today, under "spend today".
   - The quarter of the claims for files near their deadline, and the files announced before `recent_first`, go by deadline as before, whatever the platform.
@@ -2199,7 +2205,7 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 | `sb_analysis_queue_depth`, `sb_analysis_queue_oldest_seconds` | queue by lane and route |
 | `sb_analysis_spent_today_usd`, `sb_analysis_budget_paused` | budget |
 | `sb_analysis_provider_no_credit_timestamp_seconds{provider}` | when the provider last refused a request because the account has no credit ([No credit at the provider](#no-credit-at-the-provider)) |
-| `sb_analysis_media_total`, `sb_analysis_media_ttl_at_risk`, `sb_analysis_media_ttl_at_risk_new` | media outcomes and deadlines (`_new`: without old posts' files) |
+| `sb_analysis_media_total`, `sb_analysis_media_ttl_at_risk`, `sb_analysis_media_ttl_at_risk_new`, `sb_analysis_media_ttl_at_risk_accounts` | media outcomes and deadlines (`_new`: what is meant to be read; `_accounts`: commenters' own pictures) |
 | `sb_analysis_output_repairs_total` | values validation fixed (invalid topics, private persons dropped) |
 | `sb_analysis_fallback_total`, `sb_analysis_refusals_total` | fallback use and refusals |
 | `sb_analysis_outbox_backlog`, `sb_analysis_published_total` | outbox |

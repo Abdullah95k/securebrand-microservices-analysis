@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 1 January 2027, 10:00 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 1 January 2027, 10:10 (Iraq time).*
 
 ## Where it stands
 
@@ -1688,3 +1688,7 @@
   - **Until then** each refused request took a try: a picture or video read at once was given up after five (about 15 minutes), and its collector deletes the file after the fourth such answer. Urgent texts went to the dead letters. Batches that weren't taken lost nothing.
   - **Now** nothing is marked as read or failed. One request goes out every 5 minutes, and reading goes on by itself after a top-up. The alert `AnalysisNoCredit` says that somebody has to pay ([runbook](runbooks/analysis.md#no-credit-at-the-provider)). Reaching a spending limit counts as the same.
   - **Until it is live:** a daily budget of $0.01 as soon as the balance is nearly used up has the same effect.
+- **1 Jan, 10:10 Iraq time: files of posts and comments go before every commenter's picture now.** Built and tested; live with the next release, migration 00087.
+  - **Why:** in 24 hours 11,599 files of posts and comments were deleted unread (the platform's count; 4,244 the day before), besides 1.9 million accounts' pictures. Files in their last 12 hours had a quarter of the turns, and the nearest deadlines there were always commenters' pictures.
+  - **Now** a commenter's picture is taken only when no post's or comment's file is due, whatever the age of either. While those wait for money, the face checks go on. A followed page's own picture stays first.
+  - **The alert `AnalysisMediaTTLAtRisk` means something again:** commenters' pictures have a figure of their own, `sb_analysis_media_ttl_at_risk_accounts` ([runbook](runbooks/analysis.md#media)). More of them may expire than before.
