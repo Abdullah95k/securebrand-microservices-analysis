@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"testing"
 	"time"
 
@@ -28,6 +29,9 @@ type wave struct {
 	ctx  context.Context
 	now  time.Time
 	sent int
+	// mixed: the comments come from four platforms, by more people, and what a
+	// person's name states changes from one to the next.
+	mixed bool
 }
 
 func newWave(t *testing.T, ctx context.Context) *wave {
@@ -53,7 +57,7 @@ func (w *wave) readers(workers int) {
 
 func (w *wave) env(kind, id, native string, add int64) *contentv1.Envelope {
 	e := envelope(kind, id, native, w.now.Add(time.Duration(add)*time.Minute), w.now.UnixMicro()+add)
-	e.Platform = "tt"
+	e.Platform = id[:2]
 	return e
 }
 
@@ -62,11 +66,18 @@ func (w *wave) comments(n int) {
 	visible := &contentv1.Status{Availability: contentv1.Availability_AVAILABILITY_VISIBLE}
 	for range n {
 		w.sent++
-		native, post := fmt.Sprint(1000+w.sent), fmt.Sprintf("tt:post:%d", w.sent%40)
-		id, likes, more := "tt:comment:"+native, int64(w.sent%7), int64(w.sent%7+1)
+		p, name, who := "tt", "زيد البغدادي", w.sent*7%11
+		if w.mixed {
+			p, who = []string{"fb", "ig", "tt", "yt"}[w.sent%4], rand.IntN(40) // #nosec G404 -- a test's mix
+			if rand.IntN(2) == 0 {                                             // #nosec G404 -- a test's mix
+				name = "زيد"
+			}
+		}
+		native, post := fmt.Sprint(1000+w.sent), fmt.Sprintf("%s:post:%d", p, w.sent%40)
+		id, likes, more := p+":comment:"+native, int64(w.sent%7), int64(w.sent%7+1)
 		w.produce(topics.ContentComment, post, &contentv1.Comment{Envelope: w.env("comment", id, native, 0), PostId: post,
-			AccountId: fmt.Sprintf("tt:account:%d", 900+w.sent%40%5), Author: &contentv1.Author{Account: &contentv1.AccountRef{
-				Id: fmt.Sprintf("tt:account:%d", 1+w.sent*7%11), Handle: fmt.Sprintf("user%d", w.sent*7%11), DisplayName: "زيد البغدادي"}},
+			AccountId: fmt.Sprintf("%s:account:%d", p, 900+w.sent%40%5), Author: &contentv1.Author{Account: &contentv1.AccountRef{
+				Id: fmt.Sprintf("%s:account:%d", p, 1+who), Handle: fmt.Sprintf("user%d", who), DisplayName: name}},
 			Text: &contentv1.Text{Text: fmt.Sprintf("تعليق رقم %d عن الموضوع", w.sent), PlatformLanguage: "ar"}, PublishedAt: published(w.now), Status: visible,
 			Counts: &contentv1.Engagement{Likes: &contentv1.Count{Value: &likes}}})
 		w.produce(topics.ContentMetrics, post, &contentv1.Metrics{Envelope: w.env("metrics", id, native, 1), TargetKind: "comment", ParentId: post,
@@ -202,5 +213,36 @@ func TestWorkerRetriesItsOwnShare(t *testing.T) {
 	waitFor(t, ctx, func() bool { return w.received() >= w.sent && w.counted() == w.sent })
 	if n := w.received(); n != w.sent {
 		t.Errorf("%d comments stored, %d sent: a share was stored twice", n, w.sent)
+	}
+}
+
+// TestWorkersNeverBlockEachOther: comments of four platforms under many posts,
+// by few people whose names state now a place and now nothing, stored by four
+// workers: each share is stored at its first try, and PostgreSQL ends nobody's
+// wait (40P01).
+func TestWorkersNeverBlockEachOther(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	w := newWave(t, ctx)
+	w.mixed = true
+	w.readers(4)
+	before := testutil.ToFloat64(ametrics.IngestRetries.WithLabelValues("comments"))
+	defer w.run(t, ctx, "ingest")()
+	for range 8 {
+		w.comments(800)
+		waitFor(t, ctx, func() bool { return w.received() >= w.sent })
+	}
+	waitFor(t, ctx, func() bool { return w.counted() == w.sent })
+	if n := testutil.ToFloat64(ametrics.IngestRetries.WithLabelValues("comments")) - before; n != 0 {
+		t.Errorf("%v shares were stored at a second try", n)
+	}
+	if n := count(t, w.app, `SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()`); n != 0 {
+		t.Errorf("%d deadlocks", n)
+	}
+	if n := w.received(); n != w.sent {
+		t.Errorf("%d comments counted, %d sent", n, w.sent)
+	}
+	if n := count(t, w.app, `SELECT count(*) FROM analysis.comment_sample_daily`); n != 4 {
+		t.Errorf("%d platforms counted, want 4", n)
 	}
 }

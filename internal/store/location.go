@@ -182,27 +182,22 @@ func queueLocationNames(b *pgx.Batch, names map[string][]location.Observation) {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	var setIDs, setPlatforms []string
-	var setObs [][]byte
-	var clear []string
-	for _, id := range ids {
-		if obs := encodeObs(names[id]); obs != nil {
-			setIDs, setPlatforms, setObs = append(setIDs, id), append(setPlatforms, core.PlatformCode(id)), append(setObs, obs)
-		} else {
-			clear = append(clear, id)
-		}
+	platforms, obs := make([]string, len(ids)), make([][]byte, len(ids))
+	for i, id := range ids {
+		platforms[i], obs[i] = core.PlatformCode(id), encodeObs(names[id])
 	}
-	if len(setIDs) > 0 {
-		b.Queue(`INSERT INTO analysis.location_inputs (account_id, platform, name, decide_after)
-			SELECT id, platform, name, now() FROM unnest($1::text[], $2::text[], $3::jsonb[]) AS u(id, platform, name) ORDER BY id
-			ON CONFLICT (account_id) DO UPDATE SET name = EXCLUDED.name, updated_at = now(),
-				decide_after = coalesce(analysis.location_inputs.decide_after, now())
-			WHERE analysis.location_inputs.name IS DISTINCT FROM EXCLUDED.name`, setIDs, setPlatforms, setObs)
-	}
-	if len(clear) > 0 {
-		b.Queue(`UPDATE analysis.location_inputs SET name = NULL, updated_at = now(), decide_after = coalesce(decide_after, now())
-			WHERE account_id = ANY($1) AND name IS NOT NULL`, clear)
-	}
+	// Names set and names cleared in one statement and in one order, the one
+	// the accounts' own records are written in (UpsertLocationRecords): two
+	// batches with the same people would else wait for each other. A name that
+	// states nothing makes no row.
+	b.Queue(`INSERT INTO analysis.location_inputs (account_id, platform, name, decide_after)
+		SELECT u.id, u.platform, u.name, now() FROM unnest($1::text[], $2::text[], $3::jsonb[]) WITH ORDINALITY AS u(id, platform, name, i)
+		WHERE u.name IS NOT NULL
+			OR EXISTS (SELECT 1 FROM analysis.location_inputs l WHERE l.account_id = u.id AND l.name IS NOT NULL)
+		ORDER BY u.i
+		ON CONFLICT (account_id) DO UPDATE SET name = EXCLUDED.name, updated_at = now(),
+			decide_after = coalesce(analysis.location_inputs.decide_after, now())
+		WHERE analysis.location_inputs.name IS DISTINCT FROM EXCLUDED.name`, ids, platforms, obs)
 }
 
 // LocationDecideStats is what one round of the decision job did.

@@ -14,6 +14,7 @@ var (
 	IngestPostsPaused = metrics.AnalysisIngestPostsPaused
 	IngestRecords     = metrics.AnalysisIngestRecords
 	IngestStore       = metrics.AnalysisIngestStore
+	IngestRetries     = metrics.AnalysisIngestRetries
 	IngestDelay       = metrics.AnalysisIngestDelay
 	CommentTopsWait   = metrics.AnalysisCommentTopsWait
 	PostsWaiting      = metrics.AnalysisPostsWaiting
