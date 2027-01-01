@@ -22,6 +22,8 @@ var trialFields = []struct {
 	{"a topic proposed", func(r *core.Result) string { return yes(len(r.NewTopics) > 0) }},
 	{"mood", func(r *core.Result) string { return r.Sentiment }},
 	{"names", func(r *core.Result) string { return joined(nameKeys(r)) }},
+	{"names on our list", func(r *core.Result) string { return joined(knownNames(r)) }},
+	{"flags", flags},
 	{"intent", func(r *core.Result) string { return r.Intent }},
 	{"emotion", func(r *core.Result) string { return r.Emotion }},
 	{"toxicity", func(r *core.Result) string { return r.Toxicity }},
@@ -34,6 +36,22 @@ const (
 	noTopic = "no topic in common"
 	noArea  = "no area in common"
 )
+
+// flags are an answer's signals, its kind of advertising and its possible
+// breaches, as one set.
+func flags(r *core.Result) string {
+	fs := slices.Clone(r.Legal)
+	for _, f := range []struct {
+		name string
+		on   bool
+	}{{"hate", r.Hate}, {"threat", r.Threat}, {"harassment", r.Harassment}, {"spam", r.Spam}, {"sarcasm", r.Sarcasm}, {"urgent", r.Urgent},
+		{"ad " + r.AdType, r.AdType != ""}} {
+		if f.on {
+			fs = append(fs, f.name)
+		}
+	}
+	return joined(fs)
+}
 
 func topics(r *core.Result) string { return joined(r.Topics) }
 
@@ -100,7 +118,7 @@ func TrialDiffs(texts []TrialText, w int) []FieldDiff {
 			}
 			return 1
 		}
-		more := map[int][]float64{} // by request
+		more := map[int][]float64{} // by the way's request: a packed one holds several of today's
 		var noise, way float64
 		for _, t := range texts {
 			a, b, c := t.Results[0], t.Results[1], t.Results[w]
@@ -110,7 +128,7 @@ func TrialDiffs(texts []TrialText, w int) []FieldDiff {
 			n, o := differs(a, b), (differs(a, c)+differs(b, c))/2
 			d.Texts++
 			noise, way = noise+n, way+o
-			more[t.Request] = append(more[t.Request], o-n)
+			more[t.Requests[w]] = append(more[t.Requests[w]], o-n)
 		}
 		if d.Texts > 0 {
 			d.Noise, d.Way = noise/float64(d.Texts), way/float64(d.Texts)
@@ -119,6 +137,36 @@ func TrialDiffs(texts []TrialText, w int) []FieldDiff {
 		out[f] = d
 	}
 	return out
+}
+
+// decisive are the fields a way of asking is judged by; the others are printed
+// beside them.
+var decisive = []string{"topics", noTopic, "mood", "names on our list", "flags"}
+
+// Decides reports whether the field is one that a way is judged by.
+func (d FieldDiff) Decides() bool { return slices.Contains(decisive, d.Field) }
+
+// Unread is how many of the texts reading w has no answer for.
+func Unread(texts []TrialText, w int) (n int) {
+	for _, t := range texts {
+		if t.Results[w] == nil {
+			n++
+		}
+	}
+	return n
+}
+
+// Found counts what reading w of the texts gave, of those that every reading
+// has an answer for: a way that stops giving something agrees with today's on
+// every text that has none of it.
+func Found(texts []TrialText, w int) []Finding {
+	pairs := make([]TrialPair, 0, len(texts))
+	for _, t := range texts {
+		if !slices.Contains(t.Results, nil) {
+			pairs = append(pairs, TrialPair{Today: t.Results[w], Other: t.Results[w]})
+		}
+	}
+	return slices.Concat(Moods(pairs), Given(pairs), Findings(pairs))
 }
 
 // clusterError is the standard error of a mean over n values that come in

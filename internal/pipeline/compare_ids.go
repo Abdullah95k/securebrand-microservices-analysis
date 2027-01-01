@@ -26,24 +26,32 @@ const comparers = 4
 
 // Way is one way of asking for the same readings.
 type Way struct {
-	// IDs is how the schema lists the topic IDs (analysis.topics.schema_ids).
-	IDs prompt.TopicIDs
+	// Name is what the report calls it ("": by what it asks differently).
+	Name string
+	// Form is how the request is put; its IDs are how the schema lists the
+	// topic IDs (analysis.topics.schema_ids).
+	Form prompt.Form
+	// Pack joins the comments of several posts in requests of up to this many
+	// (analysis.grouping.pack_items; 0: a request holds one post's).
+	Pack int
 	// FirstPage names the first text's page for the whole request, as the
 	// posts' route did until 29 December 2026.
 	FirstPage bool
 }
 
 func (w Way) String() string {
-	if w.FirstPage {
+	switch {
+	case w.Name != "":
+		return w.Name
+	case w.FirstPage:
 		return "first page for all"
 	}
-	return string(w.IDs)
+	return string(w.Form.IDs)
 }
 
 // TopicIDsTrial reads the same texts several times, each time asked another
-// Way. The
-// requests are production's own, grouped and masked the same way; the answers
-// go through the same checks. Nothing is stored but what the requests cost.
+// Way. The requests are production's own, grouped and masked the same way; the
+// answers go through the same checks. Nothing is stored but what the requests cost.
 type TopicIDsTrial struct {
 	P *Pipeline
 	// Ways are asked one after the other. The same way twice measures how
@@ -56,11 +64,11 @@ type TopicIDsTrial struct {
 }
 
 // TrialText is one text's readings, by the trial's ways (nil: no usable
-// answer). Texts of one Request were read together, so their differences
-// aren't independent.
+// answer). Texts that a way read in one of its Requests were read together, so
+// their differences aren't independent.
 type TrialText struct {
-	Request int
-	Results []*core.Result
+	Requests []int // by the trial's ways
+	Results  []*core.Result
 	// OtherPage: the first text of its request is of another page; Brands
 	// are what the registry finds in that page's name.
 	OtherPage bool
@@ -76,57 +84,87 @@ type TrialWay struct {
 	Problems         prompt.Problems
 }
 
-// Groups packs texts read before into requests, as the route does.
-func (t *TopicIDsTrial) Groups(ctx context.Context, route string, items []core.Item) []group {
+// asks is what each way's requests carry.
+func (t *TopicIDsTrial) asks() []*textAsk {
+	out := make([]*textAsk, len(t.Ways))
+	for i, w := range t.Ways {
+		if i > 0 && w.Form == t.Ways[i-1].Form {
+			out[i] = out[i-1]
+			continue
+		}
+		out[i] = newTextAsk(t.P.Taxonomy(), w.Form)
+	}
+	return out
+}
+
+// groups packs texts read before into requests, as the route does.
+func (t *TopicIDsTrial) groups(ctx context.Context, route string, items []core.Item, pack int) []group {
 	cs := make([]store.Claimed, len(items))
 	for i, it := range items {
 		cs[i] = store.Claimed{Item: it, Route: route, Priority: core.PriorityNormal}
 	}
-	return t.P.Groups(ctx, route, cs)
+	return t.P.groups(ctx, route, cs, pack)
 }
 
 // Estimate is what reading the texts in every way will cost, at real-time
 // prices.
 func (t *TopicIDsTrial) Estimate(ctx context.Context, route string, items []core.Item) (float64, error) {
 	var usd float64
-	for _, g := range t.Groups(ctx, route, items) {
-		b, err := t.P.build(ctx, g, t.P.Cfg.Routes[route].Model)
-		if err != nil {
-			return 0, err
+	for w, ask := range t.asks() {
+		for _, g := range t.groups(ctx, route, items, t.Ways[w].Pack) {
+			b, err := t.P.buildAs(ctx, g, t.P.Cfg.Routes[route].Model, ask)
+			if err != nil {
+				return 0, err
+			}
+			once, _ := t.P.estimate(ctx, route, b, false)
+			usd += once
 		}
-		once, _ := t.P.estimate(ctx, route, b, false)
-		usd += once * float64(len(t.Ways))
 	}
 	return usd, nil
 }
 
 // Run reads the texts of one route in every way.
 func (t *TopicIDsTrial) Run(ctx context.Context, route string, items []core.Item) ([]TrialText, []TrialWay, error) {
-	groups := t.Groups(ctx, route, items)
-	first := make([]int, len(groups)) // each group's first text in texts
 	var texts []TrialText
-	for i, g := range groups {
-		first[i] = len(texts)
+	at := map[string]int{} // a text's place in texts
+	var followers []int
+	for _, g := range t.groups(ctx, route, items, 0) {
 		lead := g.items[0]
 		var brands []string
 		for _, m := range t.P.Entities().Find(lead.SourceName) {
 			brands = append(brands, m.EntityID)
 		}
-		for _, it := range g.items {
-			x := TrialText{Request: i, Results: make([]*core.Result, len(t.Ways))}
+		hashes := make([][]byte, len(g.items))
+		for j := range g.items {
+			hashes[j] = g.items[j].InputHash()
+		}
+		leads := leaders(g.route, g.items, hashes)
+		for j, it := range g.items {
+			x := TrialText{Requests: make([]int, len(t.Ways)), Results: make([]*core.Result, len(t.Ways))}
 			if it.SourceID != lead.SourceID {
 				x.OtherPage, x.Brands = true, brands
+			}
+			at[it.ContentID] = len(texts)
+			if leads[j] != j {
+				followers = append(followers, len(texts))
 			}
 			texts = append(texts, x)
 		}
 	}
 	ways := make([]TrialWay, len(t.Ways))
+	asks := t.asks()
 	for w, way := range t.Ways {
 		ways[w].Way = way
+		groups := t.groups(ctx, route, items, way.Pack)
+		for i, g := range groups {
+			for _, it := range g.items {
+				texts[at[it.ContentID]].Requests[w] = i
+			}
+		}
 		read := func(i int) error {
-			got, err := t.ask(ctx, groups[i], &ways[w])
+			got, err := t.ask(ctx, groups[i], asks[w], &ways[w])
 			for j, r := range got {
-				texts[first[i]+j].Results[w] = &r
+				texts[at[groups[i].items[j].ContentID]].Results[w] = &r
 			}
 			return err
 		}
@@ -138,15 +176,9 @@ func (t *TopicIDsTrial) Run(ctx context.Context, route string, items []core.Item
 	}
 	// A follower has no answer of its own (dedup.go): the text counts once.
 	own := texts[:0]
-	for i, g := range groups {
-		hashes := make([][]byte, len(g.items))
-		for j := range g.items {
-			hashes[j] = g.items[j].InputHash()
-		}
-		for j, lead := range leaders(g.route, g.items, hashes) {
-			if lead == j {
-				own = append(own, texts[first[i]+j])
-			}
+	for i, x := range texts {
+		if !slices.Contains(followers, i) {
+			own = append(own, x)
 		}
 	}
 	return own, ways, nil
@@ -196,7 +228,7 @@ func underFirstPage(g group) group {
 
 // ask sends one request the given way and returns its readings by the texts'
 // places. A request that fails is counted; only a spent limit ends the trial.
-func (t *TopicIDsTrial) ask(ctx context.Context, g group, w *TrialWay) (map[int]core.Result, error) {
+func (t *TopicIDsTrial) ask(ctx context.Context, g group, as *textAsk, w *TrialWay) (map[int]core.Result, error) {
 	t.mu.Lock()
 	spent := t.spent
 	t.mu.Unlock()
@@ -207,13 +239,11 @@ func (t *TopicIDsTrial) ask(ctx context.Context, g group, w *TrialWay) (map[int]
 	if w.Way.FirstPage {
 		g = underFirstPage(g)
 	}
-	b, err := t.P.build(ctx, g, rc.Model)
+	b, err := t.P.buildAs(ctx, g, rc.Model, as)
 	if err != nil {
 		return nil, err
 	}
 	b.req.ID = uuid.NewString()
-	// As build chooses it, with the way's IDs.
-	b.req.Schema = prompt.TextSchema(t.P.Taxonomy(), g.route == core.RoutePost || allPosts(g.items) && g.route != core.RouteComment, w.Way.IDs)
 	start := time.Now()
 	resp, err := t.P.Providers.Complete(ctx, rc.Provider, b.req)
 	if ctx.Err() != nil {

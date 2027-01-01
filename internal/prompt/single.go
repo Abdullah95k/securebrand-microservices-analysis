@@ -31,6 +31,8 @@ var singleChanges = [][2]string{
 
 // SingleSystem is TextSystem, asking for each signal on its own.
 func SingleSystem(system string) string {
+	skipped := skipChanges[1]
+	system = strings.Replace(system, skipped[1], skipped[0], 1) // Form.SkipEmpty
 	for _, c := range singleChanges {
 		system = strings.Replace(system, c[0], c[1], 1)
 	}

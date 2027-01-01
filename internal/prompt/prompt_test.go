@@ -40,7 +40,7 @@ func decode(t *testing.T, s map[string]any) (map[string]any, string) {
 
 func TestSchemaIsStrict(t *testing.T) {
 	for _, kw := range []bool{false, true} {
-		s, raw := decode(t, TextSchema(tax(t), kw, TopicIDsAll))
+		s, raw := decode(t, TextSchema(tax(t), kw, Form{IDs: TopicIDsAll}))
 		item := s["properties"].(map[string]any)["items"].(map[string]any)["items"].(map[string]any)
 		props := item["properties"].(map[string]any)
 		req := item["required"].([]any)
@@ -97,7 +97,7 @@ func TestPercent(t *testing.T) {
 }
 
 func TestSystemPromptIsStable(t *testing.T) {
-	a, b := TextSystem(tax(t)), TextSystem(tax(t))
+	a, b := TextSystem(tax(t), Form{}), TextSystem(tax(t), Form{})
 	if a != b || !strings.Contains(a, "telecom.network:") || !strings.Contains(MediaSystem(tax(t), MediaParts{}), "Never identify anyone") {
 		t.Fatal("system prompt must be byte-identical across calls and contain the taxonomy")
 	}
@@ -233,7 +233,7 @@ func TestNewTopicParents(t *testing.T) {
 func TestSchemaTopicIDs(t *testing.T) {
 	enums := func(way TopicIDs) (topics, parents int) {
 		t.Helper()
-		s, _ := decode(t, TextSchema(tax(t), false, way))
+		s, _ := decode(t, TextSchema(tax(t), false, Form{IDs: way}))
 		props := s["properties"].(map[string]any)["items"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
 		topic := props["topics"].(map[string]any)["items"].(map[string]any)
 		parent := props["new_topics"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)["parent"].(map[string]any)
@@ -275,7 +275,7 @@ func TestAffiliateWins(t *testing.T) {
 // Every breach flag the schema allows is defined for the model, and
 // insulting religion is always flagged (the owner's instruction).
 func TestLegalFlagsDefined(t *testing.T) {
-	sys := TextSystem(tax(t))
+	sys := TextSystem(tax(t), Form{})
 	for _, f := range LegalFlags {
 		if !strings.Contains(sys, "\n  - "+f+": ") {
 			t.Errorf("%s has no definition in the text instructions", f)

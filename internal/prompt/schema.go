@@ -3,6 +3,7 @@ package prompt
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/taxonomy"
 )
@@ -96,10 +97,16 @@ const (
 // TopicIDsWays are the values of analysis.topics.schema_ids.
 var TopicIDsWays = []TopicIDs{TopicIDsAll, TopicIDsTopics, TopicIDsNone}
 
+// optionalFields may be missing from an item's answer with Form.SkipEmpty,
+// which then says what they say when empty: [], none or 0. They come last: the
+// model writes the fields in the schema's order and can't go back to one.
+var optionalFields = []string{"new_topics", "emotion", "tox", "flags", "ppl"}
+
 // TextSchema is the output schema of the text routes: {"items": [...]}.
-// keywords adds "kw" after "topics" (the post route); listed says which
-// fields list the topic IDs.
-func TextSchema(tax *taxonomy.Taxonomy, keywords bool, listed TopicIDs) map[string]any {
+// keywords adds "kw" after "topics" (the post route); the form says which
+// fields list the topic IDs and whether empty ones may be missing.
+func TextSchema(tax *taxonomy.Taxonomy, keywords bool, f Form) map[string]any {
+	listed := f.IDs
 	topic, parent := str(), str()
 	if listed != TopicIDsNone {
 		topic = enum(tax.IDs())
@@ -134,7 +141,12 @@ func TextSchema(tax *taxonomy.Taxonomy, keywords bool, listed TopicIDs) map[stri
 			}
 		}
 	}
-	return object(map[string]any{"items": array(object(props, order))}, []string{"items"})
+	item := object(props, order)
+	if f.SkipEmpty {
+		required := slices.DeleteFunc(slices.Clone(order), func(k string) bool { return slices.Contains(optionalFields, k) })
+		item["properties"], item["required"] = ordered{keys: concat(required, optionalFields), m: props}, required
+	}
+	return object(map[string]any{"items": array(item)}, []string{"items"})
 }
 
 // MediaSchema is the output schema of the image and video routes. The

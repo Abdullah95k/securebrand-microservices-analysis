@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 1 January 2027, 15:02 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 1 January 2027, 15:35 (Iraq time).*
 
 ## Where it stands
 
@@ -1723,3 +1723,9 @@
   - **Part of the delay may lie elsewhere:** the platform sees both disks busy with the object storage's index since 30 December. It measures what our database waits for, and looks at a cure for the index.
   - **Found by the full test run:** if the comments' reader got into the consumer group first, posts and files waited for its first batch, up to 5 minutes. It now joins second.
   - **Order:** live and measured before the remaining pages are added.
+- **1 Jan, 15:14 Iraq time: the comments' own reader is merged** (#246, `88b4db2`), off. Wanted for the evening's release: `comments_apart: true`, `comment_workers: 4` and `postgres.max_conns: 8`, all three together.
+- **1 Jan, 15:35 Iraq time: text requests that cost less** (built and tested, off; [runbook](runbooks/analysis.md#requests-that-cost-less)). The owner asked for the AI's cost to come down; a day was about $51.
+  - **Where it goes:** every request pays for about 31,000 tokens of instructions, most of them the topic list, and most requests hold only a few comments.
+  - **New:** comments of several posts in one request (`grouping.pack_items`), a topic list without the names that repeat the ID (`topics.short_names`), and answers that leave out empty fields (`answers.skip_empty`). All 477 topics and all fields stay. Estimated at about $12 a day less together, not measured yet.
+  - **Before any is turned on:** `sb-analysis topics compare --cheaper` reads the same few hundred texts today's way twice and then each new way (about $0.50), and says for each whether it differs more than two equal readings do. The owner sees the figures first.
+  - **Next:** the short list for pictures and videos too, a cover read together with its video, and videos of older posts through batches.

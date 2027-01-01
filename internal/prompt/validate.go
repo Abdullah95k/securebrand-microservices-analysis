@@ -1,6 +1,7 @@
 package prompt
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -145,8 +146,9 @@ func toResult(o itemOut, tax *taxonomy.Taxonomy, reg *entities.Registry, p *Prob
 		Score:      clamp(percent(o.Score), -1, 1, p),
 		Confidence: clamp(percent(o.Conf), 0, 1, p),
 		Intent:     pick(o.Intent, Intents, "other", p),
-		Emotion:    pick(o.Emotion, Emotions, "none", p),
-		Toxicity:   pick(o.Tox, Toxicities, "none", p),
+		// Missing with Form.SkipEmpty: none.
+		Emotion:  pick(cmp.Or(o.Emotion, "none"), Emotions, "none", p),
+		Toxicity: pick(cmp.Or(o.Tox, "none"), Toxicities, "none", p),
 	}
 	for _, f := range o.Flags {
 		switch f {

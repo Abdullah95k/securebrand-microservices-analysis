@@ -69,11 +69,18 @@ analysis:
   taxonomy_file: ""        # "" = embedded configs/analysis/taxonomy.v1.yaml
   entities_seed: ""        # "" = embedded configs/analysis/entities.seed.yaml
   calibration_dir: ""      # <model>.yaml maps written by sb-eval calibrate
+  # Answers to a text request leave out the fields with nothing to say (no
+  # proposal, no emotion, no flag). Compare first (topics compare --cheaper).
+  answers: {skip_empty: false}
   grouping:
     max_items: 40          # items of one thread per request
     max_chars: 12000       # items' text per request
     context_chars: 1500    # post text sent as context
     post_short_chars: 280  # posts up to this length use the comment route; 0: none, every post the post route
+    # Comments of several posts of a platform in one request of up to so many,
+    # each under its own post; 0: a request holds one post's. Compare first:
+    # sb-analysis topics compare --cheaper.
+    pack_items: 0
   batch:
     submit_every: 10m
     poll_every: 1m
@@ -957,6 +964,10 @@ analysis:
     # "none". Our code checks both either way, and each copy costs about a
     # sixth of what the list costs. Compare first: sb-analysis topics compare.
     schema_ids: all
+    # The list in a text request without the names that say nothing more than
+    # the ID: the English one is mostly in the ID already, and the Arabic one
+    # stays only where it has more words. Compare first (topics compare --cheaper).
+    short_names: false
     # A topic that few texts carry can rest: off the list, until
     # approve_min_items new texts propose it. Its name, its ID and the stored
     # readings stay, and nothing is published. Counted once a day over what

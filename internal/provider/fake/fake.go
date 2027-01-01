@@ -118,8 +118,25 @@ type hint struct {
 	Ambiguous bool   `json:"ambiguous"`
 }
 
-// pageHints are what the registry found in the name of the page the whole
-// request belongs to.
+// maySkip reports whether an answer may leave empty fields out.
+func maySkip(schema map[string]any) bool {
+	var doc struct {
+		Properties struct {
+			Items struct {
+				Items struct {
+					Required []string `json:"required"`
+				} `json:"items"`
+			} `json:"items"`
+		} `json:"properties"`
+	}
+	b, _ := json.Marshal(schema)
+	_ = json.Unmarshal(b, &doc)
+	required := doc.Properties.Items.Items.Required
+	return len(required) > 0 && !slices.Contains(required, "flags")
+}
+
+// pageHints are what the registry found in the name of the page a thread, or
+// the whole request, belongs to.
 func pageHints(user string) (out []hint) {
 	_, rest, ok := strings.Cut(user, "\npage_hints: ")
 	if ok {
@@ -135,14 +152,24 @@ var (
 )
 
 func (p *Provider) textAnswer(req provider.Request) string {
-	start := strings.Index(req.User, "<items>")
-	end := strings.LastIndex(req.User, "</items>")
 	var items []item
-	if start >= 0 && end > start {
-		_ = json.Unmarshal([]byte(strings.TrimSpace(req.User[start+len("<items>"):end])), &items)
+	// A request can hold several threads, each with its own page and items.
+	for rest := req.User; ; {
+		context, after, ok := strings.Cut(rest, "<items>")
+		list, next, closed := strings.Cut(after, "</items>")
+		if !ok || !closed {
+			break
+		}
+		var its []item
+		_ = json.Unmarshal([]byte(strings.TrimSpace(list)), &its)
+		for i := range its {
+			its[i].Page = append(its[i].Page, pageHints(context)...)
+		}
+		items, rest = append(items, its...), next
 	}
 	out := []map[string]any{}
 	kw := wantsKeywords(req.Schema)
+	skip := maySkip(req.Schema)
 	for _, it := range items {
 		if p.Drop != nil && p.Drop(it.I) {
 			continue
@@ -181,7 +208,7 @@ func (p *Provider) textAnswer(req provider.Request) string {
 		}
 		// Like the model: a page speaking of "our network" means its own brand.
 		if strings.Contains(it.Text, "شبكتنا") {
-			for _, h := range append(it.Page, pageHints(req.User)...) {
+			for _, h := range it.Page {
 				ents = append(ents, map[string]any{"name": h.Name, "type": "brand", "id": h.ID, "sent": sent, "score": score, "aspect": "general"})
 			}
 		}
@@ -209,6 +236,17 @@ func (p *Provider) textAnswer(req provider.Request) string {
 		}
 		if kw {
 			ans["kw"] = []string{"fake"}
+		}
+		if skip {
+			for _, k := range []string{"emotion", "tox", "ppl"} {
+				delete(ans, k)
+			}
+			if len(newTopics) == 0 {
+				delete(ans, "new_topics")
+			}
+			if len(flags) == 0 {
+				delete(ans, "flags")
+			}
 		}
 		out = append(out, ans)
 	}

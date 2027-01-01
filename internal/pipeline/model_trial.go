@@ -208,13 +208,14 @@ func (t *ModelTrial) question(g group, request int) TrialQuestion {
 			want = append(want, i)
 		}
 	}
+	loose := t.P.Form()
+	loose.IDs = prompt.TopicIDsNone // they stand in the instructions already
 	return TrialQuestion{Request: request, Route: g.route, Size: len(want), Out: trialOut * len(want),
 		Build: func(ctx context.Context, model string) (provider.Request, error) {
 			b, err := t.P.build(ctx, g, model)
 			return b.req, err
 		},
-		// The topic IDs stand in the instructions already.
-		Loose: prompt.TextSchema(t.P.Taxonomy(), g.route == core.RoutePost, prompt.TopicIDsNone),
+		Loose: prompt.TextSchema(t.P.Taxonomy(), g.route == core.RoutePost, loose),
 		Check: func(answer string) (map[string]any, int) {
 			got, _, probs, err := prompt.ParseText(answer, want, t.P.Taxonomy(), t.P.Entities())
 			if err != nil {
