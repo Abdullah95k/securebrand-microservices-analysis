@@ -96,10 +96,14 @@ type Worker struct {
 	claims atomic.Uint64
 	// turns counts its claims of new files, which the platforms take in
 	// turn; platforms are those with pending files, read every minute.
-	turns       atomic.Uint64
-	platforms   []string
-	platformsAt time.Time
-	platformsMu sync.Mutex
+	turns atomic.Uint64
+	// accountTurns counts those of accounts' own pictures; before postsAfter
+	// (Unix nanoseconds) those go first (postsQuiet).
+	accountTurns atomic.Uint64
+	postsAfter   atomic.Int64
+	platforms    []string
+	platformsAt  time.Time
+	platformsMu  sync.Mutex
 	// comparing is held while a second model reads a picture,
 	// comparingSpeech while one hears a video; compares are both
 	// (compare.go, speechcompare.go).
@@ -122,6 +126,11 @@ var errSTTBusy = errors.New("media: speech-to-text busy")
 // providerRetryAfter is how long a file waits when the provider's circuit
 // is open: about the circuit's first cooldown.
 const providerRetryAfter = 2 * time.Minute
+
+// creditHold is how long a file waits when the provider's account has no
+// credit: long enough, as facesHold, that files whose faces are still to be
+// looked for get their turn meanwhile.
+const creditHold = 30 * time.Minute
 
 // notReadYetRetry and notReadYetMargin: an image in a known format this
 // service can't read yet (ErrNotReadYet: HEIC, AVIF...) goes back for
@@ -454,18 +463,17 @@ func (w *Worker) Once(ctx context.Context) (int, error) {
 	return len(jobs), nil
 }
 
-// claim leases the next job. Nearest deadline first, unless
-// media.recent_first: then the newest of the files announced within it, the
-// platforms taking turns (store.MediaTurns; before 25 Dec 2026 the newest of
-// all), and after them the rest by deadline; deadline_share of the claims go
-// first to the files due within deadline_within (the owner's D-060 with
-// the master's rule, 13 Nov: a file in its last hours isn't starved by new
-// ones while the budget has room). Files marked as history (an old post's or
-// comment's) come after all of these, nearest deadline first: a new post's
-// file that has waited for the budget goes before them. With deadline_old
-// they have their part of deadline_share's claims. With pages_first a page's
-// own picture goes before all of these: a commenter's looks the same until its
-// account is looked up, and there can be a hundred thousand of them an hour.
+// postsQuiet is how long the files of posts and comments aren't looked for
+// again once none was due, while there are accounts' pictures to take. The
+// look reads past every one that waits for the budget.
+const postsQuiet = 5 * time.Second
+
+// claim leases the next job: a file of a post or comment, and only when none
+// is due an account's own picture (since 1 Jan 2027: 11,599 files of posts and
+// comments were deleted unread in a day while commenters' pictures, a hundred
+// thousand an hour, had the nearest deadlines). With pages_first a followed
+// page's own picture goes before all: a commenter's looks the same until its
+// account is looked up.
 func (w *Worker) claim(ctx context.Context) ([]core.MediaJob, error) {
 	imagesOnly, framesDue := w.sttFull(), w.Cfg.Video.FramesOnlyWithin
 	get := func(o store.MediaOrder) ([]core.MediaJob, error) {
@@ -477,29 +485,74 @@ func (w *Worker) claim(ctx context.Context) ([]core.MediaJob, error) {
 			return jobs, err
 		}
 	}
-	if w.Cfg.RecentFirst <= 0 {
-		return get(store.MediaOrder{})
-	}
-	if w.deadlineTurn() {
-		due := store.MediaOrder{DueWithin: w.Cfg.DeadlineWithin, Files: store.NewFiles}
-		if w.Cfg.DeadlineOld {
-			due.Files = store.AllFiles
+	first := func(orders []store.MediaOrder) ([]core.MediaJob, error) {
+		for _, o := range orders {
+			if jobs, err := get(o); err != nil || len(jobs) > 0 {
+				return jobs, err
+			}
 		}
-		if jobs, err := get(due); err != nil || len(jobs) > 0 {
+		return nil, nil
+	}
+	var platforms []string
+	if w.Cfg.RecentFirst > 0 {
+		var err error
+		if platforms, err = w.pendingPlatforms(ctx); err != nil {
+			return nil, err
+		}
+	}
+	quiet := time.Now().UnixNano() < w.postsAfter.Load()
+	if quiet {
+		if jobs, err := first(w.accountOrders(platforms)); err != nil || len(jobs) > 0 {
 			return jobs, err
 		}
 	}
-	platforms, err := w.pendingPlatforms(ctx)
-	if err != nil {
-		return nil, err
+	if jobs, err := first(w.postOrders(platforms)); err != nil || len(jobs) > 0 {
+		return jobs, err
 	}
-	turns := store.MediaTurns(platforms, w.turns.Add(1)-1)
-	for _, o := range []store.MediaOrder{{Newest: w.Cfg.RecentFirst, Turns: turns, Files: store.NewFiles}, {Files: store.NewFiles}} {
-		if jobs, err := get(o); err != nil || len(jobs) > 0 {
-			return jobs, err
+	w.postsAfter.Store(time.Now().Add(postsQuiet).UnixNano())
+	if quiet {
+		return nil, nil
+	}
+	return first(w.accountOrders(platforms))
+}
+
+// postOrders is where a claim looks for a file of a post or comment. Nearest
+// deadline first, unless media.recent_first: then the newest of the files
+// announced within it, the platforms taking turns (store.MediaTurns), and
+// after them the rest by deadline; deadline_share of the claims go first to
+// the files due within deadline_within (the owner's D-060 with the master's
+// rule, 13 Nov: a file in its last hours isn't starved by new ones while the
+// budget has room). Files marked as history (an old post's or comment's) come
+// after all of these, nearest deadline first: a new post's file that has
+// waited for the budget goes before them. With deadline_old they have a part
+// of deadline_share's claims, when no new one is in its last hours.
+func (w *Worker) postOrders(platforms []string) []store.MediaOrder {
+	var orders []store.MediaOrder
+	if w.Cfg.RecentFirst > 0 {
+		if w.deadlineTurn() {
+			orders = append(orders, store.MediaOrder{DueWithin: w.Cfg.DeadlineWithin, Files: store.NewFiles, Whose: store.PostFiles})
+			if w.Cfg.DeadlineOld {
+				orders = append(orders, store.MediaOrder{DueWithin: w.Cfg.DeadlineWithin, Files: store.OldFiles, Whose: store.PostFiles})
+			}
+		}
+		if len(platforms) > 0 {
+			orders = append(orders, store.MediaOrder{Newest: w.Cfg.RecentFirst, Files: store.NewFiles,
+				Turns: store.MediaTurns(platforms, w.turns.Add(1)-1, false)})
 		}
 	}
-	return get(store.MediaOrder{Files: store.OldFiles})
+	return append(orders, store.MediaOrder{Files: store.NewFiles, Whose: store.PostFiles},
+		store.MediaOrder{Files: store.OldFiles, Whose: store.PostFiles})
+}
+
+// accountOrders is where a claim looks for an account's own picture: the same
+// order, without the deadline's turns and history, which they have none of.
+func (w *Worker) accountOrders(platforms []string) []store.MediaOrder {
+	var orders []store.MediaOrder
+	if len(platforms) > 0 {
+		orders = append(orders, store.MediaOrder{Newest: w.Cfg.RecentFirst, Files: store.NewFiles,
+			Turns: store.MediaTurns(platforms, w.accountTurns.Add(1)-1, true)})
+	}
+	return append(orders, store.MediaOrder{Whose: store.AccountPictures})
 }
 
 // pendingPlatforms are the platforms with pending files, as of the last
@@ -650,6 +703,14 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 		if wait := (*batchWait)(nil); errors.As(err, &wait) {
 			ametrics.Media.WithLabelValues(j.Kind, wait.Outcome).Inc()
 			if rerr := w.P.Store.ReleaseMedia(context.WithoutCancel(ctx), j.MediaID, wait.For); rerr != nil {
+				slog.Error("analysis: media job not released", "media", j.MediaID, "err", rerr)
+			}
+			return
+		}
+		if errors.Is(err, provider.ErrNoCredit) {
+			// The account's money is used up: no file loses a try for it.
+			ametrics.Media.WithLabelValues(j.Kind, "no_credit").Inc()
+			if rerr := w.P.Store.ReleaseMedia(context.WithoutCancel(ctx), j.MediaID, creditHold); rerr != nil {
 				slog.Error("analysis: media job not released", "media", j.MediaID, "err", rerr)
 			}
 			return
@@ -809,6 +870,10 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 		return nil, provider.Request{}, err
 	} else if spent {
 		return nil, provider.Request{}, w.facesMeanwhile(ctx, j, errBudget)
+	}
+	// The same when the provider's account has no credit left.
+	if w.P.Providers.NoCredit(rc.Provider) {
+		return nil, provider.Request{}, w.facesMeanwhile(ctx, j, provider.ErrNoCredit)
 	}
 	// Its post isn't stored yet: the file waits for it, so the post's text
 	// and captions go with it, before anything is fetched.
@@ -1269,7 +1334,7 @@ func (w *Worker) video(ctx context.Context, j core.MediaJob, path string, large 
 func (w *Worker) call(ctx context.Context, route string, rc config.Route, req provider.Request) (*provider.Response, string, string, bool, error) {
 	prov, model, fallback := rc.Provider, rc.Model, false
 	hasFallback := rc.FallbackProvider != "" && w.P.Providers.Has(rc.FallbackProvider)
-	if !w.P.Providers.Available(prov) && hasFallback {
+	if !w.P.Providers.Available(prov) && !w.P.Providers.NoCredit(prov) && hasFallback {
 		prov, model, fallback = rc.FallbackProvider, rc.FallbackModel, true
 		req.Model = model
 	}

@@ -13,16 +13,34 @@ const pinToken = "pinmark"
 // someone is: "من الكوت", "ساكن في الحلة", "based in Erbil", "📍 Kut".
 var cueWords = normSet(
 	"من", "في", "ساكن", "ساكنة", "سكن", "اسكن", "مقيم", "مقيمة", "عايش", "عايشة",
-	"مواليد", "تولد", "مدينة", "محافظة", "قضاء", "ناحية", "اهل",
-	"لە", "خەڵکی", "ji", "li",
-	"from", "in", "based", "live", "living", "lives", "city", "province", "governorate", pinToken,
+	"مواليد", "تولد", "مدينة", "محافظة", "قضاء", "ناحية", "اهل", "فرع", "العنوان", "عنواننا", "موقعنا", "مقرنا",
+	"لە", "خەڵکی", "ناونیشان", "لقی", "ji", "li",
+	"from", "in", "based", "live", "living", "lives", "city", "province", "governorate", "branch", "address", "located", pinToken,
 )
 
-// streetWords before or after a name make it a street, square or hotel,
-// not where the account is: "شارع فلسطين" in Baghdad, "Baghdad Street" in
-// Damascus. quarterWords do so only for a country ("حي فلسطين" is a quarter
-// of Baghdad; "حي الكرادة" is still Karrada).
+// tradeWords beside some cities' names (trade in places.yaml) make the city
+// out of a name that is otherwise a word or a prayer's: "جامعة الكوفة",
+// "مطعم النجف", "Kut News". In Arabic the word comes first, in English and
+// Kurdish on either side.
+var tradeWords = normSet(
+	"مطعم", "مطاعم", "كافيه", "كوفي", "مقهى", "صيدلية", "مستشفى", "عيادة", "مجمع", "مول", "معرض", "محلات", "متجر", "اسواق", "سوق",
+	"جامعة", "كلية", "معهد", "مدرسة", "نادي", "ملعب", "بلدية", "مديرية", "مطار", "اخبار", "قناة", "اذاعة", "راديو", "شبكة",
+	"وكالة", "حلويات", "مجوهرات", "عقارات", "سيارات", "شباب", "اهالي", "نقابة", "غرفة",
+	"زانکۆی", "نەخۆشخانەی", "چێشتخانەی", "فڕۆکەخانەی",
+	"restaurant", "cafe", "pharmacy", "hospital", "clinic", "university", "college", "mall", "market", "club", "news", "tv", "radio",
+	"airport", "center", "centre",
+)
+
+// streetWords before a name make it a street, square or hotel, not where the
+// account is: "شارع فلسطين" in Baghdad. English ones (streetsAfter) do so
+// after it too: "Baghdad Street" in Damascus. An Arabic one after a name
+// begins the next part of an address: "الكرادة، شارع 62". quarterWords do so
+// only for a country ("حي فلسطين" is a quarter of Baghdad; "حي الكرادة" is
+// still Karrada).
 var (
+	streetsAfter = normSet(
+		"street", "st", "road", "rd", "avenue", "ave", "square", "sq", "blvd", "bridge", "hotel",
+	)
 	streetWords = normSet(
 		"شارع", "ش", "طريق", "ساحة", "جسر", "فندق",
 		"street", "st", "road", "rd", "avenue", "ave", "square", "sq", "blvd", "bridge", "hotel",
@@ -102,11 +120,12 @@ func (l *Lists) scan(raw string) []hit {
 			continue
 		}
 		end := i + 1 + len(best.rest)
-		skip := in(streetWords, toks, i-1) || in(streetWords, toks, end) ||
+		skip := in(streetWords, toks, i-1) || in(streetsAfter, toks, end) ||
 			(best.role != rolePlace && (in(quarterWords, toks, i-1) || in(madeWords, toks, i-1) ||
 				(in(madeWords, toks, i-2) && in(cueWords, toks, i-1))))
 		if !skip {
-			hits = append(hits, hit{t: best, cued: bestForm.attachedBa() || cueBefore(toks, i)})
+			hits = append(hits, hit{t: best, cued: bestForm.attachedBa() || cueBefore(toks, i) ||
+				best.trade && (in(tradeWords, toks, i-1) || in(tradeWords, toks, end))})
 		}
 		i = end
 	}

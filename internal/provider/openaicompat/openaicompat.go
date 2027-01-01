@@ -416,8 +416,8 @@ func (p *Provider) do(ctx context.Context, base, path, contentType string, body 
 			continue
 		}
 		if resp.StatusCode/100 != 2 {
-			last = &provider.Error{Status: resp.StatusCode, Retryable: provider.StatusRetryable(resp.StatusCode),
-				Err: fmt.Errorf("%s: %s", path, errorMessage(data))}
+			message := errorMessage(data)
+			last = provider.Refused(resp.StatusCode, "", "", message, fmt.Errorf("%s: %s", path, message))
 			if !provider.StatusRetryable(resp.StatusCode) {
 				return last
 			}

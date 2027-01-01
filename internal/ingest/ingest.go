@@ -482,9 +482,9 @@ func byPlatform(items []*core.Item) [][]*core.Item {
 	return out
 }
 
-// readAuthorNames reads each item's author's display name, as the record
-// carries it, for where they are from (D-101). Only the observations are
-// kept; an item without its author's name changes nothing.
+// readAuthorNames reads each item's author's display name and handle, as the
+// record carries them, for where they are from (D-101). Only the observations
+// are kept; an item without its author's name changes nothing.
 func readAuthorNames(l *location.Lists, items []*core.Item) {
 	for _, it := range items {
 		if it.AuthorID == "" {
@@ -492,7 +492,7 @@ func readAuthorNames(l *location.Lists, items []*core.Item) {
 		}
 		for _, a := range it.Accounts {
 			if a.ID == it.AuthorID && a.DisplayName != "" {
-				it.AuthorNameRead, it.AuthorLocation = true, l.Name(a.DisplayName)
+				it.AuthorNameRead, it.AuthorLocation = true, l.Name(a.DisplayName, a.Handle)
 				break
 			}
 		}

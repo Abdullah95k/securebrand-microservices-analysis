@@ -236,7 +236,7 @@ A comment stored before (or by an older version) keeps its stored reason, or non
   - **Turning it on:** in a change of its own, once every pod runs a version that has the setting. An older version can't read short records.
   - **Turning it off** is safe at any time: whole and short records are both read. But go back no further than the version that brought the setting.
 - **In pieces** (`analysis.comments.pieces.enabled`, off by default; since 27 Dec): `comment_holds` stays one table to read, and underneath each 3 hours are a table of their own (`comment_holds_p<year month day hour>`, UTC), so that a piece can later be dropped whole. The setting itself drops nothing. The list from before becomes the first piece, `comment_holds_first`. It serves the [design](../design/comments-kept.md) for a database that keeps only what is waiting.
-  - **Turning it on:** once every pod runs a version that has the setting, and `short_holds` is on. The rollup role first reads the whole table, which holds nobody up, then swaps the names. For that it waits at most 3 seconds for the writers; otherwise it tries again 10 minutes later and logs `loop failed` with `loop=comment-pieces`.
+  - **Turning it on:** once every pod runs a version from 1 January 2027 or later (before, its lock didn't hold behind PgBouncer), and `short_holds` is on. The rollup role first reads the whole table, which holds nobody up, then swaps the names. For that it waits at most 3 seconds for the writers; otherwise it tries again 10 minutes later and logs `loop failed` with `loop=comment-pieces`.
   - **It can't be undone by turning it off,** and a version from before the setting can't set a comment aside any more: its intake would stop. So go back no further than this version. In an emergency the way back of migration 00074 makes one table of it again. It copies every row, and the intake must stand still for that.
   - A new index on this table can't be made with `CONCURRENTLY` on the whole then, only on each piece.
 - **What is kept about comments:** `sb-analysis comments stored [--sample 0.5]`, or the Job (`archiveReport.report: comments-stored`, `args: []`). Over so many in 100 of the tables' pages it counts, by platform, the comments set aside, how many have a like, how many came again, and how long after their text those read later were read. It also counts how much of the ranking is among a post's best 50, 100 or 200, and lists the largest tables. Counts only, it changes nothing. It serves the [design](../design/comments-kept.md) for a database that keeps only what is waiting.
@@ -354,7 +354,8 @@ Steps:
 ## Media
 
 `sb_analysis_media_ttl_at_risk > 0` means files are within 6h of deletion (`delete_after`). Files deleted before analysis are lost for it: fbs logs `ttl_expired`.
-- **`sb_analysis_media_ttl_at_risk_new`** counts those of them that aren't an old post's or comment's (since 25 Dec). The alert looks at this one: old files are left on purpose when the money doesn't reach.
+- **`sb_analysis_media_ttl_at_risk_new`** counts the files that are meant to be read: those of posts and comments that aren't old, and followed pages' own pictures. The alert looks at this one: old files are left on purpose when the money doesn't reach.
+- **`sb_analysis_media_ttl_at_risk_accounts`** counts other accounts' own pictures, nearly all commenters'. They were in `_new` until 1 Jan 2027: 1.9 million a day expire, so the alert was always on.
 - **Which they are:** `sb-analysis stats` prints, per platform, the files due within 12 hours and those deleted before they were analysed, by new or old posts, comments and accounts.
 - Scale `analysis-media`, or raise `analysis.media.workers`.
 - `failed_permanent` acks for videos with "ffmpeg not found" mean the media workers run the default image: use the media image `sb-analysis-media:dev` (`make docker-analysis-media`; Compose: `SB_ANALYSIS_IMAGE=sb-analysis-media:dev`).
@@ -378,6 +379,11 @@ Steps:
   - So a TikTok file (72 h deadline) waits at most 60 hours for its post.
   - An identical file analysed before is reused only once its own post is stored, so the copy is dated by its own post.
   - **A comment outside the comment sample** (`analysis.comments.sample_share`) is counted, never stored, so its files don't wait for it (since 13 Nov): they are analysed at once, without its text. At start the media process makes the comments' waiting files due again (`analysis: comments' media woken`).
+- **Files of posts and comments before accounts' own pictures** (since 1 Jan 2027; no setting; migration 00087). A claim takes a commenter's picture only when no file of a post or comment is due, whatever the age of either, old posts' files included. Only a followed page's own picture goes before (`media.pages_first`).
+  - **Why:** in 24 hours 11,599 files of posts and comments were deleted unread. The quarter of the claims for files in their last 12 hours went to the nearest deadlines, and those were always commenters' pictures.
+  - **A file that waits** (for its post, for the budget, in a batch) isn't due, so it holds nothing back: meanwhile commenters' pictures get their face check, which costs no money. Once no post's file was due, a worker process looks for one again after 5 seconds.
+  - **Expect more commenters' pictures to expire** while posts' files fill the workers' time: `sb_analysis_media_ttl_at_risk_accounts`.
+  - **An older version** works with the new indexes, but slower: its own two are gone.
 - **Which files first** (since 13 Nov, the owner's D-060): with `media.recent_first` (production 6h; off by default), files announced in that window are claimed first, newest first, and the rest after them, nearest deadline first. A quarter of the claims (`deadline_share` 0.25) go first to the files in their last 12 hours (`deadline_within`), so those aren't starved while new files arrive faster than the workers take them. With it off, every file goes nearest deadline first. Before, with more files than the budget allows, every file analysed was a day or more old. While the image cap is spent the order makes no difference: nothing is claimed.
 - **Old posts' files after new ones** (since 25 Dec; no setting, only with `media.recent_first`; migration 00065). Before, a new post's picture that had waited for the budget longer than `recent_first` stood in one line with all the old posts' pictures.
   - **How:** at its first look, a file whose post or comment is history (`analysis.history.after`) is marked (`media_jobs.history`), its faces are looked for, and it goes back, due at once (`sb_analysis_media_total{outcome="history_marked"}`). Every claim above takes unmarked files only. A marked one is taken when no unmarked file is due, nearest deadline first.
@@ -395,8 +401,8 @@ Steps:
   - **No usable answer** (an error, none, or one that can't be read): the picture is read alone in real time, with all its tries (`batch_failed`). A batch that can't be sent gives its pictures back without a try lost, after 2 or 10 minutes.
   - **The same picture again** while the first is in a batch waits 30 minutes at a time (`waiting_for_twin`) and takes over its result.
   - **Turning it off loses nothing:** no picture goes into a new batch, the one being filled is sent, and those sent are collected as long as the `media` process runs. **Before going back to a version older than this one**, turn it off and wait until `sb_analysis_media_in_batch` is 0: an older version doesn't collect them, and would read those pictures again, paid twice, 26 hours after they were sent.
-- **The platforms take turns** (since 25 Dec; no setting, only with `media.recent_first`): a claim of new files takes the newest file of the platform whose turn it is. Before, it took the newest of all, so the platform announcing the most got nearly all the work and the money.
-  - **Profile pictures and banners** (`role`) have one turn together, which goes round the platforms. With four platforms, a fifth of the claims: most are commenters' pictures, which cost nothing but time.
+- **The platforms take turns** (since 25 Dec; no setting, only with `media.recent_first`): a claim of a post's or comment's new file takes the newest file of the platform whose turn it is. Before, it took the newest of all, so the platform announcing the most got nearly all the work and the money.
+  - **Profile pictures and banners** (`role`) have turns of their own, once no post's file is due. Until 1 Jan 2027 they had a fifth of these claims.
   - **A turn whose platform has nothing new** goes to the next, so no time and no money is lost.
   - **Equal turns, not exactly equal money:** a video costs more than a picture, and each route has its own cap. `sb-analysis stats` prints what the picture and video routes spent by platform today, under "spend today".
   - The quarter of the claims for files near their deadline, and the files announced before `recent_first`, go by deadline as before, whatever the platform.
@@ -798,6 +804,17 @@ API keys come from the environment: `SB_ANALYSIS_ANALYSIS__PROVIDERS__ANTHROPIC_
 - **Kubernetes:** in the `secretEnv` Secret.
 
 A 401 in the logs means the key is missing or revoked.
+
+## No credit at the provider
+
+`AnalysisNoCredit`: the provider refuses every paid request, because the account's balance is used up or one of its spending limits is reached. **Top up the account or raise the limit.** Nothing else is to be done: no restart, no setting.
+- **Meanwhile nothing is read, and nothing is marked as read or failed.** Texts, pictures, videos and keywords go back to their queues with every try they had. No other provider steps in. Faces, speech to text and the vectors go on.
+- **It goes on by itself.** Each process asks again with one request every 5 minutes. The first one taken lets all go again. A picture or video looked at during the pause comes back within half an hour. The alert ends up to 15 minutes later.
+- **What can be lost:** a picture or video whose 72 hours end during the pause, since its collector deletes it then.
+- **A batch sent before the pause:** the answers it has are stored. Its requests refused for the balance go back like the rest, and its pictures wait for another batch instead of being read alone at twice the price.
+- **How it is recognised** (`provider.Refused`): status 402 or a `billing_error`; a 400 that says "credit balance is too low" or that the "specified API usage limits" (also the workspace's) are reached; a 429 with the code `enforced_spend_limit_reached` (the month's limit of the account's tier, until the 1st of the next month). The provider doesn't document the words of the 400s. If it changes them, requests fail as any other 400 does: look for `status 400` in the log.
+- **To see it:** `the provider's account has no credit left` in the log, once, and `the provider takes paid requests again` at the end; `sb_analysis_provider_no_credit_timestamp_seconds{provider}` is when a request was last refused for it; `sb_analysis_media_total{outcome="no_credit"}` counts files put back.
+- **The budget** is another matter: `analysis.budget.daily_usd` is our own limit for a day ([Budget](#budget)).
 
 ## Rate limits
 
@@ -1480,7 +1497,7 @@ Since 20 Dec 2026 (the owner; contracts v1.4.0; the master confirmed the design)
 Since 21 Dec 2026 (the owner's D-101; contracts v1.12.0; design note `docs/master/location-plan.md`), every account that states where it is gets a location on `analysis.account_location.v1`, compacted, keyed by its ID. L1 reads only what accounts state (no model, no cost); supporting and network signals come in later PRs.
 - **On:** `analysis.location.enabled: true` (off by default). The ingest role then:
   - reads `content.account.v1` in a consumer group of its own (`analysis.location.consumer_group`, default `analysis-location`), from the topic's start, committing only what it has stored;
-  - reads every post's and comment's author's display name, as the record carries it, before the comment sample (D-093), so unread comments count too;
+  - reads every post's and comment's author's display name and handle, as the record carries them, before the comment sample (D-093), so unread comments count too;
   - decides waiting accounts every `analysis.location.every` (1 minute), `batch` (500) per transaction; replicas share it (row locks, `SKIP LOCKED`);
   - publishes changed locations at the same pace, one pod at a time (an advisory lock).
 - **Kafka:** read on `content.account.v1` (the `content.` prefix) and write on `analysis.account_location.v1` (the `analysis.` prefix; the platform made the topic, platform #276). The group `analysis-location` needs no platform change: the analysis user's group ACL is on `*` (the master, 21 Dec).
@@ -1494,6 +1511,7 @@ Since 21 Dec 2026 (the owner's D-101; contracts v1.12.0; design note `docs/maste
 - **`analysis.location.publish`:** `all` (the default, the owner's choice of 21 Dec: every account with a known location, private people included) or `public`: only accounts with a record of their own on `content.account.v1` (the pages, channels and monitored accounts whose profiles the collectors read). Under `public`, an account known only by its name that went out before is withdrawn by a tombstone, and goes out once a record of its own arrives.
 - **Erasure (D-098):** an erased account's observations and location are deleted, a tombstone follows a record that went out, and what was sent is forgotten. Its later records and names are not stored.
 - **Off again:** `false` stops reading and publishing; what was kept stays. Display names of items stored before it was turned on are not read again.
+- **After a change of the rules or the place lists** (as in January 2027: handles, phone numbers written the local way, more districts), only what arrives afterwards is read with them. To read the account records of the last 7 days again, free of charge, give `analysis.location.consumer_group` a new name, such as `analysis-location-2`: a new group starts at the topic's beginning, and `content.account.v1` keeps 7 days (the platform's setting). Older records wait for the collectors' next one. A record read again with the same version is stored again. Changed places go out as new records; a record that says less than before can also take a place back. Names and handles in posts and comments aren't read again: they come with the account's next one. Leave the new name in place: going back to the old one reads only what came since.
 - **Watch:** `sb_analysis_location_records_total{outcome}` (read, stored, undecodable), `sb_analysis_location_decided_total{outcome}` (known, unknown, changed), `sb_analysis_location_published_total{outcome}` (record, tombstone, unchanged), `sb_analysis_location_decide_pending` and `sb_analysis_location_publish_queue` (both should stay near 0), `sb_analysis_published_total{topic="analysis.account_location.v1"}`; the log lines `analysis: account locations decided` and `analysis: account locations published` (counts only).
 
 ## Comment network (D-101 L5a)
@@ -2187,7 +2205,8 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 | `sb_analysis_tracked_names_common`, `sb_analysis_tracked_names_extra_per_day`, `sb_analysis_tracked_names_est_usd_per_day` | refreshed daily: names in more than 1% of all comments, extra comments a day and what reading them would cost (NaN: not measured yet); the same in every ingest pod (`max()`) |
 | `sb_analysis_queue_depth`, `sb_analysis_queue_oldest_seconds` | queue by lane and route |
 | `sb_analysis_spent_today_usd`, `sb_analysis_budget_paused` | budget |
-| `sb_analysis_media_total`, `sb_analysis_media_ttl_at_risk`, `sb_analysis_media_ttl_at_risk_new` | media outcomes and deadlines (`_new`: without old posts' files) |
+| `sb_analysis_provider_no_credit_timestamp_seconds{provider}` | when the provider last refused a request because the account has no credit ([No credit at the provider](#no-credit-at-the-provider)) |
+| `sb_analysis_media_total`, `sb_analysis_media_ttl_at_risk`, `sb_analysis_media_ttl_at_risk_new`, `sb_analysis_media_ttl_at_risk_accounts` | media outcomes and deadlines (`_new`: what is meant to be read; `_accounts`: commenters' own pictures) |
 | `sb_analysis_output_repairs_total` | values validation fixed (invalid topics, private persons dropped) |
 | `sb_analysis_fallback_total`, `sb_analysis_refusals_total` | fallback use and refusals |
 | `sb_analysis_outbox_backlog`, `sb_analysis_published_total` | outbox |

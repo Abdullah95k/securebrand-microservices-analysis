@@ -162,7 +162,16 @@ func response(m *sdk.Message) *provider.Response {
 func classify(err error) error {
 	var apiErr *sdk.Error
 	if errors.As(err, &apiErr) {
-		return &provider.Error{Status: apiErr.StatusCode, Retryable: provider.StatusRetryable(apiErr.StatusCode), Err: err}
+		var body struct {
+			Error struct {
+				Message string `json:"message"`
+				Details struct {
+					Code string `json:"error_code"`
+				} `json:"details"`
+			} `json:"error"`
+		}
+		_ = json.Unmarshal([]byte(apiErr.RawJSON()), &body) // an answer that isn't the API's own says nothing
+		return provider.Refused(apiErr.StatusCode, string(apiErr.Type()), body.Error.Details.Code, body.Error.Message, err)
 	}
 	return &provider.Error{Retryable: !errors.Is(err, context.Canceled), Err: err}
 }
@@ -260,7 +269,10 @@ func (p *Provider) BatchResults(ctx context.Context, id string) ([]provider.Batc
 			br.Response = response(&m)
 			br.Response.ID = r.CustomID
 		case "errored":
-			br.Err = &provider.Error{Retryable: true, Err: fmt.Errorf("batch request errored: %s", r.Result.Error.Error.Message)}
+			e := r.Result.Error.Error
+			pe := provider.Refused(0, e.Type, "", e.Message, fmt.Errorf("batch request errored: %s", e.Message))
+			pe.Retryable = !pe.NoCredit
+			br.Err = pe
 		default: // canceled, expired
 			br.Err = &provider.Error{Retryable: true, Err: fmt.Errorf("batch request %s", r.Result.Type)}
 		}

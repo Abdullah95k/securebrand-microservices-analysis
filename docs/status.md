@@ -1,13 +1,13 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 30 December 2026, 03:45 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 1 January 2027, 10:10 (Iraq time).*
 
 ## Where it stands
 
 | Area | State |
 |---|---|
 | Code | Built and tested: unit and integration tests with race detection against real Postgres, Redpanda and Valkey. In `main` of the public repository `Abdullah95k/securebrand-microservices-analysis`. **A repository of its own since 6 Nov** (REQ-011 fix 1, `b080a72`): fbs's code is removed, and fbs's module is a dependency for the fb protos only. |
-| Running | **Running on the dedicated server** at `ecb632e` since 19:59 on 26 Dec (the master). Collection has run again since 23 Dec, 04:13. AI budget $83 a day until 27 Dec, 23:50. Our PostgreSQL there is new; November's data is in the platform's ClickHouse. It hadn't run since 17 Dec. Before that, on DigitalOcean: **started in production (7 Nov, 06:39 Iraq time)** at `5df7e33`: the migrate hook passed and svc-analysis synced. It read `[content, fb]` (`[content, fb-media]` since 11 Nov, 21:45 Iraq time), with a $10 daily hard stop and Claude Haiku. Running at `fdf8e73` since 10:47 Iraq time, 7 Nov (less database use while idle). The whisper server is up: the model download finished and it is Ready. PostgreSQL now allows 200 connections (was 50), since 14:32 Iraq time. No new runs on the shared server (owner's D-026). |
+| Running | **Running on the dedicated server** at `4e1bf2d` since 16:38 on 30 Dec (the platform). Collection has run again since 23 Dec, 04:13. AI budget $60 a day in all since 30 Dec, vectors included. Our PostgreSQL there is new; November's data is in the platform's ClickHouse. It hadn't run since 17 Dec. Before that, on DigitalOcean: **started in production (7 Nov, 06:39 Iraq time)** at `5df7e33`: the migrate hook passed and svc-analysis synced. It read `[content, fb]` (`[content, fb-media]` since 11 Nov, 21:45 Iraq time), with a $10 daily hard stop and Claude Haiku. Running at `fdf8e73` since 10:47 Iraq time, 7 Nov (less database use while idle). The whisper server is up: the model download finished and it is Ready. PostgreSQL now allows 200 connections (was 50), since 14:32 Iraq time. No new runs on the shared server (owner's D-026). |
 | Pilot server | **No new runs there** (owner's D-026, 6 Nov). The Compose deployment next to the fbs pilot (`deploy/analysis/compose.yml`) stays in the repository; it was never started. |
 | Quality | **Not measured, and on hold.** The owner (7 Nov): "just Haiku for now", so the one-off check with Opus labels (about $3–5) doesn't run. Haiku can still be measured at no AI cost if a person labels the sample (`docs/analysis/evaluation.md`, section 2). |
 | Contract | **Contract v1.2.0** (owner, 7 Nov; REQ-022 done on v1.0.0, `fe0dc52`). sb-analysis reads the contract's `content.post.v1`, `content.comment.v1`, `content.media.ready.v1` and `content.media.deleted.v1`, and publishes the contract's `analysis.*` and `content.media.processed.v1` (as `sb-analysis`). In CI, every kind it produces passes the contract's own conformance checks (production mode). It also reads fbs's `fb.*`, whose results stay in Postgres. Record: [`analysis-contract-adoption.md`](master/analysis-contract-adoption.md). |
@@ -1673,3 +1673,29 @@
   - **New comments** go through the batch API and the day's budget. **Those of the last 30 days** that nobody has read are paid from a line of their own, with an amount a day and a total.
   - **`sb-analysis full-read count` comes first:** comments, requests and dollars by platform.
   - Whether it goes on, and its money, is the owner's decision.
+- **30 Dec, 04:10 Iraq time: every comment of a chosen set is merged** (#242, `4e1bf2d`), off.
+- **30 Dec, 04:22 Iraq time: $10 a day each for pictures and videos is live** (`a68ff05`), with the second speech server.
+- **30 Dec, 16:38 Iraq time: `4e1bf2d` is live.** It still is on 1 January.
+  - **The groups of 13 named people are cleaned up** (17:25 to 17:28): 525 faces left them. Nothing was deleted; the way back is `clean_back`.
+  - **One project's own pages are read in full first** (D-196): 725 posts, $6.65 once from a line of their own, $0.97 a day.
+  - **GitHub's checks are off for good** (D-192). Tests, lint and the chart's checks run in the session's workspace before each merge.
+  - **Commenters' pictures on TikTok** are only fetched from the third comment or the second followed account on (D-195).
+- **1 Jan, 09:45 Iraq time: the disk comes first** (the platform: 415 GB free, 186 GB lost in 29 hours).
+  - **This database grew from 133 to 170 GB in 34 hours,** about a sixth of it. Most is `comment_holds` (73 GB, about 7 GB a day), then `comment_ranks` (21 GB, about 3.4 GB a day).
+  - **The plan, with sizes, is with the platform:** put the held comments in pieces (deletes nothing), connect the ClickHouse login, count, and only then drop what ClickHouse has. Any deletion waits for the daily copy, run and read back.
+  - **A fault in the first step, fixed before anyone turned it on:** the job that puts the held comments in pieces took a lock that belongs to a session. Through PgBouncer that lock could stay behind on another connection, and every later run would have done nothing, without an error. It is a transaction's lock now, like all others, and a test looks for session locks in the whole code. **Turn `analysis.comments.pieces.enabled` on only with this version or a later one.**
+- **1 Jan, 10:00 Iraq time: an empty balance at Claude is a pause now, not a failure.** Built and tested; live with the next release.
+  - **Until then** each refused request took a try: a picture or video read at once was given up after five (about 15 minutes), and its collector deletes the file after the fourth such answer. Urgent texts went to the dead letters. Batches that weren't taken lost nothing.
+  - **Now** nothing is marked as read or failed. One request goes out every 5 minutes, and reading goes on by itself after a top-up. The alert `AnalysisNoCredit` says that somebody has to pay ([runbook](runbooks/analysis.md#no-credit-at-the-provider)). Reaching a spending limit counts as the same.
+  - **Until it is live:** a daily budget of $0.01 as soon as the balance is nearly used up has the same effect.
+- **1 Jan, 10:00 Iraq time: files of posts and comments go before every commenter's picture now.** Built and tested; live with the next release, migration 00087.
+  - **Why:** in 24 hours 11,599 files of posts and comments were deleted unread (the platform's count; 4,244 the day before), besides 1.9 million accounts' pictures. Files in their last 12 hours had a quarter of the turns, and the nearest deadlines there were always commenters' pictures.
+  - **Now** a commenter's picture is taken only when no post's or comment's file is due, whatever the age of either. While those wait for money, the face checks go on. A followed page's own picture stays first.
+  - **The alert `AnalysisMediaTTLAtRisk` means something again:** commenters' pictures have a figure of their own, `sb_analysis_media_ttl_at_risk_accounts` ([runbook](runbooks/analysis.md#media)). More of them may expire than before.
+- **1 Jan, 10:10 Iraq time: more accounts get a place without the paid AI** (the owner's wish of 31 December, D-201). Built and tested; live with the next release, no setting needed.
+  - **Why:** of 13,888 accounts with posts since 25 December, 1,965 have a governorate and 9,214 have no place at all (the platform's count). Most of those were read, but said nothing our rules knew.
+  - **New signs:** the handle ("basra.news"); Iraqi mobile numbers written the local way, when the account also writes Arabic or Kurdish letters; an Iraqi landline's area code, which gives the governorate; `.krd` websites; "branch" and "address" before a name; a business beside a city's name ("جامعة الكوفة").
+  - **Longer lists:** 109 more districts and towns, and 49 more names of Baghdad's quarters, in Arabic, Kurdish and English. Names that are also common words still need a word like "in" before them.
+  - **Fewer mistakes:** an address naming several governorates gives the country only, and a quarter's name counts for nothing in another country's address.
+  - **Accounts read before** are read again, free, by one setting, as far as the topic goes back: 7 days ([runbook](runbooks/analysis.md#account-location-d-101)). Older ones need the platform's ClickHouse, a later step.
+  - **Not measured yet.** Before relying on it, a person should look at 200 of the new places; at least 95 in 100 should be right.

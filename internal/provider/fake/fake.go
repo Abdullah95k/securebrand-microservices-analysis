@@ -43,8 +43,8 @@ type Provider struct {
 	// Unfinished, when set, makes BatchDone report the batches it matches
 	// as still running.
 	Unfinished func(id string) bool
-	// Submitting, when set, runs before a batch file is taken; a non-nil
-	// error is returned instead.
+	// Submitting, when set, runs before a batch is taken (its size is 0
+	// unless it comes as a file); a non-nil error is returned instead.
 	Submitting func(size int64, requests int) error
 
 	mu      sync.Mutex
@@ -325,19 +325,28 @@ func isLatin(s string) bool {
 
 // SubmitBatch stores the requests; the batch is done at once.
 func (p *Provider) SubmitBatch(_ context.Context, reqs []provider.Request) (string, error) {
+	if p.Submitting != nil {
+		if err := p.Submitting(0, len(reqs)); err != nil {
+			return "", err
+		}
+	}
+	return p.take(reqs), nil
+}
+
+func (p *Provider) take(reqs []provider.Request) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.seq++
 	id := fmt.Sprintf("fakebatch_%d", p.seq)
 	p.batches[id] = append([]provider.Request(nil), reqs...)
-	return id, nil
+	return id
 }
 
 // NewBatchFile starts a batch in a file; it is done as soon as it is sent.
 func (p *Provider) NewBatchFile(dir string) (*provider.BatchFile, error) {
 	return provider.NewBatchFile(dir, "[", "]",
 		func(req provider.Request) ([]byte, error) { return json.Marshal(req) },
-		func(ctx context.Context, body io.Reader, size int64, requests int) (string, error) {
+		func(_ context.Context, body io.Reader, size int64, requests int) (string, error) {
 			if p.Submitting != nil {
 				if err := p.Submitting(size, requests); err != nil {
 					return "", err
@@ -347,7 +356,7 @@ func (p *Provider) NewBatchFile(dir string) (*provider.BatchFile, error) {
 			if err := json.NewDecoder(body).Decode(&reqs); err != nil {
 				return "", fmt.Errorf("fake: batch file: %w", err)
 			}
-			return p.SubmitBatch(ctx, reqs)
+			return p.take(reqs), nil
 		})
 }
 

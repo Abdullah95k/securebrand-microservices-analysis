@@ -2,8 +2,13 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ametrics"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
 )
@@ -58,5 +63,80 @@ func TestCallsWaitOnTheSharedLimiter(t *testing.T) {
 	}
 	if shared["fake"].waits != 3 {
 		t.Fatalf("%d waits on the shared limiter, want 3", shared["fake"].waits)
+	}
+}
+
+// asked counts the requests that reach it and answers them with err.
+type asked struct {
+	provider.Provider
+	n   int
+	err error
+}
+
+func (a *asked) Complete(context.Context, provider.Request) (*provider.Response, error) {
+	a.n++
+	return &provider.Response{}, a.err
+}
+
+// TestNoCredit: once a provider says its account has no credit, nobody asks
+// it for a while, then one request at a time does, and the first one taken
+// lets all go again. Neither its circuit opens nor another provider's pauses.
+func TestNoCredit(t *testing.T) {
+	r, err := New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	r.now = func() time.Time { return now }
+	p, other := &asked{err: &provider.Error{Status: 400, NoCredit: true, Err: errors.New("balance")}}, &asked{}
+	r.Add("p", p, false, 0)
+	r.Add("other", other, false, 0)
+	ask := func(name string) error {
+		_, err := r.Complete(context.Background(), name, provider.Request{})
+		return err
+	}
+	for range 30 {
+		if err := ask("p"); !errors.Is(err, provider.ErrNoCredit) {
+			t.Fatalf("got %v, want no credit", err)
+		}
+	}
+	if p.n != 1 || r.Available("p") || !r.NoCredit("p") {
+		t.Fatalf("asked %d times, available %v; want once, and not", p.n, r.Available("p"))
+	}
+	if err := ask("other"); err != nil || !r.Available("other") || r.NoCredit("other") {
+		t.Fatalf("the other provider pauses too: %v", err)
+	}
+	if got := testutil.ToFloat64(ametrics.ProviderNoCredit.WithLabelValues("p")); got != float64(now.Unix()) {
+		t.Errorf("last seen without credit at %v, want %v", got, now.Unix())
+	}
+
+	// Asked again, still nothing: it waits as long once more.
+	now = now.Add(CreditRetry)
+	if !r.Available("p") {
+		t.Fatal("not available when it is time to ask again")
+	}
+	_, _ = ask("p"), ask("p")
+	if p.n != 2 || r.Available("p") {
+		t.Fatalf("asked %d times, want twice", p.n)
+	}
+
+	// An outage in between says nothing about the credit.
+	now = now.Add(CreditRetry)
+	p.err = &provider.Error{Status: 500, Retryable: true, Err: errors.New("down")}
+	_, _ = ask("p"), ask("p")
+	if p.n != 3 || !r.NoCredit("p") {
+		t.Fatalf("asked %d times, want three", p.n)
+	}
+
+	// Topped up.
+	now = now.Add(CreditRetry)
+	p.err = nil
+	for range 3 {
+		if err := ask("p"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p.n != 6 || !r.Available("p") {
+		t.Fatalf("asked %d times, want six", p.n)
 	}
 }

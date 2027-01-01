@@ -124,6 +124,7 @@ func TestBio(t *testing.T) {
 		{"made in Turkey", []string{}},
 		{"شارع فلسطين", []string{}},
 		{"Baghdad Street", []string{}},
+		{"بغداد - شارع الربيعي", []string{"IQ/IQ-BG/Baghdad"}},
 		{"فندق بابل", []string{}},
 		{"حي فلسطين", []string{}},
 		// Flags and nationality words.
@@ -136,6 +137,24 @@ func TestBio(t *testing.T) {
 		{"Saudi Arabia", []string{"~SA"}},
 		// Demonyms are family names.
 		{"علي البغدادي", []string{}},
+		// Branches and addresses are cues; a business beside some cities' names.
+		{"فرع المنصور", []string{"IQ/IQ-BG/Baghdad"}},
+		{"العنوان: اليرموك", []string{"IQ/IQ-BG/Baghdad"}},
+		{"عنوان الدورة", []string{}}, // a course's title
+		{"جامعة الكوفة", []string{"IQ/IQ-NA/Kufa"}},
+		{"مطعم النجف", []string{"IQ/IQ-NA/Najaf"}},
+		{"Kut News", []string{"IQ/IQ-WA/Kut"}},
+		{"شركة الزبير", []string{}},
+		{"اخبار حديثة", []string{}},
+		{"اللهم ارزقنا زيارة كربلاء", []string{}},
+		// Districts.
+		{"طويريج", []string{"IQ/IQ-KA/Hindiya"}},
+		{"قضاء سيد صادق", []string{"IQ/IQ-SU/Said Sadiq"}},
+		{"ئاکرێ", []string{"IQ/IQ-DA/Akre"}},
+		{"Karada", []string{}}, // "on land" in Turkish
+		{"احمد بامرني", []string{}},
+		{"جسر ديالى", []string{"IQ/IQ-BG/Baghdad"}},
+		{"مدينة الصويرة", []string{"IQ/IQ-WA/Suwaira"}},
 		{"", []string{}},
 	}
 	for _, c := range cases {
@@ -160,7 +179,7 @@ func TestName(t *testing.T) {
 		{"Rania", []string{}},
 	}
 	for _, c := range cases {
-		got := l.Name(c.name)
+		got := l.Name(c.name, "")
 		for _, o := range got {
 			if o.Kind != kindName {
 				t.Errorf("Name(%q): kind %v", c.name, o.Kind)
@@ -168,6 +187,40 @@ func TestName(t *testing.T) {
 		}
 		if s := short(got); !slices.Equal(s, c.want) {
 			t.Errorf("Name(%q) = %v, want %v", c.name, s, c.want)
+		}
+	}
+}
+
+// TestHandle: a handle's words name places as a name does; a country there
+// counts like a flag, and so does "iq" at its end.
+func TestHandle(t *testing.T) {
+	l := lists(t)
+	for _, c := range []struct {
+		name, handle string
+		want         []string
+	}{
+		{"", "basra.news", []string{"IQ/IQ-BA/Basra"}},
+		{"", "@erbil_2024", []string{"IQ/IQ-AR/Erbil"}},
+		{"", "mosul2020", []string{"IQ/IQ-NI/Mosul"}},
+		{"", "flowers.iq", []string{"~IQ"}},
+		{"", "flowers_iq1", []string{"~IQ"}},
+		{"", "iq_test", []string{}},
+		{"", "iraqnews", []string{"~IQ"}},
+		{"", "germany.iraq", []string{"~DE", "~IQ"}},
+		{"", "ali_baghdadi", []string{}},
+		{"", "hit.songs", []string{}},
+		{"", "100012345678901", []string{}},
+		{"مطعم بغداد", "baghdad_rest", []string{"IQ/IQ-BG/Baghdad"}},
+		{"ورد", "", []string{}},
+	} {
+		got := l.Name(c.name, c.handle)
+		for _, o := range got {
+			if o.Kind != kindName {
+				t.Errorf("Name(%q, %q): kind %v", c.name, c.handle, o.Kind)
+			}
+		}
+		if s := short(got); !slices.Equal(s, c.want) {
+			t.Errorf("Name(%q, %q) = %v, want %v", c.name, c.handle, s, c.want)
 		}
 	}
 }
@@ -202,6 +255,12 @@ func TestStatedFields(t *testing.T) {
 		{"address, most specific", Profile{Addresses: []string{"شارع الربيعي، زيونة، بغداد، العراق"}}, kindContactAddress, []string{"IQ/IQ-BG/Baghdad"}},
 		{"address street", Profile{Addresses: []string{"شارع فلسطين، بغداد"}}, kindContactAddress, []string{"IQ/IQ-BG/Baghdad"}},
 		{"address, no nationality", Profile{Addresses: []string{"المطعم العراقي"}}, kindContactAddress, []string{}},
+		{"a quarter's name in its own city", Profile{Addresses: []string{"المنصور، شارع 14 رمضان"}}, kindContactAddress, []string{"IQ/IQ-BG/Baghdad"}},
+		{"a quarter's name in another city", Profile{Addresses: []string{"البصرة، حي المنصور"}}, kindContactAddress, []string{"IQ/IQ-BA/Basra"}},
+		{"a quarter's name in another country", Profile{Addresses: []string{"حي اليرموك، الرياض، السعودية"}}, kindContactAddress, []string{"SA"}},
+		{"a quarter's name, another country's code", Profile{Location: Place{CountryCode: "SA", Name: "حي اليرموك"}}, kindStatedLocation, []string{"SA"}},
+		{"branches in several governorates", Profile{Addresses: []string{"بغداد: الكرادة، البصرة: العشار، أربيل"}}, kindContactAddress, []string{"IQ"}},
+		{"branches in one governorate", Profile{Addresses: []string{"بغداد: الكرادة، زيونة"}}, kindContactAddress, []string{"IQ/IQ-BG/Baghdad"}},
 		{"two addresses", Profile{Addresses: []string{"الكوت", "Dubai, UAE"}}, kindContactAddress, []string{"AE", "IQ/IQ-WA/Kut"}},
 	}
 	for _, c := range cases {
@@ -221,7 +280,21 @@ func TestPhones(t *testing.T) {
 		{"+964", Profile{Phones: []string{"+964 770 000 0000"}}, []string{"IQ"}},
 		{"00964", Profile{Phones: []string{"00964-750-000-0000"}}, []string{"IQ"}},
 		{"Arabic digits", Profile{Phones: []string{"٠٠٩٦٤٧٨٠٠٠٠٠٠٠٠"}}, []string{"IQ"}},
-		{"local numbers say nothing", Profile{Phones: []string{"0770 000 0000"}}, []string{}},
+		// British mobile numbers look the same as Iraqi ones.
+		{"a local number alone says nothing", Profile{Phones: []string{"0770 000 0000"}, Bio: "Plumber"}, []string{}},
+		{"a local number and Arabic letters", Profile{Phones: []string{"0770 000 0000"}, DisplayName: "ورد"}, []string{"~IQ"}},
+		{"a local number in the bio", Profile{Bio: "للحجز ٠٧٧٠-١٢٣-٤٥٦٧"}, []string{"~IQ"}},
+		{"a local number in the name, Kurdish letters", Profile{DisplayName: "گوڵ 07501234567"}, []string{"~IQ"}},
+		{"two local numbers", Profile{Bio: "حجز 07701234567 - 07801234567"}, []string{"~IQ"}},
+		{"a local number in a WhatsApp link", Profile{Bio: "تواصل", Links: []Link{{URL: "https://wa.me/07701234567"}}}, []string{"~IQ"}},
+		{"other countries' local numbers", Profile{Bio: "تواصل 0501234567 او 01001234567 او 0791234567"}, []string{}},
+		{"a longer number", Profile{Bio: "رقم الطلب 077012345678901"}, []string{}},
+		{"the country code without +", Profile{Phones: []string{"9647701234567"}}, []string{"IQ"}},
+		{"the country code without +, in the bio", Profile{Bio: "WhatsApp 964 (0)770, 964 780 123 4567"}, []string{"IQ"}},
+		{"the country code inside a longer number", Profile{Bio: "1239647701234567"}, []string{}},
+		{"Baghdad's landlines", Profile{Phones: []string{"+964 1 717 1234"}}, []string{"IQ/IQ-BG"}},
+		{"Basra's landlines", Profile{Phones: []string{"00964 40 312 345"}}, []string{"IQ/IQ-BA"}},
+		{"a landline code not confirmed", Profile{Phones: []string{"+964 25 512 345"}}, []string{"IQ"}},
 		{"too short", Profile{Phones: []string{"+964"}}, []string{}},
 		{"Canada by number", Profile{Phones: []string{"+1 416 555 0100"}}, []string{"CA"}},
 		{"US by number", Profile{Phones: []string{"+1 212 555 0100"}}, []string{"US"}},
@@ -248,6 +321,7 @@ func TestDomains(t *testing.T) {
 		{Domain: "shop.com.iq"}, // the same country once per domain
 		{Domain: "foo.co.uk"},
 		{Domain: "stream.tv"},
+		{Domain: "example.krd"},
 		{Domain: "example.com"},
 		{Domain: "linktr.ee"},
 		{Domain: "go.bit.ly"},
@@ -257,7 +331,7 @@ func TestDomains(t *testing.T) {
 		{URL: "not a url"},
 	}
 	got := short(kinds(l.Stated(Profile{Links: links}), kindWebDomain))
-	if want := []string{"GB", "IQ", "IQ", "JO"}; !slices.Equal(got, want) {
+	if want := []string{"GB", "IQ", "IQ", "IQ", "JO"}; !slices.Equal(got, want) {
 		t.Errorf("domains = %v, want %v", got, want)
 	}
 }
@@ -296,6 +370,9 @@ func TestDecide(t *testing.T) {
 		{"🇵🇸 alone", []Observation{flag(kindBio, "PS")}, unknown, "", "", "", 0, map[string]float64{"3:PS": 0}},
 		{"🇵🇸 with a stated Palestine", []Observation{flag(kindBio, "PS"), o(kindBio, "PS")}, stated, "PS", "", "", 0.95 * 0.8, map[string]float64{"3:PS": 1}},
 		{"a flag another signal contradicts", []Observation{o(kindBio, "IQ", "IQ-BG", "Baghdad"), flag(kindBio, "DE")}, stated, "IQ", "IQ-BG", "Baghdad", 0.76, map[string]float64{"3:IQ": 1, "3:DE": 0}},
+		{"a mobile number written the local way", []Observation{flag(kindPhoneCode, "IQ")}, stated, "IQ", "", "", 0.57, nil},
+		{"a local number against a stated country", []Observation{flag(kindPhoneCode, "IQ"), o(kindBio, "GB")}, stated, "GB", "", "", 0.76, map[string]float64{"3:GB": 1, "5:IQ": 0}},
+		{"a landline's governorate", []Observation{o(kindPhoneCode, "IQ", "IQ-BA")}, stated, "IQ", "IQ-BA", "", 0.76, nil},
 		{"a flag that agrees", []Observation{o(kindBio, "IQ", "IQ-BG", "Baghdad"), flag(kindBio, "IQ"), flag(kindName, "IQ")}, stated, "IQ", "IQ-BG", "Baghdad", 0.95, map[string]float64{"3:IQ": 0.8 / 1.3, "4:IQ": 0.5 / 1.3}},
 		{"flags against each other", []Observation{flag(kindBio, "IQ"), flag(kindBio, "SA")}, unknown, "", "", "", 0, nil},
 		{"a tie", []Observation{o(kindPhoneCode, "IQ"), o(kindPhoneCode, "AE")}, unknown, "", "", "", 0, map[string]float64{"5:IQ": 0.5, "5:AE": 0.5}},
@@ -467,6 +544,6 @@ func BenchmarkName(b *testing.B) {
 	names := []string{"علي حسين 🇮🇶", "Mohammed Al-Saadi", "ابو حيدر البصراوي", "Sara from Erbil", "حسين الكربلائي", "زهراء"}
 	b.ReportAllocs()
 	for i := 0; b.Loop(); i++ {
-		l.Name(names[i%len(names)])
+		l.Name(names[i%len(names)], "basra.news")
 	}
 }

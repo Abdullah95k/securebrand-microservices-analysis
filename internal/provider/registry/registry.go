@@ -10,9 +10,12 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"golang.org/x/time/rate"
 
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ametrics"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/breaker"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
@@ -44,7 +47,17 @@ type Registry struct {
 	limiters   map[string]Limiter
 	newLimiter LimiterFunc
 	breakers   *breaker.Set
+	now        func() time.Time
+
+	creditMu sync.Mutex
+	// noCredit holds, for each provider whose account has no credit, when it
+	// is next asked.
+	noCredit map[string]time.Time
 }
+
+// CreditRetry is how long nobody asks a provider whose account has no credit.
+// Then one request goes out, and once one is taken, all do.
+const CreditRetry = 5 * time.Minute
 
 // localLimiter limits one process: rps a second, bursts of rps.
 func localLimiter(_ string, rps float64) Limiter {
@@ -57,7 +70,8 @@ var ErrUnavailable = &provider.Error{Retryable: true, Err: fmt.Errorf("provider 
 // New builds every configured provider.
 func New(cfg map[string]config.Provider, opts ...Option) (*Registry, error) {
 	r := &Registry{providers: map[string]provider.Provider{}, batch: map[string]bool{}, limiters: map[string]Limiter{},
-		newLimiter: localLimiter, breakers: breaker.New(breaker.Config{MinEvents: 10, OpenRate: 0.5})}
+		newLimiter: localLimiter, breakers: breaker.New(breaker.Config{MinEvents: 10, OpenRate: 0.5}), now: time.Now,
+		noCredit: map[string]time.Time{}}
 	for _, o := range opts {
 		o(r)
 	}
@@ -136,14 +150,63 @@ func (r *Registry) Transcriber(name string) (provider.Transcriber, bool) {
 	return t, ok
 }
 
-// Available reports whether the provider's circuit is not open.
-func (r *Registry) Available(name string) bool { return r.Has(name) && !r.breakers.IsOpen(name) }
+// Available reports whether the provider takes requests now: its circuit is
+// not open, and its account isn't known to have no credit.
+func (r *Registry) Available(name string) bool {
+	return r.Has(name) && !r.breakers.IsOpen(name) && !r.NoCredit(name)
+}
+
+// NoCredit reports whether the provider's account has no credit and it isn't
+// time yet to ask again. Nobody needs to get a request ready then.
+func (r *Registry) NoCredit(name string) bool {
+	r.creditMu.Lock()
+	defer r.creditMu.Unlock()
+	return r.now().Before(r.noCredit[name])
+}
+
+// mayAsk reports whether a request may go out as far as the account's credit
+// goes. Without credit, that is one every CreditRetry.
+func (r *Registry) mayAsk(name string) bool {
+	r.creditMu.Lock()
+	defer r.creditMu.Unlock()
+	next, without := r.noCredit[name]
+	if !without {
+		return true
+	}
+	if r.now().Before(next) {
+		return false
+	}
+	r.noCredit[name] = r.now().Add(CreditRetry)
+	return true
+}
+
+// credit takes in what an outcome says about the account's credit.
+func (r *Registry) credit(name string, err error) {
+	r.creditMu.Lock()
+	defer r.creditMu.Unlock()
+	_, without := r.noCredit[name]
+	switch {
+	case errors.Is(err, provider.ErrNoCredit):
+		r.noCredit[name] = r.now().Add(CreditRetry)
+		ametrics.ProviderNoCredit.WithLabelValues(name).Set(float64(r.now().Unix()))
+		if !without {
+			slog.Error("analysis: the provider's account has no credit left; everything it would read waits, without losing a try",
+				"provider", name, "asked_again_every", CreditRetry.String(), "err", err)
+		}
+	case err == nil && without:
+		delete(r.noCredit, name)
+		slog.Warn("analysis: the provider takes paid requests again", "provider", name)
+	}
+}
 
 // Complete calls a provider through its limiter and breaker.
 func (r *Registry) Complete(ctx context.Context, name string, req provider.Request) (*provider.Response, error) {
 	p, ok := r.providers[name]
 	if !ok {
 		return nil, fmt.Errorf("provider %s not configured", name)
+	}
+	if !r.mayAsk(name) {
+		return nil, provider.ErrNoCredit
 	}
 	if !r.breakers.Allow(name) {
 		return nil, ErrUnavailable
@@ -160,11 +223,12 @@ func (r *Registry) Complete(ctx context.Context, name string, req provider.Reque
 
 // Observe feeds a call outcome to the provider's breaker: only retryable
 // failures (outages, overload) count; a rejected request says nothing about
-// the provider's health.
+// the provider's health. It also says whether the account has credit.
 func (r *Registry) Observe(name string, err error) {
 	if err != nil && ctxErr(err) {
 		return
 	}
+	r.credit(name, err)
 	r.breakers.Observe(name, err != nil && provider.Retryable(err))
 }
 

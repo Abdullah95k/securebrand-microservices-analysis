@@ -44,6 +44,7 @@ var (
 	BatchLastPoll     = metrics.AnalysisBatchLastPoll
 	BatchLastCollect  = metrics.AnalysisBatchLastCollect
 	BatchUnanswered   = metrics.AnalysisBatchUnanswered
+	ProviderNoCredit  = metrics.AnalysisProviderNoCredit
 	Media             = metrics.AnalysisMedia
 	MediaPagePictures = metrics.AnalysisMediaPagePictures
 	PastTaken         = metrics.AnalysisPastTaken
@@ -54,6 +55,7 @@ var (
 	NewsCards         = metrics.AnalysisNewsCards
 	MediaAtRisk       = metrics.AnalysisMediaAtRisk
 	MediaAtRiskNew    = metrics.AnalysisMediaAtRiskNew
+	MediaAtRiskOwn    = metrics.AnalysisMediaAtRiskOwn
 	MediaPending      = metrics.AnalysisMediaPending
 	MediaBatches      = metrics.AnalysisMediaBatches
 	MediaInBatch      = metrics.AnalysisMediaInBatch

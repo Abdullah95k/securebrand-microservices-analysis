@@ -4,6 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -120,6 +125,73 @@ func TestHoldPieces(t *testing.T) {
 	migrateTo(t, s, 73)
 	if n := count(t, s, `SELECT count(*) FROM analysis.comment_holds h JOIN pg_class c ON c.oid = h.tableoid WHERE c.relname = 'comment_holds'`); n != 4 {
 		t.Fatalf("%d comments in one table again, want 4", n)
+	}
+}
+
+// TestHoldPiecesTurns: one replica at a time puts the table in pieces, and a run
+// that couldn't have the table leaves no lock behind: the next one goes on.
+func TestHoldPiecesTurns(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	inPieces := func() bool {
+		t.Helper()
+		return count(t, s, `SELECT count(*) FROM pg_class WHERE oid = 'analysis.comment_holds'::regclass AND relkind = 'p'`) == 1
+	}
+	if ran, err := s.alone(ctx, "analysis.hold_pieces", func() error {
+		n, err := s.HoldPieces(ctx, time.Now())
+		if n != 0 || inPieces() {
+			t.Errorf("another replica does it, and %d pieces were made", n)
+		}
+		return err
+	}); !ran || err != nil {
+		t.Fatalf("ran %v: %v", ran, err)
+	}
+
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `LOCK TABLE analysis.comment_holds IN ROW EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.HoldPieces(ctx, time.Now()); err == nil || inPieces() {
+		t.Fatalf("put in pieces under a writer's hands: %v", err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`); n != 0 {
+		t.Fatalf("%d locks left behind", n)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.HoldPieces(ctx, time.Now()); err != nil || n != 1 || !inPieces() {
+		t.Fatalf("the next run: %d pieces made: %v", n, err)
+	}
+}
+
+// TestNoSessionLocks: no advisory lock belongs to a session. Production's
+// connections go through PgBouncer, which gives each transaction whichever
+// connection is free: a session's lock would be left on one and looked for on
+// another (Store.alone has the lock for it).
+func TestNoSessionLocks(t *testing.T) {
+	session := regexp.MustCompile(`pg_(try_)?advisory_(lock|unlock)(_shared|_all)?\s*\(`)
+	files := 0
+	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, ".sql") {
+			return err
+		}
+		b, err := os.ReadFile(path) // #nosec G304 G122 -- the repository's own files
+		if err != nil {
+			return err
+		}
+		files++
+		if at := session.Find(b); at != nil {
+			t.Errorf("%s: %s", path, at)
+		}
+		return nil
+	})
+	if err != nil || files < 100 {
+		t.Fatalf("%d files read: %v", files, err)
 	}
 }
 

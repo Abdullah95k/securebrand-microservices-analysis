@@ -223,6 +223,22 @@ func TestJobKeepsVariants(t *testing.T) {
 	}
 }
 
+// TestNoCredit: an account without credit is no failure of the keywords: they
+// wait for the next run with every try.
+func TestNoCredit(t *testing.T) {
+	st, j, p, file := setup(t)
+	ctx := context.Background()
+	write(t, file, "بغداد\tar\tbaghdad\nزين\tar\tzain\n")
+	p.fail = &provider.Error{Status: 400, NoCredit: true, Err: errors.New("credit balance is too low")}
+	if s, err := j.Run(ctx); err != nil || s.Failed != 0 || s.Expanded != 0 {
+		t.Fatalf("no credit: %+v %v", s, err)
+	}
+	var due int
+	if err := st.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.keywords WHERE tries = 0 AND next_try_at IS NULL AND lease_until IS NULL`).Scan(&due); err != nil || due != 2 {
+		t.Fatalf("%d of 2 due for the next run, %v", due, err)
+	}
+}
+
 // TestJobFailures: a failed request counts a try for its keywords, which
 // wait before the next run tries them; a keyword left out of the answer
 // waits the same way while the others are stored; the budget defers the

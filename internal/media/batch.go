@@ -388,6 +388,10 @@ func (w *Worker) batchResult(ctx context.Context, r provider.BatchResult) error 
 	}
 	if r.Err != nil {
 		ametrics.Requests.WithLabelValues(req.Provider, req.Model, core.LaneBatch, "error").Inc()
+		if errors.Is(r.Err, provider.ErrNoCredit) {
+			// Not the picture's fault: it stays at the batches' price.
+			return w.P.Store.ReleaseMediaBatch(ctx, []uuid.UUID{id}, []string{pictureOf(req)}, r.Err.Error(), creditHold)
+		}
 		return w.alone(ctx, req, r.Err.Error(), true)
 	}
 	stored, err := w.storeBatched(ctx, req, r.Response)

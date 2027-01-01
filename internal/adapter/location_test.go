@@ -55,6 +55,11 @@ func TestDecodeLocationRecord(t *testing.T) {
 			t.Errorf("no %v observation: %+v", k, r.Observations)
 		}
 	}
+	// A handle counts as the name does.
+	b, _ = proto.Marshal(&contentv1.Account{Envelope: &contentv1.Envelope{Id: "fb:account:44", Version: 1}, DisplayName: "ورد", Handle: "basra.flowers"})
+	if r, err := DecodeLocationRecord(b, l); err != nil || len(r.Observations) != 1 || r.Observations[0].Subdivision != "IQ-BA" {
+		t.Errorf("a handle: %+v %v", r, err)
+	}
 	// Nothing stated: a record with no observations.
 	b, _ = proto.Marshal(&contentv1.Account{Envelope: &contentv1.Envelope{Id: "fb:account:43", Version: 1}, DisplayName: "علي"})
 	if r, err := DecodeLocationRecord(b, l); err != nil || len(r.Observations) != 0 {

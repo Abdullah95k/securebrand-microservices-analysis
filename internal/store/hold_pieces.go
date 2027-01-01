@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -45,9 +44,6 @@ const (
 	holdsFirstCheck = "comment_holds_first_piece"
 	// holdsFirstUntil is before any piece's start.
 	holdsFirstUntil = "2020-01-01 00:00:00+00"
-	// holdsLock is the advisory lock of the job that puts the table in
-	// pieces: one replica at a time.
-	holdsLock = 4_200_174
 )
 
 // holdsLockTimeout ends a wait for the whole table: everybody who writes to
@@ -157,29 +153,23 @@ func makeHoldPieces(ctx context.Context, tx pgx.Tx, first, last time.Time) (int,
 // waits at most 3 seconds and otherwise leaves it to its next run. A version
 // from before this one can't hold a comment in a table in pieces.
 func (s *Store) HoldPieces(ctx context.Context, now time.Time) (made int, err error) {
-	c, err := s.DB.Acquire(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer c.Release()
-	var mine bool
-	if err := c.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", holdsLock).Scan(&mine); err != nil || !mine {
-		return 0, err
-	}
-	defer func() {
-		if _, uerr := c.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", holdsLock); uerr != nil {
-			err = errors.Join(err, uerr)
-		}
-	}()
+	_, err = s.alone(ctx, "analysis.hold_pieces", func() error {
+		made, err = s.holdPieces(ctx, now)
+		return err
+	})
+	return made, err
+}
+
+func (s *Store) holdPieces(ctx context.Context, now time.Time) (made int, err error) {
 	var pieces, check, valid bool
-	if err := c.QueryRow(ctx, `SELECT c.relkind = 'p', k.oid IS NOT NULL, coalesce(k.convalidated, false)
+	if err := s.DB.QueryRow(ctx, `SELECT c.relkind = 'p', k.oid IS NOT NULL, coalesce(k.convalidated, false)
 		FROM pg_class c LEFT JOIN pg_constraint k ON k.conrelid = c.oid AND k.conname = $1
 		WHERE c.oid = '`+holdsTable+`'::regclass`, holdsFirstCheck).Scan(&pieces, &check, &valid); err != nil {
 		return 0, err
 	}
 	first := holdPieceOf(now)
 	if pieces {
-		err := pgx.BeginFunc(ctx, c, func(tx pgx.Tx) error {
+		err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 			made, err = makeHoldPieces(ctx, tx, first, first.Add(holdPiecesAhead))
 			return err
 		})
@@ -188,7 +178,7 @@ func (s *Store) HoldPieces(ctx context.Context, now time.Time) (made int, err er
 	if !check {
 		// It holds for every row a pod writes until then, so it can stay
 		// however long the rest takes.
-		if err := pgx.BeginFunc(ctx, c, func(tx pgx.Tx) error {
+		if err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, holdsLockTimeout+`; ALTER TABLE `+holdsTable+` ADD CONSTRAINT `+holdsFirstCheck+
 				` CHECK (piece < '`+holdsFirstUntil+`') NOT VALID`)
 			return err
@@ -197,11 +187,11 @@ func (s *Store) HoldPieces(ctx context.Context, now time.Time) (made int, err er
 		}
 	}
 	if !valid {
-		if _, err := c.Exec(ctx, `ALTER TABLE `+holdsTable+` VALIDATE CONSTRAINT `+holdsFirstCheck); err != nil {
+		if _, err := s.DB.Exec(ctx, `ALTER TABLE `+holdsTable+` VALIDATE CONSTRAINT `+holdsFirstCheck); err != nil {
 			return 0, fmt.Errorf("held comments: %w", err)
 		}
 	}
-	err = pgx.BeginFunc(ctx, c, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, holdsLockTimeout+`;
 			ALTER TABLE `+holdsTable+` RENAME TO `+holdsFirst+`;
 			CREATE TABLE `+holdsTable+` (LIKE analysis.`+holdsFirst+` INCLUDING DEFAULTS) PARTITION BY RANGE (piece);
