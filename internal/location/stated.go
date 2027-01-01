@@ -277,7 +277,7 @@ func (l *Lists) address(s, country string, kind analysisv1.LocationSignalKind) [
 	sure := map[string]bool{} // governorates named by other names
 	iraq := slices.ContainsFunc(hits, func(h hit) bool { return h.t.country == "IQ" && !h.t.cue && h.t.role != roleNationality })
 	for _, h := range hits {
-		if h.t.role == roleCountry && h.t.country != "IQ" && !(h.t.abroad && iraq) {
+		if h.t.role == roleCountry && h.t.country != "IQ" && (!h.t.abroad || !iraq) {
 			abroad = true
 		}
 		if h.t.role == rolePlace && !h.t.cue {
