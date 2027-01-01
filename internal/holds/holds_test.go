@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -429,7 +430,6 @@ func TestOldList(t *testing.T) {
 	b.want("only counted", b.ids(checks), "[4/3/0/0/1/0/-1]")
 	b.run(b.job.Old)
 	b.job.DropOld = true
-	b.now = b.now.Add(25 * time.Hour)
 	b.run(b.job.Old)
 	b.want("no piece has gone yet", b.ids(checks), "[4/3/0/0/1/0/-1]")
 	if b.ch.asked != 4 {
@@ -451,6 +451,34 @@ func TestOldList(t *testing.T) {
 	b.run(b.job.Old)
 	if b.want("its table later", b.ids(oldList), "[0]"); b.ch.asked != asked {
 		t.Fatal("asked again")
+	}
+}
+
+// TestOldListWaitsADay: a list ClickHouse had too little of is looked up again
+// a day later, not at once.
+func TestOldListWaitsADay(t *testing.T) {
+	defer func(n float64) { moveLeast = n }(moveLeast)
+	moveLeast = 1
+	b := newBench(t, oldHeld(4))
+	b.job.Drop, b.job.DropOld, b.s.HoldsGo = true, true, true
+	b.exec(`INSERT INTO analysis.comment_hold_pieces (piece, checked_at, comments, same, newer, other, missing, dropped_at, dropped)
+		VALUES ($1, now(), 0, 0, 0, 0, 0, now(), 0)`, b.at)
+	two := map[string]archive.StoredTexts{"fb:comment:1": b.ch.texts["fb:comment:1"], "fb:comment:3": b.ch.texts["fb:comment:3"]}
+	for id := range two {
+		delete(b.ch.texts, id)
+	}
+	b.now = time.Now() // as the database's, by which a lookup is stored
+	b.run(b.job.Old)
+	maps.Copy(b.ch.texts, two)
+	b.now = b.now.Add(23 * time.Hour)
+	b.run(b.job.Old)
+	if b.want("there", b.ids(oldList), "[1]"); b.ch.asked != 4 {
+		t.Fatalf("asked for %d within the day", b.ch.asked)
+	}
+	b.now = b.now.Add(2 * time.Hour)
+	b.run(b.job.Old)
+	if b.want("gone", b.ids(oldList), "[0]"); b.ch.asked != 8 {
+		t.Fatalf("asked for %d", b.ch.asked)
 	}
 }
 

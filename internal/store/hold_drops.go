@@ -49,6 +49,8 @@ type EndedPiece struct {
 	Start time.Time
 	// Checked is when it was last looked up (zero: never).
 	Checked time.Time
+	// Found is what that lookup found (FirstPiece only).
+	Found PieceCheck
 }
 
 // End is when the piece's time was over.
@@ -105,16 +107,19 @@ func (s *Store) EndedPieces(ctx context.Context, before time.Time, counted bool)
 // and going by the lookup has worked.
 func (s *Store) FirstPiece(ctx context.Context) (p *EndedPiece, ready bool, err error) {
 	var checked *time.Time
-	err = s.DB.QueryRow(ctx, `SELECT (SELECT checked_at FROM analysis.comment_hold_pieces WHERE piece = $1),
-			EXISTS (SELECT 1 FROM analysis.comment_hold_pieces WHERE piece > $1 AND dropped_at IS NOT NULL)
-		FROM pg_inherits WHERE inhparent = '`+holdsTable+`'::regclass AND inhrelid = to_regclass('analysis.`+holdsFirst+`')`, HoldsFirst).Scan(&checked, &ready)
+	var n PieceCheck
+	err = s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.comment_hold_pieces WHERE piece > $1 AND dropped_at IS NOT NULL),
+			k.checked_at, coalesce(k.comments, 0), coalesce(k.same, 0), coalesce(k.newer, 0), coalesce(k.other, 0), coalesce(k.missing, 0), coalesce(k.moved, 0)
+		FROM pg_inherits LEFT JOIN analysis.comment_hold_pieces k ON k.piece = $1
+		WHERE inhparent = '`+holdsTable+`'::regclass AND inhrelid = to_regclass('analysis.`+holdsFirst+`')`, HoldsFirst).
+		Scan(&ready, &checked, &n.Comments, &n.Same, &n.Newer, &n.Other, &n.Missing, &n.Moved)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, nil
 	}
 	if err != nil {
 		return nil, false, fmt.Errorf("held comments: %w", err)
 	}
-	p = &EndedPiece{Start: HoldsFirst}
+	p = &EndedPiece{Start: HoldsFirst, Found: n}
 	if checked != nil {
 		p.Checked = *checked
 	}

@@ -24,7 +24,8 @@ const (
 	// which starts from its first comment again.
 	recheck = 3 * time.Hour
 	// recheckOld is the same for the list from before the pieces, whose
-	// lookup takes hours.
+	// lookup takes hours. One that was only counted, and may go by what was
+	// found, doesn't wait.
 	recheckOld = 24 * time.Hour
 	// moveShare is the most of a piece that may be missing in ClickHouse, or
 	// have another text there, for the rest to go and those to move to the
@@ -224,7 +225,7 @@ func (j *Job) oldList(ctx context.Context) error {
 		return err
 	}
 	drop := j.Drop && j.DropOld
-	if drop && !ready || !p.Checked.IsZero() && (!drop || j.Now().Sub(p.Checked) < recheckOld) {
+	if drop && !ready || !p.Checked.IsZero() && (!drop || !enough(p.Found) && j.Now().Sub(p.Checked) < recheckOld) {
 		return nil
 	}
 	if j.old == nil {
@@ -324,6 +325,12 @@ func (pr *progress) compare(held []store.HeldText, found map[string]archive.Stor
 	}
 }
 
+// enough reports whether ClickHouse has enough of a piece for it to go.
+func enough(n store.PieceCheck) bool {
+	bad := n.Other + n.Missing
+	return float64(bad) <= max(moveLeast, moveShare*float64(n.Comments)) && bad <= moveMost
+}
+
 // settle keeps what a piece's lookup found and, with drop, moves the comments
 // ClickHouse doesn't have and says whether the piece may go.
 func (j *Job) settle(ctx context.Context, pr *progress, drop bool) error {
@@ -331,8 +338,7 @@ func (j *Job) settle(ctx context.Context, pr *progress, drop bool) error {
 	for outcome, c := range map[string]int64{"same": n.Same, "newer": n.Newer, "other": n.Other, "missing": n.Missing} {
 		ametrics.HeldChecked.WithLabelValues(outcome).Add(float64(c))
 	}
-	bad := n.Other + n.Missing
-	stays := float64(bad) > max(moveLeast, moveShare*float64(n.Comments)) || bad > int64(len(pr.open))
+	stays := !enough(*n)
 	if drop && !stays {
 		for ids := pr.open; len(ids) > 0; {
 			some := ids[:min(len(ids), moveBatch)]
