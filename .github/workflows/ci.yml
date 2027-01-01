@@ -250,6 +250,12 @@ jobs:
           docker run --rm --read-only --tmpfs /tmp sb-analysis-logos-trial:ci -h 2>&1 | grep -q -- '-per-page'
           docker run --rm --entrypoint sh sb-analysis-logos-trial:ci -c 'ffmpeg -version > /dev/null && command -v heif-convert'
           docker rmi sb-analysis-logos-trial:ci
+          # Our own small comment classifier: its server's tests (without the
+          # training, which takes the better part of an hour) and its test's image.
+          docker build -f deploy/docker/Dockerfile --target analysis-classify-trial -t sb-analysis-classify-trial:ci .
+          docker run --rm --entrypoint /opt/classify/env/bin/python sb-analysis-classify-trial:ci -m unittest -v test_server
+          docker run --rm --entrypoint sh sb-analysis-classify-trial:ci -c 'sb-analysis marks classify -h 2>&1 | grep -q -- -wait'
+          docker rmi sb-analysis-classify-trial:ci
       - uses: azure/setup-helm@v4
       # Kept from run to run: a run that has them all asks nobody for them.
       - uses: actions/cache@v4
@@ -438,6 +444,14 @@ jobs:
           grep -q '\["--run","2","--any","50","--pages","7","--per-page","10"\]' /tmp/lt.yaml
           grep -q "priorityClassName: lowest" /tmp/lt.yaml
           ! helm template sba $c --set logoTrial.enabled=true 2> /dev/null || exit 1
+          # Our own comment classifier's test: the same.
+          ! grep -q "classify-trial" /tmp/production.yaml || exit 1
+          helm template sba $c -f $c/values-production.yaml --set classifyTrial.enabled=true,classifyTrial.run=2,classifyTrial.image.repository=example/ct > /tmp/ct.yaml
+          ~/go/bin/kubeconform -cache /tmp/schemas -strict -summary -ignore-missing-schemas /tmp/ct.yaml
+          grep -q "name: sba-classify-trial-2" /tmp/ct.yaml
+          grep -q '\["--run","measure-1"\]' /tmp/ct.yaml
+          grep -q '{name: CLASSIFY_THREADS, value: "4"}' /tmp/ct.yaml
+          ! helm template sba $c --set classifyTrial.enabled=true 2> /dev/null || exit 1
           grep -q -- "- http://sba-whisper-1:8000/v1" /tmp/whisper2.yaml && grep -q "stt_concurrency: 2" /tmp/whisper2.yaml || exit 1
           # The whisper server: image by digest, Recreate (one volume), and
           # the analysis pointed at its Service.

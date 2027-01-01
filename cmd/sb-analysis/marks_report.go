@@ -51,16 +51,19 @@ func marksReaders(rs []store.TrialReading) []marksReader {
 
 // marksSigns are the things a person taps beside the mood, and where a
 // reading says them. For comments the models call advertising spam, so the
-// two count as one.
+// two count as one. asked is false for every reading of a model that was
+// taught other things only (marks classify).
 var marksSigns = []struct {
 	name   string
 	person func(marks.Mark) bool
 	model  func(*core.Result) bool
+	asked  func(*core.Result) bool
 }{
-	{"advertising or spam", func(m marks.Mark) bool { return m.Advertising || m.Spam }, func(r *core.Result) bool { return r.Spam || r.AdType != "" }},
+	{"advertising or spam", func(m marks.Mark) bool { return m.Advertising || m.Spam }, func(r *core.Result) bool { return r.Spam || r.AdType != "" },
+		func(r *core.Result) bool { return r.Intent != "" }},
 	{"insult", func(m marks.Mark) bool { return m.Insult }, func(r *core.Result) bool {
 		return r.Hate || r.Harassment || r.Toxicity == "mild" || r.Toxicity == "severe"
-	}},
+	}, func(r *core.Result) bool { return r.Toxicity != "" }},
 }
 
 // marksReport prints how often each reading agrees with the person. Counts
@@ -190,12 +193,13 @@ func marksReport(ctx context.Context, w io.Writer, st *store.Store, run string) 
 	for _, r := range readers {
 		t.printf("%s\t", r.name)
 		for _, s := range marksSigns {
-			n, both, only := 0, 0, 0
+			n, both, only, asked := 0, 0, 0, false
 			for id, m := range first {
 				res, ok := r.readings[id]
 				if !ok {
 					continue
 				}
+				asked = asked || s.asked(&res)
 				switch said := s.model(&res); {
 				case s.person(m) && said:
 					n, both = n+1, both+1
@@ -204,6 +208,10 @@ func marksReport(ctx context.Context, w io.Writer, st *store.Store, run string) 
 				case said:
 					only++
 				}
+			}
+			if !asked {
+				t.printf("-\t")
+				continue
 			}
 			t.printf("%d: %d, +%d\t", n, both, only)
 		}

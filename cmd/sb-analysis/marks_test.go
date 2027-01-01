@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/marks"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
 )
 
 // TestMarks: a page of comments for a person, its lines kept, the same
@@ -117,6 +120,36 @@ func TestMarks(t *testing.T) {
 	if req := fmt.Sprint(models.seen["own/good"][0]["messages"]); !strings.Contains(req, "several") {
 		t.Error("the model isn't told that the comments are of several posts")
 	}
+	// Our own small model, which answers once it has learnt: every mood
+	// positive, and nothing about insults.
+	health := 0
+	own := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			if health++; health == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
+			return
+		}
+		var in struct{ Texts []string }
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || len(in.Texts) != 32 || health < 2 {
+			t.Errorf("asked about %d texts after %d looks: %v", len(in.Texts), health, err)
+		}
+		one := `{"sentiment":{"label":"positive","score":0.9}}`
+		_, _ = fmt.Fprintf(w, `{"items":[%s]}`, strings.Repeat(one+",", len(in.Texts)-1)+one)
+	}))
+	defer own.Close()
+	b.Reset()
+	small := marksClassify{run: "measure-1", url: own.URL, name: "small-model", wait: time.Minute}
+	for range 2 { // a second time replaces the first
+		if err := small.ask(ctx, st, &b); err != nil || !strings.Contains(b.String(), "small-model read 32 comments of measure-1 in ") || !strings.Contains(b.String(), "(positive 32); it says: sentiment.") {
+			t.Fatal(err, b.String())
+		}
+	}
+	for _, bad := range []marksClassify{{run: "other", url: own.URL, name: "small-model"}, {run: "measure-1", url: own.URL, name: pipeline.TrialToday}, {run: "measure-1", url: "http://127.0.0.1:1", name: "x"}} {
+		if err := bad.ask(ctx, st, &b); err == nil {
+			t.Errorf("%+v is read", bad)
+		}
+	}
 	b.Reset()
 	if err := marksReport(ctx, &b, st, "measure-1"); err != nil {
 		t.Fatal(err)
@@ -129,6 +162,7 @@ func TestMarks(t *testing.T) {
 		"today's model, as stored 31 ", "today's model, asked again (2) 31 ",
 		"today's model, asked again (1) +0.0 ± 0.0, can't tell which is better ",
 		"own/good@none 4: 0, +0 4: 0, +0",
+		"small-model 31 0 (", "small-model - - ",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, b.String())

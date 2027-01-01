@@ -702,6 +702,32 @@ Every model gets five comments at once, each under its post, and the whole instr
 - **`beside today's model`:** the difference on the same comments with its margin. `can't tell which is better` means that so few comments show none, not that both are equal: look at the margin.
 - **Last table:** `40: 31, +5` means that the person tapped it 40 times, the model found 31 of these and 5 others. For comments the models call advertising spam, so the two count as one.
 
+## A small model of our own
+
+How well does a small model that we trained ourselves read a comment's mood, and whether it insults, beside a person and beside the big models? (The owner's D-172.) It runs on our own server without a graphics card, costs nothing per comment, and no comment leaves the pod. Built 1 January 2027, **off by default**; nothing live reads what it says.
+
+**1. Build the image** `analysis-classify-trial` of `deploy/docker/Dockerfile` (about 1.8 GB: the base model and the public comments are in it, each pinned by its SHA-256).
+
+**2. Run the Job,** once `marks sheet` has made the run (before or after the marks; the release must have migration 00089):
+
+```yaml
+classifyTrial.enabled: "true"
+classifyTrial.run: "1"
+classifyTrial.image.repository: <the platform's registry>/sb-analysis-classify-trial
+```
+
+- **What it does:** it learns from public comments that people marked, says how well it reads those it left out, then reads the comments of `measure-1` and keeps its answers as one more reader, `small-model`. The log has counts only.
+- **What it learns from:** the mood from 14,000 comments in Iraqi Arabic ([IRAQIDSAD](https://github.com/HafedhHameed/iraqidsad), BSD 2-Clause), insults from 4,000 comments on Arabic news posts ([MPOLD](https://github.com/shammur/Arabic-Offensive-Multi-Platform-SocialMedia-Comment-Dataset), Apache 2.0). Never from our comments and never from another model's answers. Base: [CAMeLBERT](https://huggingface.co/CAMeL-Lab/bert-base-arabic-camelbert-da-sentiment), Apache 2.0.
+- **What it takes:** a little over an hour on four processors (18 minutes for the first training on moods and 25 for the one on all, 9 and 12 for insults), 5 to 6 GB of memory, and no graphics card. Much less time where the processor knows short numbers (`avx512_bf16` or `amx_bf16`); the log says whether it does. It asks for a tenth of a processor, so that everything else goes first; `classifyTrial.priorityClassName` can put it lower still.
+- **What it learned is gone with the pod.** A run that broke off learns anew. Nothing is uploaded anywhere.
+- **If it gets fewer than 86 of 100 moods right** of the comments it left out, it stops without reading ours: then something isn't as it was when this was tried (89.1 then: positive found 90.3, negative 89.5, neutral 87.5).
+
+**3. The report** is the one of [a person's marks](#a-persons-marks): `marks report` has the line `small-model` in every table.
+
+- **Insults:** of the public comments it left out it found 73 of 100, and 64 of 100 that it called an insult were one. The comments are about news and partly in other dialects, so a person's marks decide. It says only whether, not how bad: `mild` for every insult.
+- **`-`** in the last table: it was never asked for that (advertising and spam).
+- **Another reader:** `marks classify --run R --url URL --name NAME` asks any server that answers `POST /v1/classify` as [`internal/eval`](../../internal/eval/classifier.go) describes. A name asked again is replaced.
+
 ## A method for each task
 
 Could methods made for one task alone take over what today's model does all at once (the owner's direction of 1 January 2027)? `sb-analysis specialists` measures two of them on the texts of a [trial of models](#other-models-beside-todays), which today's model has read twice: **topics** by comparing vectors and by a reranker, and **names** by our own list. Counts only. Nothing live reads any of it, and only what it cost is kept.

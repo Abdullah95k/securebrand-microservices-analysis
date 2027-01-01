@@ -23,6 +23,7 @@ import (
 
 const marksUsage = `usage: sb-analysis marks sheet [--run measure-1] [--texts 500] [--twice 50] [--days 3] > marks.html
        sb-analysis marks save "measure-1:500+50 1p 2nai 3o 4u"
+       sb-analysis marks classify [--run measure-1] [--url http://127.0.0.1:8080] [--name small-model]
        sb-analysis marks report [--run measure-1]`
 
 // marksPart is how many cards of the page go into one line to send.
@@ -30,15 +31,16 @@ const marksPart = 100
 
 // marksCmd is a person's reading of our comments, which every model is
 // measured against (owner D-172; docs/runbooks/analysis.md "A person's marks").
-// sheet prints comments: only on standard output, never in a Job. save and
-// report print counts. No model is asked: the models read the same comments
-// with "sb-analysis models ask --run", under the same name.
+// sheet prints comments: only on standard output, never in a Job. The others
+// print counts. classify has our own small model read the same comments
+// (marks_classify.go); other models read them with "sb-analysis models ask
+// --run", under the same name.
 func marksCmd(args []string) error {
-	if len(args) == 0 || !slices.Contains([]string{"sheet", "save", "report"}, args[0]) {
+	if len(args) == 0 || !slices.Contains([]string{"sheet", "save", "classify", "report"}, args[0]) {
 		return errors.New(marksUsage)
 	}
 	fs := flag.NewFlagSet("marks "+args[0], flag.ExitOnError)
-	c := marksSheet{}
+	c, own := marksSheet{}, marksClassify{}
 	if args[0] != "save" {
 		fs.StringVar(&c.run, "run", "measure-1", "the set's name: the same name shows the same comments again, a new one draws new ones")
 	}
@@ -49,6 +51,11 @@ func marksCmd(args []string) error {
 		fs.IntVar(&c.perPost, "per-post", 3, "at most this many comments of one post")
 		fs.IntVar(&c.perRequest, "per-request", 5, "how many comments each model gets at once, all of one platform")
 		fs.Uint64Var(&c.seed, "seed", 1, "another seed draws other comments")
+	}
+	if args[0] == "classify" {
+		fs.StringVar(&own.url, "url", "http://127.0.0.1:8080", "the server of our own model (deploy/classify)")
+		fs.StringVar(&own.name, "name", "small-model", "what the report calls it")
+		fs.DurationVar(&own.wait, "wait", 0, "wait so long for the server: it learns first")
 	}
 	open := openStore(fs, args[1:])
 	if args[0] == "sheet" && (!marksRun.MatchString(c.run) || c.texts < len(trialPlatforms) || c.texts > 2000 || c.twice < 0 || c.twice > c.texts/2 ||
@@ -64,6 +71,9 @@ func marksCmd(args []string) error {
 	switch args[0] {
 	case "save":
 		return marksSave(ctx, os.Stdout, st, strings.Join(fs.Args(), " "))
+	case "classify":
+		own.run = c.run
+		return own.ask(ctx, st, os.Stdout)
 	case "report":
 		return marksReport(ctx, os.Stdout, st, c.run)
 	}
