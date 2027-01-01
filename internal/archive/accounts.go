@@ -30,8 +30,9 @@ type AccountPage struct {
 // ID, in the order of the table: its newest whole record, or the newest partial
 // one (envelope.partial) when it has no whole one. Its version is the newest
 // of either kind: a whole record still says how the account is while only
-// partial ones came after it. Fewer than n: the platform has no more. It reads at most rows (else ErrTooManyRows, and the page counts
-// for nothing) and adds what it read to read. ErrNoRight: the login may not.
+// partial ones came after it. Fewer than n: the platform has no more. It reads
+// at most rows (else ErrTooManyRows, and the page counts for nothing) and adds
+// what it read to read. ErrNoRight: the login may not.
 func (d *DB) Accounts(ctx context.Context, platform, after string, n int, rows uint64, read *atomic.Uint64, each func(*contentv1.Account) error) (AccountPage, error) {
 	var p AccountPage
 	// Grouping in the table's order ends the reading with the n-th account.
