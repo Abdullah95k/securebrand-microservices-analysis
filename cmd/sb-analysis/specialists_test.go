@@ -150,15 +150,15 @@ func TestSpecialists(t *testing.T) {
 	}
 	out := b.String()
 	for _, want := range []string{
-		`001  run full: expected cost at most about \$\d\.\d\d; all trials so far \$1\.00 of \$15\.00`,
+		`001  run full: expected cost at most about \$\d\.\d\d, and it stops at \$1\.00; all trials so far \$1\.00 of \$15\.00`,
 		`12 texts that today's model read twice \(6 posts, 6 comments\); \d+ topics without "other", 3 names on our list`,
-		`topics by vectors \| comments \| text as stored, topic's name \| of 6 topics that both readings gave, among the nearest 10 / 20 / 40: 0\.0% / 0\.0% / 0\.0%`,
-		`topics by vectors \| comments \| text with its post, topic's name \(the rerankers get these\) \| of 6 topics that both readings gave, among the nearest 10 / 20 / 40: 100\.0% / 100\.0% / 100\.0% \| of 6 texts, all of theirs: 100\.0%`,
+		`topics by vectors \| comments \| text as stored, topic's name \| of 6 topics that both readings gave, among the nearest 5 / 10 / 20 / 40: 0\.0% / 0\.0% / 0\.0% / 0\.0%`,
+		`topics by vectors \| comments \| text with its post, topic's name \(the rerankers get these\) \| of 6 topics that both readings gave, among the nearest 5 / 10 / 20 / 40: 100\.0% / 100\.0% / 100\.0% / 100\.0% \| of 6 texts, all of these: 100\.0%.* \| of 6 texts, every topic that either reading gave: 100\.0%`,
 		`topics by vectors \| posts \| text as stored, topic's name \(the rerankers get these\) \| of 6 topics`,
 		`topics beside today's \| comments \| today's model again \| 6 texts \| one in common 100\.0 ± 0\.0, all the same 0\.0 ± 0\.0, an area in common 100\.0 ± 0\.0, of today's 6 topics 100\.0%, others besides 6`,
 		`topics beside today's \| posts \| own/good \| 1 texts \| one in common 0\.0, all`,
 		`topics beside today's \| posts \| vectors alone, the best three \| 6 texts`,
-		`topics beside today's \| comments \| own/fits, over 0\.9, at most three \| 6 texts \| of the nearest 10: one in common 100\.0.* \| of the nearest 20: one in common 100\.0.* \| of the nearest 40: one`,
+		`topics beside today's \| comments \| own/fits, over 0\.9, at most three \| 6 texts \| of the nearest 5: one in common 100\.0.* \| of the nearest 10: one in common 100\.0.* \| of the nearest 20: one in common 100\.0.* \| of the nearest 40: one`,
 		`scores \| comments \| own/fits \| 6 texts, 240 pairs, \d\.\d s a text \| topics both readings gave: 0\.95 / 0\.95 / 0\.95 \| topics neither gave: 0\.10 / 0\.10 / `,
 		`gave up \| own/gone: embed: status 404 \(model_not_found\)`,
 		`names \| posts \| 6 texts \| of 6 names on our list that both readings gave, code finds in the text 100\.0% by a clear name and 0\.0% by an ambiguous one; only around it 0\.0%; nowhere 0\.0%`,
@@ -202,14 +202,27 @@ func TestSpecialists(t *testing.T) {
 		t.Errorf("%d readings kept, %v", len(rs), err)
 	}
 
+	// The run ends at its own limit, and says what was measured until then:
+	// the vectors cost $0.00022, each text for the reranker $0.002.
+	short := c
+	short.maxUSD = 0.0005
+	b.Reset()
+	if err := short.measure(ctx, p, &b); err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`gave up \| own/fits: the money for this run is used up`).MatchString(b.String()) || !strings.Contains(b.String(), "scores | posts | own/fits | ") ||
+		strings.Contains(b.String(), "own/fits | 6 texts") {
+		t.Errorf("at its limit:\n%s", b.String())
+	}
+
 	// The limits hold before anything is asked, and no run is made up.
 	asked := srvOf.asks["/v1/openai/embeddings"]
 	for what, edit := range map[string]func(*specialistsAsk){
-		"above its own limit": func(c *specialistsAsk) { c.maxUSD = 1e-6 },
-		"above all trials'":   func(c *specialistsAsk) { c.allUSD = 1 },
-		"no such run":         func(c *specialistsAsk) { c.run = "none" },
-		"no price":            func(c *specialistsAsk) { c.rerank = "own/free" },
-		"no provider":         func(c *specialistsAsk) { c.provider = "anthropic" },
+		"no money":          func(c *specialistsAsk) { c.maxUSD = 0 },
+		"above all trials'": func(c *specialistsAsk) { c.allUSD = 1 },
+		"no such run":       func(c *specialistsAsk) { c.run = "none" },
+		"no price":          func(c *specialistsAsk) { c.rerank = "own/free" },
+		"no provider":       func(c *specialistsAsk) { c.provider = "anthropic" },
 	} {
 		bad := c
 		edit(&bad)

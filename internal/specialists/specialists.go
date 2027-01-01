@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
@@ -67,7 +68,8 @@ type Trial struct {
 	StoredDims int
 	// Rerankers by model. None: vectors alone.
 	Rerankers []*embed.Reranker
-	// MaxUSD ends the paid part once it has cost this much.
+	// MaxUSD ends the paid part once it has cost this much. A reranker then
+	// has read only the first texts: of requests numbered at random.
 	MaxUSD float64
 	// Pause is the first wait before a request is tried again.
 	Pause time.Duration
@@ -243,31 +245,34 @@ func (t *Trial) again(ctx context.Context, ask func() error) (err error) {
 // atOnce is how many requests wait for an answer side by side.
 const atOnce = 8
 
-// each calls fn for 0 to n-1, several at once, and stops at the first error.
-func each(ctx context.Context, n int, fn func(context.Context, int) error) error {
-	ctx, stop := context.WithCancelCause(ctx)
-	defer stop(nil)
+// each calls fn for 0 to n-1, several at once. After an error nothing new is
+// begun; what is under way is finished, for it is paid already.
+func each(n int, fn func(int) error) error {
 	next := make(chan int, n)
 	for i := range n {
 		next <- i
 	}
 	close(next)
 	var wg sync.WaitGroup
+	var once sync.Once
+	var first error
+	var failed atomic.Bool
 	for range min(atOnce, n) {
 		wg.Go(func() {
 			for i := range next {
-				if ctx.Err() != nil {
+				if failed.Load() {
 					return
 				}
-				if err := fn(ctx, i); err != nil {
-					stop(err)
+				if err := fn(i); err != nil {
+					once.Do(func() { first = err })
+					failed.Store(true)
 					return
 				}
 			}
 		})
 	}
 	wg.Wait()
-	return context.Cause(ctx)
+	return first
 }
 
 // perRequest is how many texts one request for vectors holds.
@@ -276,7 +281,7 @@ const perRequest = 64
 // vectors asks for the vectors of texts.
 func (t *Trial) vectors(ctx context.Context, set int, instruct string, texts []string) ([][]float32, error) {
 	out := make([][]float32, len(texts))
-	err := each(ctx, (len(texts)+perRequest-1)/perRequest, func(ctx context.Context, n int) error {
+	err := each((len(texts)+perRequest-1)/perRequest, func(n int) error {
 		part := texts[n*perRequest : min((n+1)*perRequest, len(texts))]
 		return t.again(ctx, func() error {
 			start := time.Now()

@@ -64,10 +64,16 @@ func TestFound(t *testing.T) {
 		{First: reading(other), Second: reading(other)}, // no topic of the list: doesn't count
 	}
 	f := found(Posts, "w", of, [][]string{near, near, near})
-	if f.Texts != 2 || f.Topics != 4 || f.Single != 2 || f.In != [3]float64{0.25, 0.5, 0.75} || f.All != [3]float64{0, 0.5, 0.5} || f.SingleIn != 0.5 {
+	if f.Texts != 2 || f.Topics != 4 || f.Single != 2 || f.In != [4]float64{0, 0.25, 0.5, 0.75} || f.All != [4]float64{0, 0, 0.5, 0.5} || f.SingleIn != 0.5 ||
+		f.Either != 2 || f.Every != [4]float64{} {
 		t.Errorf("%+v", f)
 	}
-	if f := found(Posts, "w", nil, nil); f.In != [3]float64{} || math.IsNaN(f.SingleIn) {
+	// Every topic of either reading is near: nothing would be lost.
+	of[0].First = reading("a", "b")
+	if f := found(Posts, "w", of[:1], [][]string{near}); f.Every != [4]float64{0, 0, 1, 1} {
+		t.Errorf("%+v", f)
+	}
+	if f := found(Posts, "w", nil, nil); f.In != [4]float64{} || math.IsNaN(f.SingleIn) {
 		t.Errorf("no text: %+v", f)
 	}
 }

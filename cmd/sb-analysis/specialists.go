@@ -35,7 +35,7 @@ func specialistsCmd(args []string) error {
 	fs.StringVar(&c.run, "run", "", `the trial whose texts are measured ("sb-analysis models ask --run")`)
 	fs.StringVar(&c.provider, "provider", "deepinfra", "where the vectors and the rerankers come from (analysis.providers)")
 	fs.StringVar(&c.rerank, "rerank", "Qwen/Qwen3-Reranker-0.6B,Qwen/Qwen3-Reranker-4B", `the rerankers, comma-separated; "" for none`)
-	fs.Float64Var(&c.maxUSD, "max-usd", 1.5, "what this run may cost")
+	fs.Float64Var(&c.maxUSD, "max-usd", 1, "the run stops once it has cost this much")
 	fs.Float64Var(&c.allUSD, "all-usd", 15, "what all trials together may cost")
 	return withApp("specialists", args, fs, func(ctx context.Context, a *app.App) error {
 		if err := a.RefreshTaxonomy(ctx); err != nil {
@@ -89,12 +89,13 @@ func (c specialistsAsk) measure(ctx context.Context, p *pipeline.Pipeline, w io.
 	if err != nil {
 		return err
 	}
-	if usd > c.maxUSD || spent+usd > c.allUSD {
-		return fmt.Errorf("about $%.2f, and all trials so far cost $%.2f: above --max-usd %.2f or --all-usd %.2f", usd, spent, c.maxUSD, c.allUSD)
+	// What it may cost, not what is expected, must fit: the run ends there.
+	if most := min(usd, c.maxUSD); spent+most > c.allUSD {
+		return fmt.Errorf("about $%.2f, and all trials so far cost $%.2f: above --all-usd %.2f", most, spent, c.allUSD)
 	}
 	// Lines are numbered and say all they are about: a log may sort them.
 	o := &numbered{ew: ew{w: w}}
-	o.line("run %s: expected cost at most about $%.2f; all trials so far $%.2f of $%.2f", c.run, usd, spent, c.allUSD)
+	o.line("run %s: expected cost at most about $%.2f, and it stops at $%.2f; all trials so far $%.2f of $%.2f", c.run, usd, c.maxUSD, spent, c.allUSD)
 	r, err := t.Measure(ctx, texts)
 	if r != nil {
 		writeSpecialists(o, r, texts)
@@ -123,15 +124,22 @@ func writeSpecialists(o *numbered, r *specialists.Report, texts []specialists.Te
 		kinds[specialists.Posts], kinds[specialists.Comments], r.Topics, r.Names)
 	pc := func(x float64) string { return fmt.Sprintf("%.1f%%", 100*x) }
 	of := func(n, all int) string { return pc(float64(n) / float64(max(all, 1))) }
-	near := fmt.Sprintf("%d / %d / %d", specialists.Near[0], specialists.Near[1], specialists.Near[2])
+	shares := func(xs [len(specialists.Near)]float64) string {
+		out := make([]string, len(xs))
+		for i, x := range xs {
+			out[i] = pc(x)
+		}
+		return strings.Join(out, " / ")
+	}
+	near := strings.ReplaceAll(strings.Trim(fmt.Sprint(specialists.Near), "[]"), " ", " / ")
 	for _, f := range r.Found {
 		best := ""
 		if f.Best {
 			best = " (the rerankers get these)"
 		}
-		o.line("topics by vectors | %s | %s%s | of %d topics that both readings gave, among the nearest %s: %s / %s / %s | of %d texts, all of theirs: %s / %s / %s | of %d topics that one reading gave, among the nearest %d: %s",
-			f.Kind, f.Way, best, f.Topics, near, pc(f.In[0]), pc(f.In[1]), pc(f.In[2]), f.Texts, pc(f.All[0]), pc(f.All[1]), pc(f.All[2]),
-			f.Single, specialists.Near[2], pc(f.SingleIn))
+		o.line("topics by vectors | %s | %s%s | of %d topics that both readings gave, among the nearest %s: %s | of %d texts, all of these: %s | of %d texts, every topic that either reading gave: %s | of %d topics that only one gave, among the nearest %d: %s",
+			f.Kind, f.Way, best, f.Topics, near, shares(f.In), f.Texts, shares(f.All), f.Either, shares(f.Every),
+			f.Single, specialists.Near[len(specialists.Near)-1], pc(f.SingleIn))
 	}
 	share := func(a pipeline.Agreement) string {
 		if math.IsInf(a.Margin, 0) { // one request says nothing about chance

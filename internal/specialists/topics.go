@@ -24,7 +24,7 @@ const (
 const candidates = 40
 
 // Near are the numbers of nearest topics a result is given for.
-var Near = [3]int{10, 20, candidates}
+var Near = [4]int{5, 10, 20, candidates}
 
 // A vectorWay compares texts and topics in one way.
 type vectorWay struct {
@@ -69,6 +69,11 @@ type Found struct {
 	// In is the share of the topics, All that of the texts with every one of
 	// theirs, among the nearest Near.
 	In, All [len(Near)]float64
+	// Either texts have a topic from either reading; Every is the share of them
+	// with every such topic among the nearest: a request that lists only these
+	// would lose nothing that either reading found.
+	Either int
+	Every  [len(Near)]float64
 	// Single topics were given by one of the two readings only.
 	Single   int
 	SingleIn float64 // the share among the nearest 40
@@ -242,23 +247,27 @@ func (t *Trial) nearest(ctx context.Context, texts []Text, r *Report) ([][]strin
 			}
 		}
 		for n := 1; n <= 3; n++ {
-			r.Picked = append(r.Picked, read(kind, "vectors alone, "+nearestRule(n).name, of, func(i int) []string { return bestNear[i][:min(n, len(bestNear[i]))] }))
+			r.Picked = append(r.Picked, read(kind, "vectors alone, "+nearestRule(n).name, of, func(i int) []string { return top(bestNear[i], n) }))
 		}
 	}
 	return near, nil
 }
+
+// top are the first n of a list, or all of it.
+func top(ids []string, n int) []string { return ids[:min(n, len(ids))] }
 
 // found counts where the topics that both readings gave stand.
 func found(kind, way string, of []Text, near [][]string) Found {
 	f := Found{Kind: kind, Way: way}
 	for i, x := range of {
 		both, single := given(x)
+		nearest := near[i]
 		if len(both) > 0 {
 			f.Texts++
 			f.Topics += len(both)
 			for k, n := range Near {
 				in := 0
-				for _, id := range near[i][:min(n, len(near[i]))] {
+				for _, id := range top(nearest, n) {
 					if both[id] {
 						in++
 					}
@@ -269,8 +278,22 @@ func found(kind, way string, of []Text, near [][]string) Found {
 				}
 			}
 		}
+		if all := len(both) + len(single); all > 0 {
+			f.Either++
+			for k, n := range Near {
+				in := 0
+				for _, id := range top(nearest, n) {
+					if both[id] || single[id] {
+						in++
+					}
+				}
+				if in == all {
+					f.Every[k]++
+				}
+			}
+		}
 		f.Single += len(single)
-		for _, id := range near[i] {
+		for _, id := range nearest {
 			if single[id] {
 				f.SingleIn++
 			}
@@ -279,6 +302,7 @@ func found(kind, way string, of []Text, near [][]string) Found {
 	for k := range Near {
 		f.In[k] /= float64(max(f.Topics, 1))
 		f.All[k] /= float64(max(f.Texts, 1))
+		f.Every[k] /= float64(max(f.Either, 1))
 	}
 	f.SingleIn /= float64(max(f.Single, 1))
 	return f
@@ -355,7 +379,7 @@ func (t *Trial) rerank(ctx context.Context, set int, rr *embed.Reranker, texts [
 	scores, took := make([][]float64, len(texts)), make([]time.Duration, len(texts))
 	var mu sync.Mutex
 	failed := 0
-	err := each(ctx, len(texts), func(ctx context.Context, i int) error {
+	err := each(len(texts), func(i int) error {
 		docs := make([]string, len(near[i]))
 		for j, id := range near[i] {
 			docs[j] = names[id]
@@ -411,7 +435,7 @@ func (t *Trial) rerank(ctx context.Context, set int, rr *embed.Reranker, texts [
 		for _, rl := range rules {
 			for _, from := range Near {
 				x := read(kind, rr.Model+", "+rl.name, of, func(i int) []string {
-					return rl.pick(near[at[i]][:min(from, len(near[at[i]]))], scores[at[i]])
+					return rl.pick(top(near[at[i]], from), scores[at[i]])
 				})
 				x.From = from
 				r.Picked = append(r.Picked, x)

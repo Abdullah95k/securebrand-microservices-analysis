@@ -714,13 +714,14 @@ archiveReport.args: ["--run", "full"]
 ```
 
 - **`--run`** is the run of `models ask` whose texts are measured. Texts that today's model read only once, or that are gone, are left out.
-- **The money:** `--max-usd` (1.5) for one run. The command works out the most it can cost before it asks anything, and refuses when that is more. What it costs counts in the $15 for all trials (`--all-usd`), under `specialists:<run>`. Running it again costs the same again.
+- **The money:** the run stops once it has cost `--max-usd` (1). The first line says the most it is expected to cost. If the money doesn't reach, the last reranker has read only some of the texts, drawn by chance, and its lines say how many. It counts in the $15 for all trials (`--all-usd`), under `specialists:<run>`. Running it again costs the same again.
 - **What leaves the server:** the same texts as the live vectors, to the same provider. The rerankers, `Qwen/Qwen3-Reranker-0.6B` and `-4B`, get them together with the topics' names. `--rerank ""` leaves them out: then it costs about a cent.
 - **Each line has its number and says all it is about,** so a log may sort them.
 
 **Topics by vectors.** The text's vector against one of every topic's name (English and Arabic, with the topic above it; the list has no descriptions).
 
-- **`of N topics that both readings gave, among the nearest 10 / 20 / 40`** is the figure that counts: what isn't among the nearest can't be chosen afterwards, whatever chooses.
+- **`of N topics that both readings gave, among the nearest 5 / 10 / 20 / 40`** is the figure that counts: what isn't among the nearest can't be chosen afterwards, whatever chooses.
+- **`every topic that either reading gave`:** in so many texts a request that lists only the nearest 40 topics, and not all 483, would lose nothing that today's model found in either reading.
 - **`text as stored`** needs no new vectors: ClickHouse has them (a comment's with its first 512 values; only the first 1,500 letters of a long post). The other ways need a vector more for each text.
 - **`text with its post`:** what a comment is about often stands in its post alone.
 - **`(the rerankers get these)`** is the way that found most, for posts and for comments.
@@ -728,7 +729,7 @@ archiveReport.args: ["--run", "full"]
 **`topics beside today's`** compares as [`models report`](#other-models-beside-todays) does, with today's first reading. Look at `today's model again` first: no method can be expected to come closer than that. `of today's 800 topics 60.0%, others besides 300` means that it found 60 % of them and gave 300 that today's didn't.
 
 - **The rules are fixed before the run** (the best one, the best two, a score over 0.5 or 0.9) and aren't fitted to today's answers: that would be learning from them. The right line comes from a person's marks.
-- **A reranker reads the text once for every topic it scores.** With 40 topics for each of 540,000 texts a day that is about 4 billion tokens a day, more than all text reading costs today. So look at the result for the nearest 10.
+- **A reranker reads the text once for every topic it scores.** With 40 topics for each of 540,000 texts a day that is about 4 billion tokens a day, more than all text reading costs today. So look at the results for the nearest 5 and 10.
 - **`scores`:** how far those of the right topics and of the others lie apart. Where the upper tenth of the others is above the middle of the right ones, no line separates them.
 
 **Names by our own list.** Code finds the spellings of the list in a text, as it does for the hints that today's model gets.

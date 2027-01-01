@@ -1756,7 +1756,7 @@
 - **1 Jan, 16:32 Iraq time: none of the cheaper ways of asking passed for comments** (the platform's comparison, 389 comments and 100 posts, each way against today's model asked twice). Several posts' comments in one request, the short topic list and answers without empty fields each changed topics or moods more than today's model differs from itself. They stay off. The short topic list passed for posts alone, which saves too little to turn on.
 - **1 Jan, 16:45 Iraq time: comments on a server of our own, step 1, is merged** (#251, `fe1d457`), off. Step 2 is put off: first comes the owner's new direction, a model made for each task in place of one for all.
 - **1 Jan, 17:05 Iraq time: a method for each task, first trial** (built and tested; nothing live changes; [runbook](runbooks/analysis.md#a-method-for-each-task)). `sb-analysis specialists` (Job report `specialists`) measures on the texts that today's model has read twice:
-  - **Topics without a language model:** the text's vector against those of all topics, in six ways; then two rerankers over the nearest 10, 20 and 40. Beside them stand today's model asked again and the open models of the same run.
+  - **Topics without a language model:** the text's vector against those of all topics, in six ways; then two rerankers over the nearest 5, 10, 20 and 40. Beside them stand today's model asked again and the open models of the same run.
   - **Names by our own list alone:** how many of today's names code finds, by clear and by ambiguous spellings, what it finds besides, what the list doesn't have, and how often the mood toward a name is simply the text's.
-  - Paid: at most $1.50 a run, inside the $15 for all trials. Counts only.
+  - Paid: at most $1 a run, inside the $15 for all trials. Counts only.
   - **Next:** the small own model for the mood of comments, trained at its server's start from public comments that people marked, as one more reader beside a person's marks.

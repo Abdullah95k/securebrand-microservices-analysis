@@ -142,7 +142,7 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
   rollups        recompute --day YYYY-MM-DD
   server-load    [--provider textserver] [--model M] [--at-once 4,8,16,32] [--rounds 3] [--comments 20] [--skip-empty] [--need N]: how much a
                  model server of our own reads, with the comments' real instructions and made-up comments; nothing stored, no money
-  specialists    --run r [--rerank MODEL,MODEL] [--max-usd 1.5]: on the texts of a trial of models, what topics by vectors and by a reranker, and names
+  specialists    --run r [--rerank MODEL,MODEL] [--max-usd 1]: on the texts of a trial of models, what topics by vectors and by a reranker, and names
                  by our own list, find of what today's model finds; paid, counts only
   topics         find <words, any language> | list [--status candidate|active|merged|rejected|all] [--min-seen n]
                  | approve --id t [--en --ar --parent p]
