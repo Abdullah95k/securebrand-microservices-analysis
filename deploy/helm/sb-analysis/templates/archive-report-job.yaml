@@ -15,7 +15,10 @@ paid calls, inside the day's budget, and stores only what they cost. models
 ("sb-analysis models ask": other models beside today's on the same texts or
 pictures)
 reads no ClickHouse either: paid calls up to a limit of its own, and what the
-models read stays in tables of its own.
+models read stays in tables of its own. marks ("sb-analysis marks save" or
+"report", named in args: a person's marks of our comments, and every model
+measured against them) reads Postgres alone; never "marks sheet", which prints
+comments.
 topics-rest ("sb-analysis topics rest": how many topics of the list few texts
 carry) and comments-stored ("sb-analysis comments stored": what is kept about
 comments and how much of it is used later) read Postgres alone and change
@@ -25,9 +28,9 @@ it has them, and how soon. Read-only in ClickHouse,
 counts only, never a name or a text. Each run is a reviewed change that sets archiveReport.run to a new value: the Job's name, so a finished Job
 is never changed. Old Jobs are kept, not pruned (their logs hold the counts,
 also in Loki). */}}
-{{- $commands := dict "entity-names" (list "entities" "names" "--archive") "tracked-names" (list "tracked-names" "report" "--archive") "past-readings" (list "past-readings" "copy") "past-topics" (list "past-readings" "topics") "topic-ids" (list "topics" "compare") "models" (list "models" "ask") "topics-rest" (list "topics" "rest") "comments-stored" (list "comments" "stored") "comments-archived" (list "comments" "archived") }}
+{{- $commands := dict "entity-names" (list "entities" "names" "--archive") "tracked-names" (list "tracked-names" "report" "--archive") "past-readings" (list "past-readings" "copy") "past-topics" (list "past-readings" "topics") "topic-ids" (list "topics" "compare") "models" (list "models" "ask") "marks" (list "marks") "topics-rest" (list "topics" "rest") "comments-stored" (list "comments" "stored") "comments-archived" (list "comments" "archived") }}
 {{- $command := get $commands .Values.archiveReport.report }}
-{{- if not $command }}{{ fail "archiveReport.report is entity-names, tracked-names, past-readings, past-topics, topic-ids, models, topics-rest, comments-stored or comments-archived" }}{{ end }}
+{{- if not $command }}{{ fail "archiveReport.report is entity-names, tracked-names, past-readings, past-topics, topic-ids, models, marks, topics-rest, comments-stored or comments-archived" }}{{ end }}
 apiVersion: batch/v1
 kind: Job
 metadata:

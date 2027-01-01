@@ -339,6 +339,7 @@ jobs:
           helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.report=past-topics | grep -q '\["past-readings","topics","--from","2026-11-01","--until","2026-12-01"\]'
           helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.report=topic-ids | grep -q '\["topics","compare","--from",'
           helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.report=models --set-json 'archiveReport.args=["--run","a"]' | grep -q '\["models","ask","--run","a"\]'
+          helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.report=marks --set-json 'archiveReport.args=["report"]' | grep -q '\["marks","report"\]'
           helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.report=topics-rest --set-json 'archiveReport.args=[]' | grep -q '\["topics","rest"\]'
           helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.report=comments-stored --set-json 'archiveReport.args=[]' | grep -q '\["comments","stored"\]'
           helm template sba $c -f $c/values-production.yaml --set archiveReport.enabled=true,archiveReport.report=comments-archived --set-json 'archiveReport.args=[]' | grep -q '\["comments","archived"\]'

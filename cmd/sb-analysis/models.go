@@ -210,8 +210,8 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 }
 
 // trialPlatforms are the platforms by the code that begins a content ID.
-var trialPlatforms = []struct{ code, name, ar string }{
-	{"fb", "facebook", "فيسبوك"}, {"ig", "instagram", "إنستغرام"}, {"tt", "tiktok", "تيك توك"}, {"yt", "youtube", "يوتيوب"},
+var trialPlatforms = []struct{ code, name, ar, site string }{
+	{"fb", "facebook", "فيسبوك", "Facebook"}, {"ig", "instagram", "إنستغرام", "Instagram"}, {"tt", "tiktok", "تيك توك", "TikTok"}, {"yt", "youtube", "يوتيوب", "YouTube"},
 }
 
 //go:embed models_sheet.html

@@ -29,6 +29,8 @@ type TrialText struct {
 	Place     int
 	Route     string
 	Request   int
+	// Why it was drawn, for a run that a person marks (marks.Hard); else "".
+	Why string
 }
 
 // TrialRequest is one request of a trial, answered or not.
@@ -106,21 +108,23 @@ func (s *Store) itemsInOrder(ctx context.Context, ats []time.Time, ids []string)
 
 // SaveTrialTexts keeps the texts of a new run.
 func (s *Store) SaveTrialTexts(ctx context.Context, run string, texts []TrialText) error {
-	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		_, err := tx.CopyFrom(ctx, pgx.Identifier{"analysis", "model_trial_texts"},
-			[]string{"run", "content_id", "created_at", "place", "route", "request"},
-			pgx.CopyFromSlice(len(texts), func(i int) ([]any, error) {
-				t := texts[i]
-				return []any{run, t.ContentID, t.CreatedAt, t.Place, t.Route, t.Request}, nil
-			}))
-		return err
-	})
+	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error { return saveTrialTexts(ctx, tx, run, texts) })
+}
+
+func saveTrialTexts(ctx context.Context, tx pgx.Tx, run string, texts []TrialText) error {
+	_, err := tx.CopyFrom(ctx, pgx.Identifier{"analysis", "model_trial_texts"},
+		[]string{"run", "content_id", "created_at", "place", "route", "request", "why"},
+		pgx.CopyFromSlice(len(texts), func(i int) ([]any, error) {
+			t := texts[i]
+			return []any{run, t.ContentID, t.CreatedAt, t.Place, t.Route, t.Request, t.Why}, nil
+		}))
+	return err
 }
 
 // TrialTexts lists a run's texts by request and number: none, and the run is
 // new. An erased text is gone from it.
 func (s *Store) TrialTexts(ctx context.Context, run string) ([]TrialText, error) {
-	rows, err := s.DB.Query(ctx, `SELECT content_id, created_at, place, route, request FROM analysis.model_trial_texts
+	rows, err := s.DB.Query(ctx, `SELECT content_id, created_at, place, route, request, why FROM analysis.model_trial_texts
 		WHERE run = $1 ORDER BY request, place`, run)
 	if err != nil {
 		return nil, err

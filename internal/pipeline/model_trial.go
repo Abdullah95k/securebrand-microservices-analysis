@@ -181,6 +181,13 @@ func (t *ModelTrial) Plan(ctx context.Context, c TrialSample) ([]TrialQuestion, 
 	if err != nil {
 		return nil, err
 	}
+	form, ask := t.P.Form(), t.P.tax.Load().text
+	if slices.ContainsFunc(texts, func(x store.TrialText) bool { return x.Why != "" }) {
+		// A person's comments go several posts at once, whatever
+		// grouping.pack_items is, and the instructions say so.
+		form.Threads = true
+		ask = newTextAsk(t.P.Taxonomy(), form)
+	}
 	var out []TrialQuestion
 	for i := 0; i < len(texts); {
 		g, request := group{route: texts[i].Route}, texts[i].Request
@@ -190,14 +197,14 @@ func (t *ModelTrial) Plan(ctx context.Context, c TrialSample) ([]TrialQuestion, 
 			}
 		}
 		if len(g.items) > 0 {
-			out = append(out, t.question(g, request))
+			out = append(out, t.question(g, request, ask, form))
 		}
 	}
 	return out, nil
 }
 
-// question asks about a request's texts.
-func (t *ModelTrial) question(g group, request int) TrialQuestion {
+// question asks about a request's texts, the way ask (of form) does.
+func (t *ModelTrial) question(g group, request int, ask *textAsk, form prompt.Form) TrialQuestion {
 	hashes := make([][]byte, len(g.items))
 	for i := range g.items {
 		hashes[i] = g.items[i].InputHash()
@@ -208,14 +215,13 @@ func (t *ModelTrial) question(g group, request int) TrialQuestion {
 			want = append(want, i)
 		}
 	}
-	loose := t.P.Form()
-	loose.IDs = prompt.TopicIDsNone // they stand in the instructions already
+	form.IDs = prompt.TopicIDsNone // they stand in the instructions already
 	return TrialQuestion{Request: request, Route: g.route, Size: len(want), Out: trialOut * len(want),
 		Build: func(ctx context.Context, model string) (provider.Request, error) {
-			b, err := t.P.build(ctx, g, model)
+			b, err := t.P.buildAs(ctx, g, model, ask)
 			return b.req, err
 		},
-		Loose: prompt.TextSchema(t.P.Taxonomy(), g.route == core.RoutePost, loose),
+		Loose: prompt.TextSchema(t.P.Taxonomy(), g.route == core.RoutePost, form),
 		Check: func(answer string) (map[string]any, int) {
 			got, _, probs, err := prompt.ParseText(answer, want, t.P.Taxonomy(), t.P.Entities())
 			if err != nil {

@@ -1,0 +1,22 @@
+.post{background:var(--card);border:1px solid var(--line);border-radius:.6rem;padding:.6rem .9rem}
+.post p{margin:.2rem 0}
+.post a{color:var(--mark);display:inline-block;padding:.35rem 0}
+.words{white-space:pre-line;overflow-wrap:anywhere;max-height:7.5em;overflow:hidden}
+.words.all{max-height:none}
+.more{min-height:2.5rem;padding:0 .9rem;margin:.3rem 0}
+.up{overflow-wrap:anywhere;white-space:pre-line;border-inline-start:.25rem solid var(--line);padding-inline-start:.7rem}
+.comment{font-size:1.45rem;line-height:1.5;font-weight:600;margin:1.2rem .2rem;overflow-wrap:anywhere;white-space:pre-line}
+.flags{display:grid;grid-template-columns:repeat(3,1fr);gap:.5rem;margin:0 0 .9rem}
+.flags button{min-height:2.9rem;border-style:dashed}
+.flags .on{border-style:solid}
+.moods{display:grid;grid-template-columns:repeat(2,1fr);gap:.5rem}
+@media (min-width:34rem){.moods{grid-template-columns:repeat(4,1fr)}}
+.keys{display:none}
+@media (hover:hover) and (min-width:34rem){.keys{display:block;font-size:.95rem}}
+.parts{list-style:none;padding:0;display:grid;grid-template-columns:repeat(2,1fr);gap:.5rem}
+@media (min-width:34rem){.parts{grid-template-columns:repeat(3,1fr)}}
+.parts li{margin:0}
+.parts button{width:100%;min-height:3.4rem;padding:.3rem .5rem}
+.parts span{display:block;color:var(--soft);font-size:.95rem;font-variant-numeric:tabular-nums}
+.copy,.on-to{width:100%}
+.copy{background:var(--mark);border-color:var(--mark);color:var(--on)}
