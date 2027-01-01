@@ -9,6 +9,7 @@ import (
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/prompt"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
@@ -106,12 +107,10 @@ func (w *Worker) trialQuestion(ctx context.Context, j core.MediaJob) (*pipeline.
 	if _, err = w.Objects.Fetch(ctx, j.Bucket, j.Key, w.Cfg.ImageMaxBytes, &buf); err == nil {
 		img, _, _, err = w.readImage(ctx, j, buf.Bytes())
 	}
-	for _, skip := range []error{ErrGone, ErrTooLarge, ErrUndecodable, ErrNotReadYet} {
-		if errors.Is(err, skip) {
-			return nil, nil
-		}
-	}
 	if err != nil {
+		if unreadable(err) {
+			err = nil
+		}
 		return nil, err
 	}
 	system, schema := w.prompts()
@@ -119,7 +118,7 @@ func (w *Worker) trialQuestion(ctx context.Context, j core.MediaJob) (*pipeline.
 		Build: func(_ context.Context, model string) (provider.Request, error) {
 			rc := w.P.Cfg.Routes[core.RouteImage]
 			rc.Model = model
-			return w.request(rc, j, owner, system, schema, "", []provider.Image{{MediaType: "image/jpeg", Data: img}}), nil
+			return w.request(rc, j, owner, system, schema, prompt.MediaAbout(j.Role), "", []provider.Image{{MediaType: "image/jpeg", Data: img}}), nil
 		},
 		Check: func(answer string) (map[string]any, int) {
 			r, problems, err := w.reading(j, answer)

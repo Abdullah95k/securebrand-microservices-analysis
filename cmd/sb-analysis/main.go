@@ -196,6 +196,8 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
                  reading (the only one with texts: > models-sheet.html, never in chats or git); score counts the marks
   media-compare  report [--model m]: how far a second model agrees with today's on the same images (D-108,
                  analysis.media.compare; read-only; counts and scores only)
+                 | covers [--posts 150] [--max-usd 1]: what a post's cover still gives when it is read in its video's request
+                 (analysis.media.video.with_cover): paid calls, inside the day's budget; stores no reading; counts only
   speech-compare report | sheet | score "1A 2= 3B 4x" [--model m]: a second speech model beside today's on the same videos
                  (analysis.media.video.compare; read-only): report prints counts and speeds; sheet prints the page on
                  which a person marks the better text (the only one with what was said: > speech-sheet.html, never in

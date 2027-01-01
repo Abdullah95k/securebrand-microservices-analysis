@@ -344,6 +344,9 @@ type MediaResult struct {
 	// ReusedFrom is the media whose analysis of the identical file (same
 	// SHA-256) this result copies; no provider was called.
 	ReusedFrom string
+	// Cover is the post's cover that was read with this video (TakeCover):
+	// it is acknowledged with it.
+	Cover *core.MediaJob
 }
 
 // FinishMedia stores a media analysis (or a policy skip), its logo and
@@ -445,6 +448,11 @@ func (s *Store) FinishMedia(ctx context.Context, r MediaResult) error {
 		}
 		if err != nil {
 			return err
+		}
+		if r.Cover != nil {
+			if err := s.finishCover(ctx, tx, r.Cover, r.Consumer); err != nil {
+				return err
+			}
 		}
 		return ackTx(ctx, tx, j, r.Consumer, "processed", "", "")
 	})

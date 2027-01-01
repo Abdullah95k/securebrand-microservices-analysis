@@ -1210,6 +1210,9 @@ type MediaBatch struct {
 	// one without a post once it has waited this long. 0: only old posts'
 	// (history.after).
 	After time.Duration `koanf:"after"`
+	// Videos: videos go there too, by the same rule as pictures. Their frames,
+	// faces and speech are done here before.
+	Videos bool `koanf:"videos"`
 	// A batch is filled in a file on the scratch disk, and sent when it holds
 	// MaxRequests pictures or MaxBytes, or MaxWait after its first one.
 	MaxRequests int           `koanf:"max_requests"`
@@ -1296,6 +1299,10 @@ type VideoConfig struct {
 	SkipKurdish bool `koanf:"skip_kurdish"`
 	// Compare: a second speech model hears some of the videos too.
 	Compare SpeechCompareConfig `koanf:"compare"`
+	// WithCover: a post's cover is read in its video's own request, as one
+	// more picture, and gets no request and no result of its own. It is read
+	// alone when the video isn't read, or was before the cover came.
+	WithCover bool `koanf:"with_cover"`
 	// STTConcurrency: transcriptions at once per media process. A video
 	// that needs one while all are busy waits up to STTWait, then goes
 	// back to the queue for STTRetryAfter (without counting a try), so

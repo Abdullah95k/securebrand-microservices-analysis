@@ -13,12 +13,16 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
 
-const mediaCompareUsage = `usage: sb-analysis media-compare report [--model m]`
+const mediaCompareUsage = `usage: sb-analysis media-compare report [--model m]
+       sb-analysis media-compare covers [--posts 150] [--seed 1] [--max-usd 1]`
 
 // mediaCompareCmd reports how far a second model agrees with today's on the
 // same images (analysis.media.compare, D-108). Read-only; counts and scores
-// only.
+// only. With "covers" it asks whether a cover can be read with its video.
 func mediaCompareCmd(args []string) error {
+	if len(args) > 0 && args[0] == "covers" {
+		return mediaCoversCmd(args[1:])
+	}
 	if len(args) == 0 || args[0] != "report" {
 		return errors.New(mediaCompareUsage)
 	}
