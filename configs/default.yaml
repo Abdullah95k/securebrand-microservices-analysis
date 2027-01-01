@@ -229,6 +229,9 @@ analysis:
     text-embedding-3-large: {input: 0.13, batch_discount: 0.5}
     text-embedding-3-small: {input: 0.02, batch_discount: 0.5}
     Qwen/Qwen3-Embedding-8B: {input: 0.01} # DeepInfra, 2026-12-27
+    # Rerankers at DeepInfra (its list, 2027-01-01), for "sb-analysis specialists".
+    Qwen/Qwen3-Reranker-0.6B: {input: 0.01}
+    Qwen/Qwen3-Reranker-4B:   {input: 0.025}
     # Open models at DeepInfra (its list, 2026-12-29), for "sb-analysis
     # models". cache_read is the plain price where it gives no discount.
     google/gemma-4-26B-A4B-it:       {input: 0.07,  output: 0.34,  cache_read: 0.07}

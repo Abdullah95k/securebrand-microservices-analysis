@@ -1,0 +1,105 @@
+package specialists
+
+import (
+	"math"
+	"slices"
+	"strconv"
+	"testing"
+
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/taxonomy"
+)
+
+func reading(topics ...string) *core.Result { return &core.Result{Topics: topics} }
+
+// TestTopicList: every topic but "other", in both languages, with the one it
+// belongs to.
+func TestTopicList(t *testing.T) {
+	tax, err := taxonomy.New("t", []taxonomy.Topic{
+		{ID: "services", EN: "Services", AR: "خدمات", Children: []taxonomy.Topic{{ID: "services.power", EN: "Power", AR: "كهرباء"}}},
+		{ID: "other", EN: "Other", AR: "أخرى"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []topic{{"services", "Services / خدمات"}, {"services.power", "Power / كهرباء (Services / خدمات)"}}
+	if got := topicList(tax); !slices.Equal(got, want) {
+		t.Errorf("got %v", got)
+	}
+}
+
+// TestNearestTo: by the angle, not by the length, and only over the values
+// that are kept.
+func TestNearestTo(t *testing.T) {
+	topics := [][]float32{{0, 9, 0}, {1, 1, 0}, {0.1, 0, 9}}
+	near := func(dims, n int) []int {
+		var units [][]float32
+		for _, v := range topics {
+			units = append(units, unit(v, dims))
+		}
+		return nearestTo(unit([]float32{5, 0, 0}, dims), units, n)
+	}
+	if got := near(3, 5); !slices.Equal(got, []int{1, 2, 0}) {
+		t.Errorf("all values: %v", got)
+	}
+	// Without the third value the last topic points the same way as the text.
+	if got := near(2, 2); !slices.Equal(got, []int{2, 1}) {
+		t.Errorf("two values: %v", got)
+	}
+	if v := unit([]float32{0, 0}, 2); v[0] != 0 || v[1] != 0 {
+		t.Errorf("nothing: %v", v)
+	}
+}
+
+func TestFound(t *testing.T) {
+	many := make([]string, 0, candidates)
+	for i := range candidates {
+		many = append(many, "x"+strconv.Itoa(i))
+	}
+	near := slices.Clone(many)
+	near[9], near[19], near[39] = "a", "b", "c"
+	of := []Text{
+		{First: reading("a", "b", "s"), Second: reading("b", "a", other)}, // a in 10, b in 20; s by one reading only
+		{First: reading("c", "gone"), Second: reading("gone", "c", "a")},
+		{First: reading(other), Second: reading(other)}, // no topic of the list: doesn't count
+	}
+	f := found(Posts, "w", of, [][]string{near, near, near})
+	if f.Texts != 2 || f.Topics != 4 || f.Single != 2 || f.In != [4]float64{0, 0.25, 0.5, 0.75} || f.All != [4]float64{0, 0, 0.5, 0.5} || f.SingleIn != 0.5 ||
+		f.Either != 2 || f.Every != [4]float64{} {
+		t.Errorf("%+v", f)
+	}
+	// Every topic of either reading is near: nothing would be lost.
+	of[0].First = reading("a", "b")
+	if f := found(Posts, "w", of[:1], [][]string{near}); f.Every != [4]float64{0, 0, 1, 1} {
+		t.Errorf("%+v", f)
+	}
+	if f := found(Posts, "w", nil, nil); f.In != [4]float64{} || math.IsNaN(f.SingleIn) {
+		t.Errorf("no text: %+v", f)
+	}
+}
+
+func TestPick(t *testing.T) {
+	ids, scores := []string{"a", "b", "c", "d"}, []float64{0.5, 0.95, 0.2, 0.92}
+	for i, want := range [][]string{{"b"}, {"b", "d"}, {"b", "d", "a"}, {"b", "d"}} {
+		if got := rules[i].pick(ids, scores); !slices.Equal(got, want) {
+			t.Errorf("%s: %v", rules[i].name, got)
+		}
+	}
+	if got := rules[3].pick(ids[:1], scores); got != nil {
+		t.Errorf("none is good enough: %v", got)
+	}
+}
+
+// TestRead: a text in which nothing was found has the topic "other", as the
+// model gives it.
+func TestRead(t *testing.T) {
+	of := []Text{
+		{Request: 1, First: reading("services.power")}, {Request: 2, First: reading("services.power", "economy")},
+		{Request: 3, First: reading(other)}, {Request: 4, First: reading("economy")},
+	}
+	picks := [][]string{{"services.power"}, {"services.water", "economy.prices"}, nil, nil}
+	r := read(Posts, "w", of, func(i int) []string { return picks[i] })
+	if r.Texts != 4 || r.InCommon.Same != 0.5 || r.Same.Same != 0.5 || r.Area.Same != 0.75 || r.Given.Today != 5 || r.Given.Both != 2 || r.Given.Only != 3 {
+		t.Errorf("%+v", r)
+	}
+}

@@ -26,6 +26,14 @@ type Agreement struct {
 	Margin float64
 }
 
+// Fields that are compared on their own, too (internal/specialists).
+const (
+	FieldTopicInCommon = "topics: one in common"
+	FieldTopicsSame    = "topics: all the same"
+	FieldAreaInCommon  = "topics: an area in common"
+	FieldNamesSame     = "names on our list: all the same"
+)
+
 // modelFields are what a reading on trial is compared by. applies false: the
 // question has no answer for this text, so it doesn't count.
 var modelFields = []struct {
@@ -38,11 +46,11 @@ var modelFields = []struct {
 		return a.Sentiment == b.Sentiment, a.Sentiment != core.SentimentMixed && b.Sentiment != core.SentimentMixed
 	}},
 	{"mood: not the opposite", func(a, b *core.Result) (bool, bool) { return !opposite(a.Sentiment, b.Sentiment), true }},
-	{"topics: one in common", func(a, b *core.Result) (bool, bool) { return !apart(topics(a), topics(b)), true }},
-	{"topics: all the same", equal(topics)},
-	{"topics: an area in common", func(a, b *core.Result) (bool, bool) { return !apart(areas(a), areas(b)), true }},
+	{FieldTopicInCommon, func(a, b *core.Result) (bool, bool) { return !apart(topics(a), topics(b)), true }},
+	{FieldTopicsSame, equal(topics)},
+	{FieldAreaInCommon, func(a, b *core.Result) (bool, bool) { return !apart(areas(a), areas(b)), true }},
 	{"names: all the same", equal(func(r *core.Result) string { return joined(nameKeys(r)) })},
-	{"names on our list: all the same", equal(func(r *core.Result) string { return joined(knownNames(r)) })},
+	{FieldNamesSame, equal(func(r *core.Result) string { return joined(knownNames(r)) })},
 	{"mood toward the names both found", sameToward},
 	{"intent", equal(func(r *core.Result) string { return r.Intent })},
 	{"emotion", equal(func(r *core.Result) string { return r.Emotion })},
@@ -63,8 +71,8 @@ func opposite(a, b string) bool {
 	return a == "positive" && b == "negative" || a == "negative" && b == "positive"
 }
 
-// nameKey is a name's ID on our list, or its spelling.
-func nameKey(e core.Entity) string {
+// NameKey is a name's ID on our list, or its spelling.
+func NameKey(e core.Entity) string {
 	if e.ID != "" {
 		return e.ID
 	}
@@ -73,7 +81,7 @@ func nameKey(e core.Entity) string {
 
 func nameKeys(r *core.Result) (ks []string) {
 	for _, e := range r.Entities {
-		ks = append(ks, nameKey(e))
+		ks = append(ks, NameKey(e))
 	}
 	return ks
 }
@@ -91,11 +99,11 @@ func knownNames(r *core.Result) (ks []string) {
 func sameToward(a, b *core.Result) (same, applies bool) {
 	mood := map[string]string{}
 	for _, e := range a.Entities {
-		mood[nameKey(e)] = e.Sentiment
+		mood[NameKey(e)] = e.Sentiment
 	}
 	same = true
 	for _, e := range b.Entities {
-		if m, ok := mood[nameKey(e)]; ok {
+		if m, ok := mood[NameKey(e)]; ok {
 			applies = true
 			same = same && m == e.Sentiment
 		}

@@ -54,6 +54,9 @@ func TestFullLine(t *testing.T) {
 	ctx := context.Background()
 	e := setup(t, func(c *config.Analysis) {
 		smallRounds(5)(c)
+		// Room for every claimed thread's others: the comments are all of one
+		// time, so how many threads a claim of 100 touches is up to chance.
+		c.Batch.TopUpItems = 1000
 		c.History.BudgetShare, c.Comments.SampleBudgetShare = 1, 1
 	})
 	e.s.NewestFirst, e.s.OldFirst = true, 720*time.Hour

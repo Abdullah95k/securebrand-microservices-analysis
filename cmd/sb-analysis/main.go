@@ -94,6 +94,8 @@ func main() {
 		err = speechCompareCmd(args)
 	case "logos":
 		err = logosCmd(args)
+	case "specialists":
+		err = specialistsCmd(args)
 	case "server-load":
 		err = serverLoadCmd(args)
 	case "marks":
@@ -124,7 +126,7 @@ func main() {
 	}
 }
 
-const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|tracked-names|past-readings|full-read|comments|models|media-compare|speech-compare|logos|marks|places|server-load] [flags]
+const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|tracked-names|past-readings|full-read|comments|models|media-compare|speech-compare|logos|marks|places|server-load|specialists] [flags]
   run            run the service (--roles ingest,pipeline,media,relay,rollup,embed,vectors; default all)
   migrate        apply the analysis migrations
   entities       import [--file f] | review [--min-seen n] | resolve --norm n --type t --action accept|merge|reject [--entity-id id] [--name n]
@@ -140,6 +142,8 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
   rollups        recompute --day YYYY-MM-DD
   server-load    [--provider textserver] [--model M] [--at-once 4,8,16,32] [--rounds 3] [--comments 20] [--skip-empty] [--need N]: how much a
                  model server of our own reads, with the comments' real instructions and made-up comments; nothing stored, no money
+  specialists    --run r [--rerank MODEL,MODEL] [--max-usd 1]: on the texts of a trial of models, what topics by vectors and by a reranker, and names
+                 by our own list, find of what today's model finds; paid, counts only
   topics         find <words, any language> | list [--status candidate|active|merged|rejected|all] [--min-seen n]
                  | approve --id t [--en --ar --parent p]
                  | rename --id t --en .. --ar .. | merge --from t --into t | reject --id t | curate | import --file f.yaml
