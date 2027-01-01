@@ -308,16 +308,18 @@ func found(kind, way string, of []Text, near [][]string) Found {
 	return f
 }
 
-// read holds a way's topics against today's first reading. No topic: the text
-// has none of the list, which the list calls "other".
+// read holds a way's topics against today's first reading. No topic, in either:
+// the text has none of the list, which the list calls "other".
 func read(kind, way string, of []Text, topics func(int) []string) Read {
-	var pairs []pipeline.TrialPair
-	for i, x := range of {
-		ids := topics(i)
+	some := func(ids []string) *core.Result {
 		if len(ids) == 0 {
 			ids = []string{other}
 		}
-		pairs = append(pairs, pipeline.TrialPair{Request: x.Request, Today: x.First, Other: &core.Result{Topics: ids}})
+		return &core.Result{Topics: ids}
+	}
+	var pairs []pipeline.TrialPair
+	for i, x := range of {
+		pairs = append(pairs, pipeline.TrialPair{Request: x.Request, Today: some(x.First.Topics), Other: some(topics(i))})
 	}
 	r := Read{Kind: kind, Way: way, Texts: len(pairs), Given: pipeline.Given(pairs)[0]}
 	for _, a := range pipeline.Agreements(pairs) {

@@ -771,6 +771,24 @@ archiveReport.args: ["--run", "full"]
 - **Today's model sees what code finds** before it answers, so it agrees with the list more than a person might.
 - **The mood toward a name** has no method of its own. The last line says how often it is simply the whole text's mood.
 
+**Which open model could teach topics.** A small model of our own needs labels to learn from: a person's, or an open model's whose licence allows it. Today's model may not teach (its terms). `--teachers` has open models name the topics, and nothing else, of the same texts, and then measures only that:
+
+```yaml
+archiveReport.enabled: "true"
+archiveReport.run: "teachers-1"
+archiveReport.report: specialists
+archiveReport.activeDeadlineSeconds: "10800"
+archiveReport.args: ["--run", "full", "--max-usd", "3", "--teachers", "deepseek-ai/DeepSeek-V4.1-Flash-1214@none,XiaomiMiMo/MiMo-V2.6-Flash@none"]
+```
+
+- **A model** is written `MODEL[@EFFORT]`; `@none` turns its thinking off. It needs a price in `analysis.pricing`. The texts go to the provider of the other trials (`--provider`), 20 a request, posts and comments apart, each with its page's name, its post and the comment it answers.
+- **The money:** `--max-usd` is for all of them together, and the first line says what they cost at most. The cheapest reads first. If the money runs out, a line says so, and the dearest has read only some of the texts, drawn by chance.
+- **The answers are kept** under `teachers:<run>` like those of any trial. Running it again asks only what is missing: another model can be added to the list, and the report is made anew from all. `--max-usd` counts what the run has cost already.
+- **`asked`:** each model's requests, tokens, time and cost. `(free)`: it can't be held to our form, so it was asked without.
+- **`topics`:** each model beside both of today's readings. Look at `today's model again` first, as above. `of these topics 90% are in one of today's readings or both` says how many of its topics today's model would sign; `of the 800 topics both of today's readings gave, 70%` says how many of the sure ones it finds. A teacher needs both.
+- **`both say`:** what two models say together, the surest pair first. Two teachers that agree make a better label than one, but they agree on fewer texts.
+- **It is measured against today's model, not the truth.** Where a good teacher and today's model differ, either may be right; only a person's look at some of those texts tells.
+
 ## Changing the speech model
 
 **In production the small Cohere model writes the transcripts since 27 December 2026** (the owner's yes), and Whisper keeps running as the way back. Built 22 December 2026 (the master's request), off by default in the chart. Two other models are ready in `values-production.yaml` under `modelServers`: `cohere` (the small version of Cohere Transcribe 2.0, nano) and `cohere-large` (the large one). **The small one goes first** (the owner, 22 December 2026); the large one stays ready. Why these two: [`evaluation.md`](../analysis/evaluation.md).

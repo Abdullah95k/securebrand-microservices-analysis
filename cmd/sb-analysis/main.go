@@ -144,6 +144,7 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
                  model server of our own reads, with the comments' real instructions and made-up comments; nothing stored, no money
   specialists    --run r [--rerank MODEL,MODEL] [--max-usd 1]: on the texts of a trial of models, what topics by vectors and by a reranker, and names
                  by our own list, find of what today's model finds; paid, counts only
+                 --teachers MODEL[@EFFORT],...: instead, the topics that open models name, each and every two together; --names-only: names alone, free
   topics         find <words, any language> | list [--status candidate|active|merged|rejected|all] [--min-seen n]
                  | approve --id t [--en --ar --parent p]
                  | rename --id t --en .. --ar .. | merge --from t --into t | reject --id t | curate | import --file f.yaml

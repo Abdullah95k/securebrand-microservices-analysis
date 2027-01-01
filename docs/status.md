@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 1 January 2027, 19:10 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 1 January 2027, 19:50 (Iraq time).*
 
 ## Where it stands
 
@@ -1781,3 +1781,9 @@
 - **1 Jan, 19:10 Iraq time: two small additions** (built and tested, off).
   - **One more reader for the marks page** (`classifyTrial.vectors`): a plain classifier on our vectors, which are made for every comment anyway. It learns in seconds from the same public comments and costs about a cent.
   - **What the names are that today's model leaves out** (`specialists --names-only`): by type, length of the spelling, only in hashtags, the page's own name. Counts only, free.
+- **1 Jan, 19:31 Iraq time: the two small additions are merged** (#255, `889ac52`), off. The owner said yes to the free count of left-out names (19:44, through the platform); it runs tomorrow morning.
+- **1 Jan, 19:36 Iraq time: a post's cover read together with its video doesn't pass** (by the platform: 150 posts, each way twice, $0.62). At least one topic in common falls from 78 to 68 %, names from 85 to 74 %. `media.video.with_cover` stays off.
+- **1 Jan, 19:50 Iraq time: which open model could teach topics** (built and tested, off; [runbook](runbooks/analysis.md#a-method-for-each-task)). `sb-analysis specialists --teachers` has several open models name the topics, and nothing else, of the texts of the first trial, and counts how far each, and every two together, agree with both of today's readings. One money limit for all; the cheapest reads first. The owner said yes to at most $3 of the approved $15 (19:44, through the platform).
+  - **Licences read:** none of the eight models on the list forbids learning from its answers (MIT, Apache 2.0, or a licence close to MIT). Whether we may do it is still for the lawyer, like every label from another model.
+  - **Also fixed:** two readings that both gave no topic counted as different in the comparison of topics. They are the same now. The figures of 18:56 for comments may be a little too low for that reason.
+  - **Not decided:** labels for 2,000 to 5,000 texts, and a topic model of our own. The owner decides with these figures.
