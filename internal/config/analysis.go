@@ -45,6 +45,8 @@ type Analysis struct {
 	Pricing   map[string]ModelPrice `koanf:"pricing"`
 	Budget    AnalysisBudget        `koanf:"budget"`
 	RateLimit AnalysisRateLimit     `koanf:"rate_limit"`
+	// Ingest is how the input topics are read.
+	Ingest AnalysisIngest `koanf:"ingest"`
 	// Backpressure caps the analysis queue: at MaxQueue items ingest stops
 	// taking new comments (they wait in Kafka) until the queue is down to
 	// ResumeQueue. Posts, media and erasures keep flowing.
@@ -1002,6 +1004,25 @@ type OldHolds struct {
 	Drop bool `koanf:"drop"`
 }
 
+const (
+	// maxCommentWorkers bounds analysis.ingest.comment_workers.
+	maxCommentWorkers = 16
+	// connsBesideWorkers are the database connections left for the rest of the
+	// process (requests, publishing, the jobs) beside the comments' workers.
+	connsBesideWorkers = 4
+)
+
+// AnalysisIngest is how the input topics are read and stored.
+type AnalysisIngest struct {
+	// CommentsApart: comments and their counts have a reader of their own, in
+	// the same consumer group, so a wave of them holds up no post, media
+	// announcement or erasure.
+	CommentsApart bool `koanf:"comments_apart"`
+	// CommentWorkers is how many store comments at once, split by their posts.
+	// Each holds a database connection. Above 1 it needs CommentsApart.
+	CommentWorkers int `koanf:"comment_workers"`
+}
+
 // AnalysisBackpressure caps the analysis queue's depth.
 type AnalysisBackpressure struct {
 	// MaxQueue and ResumeQueue hold comments back; MaxQueuePosts and
@@ -1532,6 +1553,12 @@ func (a *Analysis) Validate() error {
 	}
 	if a.Urgent.Watchlists && a.Urgent.Refresh <= 0 {
 		errs = append(errs, errors.New("analysis.urgent.refresh must be > 0 with watchlists"))
+	}
+	if in := a.Ingest; in.CommentWorkers < 1 || in.CommentWorkers > maxCommentWorkers || in.CommentWorkers > 1 && !in.CommentsApart {
+		errs = append(errs, fmt.Errorf("analysis.ingest.comment_workers must be between 1 and %d, and above 1 needs comments_apart", maxCommentWorkers))
+	} else if in.CommentWorkers > 1 && a.Postgres.MaxConns > 0 && in.CommentWorkers+connsBesideWorkers > int(a.Postgres.MaxConns) {
+		errs = append(errs, fmt.Errorf("analysis.ingest.comment_workers: %d of them need analysis.postgres.max_conns of %d or more (it is %d), as the rest of the process needs connections too",
+			in.CommentWorkers, in.CommentWorkers+connsBesideWorkers, a.Postgres.MaxConns))
 	}
 	if b := a.Backpressure; b.MaxQueue <= 0 || b.ResumeQueue < 0 || b.ResumeQueue >= b.MaxQueue || b.CheckEvery <= 0 {
 		errs = append(errs, errors.New("analysis.backpressure: max_queue must be > 0, resume_queue between 0 and below it, check_every > 0"))
