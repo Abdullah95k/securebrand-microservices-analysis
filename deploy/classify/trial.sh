@@ -10,4 +10,4 @@ CLASSIFY_HOST=127.0.0.1 /opt/classify/env/bin/python /opt/classify/server.py &
 if [ "${CLASSIFY_VECTORS:-}" = 1 ]; then
   /usr/local/bin/sb-analysis marks vectors --wait 10m "$@" || echo "marks vectors: no readings, see above" >&2
 fi
-exec /usr/local/bin/sb-analysis marks classify --wait 6h "$@"
+exec /usr/local/bin/sb-analysis marks classify --wait 6h --posts "$@"

@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 2 January 2027, 00:50 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 2 January 2027, 01:06 (Iraq time).*
 
 ## Where it stands
 
@@ -1813,3 +1813,5 @@
 - **1 Jan, 23:45 Iraq time: the old list of held comments can go sooner** (built and tested, off; [runbook](runbooks/analysis.md)). After a clean count its drop no longer waits a day. What stays: a second lookup right before the deletion, and the rule that nothing goes when ClickHouse lacks too much of it.
 - **2 Jan, 00:48 Iraq time: [#259](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/259) is merged** (`ff8419b`), off: pictures only of comments that are read, and the old list a day sooner. It is the version for the morning release.
 - **2 Jan, 00:50 Iraq time: ready for the test days on a rented card** (built and tested; commands only, nothing live changes; [runbook](runbooks/analysis.md#comments-on-a-server-of-our-own)). `server-load --pictures` measures how many of our own pictures the server reads, and `models ask --provider textserver` compares its model with today's on fresh pictures. The pictures go to our own server alone. Both servers are ready in the chart's production values, off: `textserver` and `speech-card` ([two servers on one card](runbooks/analysis.md#two-servers-on-one-card)); their parts of the card's memory are estimates until a card has run them. Models for a 20 GB card, in this order: Gemma 4 12B in Google's own 4-bit files (10.3 GB) with the large speech model beside it (4.3 GB); Qwen3.5-9B if it does well in the picture trial; Gemma 4 26B in 4 bits alone (17.2 GB).
+- **2 Jan, 01:04 Iraq time: [#260](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/260) is merged** (`bd837f5`): the tools for the test days on a rented card. Commands, and two servers that are off.
+- **2 Jan, 01:06 Iraq time: one small model of our own with four answers** (built and tried here, off; [runbook](runbooks/analysis.md#a-small-model-of-our-own)). In one reading it says a comment's mood, whether it insults, whether it is hate and whether it is sarcastic. It learnt from public comments that people marked. Of those it left out it gets 90 of 100 moods right (the earlier model for moods alone: 89) and 84 of 100 insults (82). Of hate and sarcasm it finds only a part. In the trial it also reads each comment together with its post, and a second base model can be tried. It decides nothing before a person's marks say how well it reads our own comments.

@@ -43,6 +43,7 @@ spec:
           env:
             {{- include "sba.env" . | nindent 12 }}
             - {name: CLASSIFY_THREADS, value: {{ $c.threads | quote }}}
+            - {name: CLASSIFY_BASE, value: {{ $c.base | quote }}}
             {{- if $c.vectors }}
             - {name: CLASSIFY_VECTORS, value: "1"}
             {{- end }}

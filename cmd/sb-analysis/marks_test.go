@@ -123,7 +123,7 @@ func TestMarks(t *testing.T) {
 	}
 	// Our own small model, which answers once it has learnt: every mood
 	// positive, and nothing about insults.
-	health := 0
+	health, asked := 0, 0
 	own := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/healthz" {
 			if health++; health == 1 {
@@ -131,18 +131,22 @@ func TestMarks(t *testing.T) {
 			}
 			return
 		}
-		var in struct{ Texts []string }
+		var in struct{ Texts, Posts []string }
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || len(in.Texts) != 32 || health < 2 {
 			t.Errorf("asked about %d texts after %d looks: %v", len(in.Texts), health, err)
+		}
+		if asked++; asked%2 == 1 && in.Posts != nil || asked%2 == 0 && (len(in.Posts) != 32 || slices.Contains(in.Posts, "")) {
+			t.Errorf("request %d comes with %d posts: %.60q", asked, len(in.Posts), in.Posts)
 		}
 		one := `{"sentiment":{"label":"positive","score":0.9}}`
 		_, _ = fmt.Fprintf(w, `{"items":[%s]}`, strings.Repeat(one+",", len(in.Texts)-1)+one)
 	}))
 	defer own.Close()
 	b.Reset()
-	small := marksClassify{run: "measure-1", url: own.URL, name: "small-model", wait: time.Minute}
+	small := marksClassify{run: "measure-1", url: own.URL, name: "small-model", wait: time.Minute, posts: true}
 	for range 2 { // a second time replaces the first
-		if err := small.ask(ctx, st, &b); err != nil || !strings.Contains(b.String(), "small-model read 32 comments of measure-1 in ") || !strings.Contains(b.String(), "(positive 32); it says: sentiment.") {
+		if err := small.ask(ctx, st, &b); err != nil || !strings.Contains(b.String(), "small-model read 32 comments of measure-1 in ") || strings.Count(b.String(), "(positive 32); it says: sentiment.")%2 != 0 ||
+			!strings.Contains(b.String(), "small-model-post read 32 comments of measure-1 in ") {
 			t.Fatal(err, b.String())
 		}
 	}
@@ -163,7 +167,7 @@ func TestMarks(t *testing.T) {
 		"today's model, as stored 31 ", "today's model, asked again (2) 31 ",
 		"today's model, asked again (1) +0.0 ± 0.0, can't tell which is better ",
 		"own/good@none 4: 0, +0 4: 0, +0",
-		"small-model 31 0 (", "small-model - - - - ",
+		"small-model 31 0 (", "small-model - - - - ", "small-model-post 31 0 (",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, b.String())

@@ -17,8 +17,10 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
 )
 
+var yesNo = []string{"yes", "no"}
+
 // Heads are the labels a comment classifier may give, with the values of
-// each (nil: "yes" or "no"). They are the analysis's own (internal/prompt).
+// each. They are the analysis's own (internal/prompt).
 var Heads = map[string][]string{
 	"sentiment": prompt.Sentiments,
 	"intent":    prompt.Intents,
@@ -26,9 +28,10 @@ var Heads = map[string][]string{
 	"toxicity":  prompt.Toxicities,
 	"lang":      prompt.Langs,
 	"dialect":   prompt.Dialects,
-	"sarcasm":   nil,
-	"spam":      nil,
-	"urgent":    nil,
+	"sarcasm":   yesNo,
+	"hate":      yesNo,
+	"spam":      yesNo,
+	"urgent":    yesNo,
 }
 
 // Classifier calls a comment classifier server of our own:
@@ -37,7 +40,8 @@ var Heads = map[string][]string{
 //	200                {"items": [{"sentiment": {"label": "negative", "score": 0.93}, "spam": {"label": "no", "score": 0.99}}, ...]}
 //
 // One item per text, in order, each with the same heads (Heads); score is
-// the server's confidence in the label, 0 to 1.
+// the server's confidence in the label, 0 to 1. "posts" may come with the
+// texts, as many: what each text was written under ("" for nothing).
 type Classifier struct {
 	URL  string
 	HTTP *http.Client
@@ -50,7 +54,17 @@ type headAnswer struct {
 
 // Classify labels texts and says which heads the server has.
 func (c *Classifier) Classify(ctx context.Context, texts []string) ([]core.Result, []string, error) {
-	body, err := json.Marshal(map[string]any{"texts": texts})
+	return c.ClassifyUnder(ctx, texts, nil)
+}
+
+// ClassifyUnder labels texts that the server reads together with what each
+// was written under. Without posts it is Classify.
+func (c *Classifier) ClassifyUnder(ctx context.Context, texts, posts []string) ([]core.Result, []string, error) {
+	in := map[string]any{"texts": texts}
+	if posts != nil {
+		in["posts"] = posts
+	}
+	body, err := json.Marshal(in)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -101,9 +115,6 @@ func (c *Classifier) Classify(ctx context.Context, texts []string) ([]core.Resul
 			if !ok || !known {
 				return nil, nil, fmt.Errorf("classify: answer %d: label %q is unknown, or missing", i, h)
 			}
-			if values == nil {
-				values = []string{"yes", "no"}
-			}
 			if !slices.Contains(values, a.Label) || a.Score < 0 || a.Score > 1 {
 				return nil, nil, fmt.Errorf("classify: answer %d: %s %q (score %v) isn't one of %v", i, h, a.Label, a.Score, values)
 			}
@@ -130,6 +141,8 @@ func setHead(r *core.Result, head string, a headAnswer) {
 		r.Dialect = a.Label
 	case "sarcasm":
 		r.Sarcasm = a.Label == "yes"
+	case "hate":
+		r.Hate = a.Label == "yes"
 	case "spam":
 		r.Spam = a.Label == "yes"
 	case "urgent":

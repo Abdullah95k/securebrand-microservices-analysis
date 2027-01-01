@@ -1,13 +1,11 @@
 """sb-analysis's small comment classifier (the owner's D-172): the mood of a
-comment and whether it insults, from small models of our own.
+comment, and whether it insults, is sarcastic or is hate speech, from one
+small model of our own.
 
 It trains when it starts: an open Arabic model (CAMeLBERT, Apache 2.0) learns
-the mood from 14,000 public comments in Iraqi Arabic (IRAQIDSAD, BSD 2-Clause)
-and insults from 4,000 public comments on Arabic news posts (MPOLD, Apache
-2.0), all marked by people. First it leaves a part of each out and says how
-many of those it gets right; then it learns from all. No text of ours and no
-answer of another model is used for that. What it learned stays on its own
-disk.
+all of it at once from public comments marked by people (TASKS: each with its
+licence). It never learns from a part of each, and says how many of those it
+gets right. No text of ours and no answer of another model is used for that.
 
   POST /v1/classify   {"texts": ["...", "..."]}
   GET  /healthz       200 once it can answer
@@ -21,6 +19,7 @@ order, {"sentiment": {"label": "negative", "score": 0.93}, "toxicity": ...}.
 No text is stored, and nothing about one is logged.
 """
 
+import csv
 import hashlib
 import json
 import math
@@ -40,38 +39,64 @@ import numpy as np
 
 MAX_BYTES = 8 << 20
 MAX_TEXTS = 2000
-MAX_TOKENS = 96
+MAX_TOKENS = 72
+MAX_WITH_POST = 200  # a comment and its post: the longer of them is cut
 SHORTEST, LONGEST = 4, 499  # letters of a comment it learns from
 TOO_CLOSE = 0.5
 SEED = 1
-BATCH = 32
-RATE, DECAY, WARM_UP, LAST_RATE = 3e-5, 0.01, 50, 0.02
+# How it learns (the platform's recipe of 1 January 2027, tried there on five
+# answers at once): each batch asks for one answer only, and the batches of
+# all are mixed. The new last steps learn faster than the model under them.
+ROUNDS, BATCH = 2, 32
+RATE, HEAD_RATE, DECAY, WARM_UP, LAST_RATE, DROP = 3e-5, 3e-4, 0.01, 60, 0.02, 0.1
+RARE = 0.7  # how much more a rare label counts: 0 not at all, 1 as if it were as frequent
+
+
+@dataclass
+class Source:
+    """A public file of marked comments: its columns (a workbook's letters, a
+    table's names) and what its marks mean. leave_out: how many comments of
+    each label are never learnt from. lowest: how many of 100 must be right of
+    those, the average of the labels, or the server doesn't open."""
+
+    file: str
+    text: str
+    mark: str
+    labels: dict  # mark: label
+    leave_out: dict  # label: comments
+    lowest: float = 0
 
 
 @dataclass
 class Task:
-    """Something to learn: where its marked comments are and what the marks
-    mean. leave_out: how many comments of each label the first training leaves
-    out. lowest: how many of 100 it must get right of those, the average of
-    the labels, or the server doesn't open."""
+    """Something to learn: its labels, and the files that teach it."""
 
-    file: str
-    text: str  # the workbook's columns
-    mark: str
-    labels: dict  # mark: label
-    leave_out: dict
-    lowest: float
-
-    def names(self):
-        return list(self.labels.values())
+    labels: list
+    sources: list
 
 
-# The names and labels are internal/eval's Heads.
+# The names and labels are internal/eval's Heads. Each file states a licence
+# that allows this use (docs/runbooks/analysis.md, "A small model of our own").
 TASKS = {
-    "sentiment": Task("IRAQIDSAD.xlsx", "A", "B", {"0": "positive", "1": "negative", "2": "neutral"},
-                      {"positive": 1000, "negative": 1000, "neutral": 1000}, 86),
-    # The marks don't say how bad an insult is: every one is the milder label.
-    "toxicity": Task("MPOLD.xlsx", "C", "D", {"Non-Offensive": "none", "Offensive": "mild"}, {"none": 665, "mild": 135}, 76),
+    # 14,000 comments in Iraqi Arabic.
+    "sentiment": Task(["positive", "negative", "neutral"], [
+        Source("IRAQIDSAD.xlsx", "A", "B", {"0": "positive", "1": "negative", "2": "neutral"}, {"positive": 1000, "negative": 1000, "neutral": 1000}, 86)]),
+    # 4,000 comments on Arabic news posts and 8,200 Egyptian texts. Neither
+    # says how bad an insult is: every one is the milder label.
+    "toxicity": Task(["none", "mild"], [
+        Source("MPOLD.xlsx", "C", "D", {"Non-Offensive": "none", "Offensive": "mild"}, {"none": 665, "mild": 135}, 79),
+        Source("EGYPTIAN.csv", "text", "label", {"Neutral": "none", "Offensive": "mild"}, {"none": 300, "mild": 200}, 92)]),
+    # The same two: what attacks a people, a faith or women.
+    "hate": Task(["no", "yes"], [
+        Source("MPOLD.xlsx", "C", "H", {"-": "no", "V": "no", "HS": "yes"}, {"no": 740, "yes": 60}, 60),
+        Source("EGYPTIAN.csv", "text", "label", {"Neutral": "no", "Offensive": "no", "Sexism": "yes", "Racism": "yes", "Religious Discrimination": "yes"},
+               {"no": 400, "yes": 400}, 92)]),
+    # 15,500 tweets, most in Modern Standard Arabic, and 3,100 texts whose own
+    # writers say whether they meant it.
+    "sarcasm": Task(["no", "yes"], [
+        Source("ArSarcasm-v2-training.csv", "tweet", "sarcasm", {"FALSE": "no", "TRUE": "yes"}, {"no": 1200, "yes": 300}, 72),
+        Source("ArSarcasm-v2-testing.csv", "tweet", "sarcasm", {"FALSE": "no", "TRUE": "yes"}, {}),
+        Source("iSarcasmEval.csv", "text", "sarcastic", {"0": "no", "1": "yes"}, {"no": 300, "yes": 100}, 72)]),
 }
 
 
@@ -107,16 +132,25 @@ def rows(path, *columns):
         yield [got.get(c, "") for c in columns]
 
 
-def marked(path, task):
-    """The comments with one mark: (text, the label's place). Texts that
-    people marked in two ways are left out."""
-    places = {m: i for i, m in enumerate(task.labels)}
-    marks = {}
-    for text, mark in rows(path, task.text, task.mark):
-        text, mark = " ".join(text.split()), re.sub(r"\.0+$", "", mark.strip())
-        if mark in places and SHORTEST <= len(text) <= LONGEST:  # the heading isn't
-            marks.setdefault(text, set()).add(places[mark])
-    return [(t, next(iter(m))) for t, m in marks.items() if len(m) == 1]
+def table(path, *columns):
+    """Columns of a table with their names in its first line."""
+    with open(path, encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            yield [row[c] or "" for c in columns]
+
+
+def marked(folder, task):
+    """The comments with one mark: (text, the label's place, the source's).
+    Texts that people marked in two ways are left out."""
+    marks, source = {}, {}
+    for i, src in enumerate(task.sources):
+        read = table if src.file.endswith(".csv") else rows
+        for text, mark in read(os.path.join(folder, src.file), src.text, src.mark):
+            text, mark = " ".join(text.split()), re.sub(r"\.0+$", "", mark.strip())
+            if mark in src.labels and SHORTEST <= len(text) <= LONGEST:  # the heading isn't
+                marks.setdefault(text, set()).add(task.labels.index(src.labels[mark]))
+                source.setdefault(text, i)
+    return [(t, next(iter(m)), source[t]) for t, m in marks.items() if len(m) == 1]
 
 
 def close_to(tests, others, limit):
@@ -152,120 +186,140 @@ def close_to(tests, others, limit):
 
 
 def split(data, task):
-    """A test part with so many of each label, and the comments to learn from
-    that say something else than every one of it."""
-    rng = random.Random(SEED)
-    data = sorted(data)
-    rng.shuffle(data)
-    tests, rest, room = [], [], [task.leave_out[name] for name in task.names()]
-    for t, m in data:
-        if room[m] > 0:
-            room[m] -= 1
-            tests.append((t, m))
+    """For each source a test part with so many of each label, and the
+    comments to learn from, which say something else than every one of them.
+    Chance goes by the text itself, so two answers that one file teaches leave
+    out mostly the same of its comments."""
+    data = sorted(data, key=lambda x: hashlib.sha256(f"{SEED} {x[0]}".encode()).digest())
+    tests, rest = [[] for _ in task.sources], []
+    room = [dict(src.leave_out) for src in task.sources]
+    for t, m, i in data:
+        if room[i].get(task.labels[m], 0) > 0:
+            room[i][task.labels[m]] -= 1
+            tests[i].append((t, m))
         else:
             rest.append((t, m))
-    near = close_to([t for t, _ in tests], [t for t, _ in rest], TOO_CLOSE)
+    near = close_to([t for test in tests for t, _ in test], [t for t, _ in rest], TOO_CLOSE)
     return tests, [x for x, n in zip(rest, near) if not n]
 
 
-# --- the models ---
+def apart(tests, rest):
+    """One model learns every answer: what is left out for one of them isn't
+    learnt for another either, or it would know the comment already."""
+    left_out = [t for of in tests.values() for test in of for t, _ in test]
+    out = {}
+    for head, data in rest.items():
+        near = close_to(left_out, [t for t, _ in data], TOO_CLOSE)
+        out[head] = [x for x, n in zip(data, near) if not n]
+    return out
 
 
-def batches(data):
+# --- the model ---
+
+
+def batches(data, chance):
     """The comments by chance in batches, but each batch of about one length:
     a batch is as wide as its longest comment, and half of them have under 14
     tokens (by chance alone two thirds of the work went into empty space)."""
-    chance = random.Random(SEED)
     data = list(data)
     chance.shuffle(data)
-    some = BATCH * 25
+    some = BATCH * 20
     near = [x for i in range(0, len(data), some) for x in sorted(data[i : i + some], key=lambda x: len(x[0]))]
-    parts = [near[i : i + BATCH] for i in range(0, len(near), BATCH)]
-    chance.shuffle(parts)
-    return parts
+    return [near[i : i + BATCH] for i in range(0, len(near), BATCH)]
+
+
+def lessons(parts):
+    """Every batch of every round, (answer, comments): the answers mixed."""
+    chance, out = random.Random(SEED), []
+    for _ in range(ROUNDS):
+        one = [(head, b) for head, data in parts.items() for b in batches(data, chance)]
+        chance.shuffle(one)
+        out += one
+    return out
 
 
 class Model:
-    """One task's model: learns from marked comments, then labels others."""
+    """One model with a last step for each answer: learns from marked
+    comments, then labels others."""
 
     def __init__(self, base, names, threads):
+        """names: the labels of each answer."""
         import torch
-        from transformers import AutoModelForSequenceClassification, AutoTokenizer
+        from transformers import AutoModel, AutoTokenizer
 
         self.torch, self.names = torch, names
         torch.set_num_threads(threads)
+        torch.manual_seed(SEED)
         self.tok = AutoTokenizer.from_pretrained(base, local_files_only=True)
-        # Its old last step gave the moods of other texts: begun anew (learn).
-        self.make = lambda: AutoModelForSequenceClassification.from_pretrained(
-            base, local_files_only=True, use_safetensors=True, num_labels=len(names), ignore_mismatched_sizes=True
-        )
-        self.net = None
+        # Its old last step gave the moods of other texts: left behind.
+        self.net = AutoModel.from_pretrained(base, local_files_only=True, use_safetensors=True, add_pooling_layer=False)
+        width, spread = self.net.config.hidden_size, self.net.config.initializer_range
+        self.heads = torch.nn.ModuleDict({h: torch.nn.Linear(width, len(n)) for h, n in names.items()})
+        for h in self.heads.values():
+            h.weight.data.normal_(0.0, spread)
+            h.bias.data.zero_()
+        self.drop = torch.nn.Dropout(DROP)
         # Short numbers are faster only where the processor knows them.
         with open("/proc/cpuinfo") as f:
             self.short = bool(re.search(r"\b(avx512_bf16|amx_bf16)\b", f.read()))
 
-    def numbers(self, texts):
-        return self.tok(texts, truncation=True, max_length=MAX_TOKENS, padding=True, return_tensors="pt")
+    def first(self, texts, posts=None):
+        """The first token's vector of each text, which stands for all of it
+        (and for its post, if that is read with it)."""
+        if posts:
+            n = self.tok(texts, posts, truncation="longest_first", max_length=MAX_WITH_POST, padding=True, return_tensors="pt")
+        else:
+            n = self.tok(texts, truncation=True, max_length=MAX_TOKENS, padding=True, return_tensors="pt")
+        return self.net(**n).last_hidden_state[:, 0]
 
     def cast(self):
         return self.torch.autocast("cpu", dtype=self.torch.bfloat16, enabled=self.short)
 
-    def learn(self, data):
+    def learn(self, parts):
+        """parts: the comments to learn from, for each answer."""
         torch = self.torch
-        torch.manual_seed(SEED)
-        net = self.make()
-        net.classifier.weight.data.normal_(0.0, net.config.initializer_range)
-        net.classifier.bias.data.zero_()
-        net.train()
-        parts = batches(data)
-        # A rare label counts for more, so it isn't simply never given.
-        n = np.bincount([m for _, m in data], minlength=len(self.names))
-        loss_of = torch.nn.CrossEntropyLoss(weight=torch.tensor(len(data) / (len(n) * n), dtype=torch.float32))
-        plain = [p for k, p in net.named_parameters() if "bias" in k or "LayerNorm" in k]
-        heavy = [p for k, p in net.named_parameters() if not ("bias" in k or "LayerNorm" in k)]
-        opt = torch.optim.AdamW([{"params": heavy, "weight_decay": DECAY}, {"params": plain, "weight_decay": 0.0}], lr=RATE)
-        steps = len(parts)
-
-        def rate(s):
-            return (s + 1) / WARM_UP if s < WARM_UP else max(LAST_RATE, 1 - (s - WARM_UP) / max(1, steps - WARM_UP))
-
-        plan = torch.optim.lr_scheduler.LambdaLR(opt, rate)
+        self.net.train()
+        plan, loss_of = lessons(parts), {}
+        for head, data in parts.items():
+            n = np.bincount([m for _, m in data], minlength=len(self.names[head]))
+            loss_of[head] = torch.nn.CrossEntropyLoss(weight=torch.tensor((len(data) / (len(n) * n)) ** RARE, dtype=torch.float32))
+        plain = [p for k, p in self.net.named_parameters() if "bias" in k or "LayerNorm" in k]
+        heavy = [p for k, p in self.net.named_parameters() if not ("bias" in k or "LayerNorm" in k)]
+        every = plain + heavy + list(self.heads.parameters())
+        opt = torch.optim.AdamW([{"params": heavy, "lr": RATE, "weight_decay": DECAY}, {"params": plain, "lr": RATE, "weight_decay": 0.0},
+                                 {"params": list(self.heads.parameters()), "lr": HEAD_RATE, "weight_decay": DECAY}])
+        steps = len(plan)
+        rate = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: (s + 1) / WARM_UP if s < WARM_UP else max(LAST_RATE, 1 - (s - WARM_UP) / max(1, steps - WARM_UP)))
         began = time.monotonic()
-        for s, part in enumerate(parts):
+        for s, (head, part) in enumerate(plan):
             with self.cast():
-                out = net(**self.numbers([t for t, _ in part])).logits
-            loss = loss_of(out.float(), torch.tensor([m for _, m in part]))
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
+                out = self.heads[head](self.drop(self.first([t for t, _ in part])))
+            loss_of[head](out.float(), torch.tensor([m for _, m in part])).backward()
+            torch.nn.utils.clip_grad_norm_(every, 1.0)
             opt.step()
             opt.zero_grad(set_to_none=True)
-            plan.step()
-            if (s + 1) % 50 == 0 or s + 1 == steps:
+            rate.step()
+            if (s + 1) % 100 == 0 or s + 1 == steps:
                 say(f"step {s + 1} of {steps}, {(time.monotonic() - began) / (s + 1):.1f} s each")
-        net.eval()
-        self.net = net
+        self.net.eval()
+        self.drop.eval()
 
-    def read(self, texts):
-        """The label of each text and how sure it is."""
+    def read(self, texts, posts=None):
+        """For each answer, the label of each text and how sure it is. posts:
+        what each was written under, to be read with it."""
         torch = self.torch
-        out = [None] * len(texts)
+        out = {h: [None] * len(texts) for h in self.names}
         # Texts of one length together: less empty space to work through.
-        order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
+        order = sorted(range(len(texts)), key=lambda i: len(texts[i]) + len(posts[i] if posts else ""))
         with torch.inference_mode(), self.cast():
             for i in range(0, len(order), 64):
                 at = order[i : i + 64]
-                p = self.net(**self.numbers([texts[j] for j in at])).logits.float().softmax(-1)
-                for j, v, k in zip(at, *(x.tolist() for x in p.max(-1))):
-                    out[j] = (self.names[k], min(1.0, v))
+                first = self.first([texts[j] for j in at], [posts[j] for j in at] if posts else None)
+                for h, names in self.names.items():
+                    p = self.heads[h](first).float().softmax(-1)
+                    for j, v, k in zip(at, *(x.tolist() for x in p.max(-1))):
+                        out[h][j] = (names[k], min(1.0, v))
         return out
-
-    def keep(self, folder):
-        self.net.save_pretrained(folder, safe_serialization=True)
-        h = hashlib.sha256()
-        with open(os.path.join(folder, "model.safetensors"), "rb") as f:
-            for b in iter(lambda: f.read(1 << 20), b""):
-                h.update(b)
-        return h.hexdigest()
 
 
 def score(got, tests, names):
@@ -321,60 +375,62 @@ def make_handler(state):
             if not 0 <= n <= MAX_BYTES:
                 return self.answer(413, {"error": "no length given, or too long"})
             try:
-                texts = json.loads(self.rfile.read(n))["texts"]
-                if not isinstance(texts, list) or not 0 < len(texts) <= MAX_TEXTS or not all(isinstance(t, str) for t in texts):
-                    raise ValueError
-            except (ValueError, KeyError, TypeError):
-                return self.answer(400, {"error": f"expected 1 to {MAX_TEXTS} texts"})
+                asked = json.loads(self.rfile.read(n))
+                texts, posts = asked["texts"], asked.get("posts")
+                for some in (texts, posts) if posts is not None else (texts,):
+                    if not isinstance(some, list) or not 0 < len(some) <= MAX_TEXTS or len(some) != len(texts) or not all(isinstance(t, str) for t in some):
+                        raise ValueError
+            except (ValueError, KeyError, TypeError, AttributeError):
+                return self.answer(400, {"error": f"expected 1 to {MAX_TEXTS} texts, and as many posts or none"})
             texts = [" ".join(t.split()) for t in texts]
+            posts = posts and [" ".join(t.split()) for t in posts]
             items = [{} for _ in texts]
             with state["lock"]:
-                for head, model in state["models"].items():
-                    for item, (label, sure) in zip(items, model.read(texts)):
+                for head, got in state["model"].read(texts, posts).items():
+                    for item, (label, sure) in zip(items, got):
                         item[head] = {"label": label, "score": sure}
             return self.answer(200, {"items": items})
 
     return Handler
 
 
-def taught(head, task, tests, rest, folder, keep, threads):
-    """A task's model: learns, is measured, then learns from everything."""
-    names = task.names()
-    model = Model(folder, names, threads)
-    data = marked(os.path.join(folder, task.file), task)
-    counts = np.bincount([m for _, m in data], minlength=len(names)).tolist()
-    say(f"{head}: {len(data)} marked comments ({', '.join(f'{k} {n}' for k, n in zip(names, counts))}); short numbers: {model.short}")
-    say(f"{head}: first from {len(rest)}, none close to the {len(tests)} left out")
-    model.learn(rest)
-    began = time.monotonic()
-    got = model.read([t for t, _ in tests])
-    speed = len(tests) / max(time.monotonic() - began, 1e-9)
-    right, each = score(got, tests, names)
-    say(f"RESULT {head}: {right:.1f} of 100 right of the comments left out ({each}); {speed:.0f} comments a second")
-    if right < task.lowest:
-        raise SystemExit(f"classify: {head} is under {task.lowest}: something isn't as it was when this was tried")
-    say(f"{head}: now from all {len(data)}")
-    model.learn(data)
-    folder = os.path.join(keep, head)
-    os.makedirs(folder, exist_ok=True)
-    say(f"{head}: done; what it learned has the SHA-256 {model.keep(folder)}")
-    return model
-
-
 def prepare(state):
     heads = os.environ.get("CLASSIFY_HEADS", ",".join(TASKS)).split(",")
-    folder = os.environ.get("CLASSIFY_MODELS", "/models")
-    parts = {head: split(marked(os.path.join(folder, TASKS[head].file), TASKS[head]), TASKS[head]) for head in heads}
-    state["sets"] = {head: {"labels": TASKS[head].names(), "test": tests, "learn": rest} for head, (tests, rest) in parts.items()}
-    for head, (tests, rest) in parts.items():
-        state["models"][head] = taught(head, TASKS[head], tests, rest, folder,
-                                       os.environ.get("CLASSIFY_DIR", "/tmp/classify"), int(os.environ.get("CLASSIFY_THREADS", "4")))
-    state["ready"] = True
+    folder, threads = os.environ.get("CLASSIFY_MODELS", "/models"), int(os.environ.get("CLASSIFY_THREADS", "4"))
+    tests, rest = {}, {}
+    data = {head: marked(folder, TASKS[head]) for head in heads}
+    for head in heads:
+        tests[head], rest[head] = split(data[head], TASKS[head])
+    rest = apart(tests, rest)
+    for head in heads:
+        task = TASKS[head]
+        counts = np.bincount([m for _, m, _ in data[head]], minlength=len(task.labels)).tolist()
+        say(f"{head}: {len(data[head])} marked comments ({', '.join(f'{k} {n}' for k, n in zip(task.labels, counts))}); "
+            f"learns from {len(rest[head])}, none close to the {sum(map(len, tests[head]))} left out")
+    state["sets"] = {h: {"labels": TASKS[h].labels, "test": [x for test in tests[h] for x in test], "learn": rest[h]} for h in heads}
+    model = Model(os.path.join(folder, os.environ.get("CLASSIFY_BASE", "camelbert-da")), {h: TASKS[h].labels for h in heads}, threads)
+    say(f"short numbers: {model.short}")
+    model.learn(rest)
+    low = []
+    for head in heads:
+        for src, test in zip(TASKS[head].sources, tests[head]):
+            if not test:
+                continue
+            began = time.monotonic()
+            got = model.read([t for t, _ in test])[head]
+            speed = len(got) / max(time.monotonic() - began, 1e-9)
+            right, each = score(got, test, TASKS[head].labels)
+            say(f"RESULT {head}, {src.file}: {right:.1f} of 100 right of {len(test)} comments left out ({each}); {speed:.0f} comments a second, all answers")
+            if right < src.lowest:
+                low.append(f"{head} is under {src.lowest}")
+    if low:
+        raise SystemExit(f"classify: {', '.join(low)}: something isn't as it was when this was tried")
+    state["model"], state["ready"] = model, True
     say("ready: " + ", ".join(heads))
 
 
 def main():
-    state = {"ready": False, "sets": None, "models": {}, "lock": threading.Lock()}
+    state = {"ready": False, "sets": None, "model": None, "lock": threading.Lock()}
     host, port = os.environ.get("CLASSIFY_HOST", "0.0.0.0"), int(os.environ.get("CLASSIFY_PORT", "8080"))
     srv = ThreadingHTTPServer((host, port), make_handler(state))
     threading.Thread(target=srv.serve_forever, daemon=True).start()

@@ -161,7 +161,11 @@ func (c marksVectors) ask(ctx context.Context, p *pipeline.Pipeline, w io.Writer
 			}
 			for i, id := range ids {
 				label, _ := m.Read(specialists.Unit(ourVecs[i], dims))
-				readings[id].(map[string]any)[head] = set.Labels[label]
+				var says any = set.Labels[label]
+				if slices.Contains(eval.Heads[head], "yes") { // a yes or no is kept as one
+					says = says == "yes"
+				}
+				readings[id].(map[string]any)[head] = says
 			}
 		}
 		way := fmt.Sprintf("%s-%d", c.name, dims)

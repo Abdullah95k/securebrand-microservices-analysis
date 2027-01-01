@@ -457,6 +457,7 @@ jobs:
           grep -q "name: sba-classify-trial-2" /tmp/ct.yaml
           grep -q '\["--run","measure-1"\]' /tmp/ct.yaml
           grep -q '{name: CLASSIFY_THREADS, value: "4"}' /tmp/ct.yaml
+          grep -q '{name: CLASSIFY_BASE, value: "camelbert-da"}' /tmp/ct.yaml
           ! grep -q CLASSIFY_VECTORS /tmp/ct.yaml || exit 1
           helm template sba $c --set classifyTrial.enabled=true,classifyTrial.vectors=true,classifyTrial.image.repository=example/ct | grep -A1 CLASSIFY_VECTORS | grep -q '"1"'
           ! helm template sba $c --set classifyTrial.enabled=true 2> /dev/null || exit 1

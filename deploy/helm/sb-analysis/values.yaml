@@ -527,17 +527,18 @@ classifyTrial:
   # ("marks vectors"; about a cent, at most ten): it gets the public comments
   # and the marked ones, whose vectors it has made before.
   vectors: false
+  # The open model it starts from, a folder of the image: camelbert-da or
+  # camelbert-mix. Give a second one a name of its own in args ("--name").
+  base: camelbert-da
   threads: 4
   # A low share of the processors when others want them: requests.cpu.
   priorityClassName: ""
-  # What it learned: two models of 440 MB.
-  tmpSizeLimit: 2Gi
+  tmpSizeLimit: 1Gi
   # A pod started again learns anew.
   backoffLimit: 1
-  # Learning took a little over an hour on four processors.
+  # Learning took about three and a half hours on four processors.
   activeDeadlineSeconds: 21600
-  # 5.1 GB at most while it learns, and the first model stays in memory while
-  # the second learns.
+  # 4.6 GB at most while it learns.
   resources:
     requests: {cpu: 100m, memory: 6Gi}
     limits: {cpu: "4", memory: 7Gi}
