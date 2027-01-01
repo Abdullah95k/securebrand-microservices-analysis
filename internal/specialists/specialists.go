@@ -1,0 +1,353 @@
+// Package specialists measures what methods made for one task alone find in
+// the texts of a trial of models (the owner, 1 January 2027: look at each task
+// the AI does, and find the best model for it): topics by comparing vectors,
+// topics by a reranker, names by our own list. Each is held against today's
+// model, which read every one of these texts twice. Nothing live reads any of
+// it, and only what it cost is kept.
+package specialists
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/embed"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/taxonomy"
+)
+
+// Letters of a text that are compared: a vector stands for so many at most
+// (internal/vectors), and a comment's post helps with its beginning.
+const (
+	textMost = 1500
+	postMost = 600
+)
+
+// Kinds of text, measured apart: a comment is short, and often about what its
+// post says.
+const (
+	Posts    = "posts"
+	Comments = "comments"
+)
+
+// Text is one text of the run, with today's two readings of it.
+type Text struct {
+	Kind    string
+	Request int // texts read together aren't independent
+	// Alone is the text as it leaves the service; With has its post, and the
+	// comment it answers, beside it (a post: the same as Alone).
+	Alone, With string
+	First       *core.Result
+	Second      *core.Result
+	// Others are the run's other models' readings, by their way.
+	Others map[string]*core.Result
+
+	own    []entities.Match // names found by code in the text itself
+	around map[string]bool  // and only in what stands around it
+}
+
+// Trial measures a run's texts.
+type Trial struct {
+	P   *pipeline.Pipeline
+	Run string
+	// Vectors are the numbers for texts, as the live job asks for them. With
+	// instruct, the texts are searches and that is what they look for.
+	Vectors func(ctx context.Context, instruct string, texts []string) (vecs [][]float32, tokens int, err error)
+	Model   string // of Vectors
+	// StoredDims is how much of a comment's vector ClickHouse keeps.
+	StoredDims int
+	// Rerankers by model. None: vectors alone.
+	Rerankers []*embed.Reranker
+	// MaxUSD ends the paid part once it has cost this much.
+	MaxUSD float64
+	// Pause is the first wait before a request is tried again.
+	Pause time.Duration
+
+	mu    sync.Mutex
+	spent float64
+}
+
+// ErrSpent: what this run may cost is used up.
+var ErrSpent = errors.New("the money for this run is used up")
+
+// costRun is the name the costs are kept under, beside the trial's own run:
+// they count in what all trials cost, and not as a reading of its texts.
+func (t *Trial) costRun() string { return "specialists:" + t.Run }
+
+// Texts loads the run's texts that today's model read twice and that are still
+// there.
+func (t *Trial) Texts(ctx context.Context) ([]Text, error) {
+	st := t.P.Store
+	places, err := st.TrialTexts(ctx, t.Run)
+	if err != nil {
+		return nil, err
+	}
+	items, err := st.TrialItems(ctx, places)
+	if err != nil {
+		return nil, err
+	}
+	readings, err := st.TrialReadings(ctx, t.Run)
+	if err != nil {
+		return nil, err
+	}
+	type key struct {
+		id   string
+		pass int
+	}
+	today, others := map[key]*core.Result{}, map[string]map[string]*core.Result{}
+	for i := range readings {
+		r := &readings[i]
+		if r.Way == pipeline.TrialToday {
+			today[key{r.ContentID, r.Pass}] = &r.Result
+			continue
+		}
+		if others[r.ContentID] == nil {
+			others[r.ContentID] = map[string]*core.Result{}
+		}
+		others[r.ContentID][r.Way] = &r.Result
+	}
+	var near []string
+	for _, it := range items {
+		for _, id := range []string{it.ThreadID, it.ParentID} {
+			if id != "" && id != it.ContentID {
+				near = append(near, id)
+			}
+		}
+	}
+	slices.Sort(near)
+	context, err := st.ItemsByID(ctx, slices.Compact(near))
+	if err != nil {
+		return nil, err
+	}
+	reg := t.P.Entities()
+	var out []Text
+	for _, p := range places {
+		it, ok := items[p.ContentID]
+		first, second := today[key{p.ContentID, 1}], today[key{p.ContentID, 2}]
+		if !ok || first == nil || second == nil {
+			continue
+		}
+		x := Text{Kind: Posts, Request: p.Request, First: first, Second: second, Others: others[p.ContentID],
+			Alone: t.P.Outbound(it.Text, it.RemoveSpans, textMost), own: reg.Find(it.Text), around: map[string]bool{}}
+		x.With = x.Alone
+		page := it.SourceName
+		if it.Kind != core.KindPost {
+			x.Kind = Comments
+			if par, ok := context[it.ParentID]; ok && it.ParentID != it.ThreadID {
+				x.With += "\n\nIt answers: " + t.P.Outbound(par.Text, par.RemoveSpans, 300)
+				x.near(reg, par.Text)
+			}
+			if post, ok := context[it.ThreadID]; ok {
+				x.With += "\n\nUnder the post: " + t.P.Outbound(post.Text, post.RemoveSpans, postMost)
+				x.near(reg, post.Text)
+				page = post.SourceName
+			}
+		}
+		x.near(reg, page)
+		for _, m := range x.own {
+			delete(x.around, m.EntityID)
+		}
+		out = append(out, x)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("run %q has no text that today's model read twice", t.Run)
+	}
+	return out, nil
+}
+
+func (x *Text) near(reg *entities.Registry, text string) {
+	for _, m := range reg.Find(text) {
+		x.around[m.EntityID] = true
+	}
+}
+
+// topic is one of the list, in words.
+type topic struct{ id, name string }
+
+// topicList are the topics in words, each with the one it belongs to. "other"
+// means that nothing fits: no text is near it.
+func topicList(tax *taxonomy.Taxonomy) []topic {
+	var out []topic
+	for _, id := range tax.IDs() {
+		c, _ := tax.Get(id)
+		if id == other {
+			continue
+		}
+		name := c.EN + " / " + c.AR
+		if i := strings.LastIndex(id, "."); i > 0 {
+			p, _ := tax.Get(id[:i])
+			name += " (" + p.EN + " / " + p.AR + ")"
+		}
+		out = append(out, topic{id, name})
+	}
+	return out
+}
+
+const other = "other"
+
+// book keeps what a request cost, and ends the run at its limit.
+func (t *Trial) book(ctx context.Context, model string, set, request, texts, tokens int, usd float64, took time.Duration) error {
+	if usd == 0 {
+		usd = t.P.Pricing.Cost(model, provider.Usage{InputTokens: tokens}, false)
+	}
+	t.mu.Lock()
+	t.spent += usd
+	t.mu.Unlock()
+	return t.P.Store.SaveTrialRequest(ctx, t.costRun(), store.TrialRequest{Way: model, Pass: set, Request: request, Model: model, Outcome: store.TrialOK,
+		Texts: texts, Answered: texts, Input: tokens, LatencyMS: took.Milliseconds(), CostUSD: usd}, nil, false)
+}
+
+// Spent is what the run has cost so far.
+func (t *Trial) Spent() float64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.spent
+}
+
+// again tries a request four times, unless the server says that the request
+// itself is wrong, or the money is used up.
+func (t *Trial) again(ctx context.Context, ask func() error) (err error) {
+	wait := t.Pause
+	for try := range 4 {
+		if t.Spent() >= t.MaxUSD {
+			return ErrSpent
+		}
+		if try > 0 {
+			select {
+			case <-ctx.Done():
+				return errors.Join(ctx.Err(), err)
+			case <-time.After(wait):
+			}
+			wait *= 3
+		}
+		if err = ask(); err == nil {
+			return nil
+		}
+		var s *embed.StatusError
+		if errors.As(err, &s) && s.Status < 500 && s.Status != 429 && s.Status != 408 {
+			return err
+		}
+	}
+	return err
+}
+
+// atOnce is how many requests wait for an answer side by side.
+const atOnce = 8
+
+// each calls fn for 0 to n-1, several at once, and stops at the first error.
+func each(ctx context.Context, n int, fn func(context.Context, int) error) error {
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	next := make(chan int, n)
+	for i := range n {
+		next <- i
+	}
+	close(next)
+	var wg sync.WaitGroup
+	for range min(atOnce, n) {
+		wg.Go(func() {
+			for i := range next {
+				if ctx.Err() != nil {
+					return
+				}
+				if err := fn(ctx, i); err != nil {
+					stop(err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return context.Cause(ctx)
+}
+
+// perRequest is how many texts one request for vectors holds.
+const perRequest = 64
+
+// vectors asks for the vectors of texts.
+func (t *Trial) vectors(ctx context.Context, set int, instruct string, texts []string) ([][]float32, error) {
+	out := make([][]float32, len(texts))
+	err := each(ctx, (len(texts)+perRequest-1)/perRequest, func(ctx context.Context, n int) error {
+		part := texts[n*perRequest : min((n+1)*perRequest, len(texts))]
+		return t.again(ctx, func() error {
+			start := time.Now()
+			vecs, tokens, err := t.Vectors(ctx, instruct, part)
+			if err != nil {
+				return err
+			}
+			copy(out[n*perRequest:], vecs)
+			return t.book(ctx, t.Model, set, n+1, len(part), tokens, 0, time.Since(start))
+		})
+	})
+	return out, err
+}
+
+// pairBytes is what a reranker reads around each pair, in bytes: its own
+// words, and our instruction.
+const pairBytes = 300
+
+// Expected is about what measuring these texts costs, and what all trials
+// have cost so far.
+func (t *Trial) Expected(ctx context.Context, texts []Text) (usd, spent float64, err error) {
+	topics := topicList(t.P.Taxonomy())
+	names, alone, with := 0, 0, 0
+	for _, c := range topics {
+		names += len(c.name)
+	}
+	for _, x := range texts {
+		alone += len(x.Alone)
+		with += len(x.With)
+	}
+	read := func(model string, bytes int) float64 {
+		return t.P.Pricing.Estimate(model, 0, bytes, 0, 0, false).MissUSD
+	}
+	usd = read(t.Model, 2*(names+alone+with)) // each as kept and as a search
+	for _, r := range t.Rerankers {
+		usd += read(r.Model, candidates*(with+len(texts)*(pairBytes+names/max(len(topics), 1))))
+	}
+	spent, err = t.P.Store.TrialSpend(ctx)
+	return usd, spent, err
+}
+
+// Measure has the texts measured, and returns what was found as far as it got:
+// a reranker that doesn't answer, or money that is used up, ends its own part.
+func (t *Trial) Measure(ctx context.Context, texts []Text) (*Report, error) {
+	tax := t.P.Taxonomy()
+	r := &Report{Topics: len(topicList(tax)), Names: t.P.Entities().Len()}
+	for _, kind := range []string{Posts, Comments} {
+		var of []Text
+		for _, x := range texts {
+			if x.Kind == kind {
+				of = append(of, x)
+			}
+		}
+		if len(of) == 0 {
+			continue
+		}
+		r.Today = append(r.Today, asToday(kind, of)...)
+		r.ByCode = append(r.ByCode, t.names(kind, of))
+	}
+	near, err := t.nearest(ctx, texts, r)
+	if err != nil {
+		return r, err
+	}
+	for i, rr := range t.Rerankers {
+		if err := t.rerank(ctx, i, rr, texts, near, r); err != nil {
+			if ctx.Err() != nil {
+				return r, err
+			}
+			slog.Warn("analysis: a reranker on trial gave up", "model", rr.Model, "error", err)
+			r.Failed = append(r.Failed, rr.Model+": "+err.Error())
+		}
+	}
+	return r, nil
+}
