@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 1 January 2027, 15:40 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 1 January 2027, 15:55 (Iraq time).*
 
 ## Where it stands
 
@@ -1731,3 +1731,10 @@
   - **Next:** the short list for pictures and videos too, a cover read together with its video, and videos of older posts through batches.
 - **1 Jan, 15:32 Iraq time: text requests that cost less are merged** (#247, `f42ef7e`), all off. The comparison Job (about $0.50) comes before any of the three is turned on.
 - **1 Jan, 15:40 Iraq time: the comment workers write shared rows in one order** (built and tested). The platform asked for it before the intake's release, having read the change. Two batches could have waited for each other over the day's counters, the places people's names state, or a page's own pictures. In the intake itself it didn't happen: every batch is stored a platform at a time and takes its accounts in order first, and 24 waves of comments from four platforms on four workers had no deadlock before the change either. The order no longer depends on that. New: `sb_analysis_ingest_retries_total`.
+- **1 Jan, 15:50 Iraq time: the workers' fixed order is merged** (#248, `f7e9f7e`). The intake's three values can go live with it, all together.
+- **1 Jan, 15:55 Iraq time: a page of 500 comments for a person to mark** (built and tested). The owner wants to move the reading of comments to a server of our own as soon as possible. What decides is how often each model agrees with a person, not with today's model.
+  - `sb-analysis marks sheet`: 125 comments a platform and 50 of them twice, each under its post: mood, and one tap each for advertising, spam and insult. About two hours.
+  - Half are drawn by chance, half by their wording as ones models may read differently. No model's answer picks them or is on the page.
+  - `marks save` keeps the lines the person sends. `marks report` scores the stored reading, today's model asked again and the open models against the person, by platform and by mood, with ranges.
+  - New in the database: the table `analysis.person_marks` and the column `model_trial_texts.why` (migration 00089). The runbook has the steps: "A person's marks".
+  - **Next:** sending comments to a server of our own, all off: short answers and several requests at once first, then the way back to Claude's batches, unreadable answers and a share by post. And a load test with made-up comments.

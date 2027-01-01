@@ -1,0 +1,175 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/marks"
+)
+
+// TestMarks: a page of comments for a person, its lines kept, the same
+// comments read by other models, and every reading measured against the
+// person. SB_MARKS_PAGE writes the page to a file, to look at.
+func TestMarks(t *testing.T) {
+	models := &openModels{t: t, seen: map[string][]map[string]any{}}
+	srv := httptest.NewServer(models)
+	defer srv.Close()
+	p, _, _ := trialPipeline(t, srv.URL, "own/good")
+	st, db, ctx := p.Store, p.Store.DB, context.Background()
+	at := time.Now().Add(-3 * time.Hour)
+	texts := []string{"شكرا رجعت الكهرباء عدنا بالمنطقة", "خوش خدمة 😂", "شوكت يفتح المحل؟", "التطبيق زين بس بطيء هواي", "عاشت ايدكم", `<script>alert(1)</script> شنو هذا الكلام الفارغ`}
+	var items []*core.Item
+	for i := range 64 {
+		pl := trialPlatforms[i%4]
+		post := fmt.Sprintf("%s:post:%d", pl.code, 100000000000000+i%16)
+		it := &core.Item{ContentID: fmt.Sprintf("%s:comment:%d", pl.code, i), Platform: pl.name, Kind: core.KindComment, SourceID: pl.code + ":page:1", ThreadID: post,
+			ParentID: post, AuthorKey: []byte{byte(i)}, CreatedAt: at, ObservedAt: at, Text: fmt.Sprint(texts[i/4%len(texts)], " ", i), Status: core.StatusVisible, Version: 1}
+		if i >= 48 { // the posts
+			it.Kind, it.ContentID, it.ParentID, it.SourceName = core.KindPost, post, "", "أخبار الاختبار"
+			it.Text = strings.Repeat("خبر عن خدمات المدينة اليوم. ", 1+i)
+		}
+		items = append(items, it)
+	}
+	if _, err := st.Ingest(ctx, items, p.Plan); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []func(context.Context) error{p.SubmitBatches, p.PollBatches} {
+		if err := step(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := marksSheet{run: "measure-1", texts: 32, twice: 4, days: 3, perPost: 3, perRequest: 5, seed: 1}
+	var page, again, log bytes.Buffer
+	if err := c.sheet(ctx, st, &page, &log); err != nil {
+		t.Fatal(err)
+	}
+	if f := os.Getenv("SB_MARKS_PAGE"); f != "" {
+		if err := os.WriteFile(f, page.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	html := page.String()
+	for _, want := range []string{`data-key="measure-1:32&#43;4"`, "أخبار الاختبار", "خوش خدمة 😂", "&lt;script&gt;alert(1)&lt;/script&gt;", "TikTok", "خبر عن خدمات المدينة اليوم."} {
+		if !strings.Contains(html, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	for _, never := range []string{"<script>alert", `"positive"`, `"negative"`, `"plain"`, marks.DrawnJoking, ":comment:"} {
+		if strings.Contains(html, never) {
+			t.Errorf("the page has %q", never)
+		}
+	}
+	if n := strings.Count(html, `data-kind="a"`); n != 36 {
+		t.Errorf("%d cards", n)
+	}
+	if got := log.String(); !strings.Contains(got, "36 cards in 1 parts: 32 comments (") || !strings.Contains(got, "4 of them twice") || strings.Contains(got, "خوش") {
+		t.Error(got)
+	}
+	if err := c.sheet(ctx, st, &again, &log); err != nil || again.String() != html {
+		t.Errorf("another page the second time: %v", err)
+	}
+
+	// The person calls every comment negative, but the first positive the
+	// second time, and can't tell one.
+	cards := marks.Cards(32, 4)
+	line := "measure-1:32+4"
+	for i, k := range cards {
+		m := fmt.Sprint(i+1, "n")
+		switch {
+		case k.Again && k.Place == firstAgain(cards):
+			m = fmt.Sprint(i+1, "p")
+		case i == 31:
+			m = fmt.Sprint(i+1, "u")
+		case i < 4:
+			m += "si"
+		}
+		if i == 20 {
+			line += " measure-1:32+4" // two lines sent together
+		}
+		line += " " + m
+	}
+	var b bytes.Buffer
+	if err := marksSave(ctx, &b, st, line); err != nil || b.String() != "36 marks kept; 36 of 36 in all\n" {
+		t.Fatal(err, b.String())
+	}
+	for _, bad := range []string{"", "measure-1:32+4", "1n 2n", "measure-1:32 1n", "other:32+4 1n", "measure-1:32+4 37n", "measure-1:32+4 1z"} {
+		if err := marksSave(ctx, &b, st, bad); err == nil {
+			t.Errorf("%q is kept", bad)
+		}
+	}
+
+	ask := modelsAsk{run: "measure-1", models: "own/good@none", provider: "deepinfra", comments: 600, posts: 400, perPost: 20, days: 3, seed: 1, maxUSD: 15, temperature: 0.2}
+	if err := ask.ask(ctx, p, nil, &b); err != nil {
+		t.Fatal(err)
+	}
+	// 8 comments of each platform, at most 5 in a request.
+	if n := len(models.seen["own/good"]); n != 8 {
+		t.Errorf("%d requests", n)
+	}
+	if req := fmt.Sprint(models.seen["own/good"][0]["messages"]); !strings.Contains(req, "several") {
+		t.Error("the model isn't told that the comments are of several posts")
+	}
+	b.Reset()
+	if err := marksReport(ctx, &b, st, "measure-1"); err != nil {
+		t.Fatal(err)
+	}
+	out := regexp.MustCompile(` +`).ReplaceAllString(b.String(), " ")
+	for _, want := range []string{
+		"run measure-1: 32 of 32 comments marked (negative 31, unclear 1)\n",
+		"the same mood the second time in 3 of 4 comments: of 100, 75 (30-95).",
+		"own/good@none 31 100 (",
+		"today's model, as stored 31 ", "today's model, asked again (2) 31 ",
+		"today's model, asked again (1) +0.0 ± 0.0, can't tell which is better ",
+		"own/good@none 4: 0, +0 4: 0, +0",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, b.String())
+		}
+	}
+	for _, no := range []string{"خوش", "الكهرباء", ":comment:"} {
+		if strings.Contains(b.String(), no) {
+			t.Errorf("%q is in:\n%s", no, b.String())
+		}
+	}
+	// An erased comment takes its marks along; the other cards keep their
+	// numbers.
+	var id string
+	if err := db.QueryRow(ctx, `SELECT content_id FROM analysis.model_trial_texts WHERE run = 'measure-1' AND place = 1`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM analysis.model_trial_texts WHERE content_id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	again.Reset()
+	if err := c.sheet(ctx, st, &again, &log); err != nil || strings.Contains(again.String(), `data-n="1"`) || !strings.Contains(again.String(), `data-n="36"`) {
+		t.Errorf("the page after an erasure: %v", err)
+	}
+	b.Reset()
+	if err := marksSave(ctx, &b, st, "measure-1:32+4 1p 2p"); err != nil || !strings.Contains(b.String(), "1 marks kept; ") || !strings.Contains(b.String(), "1 left out") {
+		t.Error(err, b.String())
+	}
+	if err := marksReport(ctx, &b, st, "other"); err == nil {
+		t.Error("a report of nothing")
+	}
+	if err := marksCmd([]string{"other"}); err == nil || !strings.Contains(err.Error(), "usage") {
+		t.Error(err)
+	}
+}
+
+// firstAgain is the comment that comes again first.
+func firstAgain(cards []marks.Card) int {
+	for _, k := range cards {
+		if k.Again {
+			return k.Place
+		}
+	}
+	return 0
+}

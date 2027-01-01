@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{{.Policy}}">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>How do these comments feel?</title>
+<style>{{.Style}}</style>
+</head>
+<body data-key="{{.Key}}">
+<header><button id="back" type="button">Back</button><p id="where" role="status"></p><button id="next" type="button">Next</button><div id="bar"><i></i></div></header>
+<main>
+<noscript><p>This page needs JavaScript. Open the file in a browser such as Chrome or Safari.</p></noscript>
+<section data-kind="start">
+<h1>How do these comments feel?</h1>
+<p>You read {{.Cards}} comments and say how each writer feels. Every AI is then measured against your answers. It takes about {{.Minutes}} minutes in all. Every tap is saved, so you can stop and go on later.</p>
+<h2>The mood, read under its post</h2>
+<ul>
+<li><b>Positive:</b> likes it, supports it, thanks or blesses the page.</li>
+<li><b>Negative:</b> is against it, angry, complains or mocks. Sarcasm counts as what is meant, not as what is written.</li>
+<li><b>Neutral:</b> shows no opinion: a question, a friend's name, a plain fact, a prayer for the dead.</li>
+<li><b>Can't tell:</b> even you can't say.</li>
+</ul>
+<p>If a comment is both good and bad, take the stronger side.</p>
+<h2>Tap these only where they apply, before the mood</h2>
+<ul>
+<li><b>Advertising:</b> sells or promotes something.</li>
+<li><b>Spam:</b> a scam, followers for sale, or a link or text that has nothing to do with the post.</li>
+<li><b>Insult:</b> insults or curses somebody, or uses dirty words.</li>
+</ul>
+<h2>Parts</h2>
+<ol class="parts">{{range .Parts}}<li><button type="button" data-go="{{.N}}">Part {{.N}}<span data-done="{{.N}}"></span></button></li>{{end}}</ol>
+<p class="soft">At the end of each part you copy one line and send it. This page holds what people wrote. Keep the file to yourself and delete it when you are done.</p>
+<button class="big go" type="button">Start</button>
+</section>
+{{range .Parts}}{{range .Cards}}<section data-kind="a" data-n="{{.N}}" data-part="{{.Part}}" hidden>
+<div class="post">
+<p class="soft">{{.Site}}{{if .Page}} · <bdi>{{.Page}}</bdi>{{end}}{{if .Link}} · <a href="{{.Link}}" target="_blank" rel="noopener noreferrer">Open the post</a>{{end}}</p>
+{{if .Post}}<p class="words" dir="auto">{{.Post}}</p><button type="button" class="more" hidden>Show all</button>{{else}}<p class="soft">We don't have the post's text.</p>{{end}}
+{{if .Up}}<p class="soft">This comment answers:</p><p class="up" dir="auto">{{.Up}}</p>{{end}}
+</div>
+<p class="comment" dir="auto">{{.Text}}</p>
+<div class="flags" role="group" aria-label="Where it applies"><button type="button" data-flag="a">Advertising</button><button type="button" data-flag="s">Spam</button><button type="button" data-flag="i">Insult</button></div>
+<div class="moods" role="group" aria-label="Mood"><button type="button" class="big" data-mood="p">Positive</button><button type="button" class="big" data-mood="n">Negative</button><button type="button" class="big" data-mood="o">Neutral</button><button type="button" class="big" data-mood="u">Can't tell</button></div>
+<p class="soft keys">Keys: 1 to 4 for the mood, A, S and I for the other three, arrows to go back and on.</p>
+</section>
+{{end}}<section data-kind="end" data-part="{{.N}}" hidden>
+<h1 class="done">Part {{.N}} is done</h1>
+<p>Copy this line and send it. It holds numbers and letters only, nothing of the comments.</p>
+<textarea class="line" readonly rows="8" aria-label="The line to copy"></textarea>
+<button class="big copy" type="button">Copy the line</button>
+<p class="copied" role="status"></p>
+<p><button class="big on-to" type="button">Go on</button></p>
+</section>
+{{end}}<section data-kind="last" hidden>
+<h1 id="last">All done</h1>
+<p id="open"></p>
+<p>Did you send a line from every part? Here they are once more, all together.</p>
+<textarea class="line" readonly rows="10" aria-label="All lines to copy"></textarea>
+<button class="big copy" type="button">Copy all lines</button>
+<p class="copied" role="status"></p>
+<p class="soft">Then delete this file.</p>
+</section>
+</main>
+<script>{{.Script}}</script>
+</body>
+</html>

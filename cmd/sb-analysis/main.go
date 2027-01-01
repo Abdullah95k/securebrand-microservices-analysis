@@ -94,6 +94,8 @@ func main() {
 		err = speechCompareCmd(args)
 	case "logos":
 		err = logosCmd(args)
+	case "marks":
+		err = marksCmd(args)
 	case "places":
 		err = placesCmd(args)
 	case "client-sources":

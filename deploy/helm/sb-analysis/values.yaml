@@ -390,6 +390,10 @@ dialectTrain:
 # models has other models read texts or pictures beside today's (the runbook's
 # "Other models beside today's"): paid calls, at most --max-usd over all its runs, not
 # part of the day's budget; args name the run and the models.
+# marks keeps a person's marks of our comments, or scores every model against
+# them (the runbook's "A person's marks"): args are ["save", "measure-1:500+50
+# 1p 2n"] with the page's whole line as the second, or ["report"]. Our Postgres
+# alone, counts only. The page itself is never made in a Job.
 # topics-rest counts the topics of the list that few texts carry (the
 # runbook's "Topics that rest"); it reads our Postgres alone, args: [].
 # comments-stored counts what is kept about comments (the runbook's "What is

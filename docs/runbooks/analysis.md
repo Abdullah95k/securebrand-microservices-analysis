@@ -625,7 +625,7 @@ archiveReport.args: ["--run", "try", "--comments", "12", "--posts", "8", "--mode
 - **Pictures** instead of texts, in a run of their own: `--run pictures --pictures 300`, with models that take pictures.
   - It draws pictures of posts and comments announced in the last days, read already or still waiting, the same number from each platform. Videos and accounts' own pictures are left out, and so is a picture whose file is gone by now: the log counts them.
   - Today's model reads them twice here as well. The live worker, its queue and the acknowledgements aren't touched.
-- **Where it is kept:** `analysis.model_trial_texts`, `model_trial_pictures`, `model_trial_requests`, `model_trial_readings` and `model_trial_picture_readings`, without the texts and pictures themselves. An erased post or picture leaves them too. The tables can be emptied once the choice is made.
+- **Where it is kept:** `analysis.model_trial_texts`, `model_trial_pictures`, `model_trial_requests`, `model_trial_readings` and `model_trial_picture_readings`, without the texts and pictures themselves. An erased post or picture leaves them too. The tables can be emptied once the choice is made, except the comments of [a person's marks](#a-persons-marks): the marks go with them.
 
 **Reading the report** (at the end of the Job's log; again with `sb-analysis models report --run try`). Counts only.
 
@@ -648,6 +648,52 @@ sb-analysis models sheet --run full --models "google/gemma-4-26B-A4B-it@none,Qwe
 ```bash
 sb-analysis models score --run full --models "google/gemma-4-26B-A4B-it@none,Qwen/Qwen4-35B-A3B@none" --texts 200 "m1a2b3c 1A 2= 3B 4x"
 ```
+
+## A person's marks
+
+How often does each model read a comment's mood as a person does? That decides whether comments can move to a model on a server of our own (the owner's D-172). `sb-analysis models` can't tell: it only shows who agrees with today's model. Built 1 January 2027.
+
+**1. Make the page,** from a computer with the server's SSH key:
+
+```bash
+ssh root@SERVER "k3s kubectl -n analysis exec deploy/<release>-analysis -- sb-analysis marks sheet" > marks.html
+```
+
+- **What is on it:** 500 comments of the last 3 days that the AI has read, 125 from each platform, each under its post, at most 3 of one post. 50 of them come twice, to see how often the person agrees with themself.
+- **Half are drawn by chance** from the 1-in-10 sample, so they stand for all comments. The other half are picked by their wording as ones that models may read differently: laughing (often sarcasm), "but" (often two moods), a question or a prayer for the dead (often neutral), at most three words. No model's answer plays a part, or that model would be measured on its own mistakes. The report keeps the halves apart.
+- **Nothing on the page says what any model answered,** nowhere in its source either.
+- **The same command makes the same page again.** `--run measure-2` draws new comments. The set and what the service had read in them stay in the database; an erased comment leaves the page, and the other cards keep their numbers.
+- **The page holds what people wrote.** Keep it on that computer, out of git and chats, never make it in a Job, and delete it once every line is sent.
+
+**2. Somebody who reads Iraqi Arabic marks it,** about two hours in all. Every tap is saved, so the page can be closed and gone on with. Each part of 100 ends with a line of numbers and letters, nothing of the comments. It can be sent in a chat.
+
+**3. Keep the marks,** one line or several at once, as often as needed (a card marked again gets the new mark):
+
+```bash
+ssh root@SERVER "k3s kubectl -n analysis exec deploy/<release>-analysis -- sb-analysis marks save 'measure-1:500+50 1p 2nai 3o 4u'"
+```
+
+Or as a Job: `archiveReport.report: marks` with `archiveReport.args: ["save", "measure-1:500+50 1p 2nai 3o 4u"]`. The letters: `p` positive, `n` negative, `o` neutral, `u` can't tell; then `a` advertising, `s` spam, `i` insult.
+
+**4. Have the models read the same comments,** before or after the marks (paid, at most `--max-usd` over all runs of `models`; about $2 for these four and today's model twice):
+
+```yaml
+archiveReport.enabled: "true"
+archiveReport.run: "measure-1"
+archiveReport.report: models
+archiveReport.activeDeadlineSeconds: 10800
+archiveReport.args: ["--run", "measure-1", "--models", "google/gemma-4-26B-A4B-it@none,google/gemma-4-31B-it@none,Qwen/Qwen3.8-27B@none,Qwen/Qwen4-35B-A3B@none"]
+```
+
+Every model gets five comments at once, each under its post, and the whole instructions of today.
+
+**5. The report,** counts only, also with only some parts marked: `sb-analysis marks report`, or as a Job with `archiveReport.args: ["report"]`.
+
+- **First line to read:** how often the person gave the same mood the second time. No model can be expected to agree with them more than that.
+- **First table:** how often each reads the mood as the person does, of 100 comments, and the range that lies in 19 times of 20. **`by chance`** is the figure for ordinary comments. `as stored` is what the service had read, `asked again` is today's model with the same request as the others.
+- **`mixed`** is a mood the models may give and the person isn't asked for (they take the stronger side), so it never counts as right. The last column says how often a model used it.
+- **`beside today's model`:** the difference on the same comments with its margin. `can't tell which is better` means that so few comments show none, not that both are equal: look at the margin.
+- **Last table:** `40: 31, +5` means that the person tapped it 40 times, the model found 31 of these and 5 others. For comments the models call advertising spam, so the two count as one.
 
 ## Changing the speech model
 
