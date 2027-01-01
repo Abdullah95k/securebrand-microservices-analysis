@@ -477,6 +477,11 @@ type AnalysisLocation struct {
 	// published; Batch: how many in one transaction.
 	Every time.Duration `koanf:"every"`
 	Batch int           `koanf:"batch"`
+	// Reread reads every account's newest record once more, from the
+	// platform's ClickHouse: Kafka keeps them for a week only. A round
+	// number, 0 for none; each number runs once. The rollup role does it,
+	// with a login that may read the accounts (the chart's clickhouse.secret).
+	Reread int `koanf:"reread"`
 }
 
 // AnalysisAudience configures the comment network (owner D-101, L5a,
@@ -1628,6 +1633,9 @@ func (a *Analysis) Validate() error {
 	if l := a.Location; l.Enabled && (l.Publish != LocationPublishAll && l.Publish != LocationPublishPublic ||
 		l.ConsumerGroup == "" || l.Every <= 0 || l.Batch <= 0) {
 		errs = append(errs, errors.New("analysis.location needs publish all or public, consumer_group, and every and batch > 0 when enabled"))
+	}
+	if l := a.Location; l.Reread < 0 || l.Reread > 0 && !l.Enabled {
+		errs = append(errs, errors.New("analysis.location.reread is a round number (0: none) and needs analysis.location.enabled"))
 	}
 	if au := a.Audience; au.Enabled && (au.KeepDays < 31 || au.Every <= 0 || au.Batch <= 0) {
 		errs = append(errs, errors.New("analysis.audience needs keep_days >= 31, and every and batch > 0 when enabled"))

@@ -34,6 +34,9 @@ type Config struct {
 	Limits Limits
 }
 
+// ErrNoLogin: the environment has no login to ClickHouse.
+var ErrNoLogin = errors.New("no login to ClickHouse: CLICKHOUSE_HOST and CLICKHOUSE_USER are needed, from a Secret such as clickhouse-ro")
+
 // ConfigFromEnv reads CLICKHOUSE_HOST, CLICKHOUSE_PORT (9000),
 // CLICKHOUSE_SECURE (false), CLICKHOUSE_DATABASE (securebrand),
 // CLICKHOUSE_USER and CLICKHOUSE_PASSWORD.
@@ -41,7 +44,7 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 	c := Config{Host: getenv("CLICKHOUSE_HOST"), Port: 9000, Database: getenv("CLICKHOUSE_DATABASE"),
 		User: getenv("CLICKHOUSE_USER"), Password: getenv("CLICKHOUSE_PASSWORD")}
 	if c.Host == "" || c.User == "" {
-		return c, errors.New("CLICKHOUSE_HOST and CLICKHOUSE_USER are needed (the Secret clickhouse-ro)")
+		return c, ErrNoLogin
 	}
 	if v := getenv("CLICKHOUSE_PORT"); v != "" {
 		p, err := strconv.Atoi(v)
