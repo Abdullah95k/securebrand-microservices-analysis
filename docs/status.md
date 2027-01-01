@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 1 January 2027, 13:16 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 1 January 2027, 13:33 (Iraq time).*
 
 ## Where it stands
 
@@ -1685,7 +1685,7 @@
   - **The plan, with sizes, is with the platform:** put the held comments in pieces (deletes nothing), connect the ClickHouse login, count, and only then drop what ClickHouse has. Any deletion waits for the daily copy, run and read back.
   - **A fault in the first step, fixed before anyone turned it on:** the job that puts the held comments in pieces took a lock that belongs to a session. Through PgBouncer that lock could stay behind on another connection, and every later run would have done nothing, without an error. It is a transaction's lock now, like all others, and a test looks for session locks in the whole code. **Turn `analysis.comments.pieces.enabled` on only with this version or a later one.**
 - **1 Jan, 10:00 Iraq time: an empty balance at Claude is a pause now, not a failure.** Built and tested; live with the next release.
-  - **Until then** each refused request took a try: a picture or video read at once was given up after five (about 15 minutes), and its collector deletes the file after the fourth such answer. Urgent texts went to the dead letters. Batches that weren't taken lost nothing.
+  - **Until then** each refused request took a try: a picture or video read at once was given up after five (about 15 minutes), and after the fourth such answer Facebook and Instagram delete the file, while TikTok keeps it until its deadline. Urgent texts went to the dead letters. Batches that weren't taken lost nothing.
   - **Now** nothing is marked as read or failed. One request goes out every 5 minutes, and reading goes on by itself after a top-up. The alert `AnalysisNoCredit` says that somebody has to pay ([runbook](runbooks/analysis.md#no-credit-at-the-provider)). Reaching a spending limit counts as the same.
   - **Until it is live:** a daily budget of $0.01 as soon as the balance is nearly used up has the same effect.
 - **1 Jan, 10:00 Iraq time: files of posts and comments go before every commenter's picture now.** Built and tested; live with the next release, migration 00087.
@@ -1705,5 +1705,10 @@
   - **The page holds account details:** it stays out of git, logs and chats, and is deleted afterwards.
 - **1 Jan, 13:09 Iraq time: the credit pause, the files' order, the lock fix and the new signs for places are merged** (#243, `89459f5`). The owner said at 13:07, to the platform: "yes release the changes and i've topped the claude credit up". Merging now rests on each session's own full tests, since GitHub's checks are off. The platform releases it after the night copy.
   - **Reading goes on again** since about 13:07. The near-zero daily budget was never needed.
-  - **What was given up meanwhile** comes back after the release: files with `sb-analysis media-retry --reason "credit balance"`, texts with `sb-analysis replay-failed`, each counted first.
+  - **What was given up meanwhile** (the platform's count, 13:15): 106 files, of which 9 still had an hour left and were put back, and no texts at all. It is so few because after some refusals in a row the service stopped asking for a while, and a file lost no try then. Files whose deadline passed in those hours come on top; the platform counts them beside the same hours of the day before.
 - **1 Jan, 13:16 Iraq time: texts given up can be chosen by reason and time, and counted first:** `sb-analysis replay-failed --reason "credit balance" --since 24h --count` ([runbook](runbooks/analysis.md#dead-letters)). Without the new flags it does what it did.
+- **1 Jan, 13:28 Iraq time: places of older accounts, the person's check and the choice for texts given up are merged** (#244, `4f74845`). Everything in it is off or a command. The right to read `accounts` in ClickHouse is there since 13:18.
+- **1 Jan, 13:33 Iraq time: more spellings of Iraq's governorates** (D-201). Built and tested, for the next release.
+  - **Why:** the platform counted places the AI names in posts that our lists didn't know. All 18 governorates were tried here in their usual English spellings. Every governorate had some that worked, but common ones were missing: Sulaimaniyah, Qadisiya, Muthana, Thiqar, Salahuddin.
+  - **New:** 34 more names, and "governorate", "province", "city" or "district" after a name counts like "in" before it ("Najaf Governorate"). Salahuddin alone is a common personal name, so it needs one of those words or "Iraq" beside it.
+  - **Order:** this should be live before the check of 200 places and before `analysis.location.reread: 1`, since that reads every account only once.

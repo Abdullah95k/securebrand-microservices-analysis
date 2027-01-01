@@ -23,6 +23,10 @@ var cueWords = normSet(
 // addressWords are cues too. No person has checked them yet (SignCue).
 var addressWords = normSet("فرع", "العنوان", "عنواننا", "موقعنا", "مقرنا", "ناونیشان", "لقی", "branch", "address", "located")
 
+// kindsAfter are cues after a name: "Najaf Governorate", "Kufa city". No
+// person has checked them yet either (SignCue).
+var kindsAfter = normSet("governorate", "province", "city", "district")
+
 // tradeWords beside some cities' names (trade in places.yaml) make the city
 // out of a name that is otherwise a word or a prayer's: "جامعة الكوفة",
 // "مطعم النجف", "Kut News". In Arabic the word comes first, in English and
@@ -149,7 +153,7 @@ func (l *Lists) scan(raw string) []hit {
 			h := hit{t: best, cued: bestForm.attachedBa() || cueBefore(cueWords, toks, i)}
 			switch {
 			case h.cued:
-			case cueBefore(addressWords, toks, i):
+			case cueBefore(addressWords, toks, i), in(kindsAfter, toks, end), len(best.rest) > 0 && in(kindsAfter, toks, end-1):
 				h.cued, h.by = true, SignCue
 			case best.trade && (in(tradeWords, toks, i-1) || in(tradeWords, toks, end)):
 				h.cued, h.by = true, SignTrade

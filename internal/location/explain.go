@@ -48,7 +48,7 @@ var Signs = []struct {
 	{SignDomain, "The ending of the website's address"},
 	{SignHandle, "A place in the handle"},
 	{SignNewName, "A town or quarter added to our list in January"},
-	{SignCue, "A word like \"our address\" or \"branch\" before the place"},
+	{SignCue, "A word like \"our address\" or \"branch\" before the place, or \"governorate\" after it"},
 	{SignTrade, "A word of business beside the place, such as \"restaurant\""},
 	{SignPhoneLocal, "A mobile number written the Iraqi way (07...)"},
 	{SignPhone964, "A mobile number with 964 but without +"},

@@ -11,7 +11,8 @@
 #     references (Karbala, Najaf and Kufa in prayers). They count only
 #     after a cue (من, في, an attached ب, 📍, "from", "in", "governorate", ...)
 #     or in an address. cues_for_governorate: the governorate's own names
-#     need a cue too (they are also personal or historical names).
+#     need a cue too (they are also personal or historical names). "Governorate",
+#     "province", "city" and "district" are cues after a name as well.
 #   trade: cue names for which a word of business beside them is a cue too
 #     ("جامعة الكوفة", "Kut News"). Not for names that are words or families
 #     there as well ("شركة الزبير", "اخبار حديثة").
@@ -50,9 +51,9 @@ governorates:
       - city: Baghdad
         names: [+الكرخ, +karkh, +بغداد الجديدة, +new baghdad, +باب المعظم, +bab al muadham, +الحارثية, +harthiya, +العطيفية, +utaifiya, +الكريعات, +الصليخ, +sulaikh,
           +الوزيرية, +waziriya, +waziriyah, +جسر ديالى, +أبو دشير, +ابو دشير, +حي العامل, +حي الجهاد, +حي أور, +حي اور, +حي البنوك, +حي الشعب, +حي الإعلام, +حي الاعلام,
-          +مدينة الحرية, +عرصات الهندية, +العرصات, +ساحة النسور, +سبع البور, +الطوبجي, +الدولعي, +الشرطة الرابعة, +الشرطة الخامسة, +zayona, +karada, +karadah,
+          +مدينة الحرية, +عرصات الهندية, +العرصات, +ساحة النسور, +سبع البور, +الطوبجي, +الدولعي, +الشرطة الرابعة, +الشرطة الخامسة, +zayona, +karada, +karadah, +amiriyah,
           +azamiyah, +الباب الشرقي, +الرصافة, +rusafa, +البلديات, +المشتل, +العلاوي, +الكمالية, +الفضيلية, +النهروان]
-        cue: [karada, حي البنوك, الوزيرية, الباب الشرقي, الرصافة, rusafa, البلديات, المشتل, العلاوي, الكمالية, الفضيلية, النهروان, حي الشعب, مدينة الحرية, العرصات]
+        cue: [karada, amiriyah, حي البنوك, الوزيرية, الباب الشرقي, الرصافة, rusafa, البلديات, المشتل, العلاوي, الكمالية, الفضيلية, النهروان, حي الشعب, مدينة الحرية, العرصات]
       - city: Salman Pak
         names: [+سلمان باك, +salman pak, +المدائن]
         cue: [المدائن]
@@ -65,7 +66,7 @@ governorates:
     name: Basra
     cities:
       - city: Basra
-        names: [البصرة, بصرة, basra, basrah, بەسرە]
+        names: [البصرة, بصرة, basra, basrah, بەسرە, +albasra, +albasrah]
       - city: Zubair
         names: [الزبير, zubair, zubayr]
         cue: [الزبير, zubair, zubayr]
@@ -99,7 +100,7 @@ governorates:
 
   - code: IQ-NI
     name: Nineveh
-    governorate: [نينوى, ninawa, nineveh, ninewa, neineva]
+    governorate: [نينوى, ninawa, nineveh, ninewa, neineva, +naynawa, +nineva]
     cities:
       - city: Mosul
         names: [الموصل, موصل, mosul, mosel, موسڵ]
@@ -193,7 +194,7 @@ governorates:
     name: Sulaymaniyah
     cities:
       - city: Sulaymaniyah
-        names: [السليمانية, سليمانية, sulaymaniyah, sulaimani, sulaimaniya, sulaymaniya, slemani, slemany, silêmanî, سلێمانی, سليماني]
+        names: [السليمانية, سليمانية, sulaymaniyah, +sulaimaniyah, +sulaimaniyya, +sulaymaniyya, sulaimani, sulaimaniya, sulaymaniya, slemani, slemany, silêmanî, سلێمانی, سليماني]
         cue: [سليماني, sulaimani]
         trade: [sulaimani]
       - city: Halabja
@@ -279,7 +280,7 @@ governorates:
     name: Kirkuk
     cities:
       - city: Kirkuk
-        names: [كركوك, kirkuk, kerkuk, kerkûk, کەرکووک]
+        names: [كركوك, kirkuk, kerkuk, +karkuk, +kirkouk, kerkûk, کەرکووک]
       - city: Hawija
         names: [الحويجة, hawija, hawijah]
       - city: Daquq
@@ -337,7 +338,7 @@ governorates:
 
   - code: IQ-AN
     name: Anbar
-    governorate: [الأنبار, الانبار, anbar]
+    governorate: [الأنبار, الانبار, anbar, +alanbar]
     cities:
       - city: Ramadi
         names: [الرمادي, ramadi]
@@ -385,7 +386,9 @@ governorates:
 
   - code: IQ-SD
     name: Saladin
-    governorate: [صلاح الدين, salah al din, salahaddin, saladin]
+    governorate: [صلاح الدين, salah al din, salahaddin, saladin, +salah ad din, +salah aldin, +salahadin,
+      # Alone it is a common personal name.
+      +salahuddin governorate, +salahuddin province, +salahuddin iraq]
     cues_for_governorate: true
     cities:
       - city: Tikrit
@@ -418,12 +421,12 @@ governorates:
       - city: Tuz Khurmatu
         names: [+tuz khormato, +tuz xurmatu, +دووزخورماتوو, +دوزخورماتوو]
       - city: Awja
-        names: [+العوجة]
-        cue: [العوجة]
+        names: [+العوجة, +awja]
+        cue: [العوجة, awja]
 
   - code: IQ-BB
     name: Babil
-    governorate: [بابل, babil, babylon]
+    governorate: [بابل, babil, babylon, +babel governorate, +babel province, +babel iraq]
     cities:
       - city: Hillah
         names: [الحلة, hilla, hillah]
@@ -452,7 +455,7 @@ governorates:
         names: [+الشوملي, +shomali]
         cue: [الشوملي, shomali]
       - city: Jurf al-Sakhar
-        names: [+جرف الصخر, +جرف النصر, +jurf al sakhar]
+        names: [+جرف الصخر, +جرف النصر, +jurf al sakhar, +jurf al nasr]
       - city: Abi Gharaq
         names: [+أبي غرق, +ابي غرق, +abi gharaq]
 
@@ -460,8 +463,8 @@ governorates:
     name: Karbala
     cities:
       - city: Karbala
-        names: [كربلاء, كربلا, karbala, kerbala]
-        cue: [كربلاء, كربلا, karbala, kerbala]
+        names: [كربلاء, كربلا, karbala, kerbala, +karbalaa]
+        cue: [كربلاء, كربلا, karbala, kerbala, karbalaa]
         trade: [كربلاء, كربلا, karbala, kerbala]
       - city: Ain al-Tamr
         names: [عين التمر, ain al tamr]
@@ -474,8 +477,8 @@ governorates:
     name: Najaf
     cities:
       - city: Najaf
-        names: [النجف, najaf]
-        cue: [النجف, najaf]
+        names: [النجف, najaf, +najef]
+        cue: [النجف, najaf, najef]
         trade: [النجف, najaf]
       - city: Kufa
         names: [الكوفة, kufa]
@@ -491,7 +494,7 @@ governorates:
 
   - code: IQ-QA
     name: Al-Qadisiyah
-    governorate: [القادسية, qadisiyah, qadisiyyah]
+    governorate: [القادسية, qadisiyah, qadisiyyah, +qadisiya, +qadisiyya, +qadissiya]
     cues_for_governorate: true
     cities:
       - city: Diwaniyah
@@ -517,7 +520,7 @@ governorates:
 
   - code: IQ-MU
     name: Muthanna
-    governorate: [المثنى, muthanna]
+    governorate: [المثنى, muthanna, +muthana]
     cues_for_governorate: true
     cities:
       - city: Samawah
@@ -533,7 +536,7 @@ governorates:
 
   - code: IQ-DQ
     name: Dhi Qar
-    governorate: [ذي قار, ذيقار, dhi qar, thi qar]
+    governorate: [ذي قار, ذيقار, dhi qar, thi qar, +thiqar, +dhiqar, +ziqar, +zi qar]
     cities:
       - city: Nasiriyah
         names: [الناصرية, nasiriyah, nasiriya, nasriya]
@@ -566,7 +569,7 @@ governorates:
 
   - code: IQ-MA
     name: Maysan
-    governorate: [ميسان, maysan, misan]
+    governorate: [ميسان, maysan, misan, +missan]
     cues_for_governorate: true
     cities:
       - city: Amarah
@@ -600,7 +603,7 @@ governorates:
 
   - code: IQ-WA
     name: Wasit
-    governorate: [واسط, wasit]
+    governorate: [واسط, wasit, +wassit]
     cities:
       - city: Kut
         names: [الكوت, kut]
