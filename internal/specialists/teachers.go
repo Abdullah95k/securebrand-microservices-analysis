@@ -250,16 +250,8 @@ func (t *Teachers) Report(ctx context.Context, texts []Text) (*Lessons, error) {
 			by[x.ContentID] = x.Result.Topics
 		}
 	}
-	for _, kind := range []string{Posts, Comments} {
-		var of []Text
-		for _, x := range texts {
-			if x.Kind == kind {
-				of = append(of, x)
-			}
-		}
-		if len(of) == 0 {
-			continue
-		}
+	for _, g := range groups(texts) {
+		kind, of := g.kind, g.of(texts)
 		r.Today = append(r.Today, read(kind, "today's model again", of, func(i int) []string { return of[i].Second.Topics }))
 		for i, a := range r.Asked {
 			r.Lessons = append(r.Lessons, lesson(kind, a.Way, of, said[a.Way]))

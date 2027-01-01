@@ -824,7 +824,7 @@ classifyTrial.image.repository: <the platform's registry>/sb-analysis-classify-t
 
 ## A method for each task
 
-Could methods made for one task alone take over what today's model does all at once (the owner's direction of 1 January 2027)? `sb-analysis specialists` measures two of them on the texts of a [trial of models](#other-models-beside-todays), which today's model has read twice: **topics** by comparing vectors and by a reranker, and **names** by our own list. Counts only. Nothing live reads any of it, and only what it cost is kept.
+Could methods made for one task alone take over what today's model does all at once (the owner's direction of 1 January 2027)? `sb-analysis specialists` measures them on the texts of a [trial of models](#other-models-beside-todays), which today's model has read twice: **topics** by comparing vectors, by a reranker and by ready-made classifiers, and **names** by our own list. Counts only. Nothing live reads any of it, and only what it cost is kept.
 
 ```yaml
 archiveReport.enabled: "true"
@@ -861,6 +861,27 @@ archiveReport.args: ["--run", "full"]
 - **`only around it`:** the name stands in the post, the page's name or the comment it answers. **`our list doesn't have`:** lost without a model.
 - **Today's model sees what code finds** before it answers, so it agrees with the list more than a person might.
 - **The mood toward a name** has no method of its own. The last line says how often it is simply the whole text's mood.
+
+**`comments without a name`** are the comments in which neither of today's readings found one. Every part that measures topics counts them by themselves, too: names are the harder task, so small models could take these comments over first. **`the topics of its post`** is what a comment would get if nobody looked at it: its post's live topics, without cost.
+
+**Ready-made topic classifiers** (the master, 1 January 2027). Open models that say how well a topic fits a text and were never shown one of ours. They run in the Job, on our own processors, and no text leaves it for them. The same Job as the [small comment model](#a-small-model-of-our-own) runs them, with another image: build the target `analysis-topics-trial` of `deploy/docker/Dockerfile` (about 4 GB), then
+
+```yaml
+classifyTrial.enabled: "true"
+classifyTrial.run: "topics-1"
+classifyTrial.image.repository: <the platform's registry>/sb-analysis-topics-trial
+classifyTrial.args: ["--run", "full"]
+```
+
+- **What is paid:** only the vectors that choose the candidates, as the live job makes them: about a cent, under `--max-usd`.
+- **`topics to choose from`:** for each text the 40 topics nearest to its stored vector, and for a comment its post's, too. `of N topics that both readings gave, 80% are among them` is the most that any classifier can find.
+- **`gliclass-multilang-mini`** (Knowledgator; Apache 2.0) reads a text once with all its topics. It was set up for 25 labels at once, so each wording also runs `in two halves`.
+- **`multilingual-zeroshot-base`** (Horizon Labs; Apache 2.0) reads a text once for each topic, as a reranker does. Its makers advise English sentences for every language, so one of its three wordings is English.
+- **The rules** are the rerankers'. `over 0.5, at most three` is the models' own middle line.
+- **`multilingual-web-topic-format-base`** (Horizon Labs; Apache 2.0) knows 24 topics of web pages and none of ours. **`areas beside today's`** says how often its topic means the right area of our list: `learnt on the other half` counts on half of the texts what each topic means and tries it on the other half, both ways round. That is counted from today's readings, so it is for this measurement only and isn't kept or shown. `by a list made by hand` needs no reading. Compare both with `always the most frequent area`.
+- **`speed`** is that of `classifyTrial.threads` processor threads. Tried here on ten short made-up texts with 40 topics each, on four threads: GLiClass 0.6 to 1.2 seconds a text, the zero-shot model 1.6 to 2, the one with its own topics 0.04. So the 947 texts take about two and a half hours, longer if many are long; at most 2.6 GB of memory.
+- **The bars, set before the run:** to stay in, 5 points above the reranker (58.2 of 100 posts and 43.8 of 100 comments with a topic in common). Good enough as it is: 57 of 100 comments. The 24 topics: the right area for 60 of 100.
+- **A model that has learnt our topics** can take the place of GLiClass: a folder with its files under `/models`. The server finds out by itself what kind it is (`deploy/topics/server.py`).
 
 **Which open model could teach topics.** A small model of our own needs labels to learn from: a person's, or an open model's whose licence allows it. Today's model may not teach (its terms). `--teachers` has open models name the topics, and nothing else, of the same texts, and then measures only that:
 

@@ -38,11 +38,42 @@ const (
 )
 
 // Kinds of text, measured apart: a comment is short, and often about what its
-// post says.
+// post says. Of the comments, those in which neither of today's readings found
+// a name are also measured by themselves: small models could take them over
+// first, for names are the harder task.
 const (
 	Posts    = "posts"
 	Comments = "comments"
+	Nameless = "comments without a name"
 )
+
+// group is a kind of text, and the places of its texts.
+type group struct {
+	kind string
+	at   []int
+}
+
+// groups are the kinds that the texts have: Posts, Comments, Nameless.
+func groups(texts []Text) []group {
+	all := []group{{kind: Posts}, {kind: Comments}, {kind: Nameless}}
+	for i, x := range texts {
+		for k := range all {
+			if x.Is(all[k].kind) {
+				all[k].at = append(all[k].at, i)
+			}
+		}
+	}
+	return slices.DeleteFunc(all, func(g group) bool { return len(g.at) == 0 })
+}
+
+// of are the group's texts.
+func (g group) of(texts []Text) []Text {
+	out := make([]Text, len(g.at))
+	for i, n := range g.at {
+		out[i] = texts[n]
+	}
+	return out
+}
 
 // Text is one text of the run, with today's two readings of it.
 type Text struct {
@@ -55,6 +86,9 @@ type Text struct {
 	Second      *core.Result
 	// Others are the run's other models' readings, by their way.
 	Others map[string]*core.Result
+	// Post are the topics that the post of a comment was live read with; nil:
+	// it wasn't read.
+	Post []string
 
 	trial  store.TrialText     // its place in the run
 	ask    prompt.TopicsItem   // as its topics alone are asked for (teachers.go)
@@ -64,6 +98,14 @@ type Text struct {
 	page   map[string]bool     // those in the page's own name
 	begin  map[string]bool     // those in the text's first 1,500 letters
 	untagd map[string]bool     // those it also has outside its hashtags
+}
+
+// Is says whether the text is of this kind.
+func (x *Text) Is(kind string) bool {
+	if kind == Nameless {
+		return x.Kind == Comments && len(x.First.Entities) == 0 && len(x.Second.Entities) == 0
+	}
+	return x.Kind == kind
 }
 
 // Trial measures a run's texts.
@@ -137,11 +179,16 @@ func (t *Trial) Texts(ctx context.Context) ([]Text, error) {
 		}
 	}
 	slices.Sort(near)
-	context, err := st.ItemsByID(ctx, slices.Compact(near))
+	near = slices.Compact(near)
+	context, err := st.ItemsByID(ctx, near)
 	if err != nil {
 		return nil, err
 	}
-	reg := t.P.Entities()
+	live, err := st.TopicsNow(ctx, near)
+	if err != nil {
+		return nil, err
+	}
+	reg, tax := t.P.Entities(), t.P.Taxonomy()
 	var out []Text
 	for _, p := range places {
 		it, ok := items[p.ContentID]
@@ -157,6 +204,10 @@ func (t *Trial) Texts(ctx context.Context) ([]Text, error) {
 		page := it.SourceName
 		if it.Kind != core.KindPost {
 			x.Kind = Comments
+			if ids, ok := live[it.ThreadID]; ok && it.ThreadID != it.ContentID {
+				// Also names stand among them ("@"), and topics no longer listed.
+				x.Post = slices.DeleteFunc(append([]string{}, ids...), func(id string) bool { return !tax.Valid(id) })
+			}
 			if par, ok := context[it.ParentID]; ok && it.ParentID != it.ThreadID {
 				x.ask.ParentText = t.P.Outbound(par.Text, par.RemoveSpans, 300)
 				x.With += "\n\nIt answers: " + x.ask.ParentText
@@ -196,7 +247,7 @@ func namedIn(reg *entities.Registry, text string) map[string]bool {
 }
 
 // topic is one of the list, in words.
-type topic struct{ id, name string }
+type topic struct{ id, name, en, ar string }
 
 // topicList are the topics in words, each with the one it belongs to. "other"
 // means that nothing fits: no text is near it.
@@ -212,7 +263,7 @@ func topicList(tax *taxonomy.Taxonomy) []topic {
 			p, _ := tax.Get(id[:i])
 			name += " (" + p.EN + " / " + p.AR + ")"
 		}
-		out = append(out, topic{id, name})
+		out = append(out, topic{id, name, c.EN, c.AR})
 	}
 	return out
 }
@@ -351,23 +402,17 @@ func (t *Trial) Expected(ctx context.Context, texts []Text) (usd, spent float64,
 func (t *Trial) Measure(ctx context.Context, texts []Text) (*Report, error) {
 	tax := t.P.Taxonomy()
 	r := &Report{Topics: len(topicList(tax)), Names: t.P.Entities().Len()}
-	for _, kind := range []string{Posts, Comments} {
-		var of []Text
-		for _, x := range texts {
-			if x.Kind == kind {
-				of = append(of, x)
-			}
+	for _, g := range groups(texts) {
+		of := g.of(texts)
+		r.Today = append(r.Today, asToday(g.kind, of)...)
+		if g.kind != Nameless {
+			r.ByCode = append(r.ByCode, t.names(g.kind, of))
 		}
-		if len(of) == 0 {
-			continue
-		}
-		r.Today = append(r.Today, asToday(kind, of)...)
-		r.ByCode = append(r.ByCode, t.names(kind, of))
 	}
 	if t.Vectors == nil { // the names alone
 		return r, nil
 	}
-	near, err := t.nearest(ctx, texts, r)
+	near, err := t.nearest(ctx, vectorWays, texts, r)
 	if err != nil {
 		return r, err
 	}

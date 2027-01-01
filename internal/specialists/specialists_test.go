@@ -23,7 +23,7 @@ func TestTopicList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []topic{{"services", "Services / خدمات"}, {"services.power", "Power / كهرباء (Services / خدمات)"}}
+	want := []topic{{"services", "Services / خدمات", "Services", "خدمات"}, {"services.power", "Power / كهرباء (Services / خدمات)", "Power", "كهرباء"}}
 	if got := topicList(tax); !slices.Equal(got, want) {
 		t.Errorf("got %v", got)
 	}
