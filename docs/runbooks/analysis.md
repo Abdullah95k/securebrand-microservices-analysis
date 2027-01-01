@@ -656,6 +656,57 @@ sb-analysis models sheet --run full --models "google/gemma-4-26B-A4B-it@none,Qwe
 sb-analysis models score --run full --models "google/gemma-4-26B-A4B-it@none,Qwen/Qwen4-35B-A3B@none" --texts 200 "m1a2b3c 1A 2= 3B 4x"
 ```
 
+### Text in pictures: a small reader of our own
+
+Could small open models on our own processors read the writing in pictures (the master, 1 January 2027)? [PP-OCRv5](https://huggingface.co/PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx) by PaddlePaddle (Apache 2.0) finds the lines with one model and reads them with two, one for Arabic and one for Latin letters and digits: 21 MB together. Off by default, nothing live uses it, it costs nothing and no picture leaves the pod for it.
+
+**1. Build the image** `analysis-ocr-trial` of `deploy/docker/Dockerfile` (the models are in it, each pinned by its SHA-256).
+
+**2. Run it together with the paid models,** in one Job. The [small comment model](#a-small-model-of-our-own)'s Job runs it, with this image in its place. It needs migration 00090.
+
+```yaml
+classifyTrial.enabled: "true"
+classifyTrial.run: "pictures-1"
+classifyTrial.image.repository: <the platform's registry>/sb-analysis-ocr-trial
+classifyTrial.activeDeadlineSeconds: "10800"
+classifyTrial.resources.requests.memory: 2Gi
+classifyTrial.resources.limits.memory: 3Gi
+classifyTrial.args: ["--run", "pictures-1", "--pictures", "300", "--models", "Qwen/Qwen3.5-9B@none,google/gemma-4-26B-A4B-it@none,google/gemma-3-12b-it"]
+```
+
+- **Not later in a run of its own:** a collector deletes a picture's file soon after the paid reading. The same `--run` can be started again, but by then most files are gone.
+- **What it takes:** the reader 0.4 GB of memory and, for 300 pictures, about 10 minutes of one processor in all; the command holds the pictures in memory, well under 1 GB.
+- **The paid models cost** what they cost without it. It gets each picture with its longer side up to 2,400 pixels; the paid models get `analysis.media.image_max_side`.
+- **The run keeps small copies** of its first 80 pictures in the database for the page below: whole pictures without cut-outs, about as large as a square of 800 pixels, 5 to 10 MB in all. They go again in step 5.
+
+**3. The report** (the Job's log, or `sb-analysis models report --run pictures-1`) has two tables more: every reader beside every other, and how much each has of the words that two *other* models both read. That is the nearest thing to the truth without a person. It stands under `writing:pp-ocrv5`, and isn't in the tables on moods and topics, since it gives neither.
+
+**4. A person says what is right,** in one sitting of at most 30 minutes, on a computer or a phone, for somebody who reads Arabic:
+
+```bash
+ssh root@SERVER "k3s kubectl -n analysis exec deploy/<release>-analysis -- sb-analysis models sheet --run pictures-1 --pictures 50" > writing.html
+```
+
+- It shows the pictures with the texts that were read in them, without saying whose they are. Each text gets one of four grades. The same text from two readers is there once.
+- **It stops at 30 minutes' worth,** so with five readers it shows fewer than 50 pictures. `--models "writing:pp-ocrv5,Qwen/Qwen3.5-9B@none"` leaves the other readers out and has room for more pictures; today's model is always there.
+- **It shows people.** Keep it on that computer, out of git and chats and off GitHub, never make it in a Job, and delete it when the marks are sent.
+
+```bash
+ssh root@SERVER "k3s kubectl -n analysis exec deploy/<release>-analysis -- sb-analysis models score --run pictures-1 'W1A2B3 4ab 7c'"
+```
+
+If the page was made with `--models`, this takes the same.
+
+**5. The copies are deleted** by the score, as soon as it is printed. They can go earlier, once the page is open on the computer, since the page holds its own pictures; the marks can be scored afterwards too. In any case within 7 days (D-147):
+
+```bash
+ssh root@SERVER "k3s kubectl -n analysis exec deploy/<release>-analysis -- sb-analysis models clear --run pictures-1"
+```
+
+**The nightly copy of the database** (03:30) takes along what is there at that time. Copies that are still there then stay in that backup for 30 days at Backblaze, like everything else in it, and deleting them here doesn't change that. So make the page on the day of the run and delete the copies before the night.
+
+**Tried on 48 made-up news cards, ads and notices** in 12 open fonts (1 January 2027): of 100 words it found 82, and 87 of 100 that it gave were right; 85 of 100 Arabic words, 72 of 100 numbers, 63 of 100 Latin words. Decorative fonts are its weak side. About 2 seconds of one processor a picture on a busy machine. Real pictures aren't measured yet.
+
 ## A person's marks
 
 How often does each model read a comment's mood as a person does? That decides whether comments can move to a model on a server of our own (the owner's D-172). `sb-analysis models` can't tell: it only shows who agrees with today's model. Built 1 January 2027.

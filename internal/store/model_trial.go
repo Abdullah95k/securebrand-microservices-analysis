@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"time"
 
@@ -279,6 +280,51 @@ func (s *Store) TrialPictures(ctx context.Context, run string) ([]TrialPicture, 
 		p.Job, err = scanMediaJob(r, &p.Request)
 		return p, err
 	})
+}
+
+// SaveTrialCopy keeps a small copy of one of a run's pictures, unless it was
+// erased meanwhile.
+func (s *Store) SaveTrialCopy(ctx context.Context, run, mediaID string, jpeg []byte) error {
+	_, err := s.DB.Exec(ctx, `UPDATE analysis.model_trial_pictures SET copy = $3 WHERE run = $1 AND media_id = $2`, run, mediaID, jpeg)
+	return err
+}
+
+// TrialCopies are the copies kept of some of a run's pictures, by media ID.
+func (s *Store) TrialCopies(ctx context.Context, run string, mediaIDs []string) (map[string][]byte, error) {
+	rows, err := s.DB.Query(ctx, `SELECT media_id, copy FROM analysis.model_trial_pictures
+		WHERE run = $1 AND media_id = ANY($2) AND copy IS NOT NULL`, run, mediaIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]byte{}
+	var id string
+	var b []byte
+	_, err = pgx.ForEachRow(rows, []any{&id, &b}, func() error {
+		out[id] = slices.Clone(b)
+		return nil
+	})
+	return out, err
+}
+
+// TrialCopied are the pictures of a run that a copy is kept of, by media ID.
+func (s *Store) TrialCopied(ctx context.Context, run string) (map[string]bool, error) {
+	rows, err := s.DB.Query(ctx, `SELECT media_id FROM analysis.model_trial_pictures WHERE run = $1 AND copy IS NOT NULL`, run)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	out := map[string]bool{}
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, err
+}
+
+// ClearTrialCopies deletes the copies of a run's pictures. Everything else of
+// the run stays.
+func (s *Store) ClearTrialCopies(ctx context.Context, run string) (int64, error) {
+	tag, err := s.DB.Exec(ctx, `UPDATE analysis.model_trial_pictures SET copy = NULL WHERE run = $1 AND copy IS NOT NULL`, run)
+	return tag.RowsAffected(), err
 }
 
 // TrialPictureReadings lists a run's readings of pictures.

@@ -256,6 +256,12 @@ jobs:
           docker run --rm --entrypoint /opt/classify/env/bin/python sb-analysis-classify-trial:ci -m unittest -v test_server
           docker run --rm --entrypoint sh sb-analysis-classify-trial:ci -c 'sb-analysis marks classify -h 2>&1 | grep -q -- -wait'
           docker rmi sb-analysis-classify-trial:ci
+          # The reader of the writing in pictures: its server's tests, the real
+          # models on a printed line, and its test's image.
+          docker build -f deploy/docker/Dockerfile --target analysis-ocr-trial -t sb-analysis-ocr-trial:ci .
+          docker run --rm --network none --read-only --tmpfs /tmp -e OCR_TEST_MODELS=/models --entrypoint /opt/ocr/venv/bin/python sb-analysis-ocr-trial:ci -m unittest -v test_server
+          docker run --rm --entrypoint sh sb-analysis-ocr-trial:ci -c 'sb-analysis models ask -h 2>&1 | grep -q -- -writing && command -v heif-convert'
+          docker rmi sb-analysis-ocr-trial:ci
       - uses: azure/setup-helm@v4
       # Kept from run to run: a run that has them all asks nobody for them.
       - uses: actions/cache@v4

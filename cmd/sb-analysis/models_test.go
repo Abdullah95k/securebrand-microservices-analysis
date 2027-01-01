@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"net/http"
@@ -28,6 +29,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/taxonomy"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/testenv"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/writing"
 )
 
 // openModels stands in for the server of the open models. "own/good" reads
@@ -442,6 +444,61 @@ func TestModelsPictures(t *testing.T) {
 		+ (SELECT count(*) FROM analysis.outbox) + (SELECT count(*) FROM analysis.media_jobs WHERE tries > 0)`); n != 0 {
 		t.Errorf("the test left %d traces outside its tables", n)
 	}
+	// Our own reader goes on with the same run: it reads the same pictures,
+	// larger, and gives their writing only.
+	sent, broken := 0, 1
+	reader := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			return
+		}
+		if broken > 0 {
+			broken--
+			http.Error(w, "no", 500)
+			return
+		}
+		if c, err := jpeg.DecodeConfig(r.Body); err != nil || c.Width != writingSide {
+			t.Errorf("our reader got a picture of %d: %v", c.Width, err)
+		}
+		if sent++; sent == 8 {
+			w.WriteHeader(http.StatusUnsupportedMediaType)
+			return
+		}
+		_, _ = io.WriteString(w, `{"reader":"stand-in","text":"خصم كبير\n٥٠ off"}`)
+	}))
+	defer reader.Close()
+	var large bytes.Buffer
+	if err := png.Encode(&large, image.NewGray(image.Rect(0, 0, 2500, 1000))); err != nil {
+		t.Fatal(err)
+	}
+	own := c
+	own.writing = &writing.Client{URL: reader.URL}
+	b.Reset()
+	if err := own.ask(ctx, p, pictureFiles{large.Bytes()}, &b); err != nil {
+		t.Fatal(err, b.String())
+	}
+	out = strings.Join(strings.Fields(b.String()), " ")
+	for _, want := range []string{
+		"our own reader: read 7 pictures, 0 it had before, 1 it couldn't open", "[6] writing:stand-in 7 7 0 0 0 0 0 7 7 0",
+		// The other tables are as before: it isn't in them.
+		"words of the writing 32: 100.0%, +0 32: 50.0%, +0", "pictures 8 8 8",
+		// Today's four words, of which ours read two, and two more.
+		"[1] - 32: 100.0%, +0 32: 50.0%, +0 32: 50.0%, +0 28: 50.0%, +14",
+		"[6] 28: 50.0%, +14 28: 50.0%, +14 28: 50.0%, +0 28: 50.0%, +0 -",
+		// Two words both today's and the good one read.
+		"all 16: 100.0% 16: 100.0% 16: 100.0% 16: 100.0% 14: 100.0%", "Arabic words 16: 100.0%", "numbers 0: - 0: -",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, b.String())
+		}
+	}
+	if strings.Contains(b.String(), "خصم") {
+		t.Errorf("a word is in:\n%s", b.String())
+	}
+	// Only the one it couldn't open is read again.
+	if b.Reset(); own.ask(ctx, p, pictureFiles{large.Bytes()}, &b) != nil || sent != 9 || !strings.Contains(b.String(), "read 1 pictures, 7 it had before") {
+		t.Errorf("sent %d pictures in all:\n%s", sent, b.String())
+	}
+	checkWritingSheet(t, st, c.run)
 	// It goes on with the same pictures; a run of texts can't take its name.
 	calls := today.Calls()
 	if err := c.ask(ctx, p, pictureFiles{img.Bytes()}, io.Discard); err != nil || today.Calls() != calls {

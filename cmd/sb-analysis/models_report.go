@@ -247,7 +247,7 @@ func writePictureReport(o *ew, order []trialPass, readings []store.TrialPictureR
 	var cols []int
 	all := map[int]eval.ImageAgreement{}
 	for i, k := range order {
-		if k == (trialPass{pipeline.TrialToday, 1}) {
+		if k == (trialPass{pipeline.TrialToday, 1}) || strings.HasPrefix(k.way, pipeline.TrialWriting) {
 			continue
 		}
 		var pairs []eval.ImagePair
@@ -263,6 +263,9 @@ func writePictureReport(o *ew, order []trialPass, readings []store.TrialPictureR
 	}
 	if len(cols) == 0 {
 		o.printf("\nno picture read by today's model and another one yet\n")
+		if hasWriting(order) {
+			return writeWriting(o, order, by)
+		}
 		return o.err
 	}
 	o.printf("\nthe same as today's model said the first time, in %% of the pictures ± margin.\n%s is today's model again: more than it nobody can reach.\n", mark(cols[0]))
@@ -302,6 +305,9 @@ func writePictureReport(o *ew, order []trialPass, readings []store.TrialPictureR
 		found(f, func(a eval.ImageAgreement) eval.PRF { return a.Rare[f] })
 	}
 	t.end()
+	if hasWriting(order) {
+		return writeWriting(o, order, by)
+	}
 	return o.err
 }
 

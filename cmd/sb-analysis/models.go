@@ -9,6 +9,7 @@ import (
 	"hash/fnv"
 	"html/template"
 	"io"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -23,19 +24,23 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider/openaicompat"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/taxonomy"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/writing"
 )
 
-const modelsUsage = `usage: sb-analysis models ask --run r --models "MODEL[@EFFORT][+single][:TEXTS],..." [--comments 600] [--posts 400 | --pictures 300] [--max-usd 15]
+const modelsUsage = `usage: sb-analysis models ask --run r --models "MODEL[@EFFORT][+single][:TEXTS],..." [--comments 600] [--posts 400 | --pictures 300 [--writing URL]] [--max-usd 15]
        sb-analysis models report --run r
        sb-analysis models sheet --run r --models "MODEL,MODEL" [--texts 200] > models-sheet.html
-       sb-analysis models score --run r --models "MODEL,MODEL" [--texts 200] "CODE 1A 2= 3B 4x"`
+       sb-analysis models score --run r --models "MODEL,MODEL" [--texts 200] "CODE 1A 2= 3B 4x"
+       sb-analysis models sheet --run r --pictures 50 [--models "MODEL,MODEL"] > writing.html
+       sb-analysis models score --run r [--models "MODEL,MODEL"] "CODE 3ab 7c"
+       sb-analysis models clear --run r`
 
 // modelsCmd has other models read what today's model reads too, and
 // shows how they did. ask makes paid calls, up to a limit of its own over
-// all runs. Counts only, except sheet: it prints texts, as the reader's
-// page, and only on standard output.
+// all runs. Counts only, except sheet: it prints texts, or pictures with what
+// was read in them, as the reader's page, and only on standard output.
 func modelsCmd(args []string) error {
-	if len(args) == 0 || !slices.Contains([]string{"ask", "report", "sheet", "score"}, args[0]) {
+	if len(args) == 0 || !slices.Contains([]string{"ask", "report", "sheet", "score", "clear"}, args[0]) {
 		return errors.New(modelsUsage)
 	}
 	fs := flag.NewFlagSet("models "+args[0], flag.ExitOnError)
@@ -54,6 +59,7 @@ func modelsCmd(args []string) error {
 		fs.IntVar(&c.comments, "comments", 600, "comments a new run reads, the same number from each platform")
 		fs.IntVar(&c.posts, "posts", 400, "posts a new run reads, the same number from each platform")
 		fs.IntVar(&c.pictures, "pictures", 0, "pictures a new run reads instead of texts, the same number from each platform")
+		writer := fs.String("writing", "", "our own reader of the writing in pictures (deploy/ocr/server.py), which reads the same pictures, for nothing")
 		fs.IntVar(&c.perPost, "per-post", 20, "at most this many comments of one post")
 		fs.IntVar(&c.days, "days", 3, "texts published, or pictures announced, in the last days")
 		fs.Uint64Var(&c.seed, "seed", 1, "another seed draws other texts")
@@ -64,6 +70,15 @@ func modelsCmd(args []string) error {
 				return err
 			}
 			c.run = *run
+			if *writer != "" {
+				if c.pictures == 0 {
+					return errors.New("--writing goes with --pictures")
+				}
+				c.writing = &writing.Client{URL: *writer, HTTP: &http.Client{Timeout: 2 * time.Minute}}
+				if err := c.writing.Wait(ctx, 3*time.Minute); err != nil {
+					return err
+				}
+			}
 			if err := a.RefreshTaxonomy(ctx); err != nil {
 				return err
 			}
@@ -92,12 +107,63 @@ func modelsCmd(args []string) error {
 		}
 		defer closeDB()
 		return writeModelReport(context.Background(), os.Stdout, st, *run)
+	case "clear":
+		open := openStore(fs, args[1:])
+		if err := needRun(); err != nil {
+			return err
+		}
+		st, closeDB, err := open()
+		if err != nil {
+			return err
+		}
+		defer closeDB()
+		n, err := st.ClearTrialCopies(context.Background(), *run)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%d copies of pictures deleted; what was read in them stays\n", n)
+		return nil
 	}
 	names := fs.String("models", "", "the models beside today's, comma-separated, as the report names them")
 	texts := fs.Int("texts", 200, "texts on the page")
+	pictures := 0
+	if args[0] == "sheet" {
+		fs.IntVar(&pictures, "pictures", 0, "at most so many pictures on the page, with the writing that each model read in them, instead of texts; 30 minutes' worth")
+	}
 	open := openStore(fs, args[1:])
 	if err := needRun(); err != nil {
 		return err
+	}
+	line := strings.Join(fs.Args(), " ")
+	if pictures > 0 || args[0] == "score" && strings.HasPrefix(line, "W") {
+		st, closeDB, err := open()
+		if err != nil {
+			return err
+		}
+		defer closeDB()
+		ctx := context.Background()
+		t, err := writingsOf(ctx, st, *run, *names)
+		if err != nil {
+			return err
+		}
+		if args[0] == "score" {
+			if err := t.score(os.Stdout, line); err != nil {
+				return err
+			}
+			// Nobody needs them any more: the page holds its own.
+			n, err := st.ClearTrialCopies(ctx, *run)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("\n%d copies of pictures deleted from the database\n", n)
+			return nil
+		}
+		n, err := t.page(ctx, os.Stdout, st, *run, pictures)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "%d pictures on the page. It shows people: keep it on this computer, out of chats and git, and delete it once the marks are sent.\n", n)
+		return nil
 	}
 	if *names == "" || *texts < 1 {
 		return errors.New("--models names the models beside today's, and --texts is above 0\n" + modelsUsage)
@@ -113,7 +179,7 @@ func modelsCmd(args []string) error {
 		return err
 	}
 	if args[0] == "score" {
-		return p.score(os.Stdout, strings.Join(fs.Args(), " "))
+		return p.score(os.Stdout, line)
 	}
 	tax, err := st.LoadTaxonomy(ctx)
 	if err != nil {
@@ -134,6 +200,7 @@ type modelsAsk struct {
 	perPost, days         int
 	seed                  uint64
 	maxUSD, temperature   float64
+	writing               *writing.Client // nil: no reader of our own
 }
 
 func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Objects, w io.Writer) error {
@@ -181,8 +248,11 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 	var plan []pipeline.TrialQuestion
 	gone := 0
 	if t.Pictures {
-		plan, gone, err = (&media.Worker{P: p, Objects: files, Cfg: p.Cfg.Media}).TrialPictures(ctx, c.run,
-			media.TrialSample{Each: each(c.pictures), Since: since, Seed: c.seed})
+		sample := media.TrialSample{Each: each(c.pictures), Since: since, Seed: c.seed}
+		if c.writing != nil {
+			sample.Side = writingSide
+		}
+		plan, gone, err = (&media.Worker{P: p, Objects: files, Cfg: p.Cfg.Media}).TrialPictures(ctx, c.run, sample)
 	} else {
 		plan, err = t.Plan(ctx, pipeline.TrialSample{Comments: each(c.comments), Posts: each(c.posts), PerPost: c.perPost, Since: since, Seed: c.seed})
 	}
@@ -204,8 +274,21 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 	if o.err != nil {
 		return o.err
 	}
+	// Our own reader beside them: the files are in memory.
+	var own strings.Builder
+	read := make(chan error, 1)
+	go func() {
+		if c.writing == nil {
+			read <- nil
+			return
+		}
+		read <- readWriting(ctx, p.Store, c.run, c.writing, plan, &own)
+	}()
 	// What was answered is shown, however it ended.
-	asked := t.Ask(ctx, ways, plan)
+	asked := errors.Join(t.Ask(ctx, ways, plan), <-read)
+	if o.printf("%s", own.String()); o.err != nil {
+		return o.err
+	}
 	return errors.Join(asked, writeModelReport(ctx, w, p.Store, c.run))
 }
 
