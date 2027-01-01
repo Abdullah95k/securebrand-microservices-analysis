@@ -226,6 +226,25 @@ func (s *Store) TrialReadings(ctx context.Context, run string) ([]TrialReading, 
 	})
 }
 
+// TopicsNow are the topics of these texts' live readings, by content ID: of
+// those that were read, an empty list for a text without one.
+func (s *Store) TopicsNow(ctx context.Context, ids []string) (map[string][]string, error) {
+	rows, err := s.DB.Query(ctx, `SELECT a.content_id, coalesce(a.topics, '{}') FROM analysis.content_index i
+		JOIN analysis.analyses a ON a.created_at = i.created_at AND a.content_id = i.content_id AND a.is_current
+		WHERE i.content_id = ANY($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]string{}
+	var id string
+	var topics []string
+	_, err = pgx.ForEachRow(rows, []any{&id, &topics}, func() error {
+		out[id] = append([]string{}, topics...)
+		return nil
+	})
+	return out, err
+}
+
 // TrialSpend is what all trials of models have cost so far.
 func (s *Store) TrialSpend(ctx context.Context) (usd float64, err error) {
 	err = s.DB.QueryRow(ctx, `SELECT coalesce(sum(cost_usd), 0) FROM analysis.model_trial_requests`).Scan(&usd)

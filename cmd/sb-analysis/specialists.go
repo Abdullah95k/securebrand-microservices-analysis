@@ -23,6 +23,8 @@ import (
 type specialistsAsk struct {
 	run, provider, rerank string
 	teachers              string // with these, only they are measured
+	ready                 string // with this server, only its models are
+	wait                  time.Duration
 	maxUSD, allUSD        float64
 	pause                 time.Duration // before a request is tried again
 	namesOnly             bool
@@ -38,6 +40,8 @@ func specialistsCmd(args []string) error {
 	fs.StringVar(&c.provider, "provider", "deepinfra", "where the vectors and the rerankers come from (analysis.providers)")
 	fs.StringVar(&c.rerank, "rerank", "Qwen/Qwen3-Reranker-0.6B,Qwen/Qwen3-Reranker-4B", `the rerankers, comma-separated; "" for none`)
 	fs.StringVar(&c.teachers, "teachers", "", "measure only these open models instead, MODEL[@EFFORT],...: each names the topics, and nothing else, of every text (could one teach a small model of our own?)")
+	fs.StringVar(&c.ready, "ready", "", "measure only the ready-made topic classifiers of this server of ours (deploy/topics) instead: its URL")
+	fs.DurationVar(&c.wait, "wait", 10*time.Minute, "how long to wait for that server")
 	fs.BoolVar(&c.namesOnly, "names-only", false, "measure only our list of names, which costs nothing")
 	fs.Float64Var(&c.maxUSD, "max-usd", 1, "the run stops once it has cost this much")
 	fs.Float64Var(&c.allUSD, "all-usd", 15, "what all trials together may cost")
@@ -58,6 +62,9 @@ const whatReranker = "The query is a social media post or comment from Iraq, the
 func (c specialistsAsk) measure(ctx context.Context, p *pipeline.Pipeline, w io.Writer) error {
 	if c.run == "" || c.maxUSD <= 0 && !c.namesOnly {
 		return errors.New("--run names a trial of models, and --max-usd is above 0")
+	}
+	if c.ready != "" && (c.teachers != "" || c.namesOnly) || c.teachers != "" && c.namesOnly {
+		return errors.New("--names-only, --teachers and --ready are each a run of its own")
 	}
 	if c.namesOnly {
 		return c.names(ctx, p, w)
@@ -81,7 +88,7 @@ func (c specialistsAsk) measure(ctx context.Context, p *pipeline.Pipeline, w io.
 		}}
 	models := []string{v.Model}
 	for m := range strings.SplitSeq(c.rerank, ",") {
-		if m = strings.TrimSpace(m); m != "" {
+		if m = strings.TrimSpace(m); m != "" && c.ready == "" {
 			models = append(models, m)
 			t.Rerankers = append(t.Rerankers, &embed.Reranker{BaseURL: pc.BaseURL, APIKey: pc.APIKey, Model: m, Instruct: whatReranker, HTTP: hc})
 		}
@@ -103,10 +110,21 @@ func (c specialistsAsk) measure(ctx context.Context, p *pipeline.Pipeline, w io.
 	if most := min(usd, c.maxUSD); spent+most > c.allUSD {
 		return fmt.Errorf("about $%.2f, and all trials so far cost $%.2f: above --all-usd %.2f", most, spent, c.allUSD)
 	}
+	measure := t.Measure
+	if c.ready != "" {
+		server := &specialists.Ready{URL: c.ready, HTTP: &http.Client{Timeout: 20 * time.Minute}}
+		models, err := server.Wait(ctx, c.wait) // before anything is paid
+		if err != nil {
+			return err
+		}
+		measure = func(ctx context.Context, texts []specialists.Text) (*specialists.Report, error) {
+			return t.ReadyMade(ctx, server, models, texts)
+		}
+	}
 	// Lines are numbered and say all they are about: a log may sort them.
 	o := &numbered{ew: ew{w: w}}
 	o.line("run %s: expected cost at most about $%.2f, and it stops at $%.2f; all trials so far $%.2f of $%.2f", c.run, usd, c.maxUSD, spent, c.allUSD)
-	r, err := t.Measure(ctx, texts)
+	r, err := measure(ctx, texts)
 	if r != nil {
 		writeSpecialists(o, r, texts)
 	}
@@ -145,10 +163,14 @@ func (n *numbered) line(format string, a ...any) {
 func writeSpecialists(o *numbered, r *specialists.Report, texts []specialists.Text) {
 	kinds := map[string]int{}
 	for _, x := range texts {
-		kinds[x.Kind]++
+		for _, k := range []string{specialists.Posts, specialists.Comments, specialists.Nameless} {
+			if x.Is(k) {
+				kinds[k]++
+			}
+		}
 	}
-	o.line("%d texts that today's model read twice (%d posts, %d comments); %d topics without \"other\", %d names on our list", len(texts),
-		kinds[specialists.Posts], kinds[specialists.Comments], r.Topics, r.Names)
+	o.line("%d texts that today's model read twice (%d posts, %d comments; %d comments without a name in both readings); %d topics without \"other\", %d names on our list", len(texts),
+		kinds[specialists.Posts], kinds[specialists.Comments], kinds[specialists.Nameless], r.Topics, r.Names)
 	pc := func(x float64) string { return fmt.Sprintf("%.1f%%", 100*x) }
 	of := func(n, all int) string { return pc(float64(n) / float64(max(all, 1))) }
 	shares := func(xs [len(specialists.Near)]float64) string {
@@ -189,7 +211,21 @@ func writeSpecialists(o *numbered, r *specialists.Report, texts []specialists.Te
 		}
 		o.line("topics beside today's | %s | %s | %d texts%s", x.Kind, x.Way, x.Texts, parts.String())
 	}
+	for _, l := range r.Listed {
+		o.line("topics to choose from | %s | %d texts, %.1f topics each: the nearest and its post's | of %d topics that both readings gave, %s are among them | comments whose post wasn't read: %d",
+			l.Kind, l.Texts, l.Each, l.Topics, of(l.In, l.Topics), l.PostUnknown)
+	}
+	for _, a := range r.Areas {
+		o.line("areas beside today's | %s | %s | %d texts | the right area %s", a.Kind, a.Way, a.Texts, share(a.Area))
+	}
 	for _, s := range r.Scores {
+		// Our own server's speed; the others are asked for many texts at once.
+		if r.Listed != nil && s.Kind != specialists.Nameless {
+			o.line("speed | %s | %s | %d texts, %.1f a second", s.Kind, s.Model, s.Texts, 1/max(s.Took.Seconds(), 1e-6))
+		}
+		if s.Pairs == 0 { // it has answers of its own
+			continue
+		}
 		o.line("scores | %s | %s | %d texts, %d pairs, %.1f s a text | topics both readings gave: %.2f / %.2f / %.2f | topics neither gave: %.2f / %.2f / %.2f (lower tenth / middle / upper tenth)",
 			s.Kind, s.Model, s.Texts, s.Pairs, s.Took.Seconds(), s.Both[0], s.Both[1], s.Both[2], s.None[0], s.None[1], s.None[2])
 	}

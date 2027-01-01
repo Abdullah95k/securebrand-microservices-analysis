@@ -56,7 +56,10 @@ type Report struct {
 	Picked []Read
 	Scores []Scores
 	ByCode []Names
-	// Failed are the rerankers that gave up, and why.
+	// Listed and Areas belong to the ready-made classifiers (ready.go).
+	Listed []Listed
+	Areas  []Read
+	// Failed are the rerankers and classifiers that gave up, and why.
 	Failed []string
 }
 
@@ -152,9 +155,9 @@ func nearestTo(text []float32, topics [][]float32, n int) []int {
 	return order[:min(n, len(order))]
 }
 
-// nearest compares texts and topics in every way, and returns for each text
+// nearest compares texts and topics in these ways, and returns for each text
 // its nearest topics in the way that found most, for its kind.
-func (t *Trial) nearest(ctx context.Context, texts []Text, r *Report) ([][]string, error) {
+func (t *Trial) nearest(ctx context.Context, ways []vectorWay, texts []Text, r *Report) ([][]string, error) {
 	list := topicList(t.P.Taxonomy())
 	names := make([]string, len(list))
 	for i, c := range list {
@@ -191,12 +194,16 @@ func (t *Trial) nearest(ctx context.Context, texts []Text, r *Report) ([][]strin
 		sets[s] = v
 		return v, nil
 	}
+	kinds := groups(texts)
 	near := make([][]string, len(texts))
-	for _, kind := range []string{Posts, Comments} {
-		best := -1
-		var bestNear [][]string
-		for _, w := range vectorWays {
-			if w.with && kind == Posts || !slices.ContainsFunc(texts, func(x Text) bool { return x.Kind == kind }) {
+	for _, g := range kinds {
+		if g.kind == Nameless { // of the comments
+			continue
+		}
+		parts := slices.DeleteFunc(slices.Clone(kinds), func(p group) bool { return p.kind != g.kind && (p.kind != Nameless || g.kind != Comments) })
+		best, most := "", -1.0
+		for _, w := range ways {
+			if w.with && g.kind == Posts {
 				continue
 			}
 			tv, err := get(side{topics: true, looks: w.topicLooks})
@@ -208,49 +215,57 @@ func (t *Trial) nearest(ctx context.Context, texts []Text, r *Report) ([][]strin
 				return nil, err
 			}
 			dims := math.MaxInt
-			if w.stored && kind == Comments {
+			if w.stored && g.kind == Comments {
 				dims = t.StoredDims
 			}
 			units := make([][]float32, len(tv))
 			for i, v := range tv {
 				units[i] = Unit(v, dims)
 			}
-			of, at := make([]Text, 0, len(texts)), make([][]string, 0, len(texts))
+			at := make([][]string, len(texts))
 			n := 0 // the text's place in its set
-			for _, x := range texts {
-				if x.Kind == kind {
-					ids := make([]string, 0, candidates)
-					for _, i := range nearestTo(Unit(xv[n], dims), units, candidates) {
-						ids = append(ids, list[i].id)
+			for i, x := range texts {
+				if x.Kind == g.kind {
+					for _, j := range nearestTo(Unit(xv[n], dims), units, candidates) {
+						at[i] = append(at[i], list[j].id)
 					}
-					of, at = append(of, x), append(at, ids)
 				}
 				if !w.with || x.Kind == Comments {
 					n++
 				}
 			}
-			f := found(kind, w.name, of, at)
-			r.Found = append(r.Found, f)
-			if best < 0 || f.In[len(Near)-1] > r.Found[best].In[len(Near)-1] {
-				best, bestNear = len(r.Found)-1, at
+			for _, p := range parts {
+				f := found(p.kind, w.name, p.of(texts), pickAt(at, p.at))
+				r.Found = append(r.Found, f)
+				if p.kind == g.kind && f.In[len(Near)-1] > most {
+					best, most = w.name, f.In[len(Near)-1]
+					for _, i := range g.at {
+						near[i] = at[i]
+					}
+				}
 			}
 		}
-		if best < 0 {
-			continue
+		for i := range r.Found {
+			f := &r.Found[i]
+			f.Best = f.Best || f.Way == best && slices.ContainsFunc(parts, func(p group) bool { return p.kind == f.Kind })
 		}
-		r.Found[best].Best = true
-		var of []Text
-		for i, x := range texts {
-			if x.Kind == kind {
-				near[i] = bestNear[len(of)]
-				of = append(of, x)
+		for _, p := range parts {
+			of, nearest := p.of(texts), pickAt(near, p.at)
+			for n := 1; n <= 3; n++ {
+				r.Picked = append(r.Picked, read(p.kind, "vectors alone, "+nearestRule(n).name, of, func(i int) []string { return top(nearest[i], n) }))
 			}
-		}
-		for n := 1; n <= 3; n++ {
-			r.Picked = append(r.Picked, read(kind, "vectors alone, "+nearestRule(n).name, of, func(i int) []string { return top(bestNear[i], n) }))
 		}
 	}
 	return near, nil
+}
+
+// pickAt are the lists at these places.
+func pickAt(lists [][]string, at []int) [][]string {
+	out := make([][]string, len(at))
+	for i, n := range at {
+		out[i] = lists[n]
+	}
+	return out
 }
 
 // top are the first n of a list, or all of it.
@@ -353,6 +368,10 @@ func asToday(kind string, of []Text) []Read {
 	for _, w := range names {
 		out = append(out, read(kind, w, ways[w], func(i int) []string { return ways[w][i].Others[w].Topics }))
 	}
+	// What a comment would get if nobody looked at it.
+	if under := slices.DeleteFunc(slices.Clone(of), func(x Text) bool { return x.Post == nil }); len(under) > 0 {
+		out = append(out, read(kind, "the topics of its post", under, func(i int) []string { return under[i].Post }))
+	}
 	return out
 }
 
@@ -406,14 +425,15 @@ func (t *Trial) rerank(ctx context.Context, set int, rr *embed.Reranker, texts [
 		}
 		return nil
 	})
-	for _, kind := range []string{Posts, Comments} {
+	for _, g := range groups(texts) {
 		var of []Text
 		var at []int
-		s := Scores{Kind: kind, Model: rr.Model}
+		s := Scores{Kind: g.kind, Model: rr.Model}
 		var yes, no []float64
 		var times []time.Duration
-		for i, x := range texts {
-			if x.Kind != kind || scores[i] == nil {
+		for _, i := range g.at {
+			x := texts[i]
+			if scores[i] == nil {
 				continue
 			}
 			of, at, times = append(of, x), append(at, i), append(times, took[i])
@@ -436,7 +456,7 @@ func (t *Trial) rerank(ctx context.Context, set int, rr *embed.Reranker, texts [
 		r.Scores = append(r.Scores, s)
 		for _, rl := range rules {
 			for _, from := range Near {
-				x := read(kind, rr.Model+", "+rl.name, of, func(i int) []string {
+				x := read(g.kind, rr.Model+", "+rl.name, of, func(i int) []string {
 					return rl.pick(top(near[at[i]], from), scores[at[i]])
 				})
 				x.From = from

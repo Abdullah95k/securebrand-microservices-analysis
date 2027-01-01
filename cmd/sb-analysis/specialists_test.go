@@ -151,7 +151,7 @@ func TestSpecialists(t *testing.T) {
 	out := b.String()
 	for _, want := range []string{
 		`001  run full: expected cost at most about \$\d\.\d\d, and it stops at \$1\.00; all trials so far \$1\.00 of \$15\.00`,
-		`12 texts that today's model read twice \(6 posts, 6 comments\); \d+ topics without "other", 3 names on our list`,
+		`12 texts that today's model read twice \(6 posts, 6 comments; 0 comments without a name in both readings\); \d+ topics without "other", 3 names on our list`,
 		`topics by vectors \| comments \| text as stored, topic's name \| of 6 topics that both readings gave, among the nearest 5 / 10 / 20 / 40: 0\.0% / 0\.0% / 0\.0% / 0\.0%`,
 		`topics by vectors \| comments \| text with its post, topic's name \(the rerankers get these\) \| of 6 topics that both readings gave, among the nearest 5 / 10 / 20 / 40: 100\.0% / 100\.0% / 100\.0% / 100\.0% \| of 6 texts, all of these: 100\.0%.* \| of 6 texts, every topic that either reading gave: 100\.0%`,
 		`topics by vectors \| posts \| text as stored, topic's name \(the rerankers get these\) \| of 6 topics`,

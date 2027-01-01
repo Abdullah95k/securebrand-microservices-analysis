@@ -325,6 +325,82 @@ WORKDIR /opt/ocr
 USER 65532:65532
 ENTRYPOINT ["/usr/bin/tini", "--", "/opt/ocr/trial.sh"]
 
+# Ready-made topic classifiers (docs/runbooks/analysis.md, "A method for each
+# task"): a test's image, run once as a Job (the chart's classifyTrial, with
+# this image in its place). GLiClass (Knowledgator) with its library, and two
+# models of Horizon Labs made from mmBERT (Johns Hopkins; MIT): all Apache 2.0,
+# weights as safetensors only, and no code but the library's.
+FROM classify-env AS topics-lib
+ADD --checksum=sha256:f29c471fe373985288efa4d69f838957e7b70d729b9628fc5135e1b67e9085e9 \
+    https://files.pythonhosted.org/packages/d5/fb/8aa349f460fdcf081340523dfd90d64d069384a321d61593fe3b8f4b35cb/gliclass-0.1.22-py3-none-any.whl \
+    /build/gliclass.whl
+RUN /opt/classify/env/bin/python -m zipfile -e /build/gliclass.whl /build/lib
+
+FROM debian:13-slim AS analysis-topics-trial
+# The folders first: --chmod below would give them the files' mode.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates tini \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --uid 65532 --create-home --home-dir /home/nonroot nonroot \
+ && mkdir -p /models/gliclass-multilang-mini /models/multilingual-zeroshot-base /models/multilingual-web-topic-format-base
+COPY --from=classify-env /opt/classify/env /opt/classify/env
+COPY --from=topics-lib /build/lib /opt/topics/lib
+ADD --checksum=sha256:b867d6af444d3de86cc1db4b6cc8dfe02aa5cff45c51282604a4680972f76d40 --chmod=0444 \
+    https://huggingface.co/knowledgator/gliclass-multilang-mini/resolve/0bd888b6c3ef9fca5f0a9d407bddfbbc7623486b/added_tokens.json \
+    /models/gliclass-multilang-mini/added_tokens.json
+ADD --checksum=sha256:3277f133289a26eb34f75f3b99c5739321827b6361c83974d2e4eca13b988aae --chmod=0444 \
+    https://huggingface.co/knowledgator/gliclass-multilang-mini/resolve/0bd888b6c3ef9fca5f0a9d407bddfbbc7623486b/config.json \
+    /models/gliclass-multilang-mini/config.json
+ADD --checksum=sha256:440d8f17603d3e6f7d13a4fe7ffa7e9ef2c5a2581cceccb2f643334b92c8aea8 --chmod=0444 \
+    https://huggingface.co/knowledgator/gliclass-multilang-mini/resolve/0bd888b6c3ef9fca5f0a9d407bddfbbc7623486b/model.safetensors \
+    /models/gliclass-multilang-mini/model.safetensors
+ADD --checksum=sha256:b2f1b2f15f29a6b6d9d6ea4eca1675d2c231a71477f151d48f79cc83a625ba21 --chmod=0444 \
+    https://huggingface.co/knowledgator/gliclass-multilang-mini/resolve/0bd888b6c3ef9fca5f0a9d407bddfbbc7623486b/special_tokens_map.json \
+    /models/gliclass-multilang-mini/special_tokens_map.json
+ADD --checksum=sha256:77e1661635eafe733781f83318eececcdf1190bc4c3199b32e5abb9def39daf4 --chmod=0444 \
+    https://huggingface.co/knowledgator/gliclass-multilang-mini/resolve/0bd888b6c3ef9fca5f0a9d407bddfbbc7623486b/tokenizer.json \
+    /models/gliclass-multilang-mini/tokenizer.json
+ADD --checksum=sha256:9e1c2981880005bda229880ee44131d94d50e3dc620347ac3896a87fdaef2698 --chmod=0444 \
+    https://huggingface.co/knowledgator/gliclass-multilang-mini/resolve/0bd888b6c3ef9fca5f0a9d407bddfbbc7623486b/tokenizer_config.json \
+    /models/gliclass-multilang-mini/tokenizer_config.json
+ADD --checksum=sha256:09f183ae5beb2e4834f892b7dcd408351c3da902c9e8cdca12fadb62ab12281b --chmod=0444 \
+    https://huggingface.co/Horizon-Labs/multilingual-zeroshot-base/resolve/1076355db51e8e49e518d08fefc97e006afbaa07/config.json \
+    /models/multilingual-zeroshot-base/config.json
+ADD --checksum=sha256:9c3f0e6138983c703a30a95e006b881225af39463b9f8cd5532e71999b1a1e73 --chmod=0444 \
+    https://huggingface.co/Horizon-Labs/multilingual-zeroshot-base/resolve/1076355db51e8e49e518d08fefc97e006afbaa07/model.safetensors \
+    /models/multilingual-zeroshot-base/model.safetensors
+ADD --checksum=sha256:baec30ea10906f16adb8c18af7a34023002c1746542612b8b41c9f09e1351351 --chmod=0444 \
+    https://huggingface.co/Horizon-Labs/multilingual-zeroshot-base/resolve/1076355db51e8e49e518d08fefc97e006afbaa07/special_tokens_map.json \
+    /models/multilingual-zeroshot-base/special_tokens_map.json
+ADD --checksum=sha256:aebee76d0312011b0d73b08a255d4d11d25c83e9639324870c7b916ea102e13e --chmod=0444 \
+    https://huggingface.co/Horizon-Labs/multilingual-zeroshot-base/resolve/1076355db51e8e49e518d08fefc97e006afbaa07/tokenizer.json \
+    /models/multilingual-zeroshot-base/tokenizer.json
+ADD --checksum=sha256:1d2f82c1341a79748e00efe82e67690f99d00b3c2a894f2b23128fd9d3519da3 --chmod=0444 \
+    https://huggingface.co/Horizon-Labs/multilingual-zeroshot-base/resolve/1076355db51e8e49e518d08fefc97e006afbaa07/tokenizer_config.json \
+    /models/multilingual-zeroshot-base/tokenizer_config.json
+ADD --checksum=sha256:ac9da5d0324a2487506211748cd0b509596ff2c6eaa58e1073bef5cb2361c5af --chmod=0444 \
+    https://huggingface.co/Horizon-Labs/multilingual-web-topic-format-base/resolve/51c7a05bca8cd79742a48c9ea4666402fb17dd80/config.json \
+    /models/multilingual-web-topic-format-base/config.json
+ADD --checksum=sha256:12e56e1ae6a5094a1b759eaf67298cb5fcbfb7be2c95d716e56060aa140146e0 --chmod=0444 \
+    https://huggingface.co/Horizon-Labs/multilingual-web-topic-format-base/resolve/51c7a05bca8cd79742a48c9ea4666402fb17dd80/model.safetensors \
+    /models/multilingual-web-topic-format-base/model.safetensors
+ADD --checksum=sha256:baec30ea10906f16adb8c18af7a34023002c1746542612b8b41c9f09e1351351 --chmod=0444 \
+    https://huggingface.co/Horizon-Labs/multilingual-web-topic-format-base/resolve/51c7a05bca8cd79742a48c9ea4666402fb17dd80/special_tokens_map.json \
+    /models/multilingual-web-topic-format-base/special_tokens_map.json
+ADD --checksum=sha256:f34b44a6dc8a0eef651bfa10e8325057530152606a69d9c3b6ae02efb1558f0a --chmod=0444 \
+    https://huggingface.co/Horizon-Labs/multilingual-web-topic-format-base/resolve/51c7a05bca8cd79742a48c9ea4666402fb17dd80/tokenizer.json \
+    /models/multilingual-web-topic-format-base/tokenizer.json
+ADD --checksum=sha256:1d2f82c1341a79748e00efe82e67690f99d00b3c2a894f2b23128fd9d3519da3 --chmod=0444 \
+    https://huggingface.co/Horizon-Labs/multilingual-web-topic-format-base/resolve/51c7a05bca8cd79742a48c9ea4666402fb17dd80/tokenizer_config.json \
+    /models/multilingual-web-topic-format-base/tokenizer_config.json
+COPY deploy/topics/server.py deploy/topics/test_server.py deploy/topics/trial.sh /opt/topics/
+COPY --from=build /out/sb-analysis /usr/local/bin/sb-analysis
+# Nothing is fetched or reported when it runs.
+ENV PYTHONPATH=/opt/topics/lib PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1
+WORKDIR /opt/topics
+USER 65532:65532
+ENTRYPOINT ["/usr/bin/tini", "--", "/opt/topics/trial.sh"]
+
 FROM gcr.io/distroless/static-debian12:nonroot AS sb-analysis
 COPY --from=build /out/ /usr/local/bin/
 USER nonroot:nonroot
