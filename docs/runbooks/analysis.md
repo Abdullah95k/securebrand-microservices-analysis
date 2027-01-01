@@ -1807,6 +1807,8 @@ Since 21 Dec 2026 (the owner's D-101; contracts v1.12.0; design note `docs/maste
 ssh root@SERVER "k3s kubectl -n analysis exec deploy/<release>-analysis -- sb-analysis places sheet" > places.html
 ```
 
+- **Only some signs:** `places sheet --signs handle,flag,domain --cards 240 --few 80`. To tell 95 right of 100 from 85, a sign needs about 60 cards with a clear answer, and about half of the first check's were "can't tell".
+- The counts beside the page also say how many accounts have a country from their platform that our list doesn't know, and name those that came at least five times: add their spelling to `configs/analysis/countries.yaml`.
 - It goes through all accounts once, at most 200 million rows an hour (`--rows-per-hour`), and waits when they are used up. Don't run it beside `location.reread`: both use the same login.
 - **The page holds account details** (names, bios, phone numbers). Keep it on that computer, out of git and chats and off GitHub, and delete it when the marks are sent.
 - It loads nothing from outside, but a link to each account's page opens the platform in a new tab. On an iPhone, open the file in a browser.

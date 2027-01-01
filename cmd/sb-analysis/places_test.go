@@ -50,8 +50,16 @@ func TestPlacesSheet(t *testing.T) {
 	bad.Url = "javascript:alert(1)"
 	as := accounts{shop, of("ig", "2", "mosul_test_cars", "سيارات الاختبار", "بيع وشراء السيارات"), of("tt", "3", "someone", "شخص", "من اربيل"), bad,
 		of("tt", "5", "nobody", "لا احد", "اهلا وسهلا")}
+	for range 5 {
+		a := of("yt", "6", "channel", "قناة", "اهلا")
+		a.StatedCountry = "Somewhere"
+		as = append(as, a)
+	}
+	odd := of("yt", "7", "channel7", "قناة", "اهلا")
+	odd.StatedCountry = "nobody's own word"
+	as = append(as, odd)
 	var page, log bytes.Buffer
-	if err := placesSheet(context.Background(), as, lists, places.NewSample(lists, 1, 200), 200, 8, 1_000_000, &page, &log); err != nil {
+	if err := placesSheet(context.Background(), as, lists, places.NewSample(lists, 1, 200), 200, 8, nil, 1_000_000, &page, &log); err != nil {
 		t.Fatal(err)
 	}
 	if f := os.Getenv("SB_PLACES_PAGE"); f != "" {
@@ -79,10 +87,26 @@ func TestPlacesSheet(t *testing.T) {
 			t.Errorf("the counts name %q:\n%s", never, log.String())
 		}
 	}
-	if !strings.Contains(log.String(), "5 accounts with a whole record, 4 of them with a place") {
+	if !strings.Contains(log.String(), "11 accounts with a whole record, 4 of them with a place") ||
+		!strings.Contains(log.String(), "6 accounts have a country from their platform; our list doesn't know 6 of them: \"Somewhere\" 5.\n") {
 		t.Error(log.String())
 	}
-	if err := placesSheet(context.Background(), accounts{}, lists, places.NewSample(lists, 1, 200), 200, 8, 1_000_000, &page, &log); err == nil {
+	// Only some signs.
+	page.Reset()
+	only, err := placesSigns("handle, bio,handle")
+	if err != nil || len(only) != 2 {
+		t.Fatal(only, err)
+	}
+	if err := placesSheet(context.Background(), as, lists, places.NewSample(lists, 1, 200), 200, 8, only, 1_000_000, &page, &log); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(page.String(), `data-kind="a"`); n != 3 || strings.Contains(page.String(), "حلويات الاختبار") {
+		t.Errorf("%d cards by two signs", n)
+	}
+	if _, err := placesSigns("handle,other"); err == nil {
+		t.Error("an unknown sign passes")
+	}
+	if err := placesSheet(context.Background(), accounts{}, lists, places.NewSample(lists, 1, 200), 200, 8, nil, 1_000_000, &page, &log); err == nil {
 		t.Error("a page of nobody")
 	}
 }

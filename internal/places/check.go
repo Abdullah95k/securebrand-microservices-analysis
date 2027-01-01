@@ -1,9 +1,11 @@
 package places
 
 import (
+	"cmp"
 	"context"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -39,6 +41,10 @@ type Sample struct {
 	most  int // of a sign on a platform, kept to draw from
 	// Accounts are those with a whole record, Known those with a place.
 	Accounts, Known int
+	// Named are those whose platform names their country, Unread how often each
+	// name of a country came that our list doesn't know.
+	Named  int
+	Unread map[string]int
 	// Found is how many places each sign decided.
 	Found map[location.Sign]int
 	found map[signKey]int
@@ -49,7 +55,7 @@ type Sample struct {
 // same one.
 func NewSample(lists *location.Lists, seed uint64, most int) *Sample {
 	return &Sample{lists: lists, rnd: rand.New(rand.NewPCG(seed, seed)), most: most, // #nosec G404 -- a draw, not a secret
-		Found: map[location.Sign]int{}, found: map[signKey]int{}, kept: map[signKey][]Card{}}
+		Unread: map[string]int{}, Found: map[location.Sign]int{}, found: map[signKey]int{}, kept: map[signKey][]Card{}}
 }
 
 // Add looks at an account. One known by partial records only, a commenter's
@@ -60,6 +66,12 @@ func (s *Sample) Add(m *contentv1.Account) {
 	}
 	s.Accounts++
 	p := adapter.LocationProfile(m)
+	if name := strings.TrimSpace(cmp.Or(p.StatedCountry, p.StatedCountryCode)); name != "" {
+		s.Named++
+		if !s.lists.CountryKnown(p) {
+			s.Unread[name]++
+		}
+	}
 	place, sign := s.lists.Explain(p)
 	if sign == "" {
 		return
@@ -77,23 +89,29 @@ func (s *Sample) Add(m *contentv1.Account) {
 }
 
 // Draw gives up to n cards, in no order: half of them by the signs no person
-// has checked yet, half by the others. Of each sign at least a few where there
+// has checked yet, half by the others; with only, all by those signs. Of each sign at least a few where there
 // are any, so that each can be judged, the rest as often as the signs occur;
 // the platforms take turns. What one half lacks, the other doesn't fill.
-func (s *Sample) Draw(n, few int) []Card {
-	var out []Card
-	for _, unchecked := range []bool{false, true} {
-		half := n / 2
-		if !unchecked {
-			half = n - half
+func (s *Sample) Draw(n, few int, only ...location.Sign) []Card {
+	var old, unchecked []location.Sign
+	for _, x := range location.Signs {
+		if x.Sign.Unchecked() {
+			unchecked = append(unchecked, x.Sign)
+		} else {
+			old = append(old, x.Sign)
 		}
-		out = append(out, s.half(unchecked, half, few)...)
+	}
+	var out []Card
+	if len(only) > 0 {
+		out = s.pick(only, n, few)
+	} else {
+		out = append(s.pick(old, n-n/2, few), s.pick(unchecked, n/2, few)...)
 	}
 	s.rnd.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
 	return out
 }
 
-func (s *Sample) half(unchecked bool, n, few int) []Card {
+func (s *Sample) pick(signs []location.Sign, n, few int) []Card {
 	var out []Card
 	took := map[string]int{} // by platform
 	take := func(k signKey) {
@@ -108,12 +126,6 @@ func (s *Sample) half(unchecked bool, n, few int) []Card {
 		s.rnd.Shuffle(len(ps), func(i, j int) { ps[i], ps[j] = ps[j], ps[i] })
 		slices.SortStableFunc(ps, func(a, b string) int { return took[a] - took[b] })
 		return ps
-	}
-	var signs []location.Sign
-	for _, x := range location.Signs {
-		if x.Sign.Unchecked() == unchecked {
-			signs = append(signs, x.Sign)
-		}
 	}
 	for range few {
 		for _, sign := range signs {

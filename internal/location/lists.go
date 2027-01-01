@@ -44,6 +44,8 @@ type target struct {
 	trade bool
 	// added: no person has checked the alias yet (a + before it).
 	added bool
+	// abroad: a large city abroad, which stands for its country.
+	abroad bool
 	// article: the alias starts with ال, so the text must carry it (alone
 	// or inside an attached clitic such as بال or لل): "هند" (a name) is
 	// not "الهند" (India).
@@ -60,9 +62,12 @@ type Lists struct {
 	// fullNames maps a whole normalised country name to its code, for the
 	// platform's stated_country field.
 	fullNames      map[string]string
+	cities         map[string]*target // large cities abroad, by their whole names
+	onlyCued       map[string]bool    // countries' and their cities' names that need a cue
 	genericDomains map[string]bool
 	linkServices   map[string]bool
 	governorates   map[string]string // English names by code
+	capitals       map[string]string // each governorate's first city
 }
 
 type placesFile struct {
@@ -84,6 +89,7 @@ type countriesFile struct {
 	Countries map[string]struct {
 		Names       []string `yaml:"names"`
 		Nationality []string `yaml:"nationality"`
+		Cities      []string `yaml:"cities"`
 	} `yaml:"countries"`
 	Cue            []string `yaml:"cue"`
 	Never          []string `yaml:"never"`
@@ -132,9 +138,12 @@ func Load(placesYAML, countriesYAML []byte) (*Lists, error) {
 		index:          map[string][]*target{},
 		countries:      map[string]bool{},
 		fullNames:      map[string]string{},
+		cities:         map[string]*target{},
+		onlyCued:       set(cf.Cue, textnorm.Normalize),
 		genericDomains: set(cf.GenericDomains, strings.ToLower),
 		linkServices:   set(cf.LinkServices, strings.ToLower),
 		governorates:   map[string]string{},
+		capitals:       map[string]string{},
 	}
 	notCountries := set(cf.NotCountries, strings.ToUpper)
 	for a := 'A'; a <= 'Z'; a++ {
@@ -147,7 +156,7 @@ func Load(placesYAML, countriesYAML []byte) (*Lists, error) {
 			l.countries[code] = true
 		}
 	}
-	cues := set(cf.Cue, textnorm.Normalize)
+	cues := l.onlyCued
 	never := set(cf.Never, textnorm.Normalize)
 
 	b := builder{l: l, seen: map[string]*target{}}
@@ -163,6 +172,9 @@ func Load(placesYAML, countriesYAML []byte) (*Lists, error) {
 		for _, c := range g.Cities {
 			if c.City == "" {
 				return nil, fmt.Errorf("location: places: %s: a city without its name", g.Code)
+			}
+			if l.capitals[g.Code] == "" {
+				l.capitals[g.Code] = c.City
 			}
 			cue := set(c.Cue, textnorm.Normalize)
 			names := set(c.Names, textnorm.Normalize)
@@ -206,6 +218,12 @@ func Load(placesYAML, countriesYAML []byte) (*Lists, error) {
 			b.add(n, target{country: code, role: roleCountry, cue: cues[nn]})
 		}
 		if extra, ok := cf.Countries[code]; ok {
+			for _, n := range extra.Cities {
+				n, added := strings.CutPrefix(n, "+")
+				t := target{country: code, role: roleCountry, cue: true, abroad: true, added: added}
+				b.add(n, t)
+				l.cities[textnorm.Normalize(n)] = &t
+			}
 			for _, n := range extra.Nationality {
 				nn := textnorm.Normalize(n)
 				if nn == "" || never[nn] {
@@ -266,6 +284,17 @@ func (b *builder) add(alias string, t target) {
 	nt := t
 	b.seen[norm] = &nt
 	b.l.index[first] = append(b.l.index[first], &nt)
+}
+
+// CountryKnown: the platform's own country field says a country, by its code
+// or by its whole name in English or Arabic.
+func (l *Lists) CountryKnown(p Profile) bool { return l.statedCountry(p) != "" }
+
+func (l *Lists) statedCountry(p Profile) string {
+	if c := strings.ToUpper(strings.TrimSpace(p.StatedCountryCode)); l.countries[c] {
+		return c
+	}
+	return l.fullNames[textnorm.Normalize(p.StatedCountry)]
 }
 
 // IsCountry reports whether code is an ISO 3166-1 alpha-2 country code.

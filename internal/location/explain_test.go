@@ -29,7 +29,7 @@ func TestExplain(t *testing.T) {
 		{Profile{Links: []Link{{Domain: "shop.iq"}}}, "IQ", SignDomain},
 
 		{Profile{Handle: "basra.news"}, "IQ/IQ-BA/Basra", SignHandle},
-		{Profile{Handle: "iraqnews"}, "IQ", SignHandle},
+		{Profile{Handle: "iraq.news"}, "IQ", SignHandle},
 		{Profile{Bio: "نخدمكم في الحارثية"}, "IQ/IQ-BG/Baghdad", SignNewName},
 		{Profile{Addresses: []string{"الحارثية"}}, "IQ/IQ-BG/Baghdad", SignNewName},
 		{Profile{Bio: "فرع الكوت"}, "IQ/IQ-WA/Kut", SignCue},
@@ -85,7 +85,7 @@ func TestUncheckedNames(t *testing.T) {
 		}
 	}
 	// Spellings that come to the same after Normalize are one.
-	if n < 300 || n > 420 {
+	if n < 560 || n > 680 {
 		t.Errorf("%d unchecked names", n)
 	}
 	if l.index[textnorm.Normalize("karada")][0].added != true || l.Governorate("IQ-BA") != "Basra" {
