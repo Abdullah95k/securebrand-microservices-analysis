@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 1 January 2027, 18:50 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 1 January 2027, 19:10 (Iraq time).*
 
 ## Where it stands
 
@@ -1771,3 +1771,13 @@
   - **Insults, new:** it finds 73 of 100, and 64 of 100 that it calls an insult are one (800 public comments left out, 135 of them insults).
   - **It takes** a little over an hour on four processors and up to 5.5 GB of memory, no graphics card.
   - **Not built:** other questions. For sarcasm there is public data but no mark on our page to check it with; for feelings the platform tries one itself; for spam and advertising nothing usable is public.
+- **1 Jan, 18:44 Iraq time: the owner said yes to both comparisons** (the trial of a method for each task, and covers read with their video), and the platform releases `fe89ea7` with videos in batches (`media.batch.videos`).
+- **1 Jan, 18:56 Iraq time: the first trial of a method for each task is through** (by the platform: 445 posts and 502 comments, $0.37; all trials $3.76 of $15). Nothing live changed.
+  - **Topics, untrained methods don't pass.** At least one topic in common with today's model: a reranker 58 % of the posts and 44 % of the comments, vectors alone 55 and 27 %, today's model asked again 85 and 71 %. Of the topics that today's model gives twice, the 40 nearest by vectors hold 87 to 88 %.
+  - **Names:** in posts our list finds 97 % of today's names, in comments 72 %, and 12 % more stand in the post. But it also finds 1,865 in the posts that neither of today's readings gave. Something has to decide which are meant.
+  - **The mood toward a name** is the text's mood in 71 to 73 % only, so it needs a method of its own.
+  - **Next, if the owner wants it:** a small classifier for topics on the vectors we keep, taught by an open model. We answered what it costs and how we would do it (19:08). Nothing of that is built.
+- **1 Jan, 19:00 Iraq time: the small model of our own is merged** (#254, `f473522`), off. It waits for the person's marks.
+- **1 Jan, 19:10 Iraq time: two small additions** (built and tested, off).
+  - **One more reader for the marks page** (`classifyTrial.vectors`): a plain classifier on our vectors, which are made for every comment anyway. It learns in seconds from the same public comments and costs about a cent.
+  - **What the names are that today's model leaves out** (`specialists --names-only`): by type, length of the spelling, only in hashtags, the page's own name. Counts only, free.

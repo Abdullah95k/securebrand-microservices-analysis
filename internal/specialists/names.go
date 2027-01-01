@@ -2,9 +2,15 @@ package specialists
 
 import (
 	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/embed"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
 )
 
@@ -24,6 +30,10 @@ type Names struct {
 	// of the readings gave, and those that neither did.
 	ClearAll, ClearOne, ClearNone    int
 	UnsureAll, UnsureOne, UnsureNone int
+	// Left is what the clear finds are that neither gave, beside all of them.
+	Left []Left
+	// Different names are among these, and the ten most frequent make up Ten.
+	Different, Ten int
 	// OffList are the names both gave that aren't on the list: lost without a
 	// model.
 	OffList int
@@ -34,6 +44,84 @@ type Names struct {
 	// The same names of the list as today's first reading, in a text: today's
 	// second, the list's clear ones, and all it finds.
 	Again, ListClear, ListAll pipeline.Agreement
+}
+
+// Left counts the list's clear finds of one sort: those that neither reading
+// gave, of all.
+type Left struct {
+	What      string
+	None, All int
+}
+
+// sorts are what a clear find can be, besides its type.
+var sorts = []string{"one word of up to 3 letters", "one word of 4 or 5", "one word of 6 or more", "several words",
+	"only in hashtags", "also in the page's own name", fmt.Sprintf("only after the first %d letters", TextMost), "found in over 5% of the texts"}
+
+// sortsOf says which of them one is.
+func (x Text) sortsOf(id string, often bool) []string {
+	longest, words := 0, false
+	for _, s := range x.spelt[id] {
+		words = words || strings.Contains(s, " ")
+		longest = max(longest, utf8.RuneCountInString(s))
+	}
+	out := []string{sorts[0]}
+	switch {
+	case words:
+		out[0] = sorts[3]
+	case longest > 5:
+		out[0] = sorts[2]
+	case longest > 3:
+		out[0] = sorts[1]
+	}
+	for i, is := range []bool{!x.untagd[id], x.page[id], !x.begin[id], often} {
+		if is {
+			out = append(out, sorts[4+i])
+		}
+	}
+	return out
+}
+
+// left counts the clear finds by what they are.
+func (n *Names) left(reg *entities.Registry, of []Text, given []map[string]bool) {
+	in, none, count := map[string]int{}, map[string]int{}, map[string]*Left{}
+	for _, x := range of {
+		for id := range x.spelt {
+			in[id]++
+		}
+	}
+	for i, x := range of {
+		for _, m := range x.own {
+			if m.Ambiguous {
+				continue
+			}
+			what := x.sortsOf(m.EntityID, 20*in[m.EntityID] > len(of))
+			if e, ok := reg.Get(m.EntityID); ok {
+				what = append(what, e.Type)
+			}
+			for _, w := range what {
+				if count[w] == nil {
+					count[w] = &Left{What: w}
+				}
+				count[w].All++
+				if !given[i][m.EntityID] {
+					count[w].None++
+				}
+			}
+			if !given[i][m.EntityID] {
+				none[m.EntityID]++
+			}
+		}
+	}
+	for _, w := range slices.Concat(entities.Types, sorts) {
+		if c := count[w]; c != nil {
+			n.Left = append(n.Left, *c)
+		}
+	}
+	most := slices.Sorted(maps.Values(none))
+	n.Different = len(most)
+	for _, c := range most[max(0, len(most)-10):] {
+		n.Ten += c
+	}
 }
 
 // names counts what the list finds in the texts of a kind.
@@ -67,9 +155,16 @@ func (t *Trial) names(kind string, of []Text) Names {
 		return out
 	}
 	var again, clear, all []pipeline.TrialPair
-	for _, x := range of {
+	given := make([]map[string]bool, len(of)) // by either reading
+	for i, x := range of {
 		first, now1 := known(x.First)
 		second, now2 := known(x.Second)
+		given[i] = map[string]bool{}
+		for _, r := range []map[string]string{first, second} {
+			for id := range r {
+				given[i][id] = true
+			}
+		}
 		own := map[string]bool{} // found in the text: whether by a clear name
 		sure, every := &core.Result{}, &core.Result{}
 		for _, m := range x.own {
@@ -125,6 +220,7 @@ func (t *Trial) names(kind string, of []Text) Names {
 		clear = append(clear, pipeline.TrialPair{Request: x.Request, Today: now1, Other: sure})
 		all = append(all, pipeline.TrialPair{Request: x.Request, Today: now1, Other: every})
 	}
+	n.left(reg, of, given)
 	n.Again, n.ListClear, n.ListAll = sameNames(again), sameNames(clear), sameNames(all)
 	return n
 }

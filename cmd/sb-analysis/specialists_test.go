@@ -164,6 +164,9 @@ func TestSpecialists(t *testing.T) {
 		`names \| posts \| 6 texts \| of 6 names on our list that both readings gave, code finds in the text 100\.0% by a clear name and 0\.0% by an ambiguous one; only around it 0\.0%; nowhere 0\.0%`,
 		`names \| comments \| 6 texts \| of 12 names on our list that both readings gave, code finds in the text 50\.0% by a clear name and 0\.0% by an ambiguous one; only around it 50\.0%; nowhere 0\.0%`,
 		`names \| comments \| code finds 6 by a clear name: 0 of them one reading gave, 0 neither \| 6 by an ambiguous one: 0 one reading, 6 neither`,
+		`names \| comments \| clear finds that neither reading gave \| brand: 0 of 6`,
+		`names \| comments \| clear finds that neither reading gave \| one word of 6 or more: 0 of 6`,
+		`names \| posts \| clear finds that neither reading gave \| 0 different names, the ten most frequent are 0 of the 0`,
 		`names \| comments \| names that both readings gave and our list doesn't have: 6`,
 		`names \| comments \| all the same as today's first reading: today's again 100\.0 ± 0\.0 \| code, clear names 0\.0 ± 0\.0 \| code, all it finds 0\.0`,
 		`names \| comments \| mood toward the names both gave: the same as the whole text's 50\.0%, the same in both readings 50\.0%`,
@@ -200,6 +203,20 @@ func TestSpecialists(t *testing.T) {
 	}
 	if rs, err := st.TrialReadings(ctx, "specialists:full"); err != nil || len(rs) != 0 {
 		t.Errorf("%d readings kept, %v", len(rs), err)
+	}
+
+	// The names alone: the same lines, nobody is asked and nothing is paid.
+	alone, before := specialistsAsk{run: "full", namesOnly: true}, srvOf.asks["/v1/openai/embeddings"]
+	b.Reset()
+	if err := alone.measure(ctx, p, &b); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.String(); !strings.Contains(got, "001  run full: only the names, at no cost") || !strings.Contains(got, "| code finds 6 by a clear name: 0") ||
+		strings.Contains(got, "by vectors") || srvOf.asks["/v1/openai/embeddings"] != before {
+		t.Errorf("the names alone:\n%s", got)
+	}
+	if again, err := st.TrialSpend(ctx); err != nil || again != spent {
+		t.Errorf("it cost $%f, %v", again-spent, err)
 	}
 
 	// The run ends at its own limit, and says what was measured until then:

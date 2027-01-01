@@ -11,6 +11,9 @@ disk.
 
   POST /v1/classify   {"texts": ["...", "..."]}
   GET  /healthz       200 once it can answer
+  GET  /v1/sets       the public comments it learns from and those it leaves
+                      out, so that another way of reading can be measured on
+                      the same ones ("sb-analysis marks vectors")
 
 The answer is the one internal/eval's Classifier reads: one item per text, in
 order, {"sentiment": {"label": "negative", "score": 0.93}, "toxicity": ...}.
@@ -302,6 +305,8 @@ def make_handler(state):
         def do_GET(self):
             if self.path == "/healthz":
                 return self.answer(200 if state["ready"] else 503, {"ready": state["ready"]})
+            if self.path == "/v1/sets":
+                return self.answer(200 if state["sets"] else 503, state["sets"] or {"error": "not yet"})
             return self.answer(404, {"error": "not found"})
 
         def do_POST(self):
@@ -332,12 +337,11 @@ def make_handler(state):
     return Handler
 
 
-def taught(head, task, folder, keep, threads):
+def taught(head, task, tests, rest, folder, keep, threads):
     """A task's model: learns, is measured, then learns from everything."""
     names = task.names()
     model = Model(folder, names, threads)
     data = marked(os.path.join(folder, task.file), task)
-    tests, rest = split(data, task)
     counts = np.bincount([m for _, m in data], minlength=len(names)).tolist()
     say(f"{head}: {len(data)} marked comments ({', '.join(f'{k} {n}' for k, n in zip(names, counts))}); short numbers: {model.short}")
     say(f"{head}: first from {len(rest)}, none close to the {len(tests)} left out")
@@ -359,15 +363,18 @@ def taught(head, task, folder, keep, threads):
 
 def prepare(state):
     heads = os.environ.get("CLASSIFY_HEADS", ",".join(TASKS)).split(",")
-    for head in heads:
-        state["models"][head] = taught(head, TASKS[head], os.environ.get("CLASSIFY_MODELS", "/models"),
+    folder = os.environ.get("CLASSIFY_MODELS", "/models")
+    parts = {head: split(marked(os.path.join(folder, TASKS[head].file), TASKS[head]), TASKS[head]) for head in heads}
+    state["sets"] = {head: {"labels": TASKS[head].names(), "test": tests, "learn": rest} for head, (tests, rest) in parts.items()}
+    for head, (tests, rest) in parts.items():
+        state["models"][head] = taught(head, TASKS[head], tests, rest, folder,
                                        os.environ.get("CLASSIFY_DIR", "/tmp/classify"), int(os.environ.get("CLASSIFY_THREADS", "4")))
     state["ready"] = True
     say("ready: " + ", ".join(heads))
 
 
 def main():
-    state = {"ready": False, "models": {}, "lock": threading.Lock()}
+    state = {"ready": False, "sets": None, "models": {}, "lock": threading.Lock()}
     host, port = os.environ.get("CLASSIFY_HOST", "0.0.0.0"), int(os.environ.get("CLASSIFY_PORT", "8080"))
     srv = ThreadingHTTPServer((host, port), make_handler(state))
     threading.Thread(target=srv.serve_forever, daemon=True).start()

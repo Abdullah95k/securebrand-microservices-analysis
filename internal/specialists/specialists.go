@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -24,12 +26,13 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/taxonomy"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
 )
 
 // Letters of a text that are compared: a vector stands for so many at most
 // (internal/vectors), and a comment's post helps with its beginning.
 const (
-	textMost = 1500
+	TextMost = 1500
 	postMost = 600
 )
 
@@ -52,8 +55,12 @@ type Text struct {
 	// Others are the run's other models' readings, by their way.
 	Others map[string]*core.Result
 
-	own    []entities.Match // names found by code in the text itself
-	around map[string]bool  // and only in what stands around it
+	own    []entities.Match    // names found by code in the text itself
+	around map[string]bool     // and only in what stands around it
+	spelt  map[string][]string // the clear ones, as the text writes them
+	page   map[string]bool     // those in the page's own name
+	begin  map[string]bool     // those in the text's first 1,500 letters
+	untagd map[string]bool     // those it also has outside its hashtags
 }
 
 // Trial measures a run's texts.
@@ -61,7 +68,8 @@ type Trial struct {
 	P   *pipeline.Pipeline
 	Run string
 	// Vectors are the numbers for texts, as the live job asks for them. With
-	// instruct, the texts are searches and that is what they look for.
+	// instruct, the texts are searches and that is what they look for. nil:
+	// only what costs nothing is measured.
 	Vectors func(ctx context.Context, instruct string, texts []string) (vecs [][]float32, tokens int, err error)
 	Model   string // of Vectors
 	// StoredDims is how much of a comment's vector ClickHouse keeps.
@@ -139,7 +147,8 @@ func (t *Trial) Texts(ctx context.Context) ([]Text, error) {
 			continue
 		}
 		x := Text{Kind: Posts, Request: p.Request, First: first, Second: second, Others: others[p.ContentID],
-			Alone: t.P.Outbound(it.Text, it.RemoveSpans, textMost), own: reg.Find(it.Text), around: map[string]bool{}}
+			Alone: t.P.Outbound(it.Text, it.RemoveSpans, TextMost), own: reg.Find(it.Text), around: map[string]bool{},
+			spelt: reg.Spellings(it.Text), begin: namedIn(reg, textnorm.Truncate(it.Text, TextMost)), untagd: namedIn(reg, hashtag.ReplaceAllString(it.Text, " "))}
 		x.With = x.Alone
 		page := it.SourceName
 		if it.Kind != core.KindPost {
@@ -155,6 +164,7 @@ func (t *Trial) Texts(ctx context.Context) ([]Text, error) {
 			}
 		}
 		x.near(reg, page)
+		x.page = namedIn(reg, page)
 		for _, m := range x.own {
 			delete(x.around, m.EntityID)
 		}
@@ -166,10 +176,16 @@ func (t *Trial) Texts(ctx context.Context) ([]Text, error) {
 	return out, nil
 }
 
-func (x *Text) near(reg *entities.Registry, text string) {
+func (x *Text) near(reg *entities.Registry, text string) { maps.Copy(x.around, namedIn(reg, text)) }
+
+var hashtag = regexp.MustCompile(`#\S+`)
+
+func namedIn(reg *entities.Registry, text string) map[string]bool {
+	out := map[string]bool{}
 	for _, m := range reg.Find(text) {
-		x.around[m.EntityID] = true
+		out[m.EntityID] = true
 	}
+	return out
 }
 
 // topic is one of the list, in words.
@@ -341,6 +357,9 @@ func (t *Trial) Measure(ctx context.Context, texts []Text) (*Report, error) {
 		r.Today = append(r.Today, asToday(kind, of)...)
 		r.ByCode = append(r.ByCode, t.names(kind, of))
 	}
+	if t.Vectors == nil { // the names alone
+		return r, nil
+	}
 	near, err := t.nearest(ctx, texts, r)
 	if err != nil {
 		return r, err
@@ -355,4 +374,10 @@ func (t *Trial) Measure(ctx context.Context, texts []Text) (*Report, error) {
 		}
 	}
 	return r, nil
+}
+
+// Stored asks for the vectors of texts as the live job does; set numbers the
+// call, so that its costs are kept apart from the run's others.
+func (t *Trial) Stored(ctx context.Context, set int, texts []string) ([][]float32, error) {
+	return t.vectors(ctx, set, "", texts)
 }
