@@ -330,19 +330,23 @@ func (p *Provider) SubmitBatch(_ context.Context, reqs []provider.Request) (stri
 			return "", err
 		}
 	}
+	return p.take(reqs), nil
+}
+
+func (p *Provider) take(reqs []provider.Request) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.seq++
 	id := fmt.Sprintf("fakebatch_%d", p.seq)
 	p.batches[id] = append([]provider.Request(nil), reqs...)
-	return id, nil
+	return id
 }
 
 // NewBatchFile starts a batch in a file; it is done as soon as it is sent.
 func (p *Provider) NewBatchFile(dir string) (*provider.BatchFile, error) {
 	return provider.NewBatchFile(dir, "[", "]",
 		func(req provider.Request) ([]byte, error) { return json.Marshal(req) },
-		func(ctx context.Context, body io.Reader, size int64, requests int) (string, error) {
+		func(_ context.Context, body io.Reader, size int64, requests int) (string, error) {
 			if p.Submitting != nil {
 				if err := p.Submitting(size, requests); err != nil {
 					return "", err
@@ -352,7 +356,7 @@ func (p *Provider) NewBatchFile(dir string) (*provider.BatchFile, error) {
 			if err := json.NewDecoder(body).Decode(&reqs); err != nil {
 				return "", fmt.Errorf("fake: batch file: %w", err)
 			}
-			return p.SubmitBatch(ctx, reqs)
+			return p.take(reqs), nil
 		})
 }
 
