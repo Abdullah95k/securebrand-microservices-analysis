@@ -401,6 +401,7 @@ dialectTrain:
 # server-load measures how much a model server of our own reads (the runbook's
 # "Comments on a server of our own"): made-up comments only, no money, our
 # Postgres alone for the topic list; args: ["--model", "<its name>", "--need", "<comments a day>"].
+# With "--pictures" it sends our own stored pictures instead, to that server alone.
 # specialists measures on the texts of a trial of models what topics by vectors
 # and by a reranker, and names by our own list, find (the runbook's "A method
 # for each task"). Paid calls, at most --max-usd, which count in what all trials

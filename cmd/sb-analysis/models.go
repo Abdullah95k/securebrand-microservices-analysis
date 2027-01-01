@@ -20,7 +20,6 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/eval"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/media"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
-	"github.com/abdullah95k/securebrand-microservices-analysis/internal/platform/s3x"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider/openaicompat"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/taxonomy"
@@ -55,7 +54,7 @@ func modelsCmd(args []string) error {
 	case "ask":
 		var c modelsAsk
 		fs.StringVar(&c.models, "models", "", `the other models, comma-separated: MODEL[@EFFORT][+single][:TEXTS]; the effort goes along as reasoning_effort, "nothink" says it in the chat template; +single asks for each label on its own; TEXTS: only so many`)
-		fs.StringVar(&c.provider, "provider", "deepinfra", "where the other models are (analysis.providers, an openai_compat one)")
+		fs.StringVar(&c.provider, "provider", "deepinfra", "where the other models are (analysis.providers, an openai_compat one); on a server of our own (server: vllm) they cost nothing")
 		fs.IntVar(&c.comments, "comments", 600, "comments a new run reads, the same number from each platform")
 		fs.IntVar(&c.posts, "posts", 400, "posts a new run reads, the same number from each platform")
 		fs.IntVar(&c.pictures, "pictures", 0, "pictures a new run reads instead of texts, the same number from each platform")
@@ -87,12 +86,10 @@ func modelsCmd(args []string) error {
 			}
 			var files media.Objects
 			if c.pictures > 0 {
-				s := a.Cfg.S3
-				s3, err := s3x.Open(ctx, s.Endpoint, s.AccessKey, s.SecretKey, s.Region, s.UseSSL)
-				if err != nil {
+				var err error
+				if files, err = openFiles(ctx, a); err != nil {
 					return err
 				}
-				files = media.MinioObjects{Client: s3}
 			}
 			return c.ask(ctx, a.Pipeline, files, os.Stdout)
 		})
@@ -207,6 +204,10 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 	if c.perPost < 1 || c.days < 1 || c.maxUSD <= 0 || c.comments < 0 || c.posts < 0 || c.pictures < 0 {
 		return errors.New("--per-post, --days and --max-usd must be above 0")
 	}
+	pc, ok := p.Cfg.Providers[c.provider]
+	if !ok || pc.Kind != "openai_compat" || pc.BaseURL == "" {
+		return fmt.Errorf("provider %q isn't set up, or isn't an openai_compat one", c.provider)
+	}
 	ways := []pipeline.ModelWay{{Model: pipeline.TrialToday}}
 	for _, s := range strings.Split(c.models, ",") {
 		way, err := pipeline.ParseModelWay(s)
@@ -216,7 +217,7 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 		if way.Single && c.pictures > 0 {
 			return fmt.Errorf("%s: +single is for texts", way.Name())
 		}
-		if !p.Pricing.Known(way.Model) {
+		if !pc.Own() && !p.Pricing.Known(way.Model) {
 			return fmt.Errorf("no price for %q in analysis.pricing", way.Model)
 		}
 		if slices.ContainsFunc(ways, func(o pipeline.ModelWay) bool { return o.Name() == way.Name() }) {
@@ -224,15 +225,14 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 		}
 		ways = append(ways, way)
 	}
-	pc, ok := p.Cfg.Providers[c.provider]
-	if !ok || pc.Kind != "openai_compat" || pc.BaseURL == "" {
-		return fmt.Errorf("provider %q isn't set up, or isn't an openai_compat one", c.provider)
+	timeout := 5 * time.Minute
+	if pc.Own() && pc.Timeout > 0 {
+		timeout = pc.Timeout
 	}
-	t := &pipeline.ModelTrial{P: p, Run: c.run, MaxUSD: c.maxUSD, Temperature: c.temperature, Pictures: c.pictures > 0,
+	t := &pipeline.ModelTrial{P: p, Run: c.run, MaxUSD: c.maxUSD, Temperature: c.temperature, Pictures: c.pictures > 0, Own: pc.Own(),
 		// Its own connection: a model that fails here must not close the way
 		// for what production asks the same provider.
-		Others: openaicompat.New(openaicompat.Config{BaseURL: pc.BaseURL, APIKey: pc.APIKey, Timeout: 5 * time.Minute, MaxRetries: 2, OldMaxTokens: true})}
-	each := func(n int) int { return (n + len(trialPlatforms) - 1) / len(trialPlatforms) }
+		Others: openaicompat.New(openaicompat.Config{BaseURL: pc.BaseURL, APIKey: pc.APIKey, Timeout: timeout, MaxRetries: 2, OldMaxTokens: !pc.Own(), VLLM: pc.Own()})}
 	since := time.Now().AddDate(0, 0, -c.days)
 	texts, err := p.Store.TrialTexts(ctx, c.run)
 	if err != nil {
@@ -248,13 +248,13 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 	var plan []pipeline.TrialQuestion
 	gone := 0
 	if t.Pictures {
-		sample := media.TrialSample{Each: each(c.pictures), Since: since, Seed: c.seed}
+		sample := media.TrialSample{Each: trialEach(c.pictures), Since: since, Seed: c.seed}
 		if c.writing != nil {
 			sample.Side = writingSide
 		}
 		plan, gone, err = (&media.Worker{P: p, Objects: files, Cfg: p.Cfg.Media}).TrialPictures(ctx, c.run, sample)
 	} else {
-		plan, err = t.Plan(ctx, pipeline.TrialSample{Comments: each(c.comments), Posts: each(c.posts), PerPost: c.perPost, Since: since, Seed: c.seed})
+		plan, err = t.Plan(ctx, pipeline.TrialSample{Comments: trialEach(c.comments), Posts: trialEach(c.posts), PerPost: c.perPost, Since: since, Seed: c.seed})
 	}
 	if err != nil {
 		return err
@@ -291,6 +291,9 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 	}
 	return errors.Join(asked, writeModelReport(ctx, w, p.Store, c.run))
 }
+
+// trialEach is how many of each platform make n in all, or a few more.
+func trialEach(n int) int { return (n + len(trialPlatforms) - 1) / len(trialPlatforms) }
 
 // trialPlatforms are the platforms by the code that begins a content ID.
 var trialPlatforms = []struct{ code, name, ar, site string }{

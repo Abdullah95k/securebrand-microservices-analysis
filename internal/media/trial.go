@@ -8,6 +8,7 @@ import (
 	"image/jpeg"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"time"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
@@ -32,6 +33,7 @@ const (
 // TrialSample says which pictures a new run of a trial of models reads.
 type TrialSample struct {
 	Each  int // of each platform
+	All   int // or so many in all, the platforms taking turns
 	Since time.Time
 	Seed  uint64
 	// Side: each picture is also given along, its longer side at most this
@@ -66,20 +68,58 @@ func (w *Worker) TrialPictures(ctx context.Context, run string, c TrialSample) (
 	return qs, gone, nil
 }
 
-func (w *Worker) drawPictures(ctx context.Context, run string, c TrialSample) (qs []pipeline.TrialQuestion, gone int, err error) {
-	jobs, err := w.P.Store.SampleTrialPictures(ctx, c.Since, c.Each*trialSpares, c.Seed)
+func (w *Worker) drawPictures(ctx context.Context, run string, c TrialSample) ([]pipeline.TrialQuestion, int, error) {
+	qs, ps, gone, err := w.samplePictures(ctx, c)
 	if err != nil {
-		return nil, 0, err
+		return nil, gone, err
 	}
-	var ps []store.TrialPicture
+	return qs, gone, w.P.Store.SaveTrialPictures(ctx, run, ps)
+}
+
+// LoadPictures draws up to n pictures for a load test (pipeline.ServerLoad) as
+// a trial does, and keeps nothing.
+func (w *Worker) LoadPictures(ctx context.Context, n int, since time.Time, seed uint64) ([]pipeline.TrialQuestion, error) {
+	qs, _, _, err := w.samplePictures(ctx, TrialSample{All: n, Since: since, Seed: seed})
+	return qs, err
+}
+
+// takeTurns puts the pictures of several platforms in turns, each platform's in
+// its order.
+func takeTurns(jobs []core.MediaJob) []core.MediaJob {
+	type placed struct {
+		job core.MediaJob
+		nth int
+	}
+	ps, have := make([]placed, len(jobs)), map[string]int{}
+	for i, j := range jobs {
+		ps[i] = placed{j, have[j.Platform]}
+		have[j.Platform]++
+	}
+	slices.SortStableFunc(ps, func(a, b placed) int { return a.nth - b.nth })
+	out := make([]core.MediaJob, len(ps))
+	for i, p := range ps {
+		out[i] = p.job
+	}
+	return out
+}
+
+func (w *Worker) samplePictures(ctx context.Context, c TrialSample) (qs []pipeline.TrialQuestion, ps []store.TrialPicture, gone int, err error) {
+	jobs, err := w.P.Store.SampleTrialPictures(ctx, c.Since, max(c.Each, c.All)*trialSpares, c.Seed)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	enough := func(platform string, have map[string]int) bool { return have[platform] >= c.Each }
+	if c.All > 0 {
+		jobs, enough = takeTurns(jobs), func(string, map[string]int) bool { return len(qs) >= c.All }
+	}
 	have, seen := map[string]int{}, map[string]bool{}
 	for _, j := range jobs {
-		if have[j.Platform] >= c.Each || j.Sha256 != "" && seen[j.Sha256] || w.policySkip(j) != "" {
+		if enough(j.Platform, have) || j.Sha256 != "" && seen[j.Sha256] || w.policySkip(j) != "" {
 			continue
 		}
 		q, err := w.trialQuestion(ctx, j, c.Side)
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, 0, err
 		}
 		if q == nil {
 			gone++
@@ -90,7 +130,7 @@ func (w *Worker) drawPictures(ctx context.Context, run string, c TrialSample) (q
 		qs, ps = append(qs, *q), append(ps, store.TrialPicture{Job: j})
 	}
 	if len(qs) == 0 {
-		return nil, gone, errors.New("no picture to read: none was announced since then, or their files are gone")
+		return nil, nil, gone, errors.New("no picture to read: none was announced since then, or their files are gone")
 	}
 	// In any order, so that a model which reads only some gets every platform.
 	rnd := rand.New(rand.NewPCG(c.Seed, 1)) // #nosec G404 -- a sample's order
@@ -98,7 +138,7 @@ func (w *Worker) drawPictures(ctx context.Context, run string, c TrialSample) (q
 	for i := range qs {
 		qs[i].Request, ps[i].Request = i+1, i+1
 	}
-	return qs, gone, w.P.Store.SaveTrialPictures(ctx, run, ps)
+	return qs, ps, gone, nil
 }
 
 // TrialCopy is a small copy of a trial's picture, for a person's page.

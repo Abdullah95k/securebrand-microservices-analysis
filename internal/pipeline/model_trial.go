@@ -113,8 +113,10 @@ func (w ModelWay) Name() string {
 // trial has its own limit, over all its runs.
 type ModelTrial struct {
 	P *Pipeline
-	// Others answers for every model but today's.
+	// Others answers for every model but today's. Own: it is a server of our
+	// own, whose answers cost nothing.
 	Others provider.Provider
+	Own    bool
 	Run    string
 	// Pictures: the run reads pictures, not texts.
 	Pictures bool
@@ -330,7 +332,7 @@ func (t *ModelTrial) Expected(ctx context.Context, ways []ModelWay, qs []TrialQu
 				if err != nil {
 					return 0, 0, err
 				}
-				usd += t.expected(req, q.Out)
+				usd += t.expected(w, req, q.Out)
 			}
 		}
 	}
@@ -338,10 +340,16 @@ func (t *ModelTrial) Expected(ctx context.Context, ways []ModelWay, qs []TrialQu
 	return usd, spent, err
 }
 
-func (t *ModelTrial) expected(req provider.Request, out int) float64 {
+func (t *ModelTrial) expected(w ModelWay, req provider.Request, out int) float64 {
+	if t.free(w) {
+		return 0
+	}
 	schema, _ := json.Marshal(req.Schema)
 	return t.P.Pricing.Estimate(req.Model, len(req.System)+len(schema), len(req.User), len(req.Images), out, false).MissUSD
 }
+
+// free reports whether the way's answers cost nothing.
+func (t *ModelTrial) free(w ModelWay) bool { return t.Own && w.Model != TrialToday }
 
 type trialKey struct {
 	way           string
@@ -475,6 +483,9 @@ func (t *ModelTrial) request(ctx context.Context, w ModelWay, q TrialQuestion) (
 		return req, nil
 	}
 	req.Effort, req.Thinking, req.NoThink, req.Temperature = w.Effort, "", w.NoThink, &t.Temperature
+	if t.Own && (w.Effort == "" || w.Effort == "none") {
+		req.Effort, req.Thinking = "", "off" // as a route on our own server says it
+	}
 	loose := q.Loose
 	if w.Single {
 		req.System, req.Schema, loose = prompt.SingleSystem(req.System), prompt.SingleSchema(req.Schema), prompt.SingleSchema(loose)
@@ -508,7 +519,7 @@ func (t *ModelTrial) ask(ctx context.Context, w ModelWay, pass int, q TrialQuest
 	if err != nil {
 		return "", err
 	}
-	aside := t.expected(req, q.Out)
+	aside := t.expected(w, req, q.Out)
 	if !t.take(aside) {
 		return "", ErrTrialSpent
 	}
@@ -540,7 +551,7 @@ func (t *ModelTrial) ask(ctx context.Context, w ModelWay, pass int, q TrialQuest
 		slog.Warn("analysis: a request to a model on trial failed", "model", r.Way, "outcome", r.Outcome)
 	} else {
 		r.Input, r.Cached, r.Output, r.Thinking = resp.Usage.InputTokens+resp.Usage.CacheWriteTokens, resp.Usage.CacheReadTokens, resp.Usage.OutputTokens, resp.ThinkingTokens
-		if r.CostUSD = resp.CostUSD; r.CostUSD == 0 {
+		if r.CostUSD = resp.CostUSD; r.CostUSD == 0 && !t.free(w) {
 			r.CostUSD = t.P.Pricing.Cost(req.Model, resp.Usage, false)
 		}
 		switch {
