@@ -29,6 +29,17 @@ func classifierServer(t *testing.T, item string, got *[]string) *Classifier {
 	return &Classifier{URL: srv.URL + "/"}
 }
 
+func TestClassifyYesNo(t *testing.T) {
+	var sent []string
+	for _, hate := range []bool{true, false} {
+		label := map[bool]string{true: "yes", false: "no"}[hate]
+		res, heads, err := classifierServer(t, `{"hate":{"label":"`+label+`","score":0.9},"sarcasm":{"label":"yes","score":0.6}}`, &sent).Classify(context.Background(), []string{"نص"})
+		if err != nil || len(heads) != 2 || res[0].Hate != hate || !res[0].Sarcasm || res[0].Spam {
+			t.Errorf("%s: %+v, %v, %v", label, res, heads, err)
+		}
+	}
+}
+
 func TestRunClassifier(t *testing.T) {
 	var sent []string
 	c := classifierServer(t, `{"sentiment":{"label":"negative","score":0.9},"spam":{"label":"no","score":0.8}}`, &sent)

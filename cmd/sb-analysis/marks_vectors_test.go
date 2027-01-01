@@ -40,6 +40,7 @@ func TestMarksVectors(t *testing.T) {
 	sets := map[string]any{
 		"sentiment": map[string]any{"labels": []string{"positive", "negative", "neutral"}, "learn": moods(0, 90), "test": moods(90, 120)},
 		"toxicity":  map[string]any{"labels": []string{"none", "mild"}, "learn": insults[:45], "test": insults[45:]},
+		"hate":      map[string]any{"labels": []string{"no", "yes"}, "learn": insults[:45], "test": insults[45:]},
 	}
 	looks := 0
 	own := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -77,6 +78,7 @@ func TestMarksVectors(t *testing.T) {
 		`vectors-512, sentiment: 100\.0 of 100 right of 30 public comments left out \(positive: found 100\.0, right 100\.0, negative: found 100\.0, right 100\.0, neutral: `,
 		`vectors-512, toxicity: 100\.0 of 100 right of 15 public comments left out \(none: `,
 		`vectors-512: learnt and read 9 comments of measure-1 in \d+ s`,
+		`vectors-512, hate: 100\.0 of 100 right of 15 public comments left out \(no: `,
 		`vectors-1024, sentiment: 100\.0 of 100`,
 		`cost of this run: \$0\.0000`,
 	} {
@@ -98,8 +100,8 @@ func TestMarksVectors(t *testing.T) {
 		if want := []string{"positive", "negative", "neutral"}[i%3]; r.Result.Sentiment != want {
 			t.Errorf("%s, comment %d: %q, want %q", r.Way, i, r.Result.Sentiment, want)
 		}
-		if want := []string{"none", "mild", "mild"}[i%3]; r.Result.Toxicity != want || r.Result.Intent != "" {
-			t.Errorf("%s, comment %d: %q, want %q", r.Way, i, r.Result.Toxicity, want)
+		if want := []string{"none", "mild", "mild"}[i%3]; r.Result.Toxicity != want || r.Result.Hate != (want == "mild") || r.Result.Intent != "" {
+			t.Errorf("%s, comment %d: %q and %v, want %q", r.Way, i, r.Result.Toxicity, r.Result.Hate, want)
 		}
 	}
 	if len(ways) != 2 || ways["vectors-512"] != 9 || ways["vectors-1024"] != 9 {

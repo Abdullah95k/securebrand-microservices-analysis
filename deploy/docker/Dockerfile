@@ -187,10 +187,12 @@ ENTRYPOINT ["/usr/bin/tini", "--", "/opt/logos/trial.sh"]
 
 # The comment classifier (D-172; docs/runbooks/analysis.md, "A small model of
 # our own"): CAMeLBERT (CAMeL Lab, New York University Abu Dhabi; Apache 2.0)
-# and the two public sets of marked comments it learns from when it starts:
-# IRAQIDSAD (BSD 2-Clause) and MPOLD (Apache 2.0). Every file is pinned to a
-# commit and its SHA-256. PyTorch is conda-forge's build for processors only:
-# PyPI's needs NVIDIA's libraries.
+# and the public sets of marked comments it learns from when it starts:
+# IRAQIDSAD (BSD 2-Clause), MPOLD (Apache 2.0), and, all MIT, ArSarcasm-v2,
+# iSarcasmEval and the Egyptian Arabic Hate Speech Dataset. Every file is
+# pinned to a commit and its SHA-256. Another base model is another folder
+# beside camelbert-da (CLASSIFY_BASE), as safetensors. PyTorch is conda-forge's
+# build for processors only: PyPI's needs NVIDIA's libraries.
 FROM debian:13-slim AS classify-env
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 ADD --checksum=sha256:443d1d661dae658b6759b11202ab3f914678e4a0fff571d27c0d574182d1b520 --chmod=0555 \
@@ -198,35 +200,79 @@ ADD --checksum=sha256:443d1d661dae658b6759b11202ab3f914678e4a0fff571d27c0d574182
     /usr/local/bin/micromamba
 COPY deploy/classify/packages.txt /build/
 RUN micromamba create --yes --no-rc --root-prefix /build/mamba --prefix /opt/classify/env --file /build/packages.txt
+# One of the public sets is kept as parquet files: made a plain table here, so
+# that what reads them (a wheel is a zip) stays out of the image.
+ADD --checksum=sha256:f6025996736c7dd2777853f9e1621a60d8a2f8016f512e214c0fafb2689b9d0b \
+    https://huggingface.co/datasets/IbrahimAmin/egyptian-arabic-hate-speech/resolve/37d89fb2f2d58bae2257a0758947044eda223237/data/train-00000-of-00001.parquet \
+    /build/train.parquet
+ADD --checksum=sha256:d3582c896788aafac672d55d058e776dbefda168659ab3e5fe34154a70321b17 \
+    https://huggingface.co/datasets/IbrahimAmin/egyptian-arabic-hate-speech/resolve/37d89fb2f2d58bae2257a0758947044eda223237/data/test-00000-of-00001.parquet \
+    /build/test.parquet
+ADD --checksum=sha256:39ffeb136abed770a496e5592a464f18a07b1543e7ddb1ff6453215e179f1647 \
+    https://files.pythonhosted.org/packages/0d/3e/da0560077b09e964a42c9e4ec735610aaf24e8f010aa46d33c3ef62760e1/duckdb-2.0.1-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl \
+    /build/duckdb.whl
+COPY deploy/classify/sets.py /build/
+RUN cd /build && /opt/classify/env/bin/python -m zipfile -e duckdb.whl reader \
+ && PYTHONPATH=reader /opt/classify/env/bin/python sets.py EGYPTIAN.csv train.parquet test.parquet \
+ && echo "fedbf33871ff6a9a27312feebc60f335513b0a1c790d1fc157b6632141aa8fc2  EGYPTIAN.csv" | sha256sum -c - \
+ && chmod 0444 EGYPTIAN.csv
 
 FROM debian:13-slim AS analysis-classify
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates tini \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 65532 --create-home --home-dir /home/nonroot nonroot \
- && mkdir /models
+ && mkdir -p /models/camelbert-da /models/camelbert-mix
 COPY --from=classify-env /opt/classify/env /opt/classify/env
 ADD --checksum=sha256:8e12a192f814543528f6b8310881dbd1a687513930d21f91aa70eb6d92be5b57 --chmod=0444 \
     https://huggingface.co/CAMeL-Lab/bert-base-arabic-camelbert-da-sentiment/resolve/53c6f0f9f64dc756eb7fbc7aeb6cc2078edf7775/config.json \
-    /models/config.json
+    /models/camelbert-da/config.json
 ADD --checksum=sha256:3d084c6021a61a2e8dfe496ea4e0c60580b3f02ffbea214039dd17676cb2dd32 --chmod=0444 \
     https://huggingface.co/CAMeL-Lab/bert-base-arabic-camelbert-da-sentiment/resolve/53c6f0f9f64dc756eb7fbc7aeb6cc2078edf7775/model.safetensors \
-    /models/model.safetensors
+    /models/camelbert-da/model.safetensors
 ADD --checksum=sha256:303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3 --chmod=0444 \
     https://huggingface.co/CAMeL-Lab/bert-base-arabic-camelbert-da-sentiment/resolve/53c6f0f9f64dc756eb7fbc7aeb6cc2078edf7775/special_tokens_map.json \
-    /models/special_tokens_map.json
+    /models/camelbert-da/special_tokens_map.json
 ADD --checksum=sha256:73f5e97ab29042bac49dc96f7b8a7a790994509bbd2fe3e9cd4f59affc46c2ce --chmod=0444 \
     https://huggingface.co/CAMeL-Lab/bert-base-arabic-camelbert-da-sentiment/resolve/53c6f0f9f64dc756eb7fbc7aeb6cc2078edf7775/tokenizer_config.json \
-    /models/tokenizer_config.json
+    /models/camelbert-da/tokenizer_config.json
 ADD --checksum=sha256:1df5f8da6ad6c56153c7a974c0b149bb7a0a6e332bcfa795c99deee6c1136ce2 --chmod=0444 \
     https://huggingface.co/CAMeL-Lab/bert-base-arabic-camelbert-da-sentiment/resolve/53c6f0f9f64dc756eb7fbc7aeb6cc2078edf7775/vocab.txt \
-    /models/vocab.txt
+    /models/camelbert-da/vocab.txt
+# A second base to try (CLASSIFY_BASE), from the same makers under the same
+# licence. Its weights as safetensors are Hugging Face's own conversion, which
+# lies beside the main branch.
+ADD --checksum=sha256:db65595aa025936628d4d4b5aae80ac88fd7607d3ddd28c516373f96c4ae56c2 --chmod=0444 \
+    https://huggingface.co/CAMeL-Lab/bert-base-arabic-camelbert-mix/resolve/c0404c182edd81ebeda5340198fd0202fd308d57/config.json \
+    /models/camelbert-mix/config.json
+ADD --checksum=sha256:67deee8ea83de1cc6618d7a7bf5073d5b4655cf5b3718b7482265adaa645ae77 --chmod=0444 \
+    https://huggingface.co/CAMeL-Lab/bert-base-arabic-camelbert-mix/resolve/c0404c182edd81ebeda5340198fd0202fd308d57/model.safetensors \
+    /models/camelbert-mix/model.safetensors
+ADD --checksum=sha256:303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3 --chmod=0444 \
+    https://huggingface.co/CAMeL-Lab/bert-base-arabic-camelbert-mix/resolve/c0404c182edd81ebeda5340198fd0202fd308d57/special_tokens_map.json \
+    /models/camelbert-mix/special_tokens_map.json
+ADD --checksum=sha256:73f5e97ab29042bac49dc96f7b8a7a790994509bbd2fe3e9cd4f59affc46c2ce --chmod=0444 \
+    https://huggingface.co/CAMeL-Lab/bert-base-arabic-camelbert-mix/resolve/c0404c182edd81ebeda5340198fd0202fd308d57/tokenizer_config.json \
+    /models/camelbert-mix/tokenizer_config.json
+ADD --checksum=sha256:1df5f8da6ad6c56153c7a974c0b149bb7a0a6e332bcfa795c99deee6c1136ce2 --chmod=0444 \
+    https://huggingface.co/CAMeL-Lab/bert-base-arabic-camelbert-mix/resolve/c0404c182edd81ebeda5340198fd0202fd308d57/vocab.txt \
+    /models/camelbert-mix/vocab.txt
 ADD --checksum=sha256:ce490a9cc1c97227473760491ce95639d17fd67fcc0bd4c3ec1dce741a829a99 --chmod=0444 \
     https://raw.githubusercontent.com/HafedhHameed/iraqidsad/cea38682d34be03410df335f3f3a2c2511913f75/IRAQIDSAD.xlsx \
     /models/IRAQIDSAD.xlsx
 ADD --checksum=sha256:5d23b0865cec1a2e5c86715e32540edb9d68fd896dc318db26925ad62832409d --chmod=0444 \
     https://raw.githubusercontent.com/shammur/Arabic-Offensive-Multi-Platform-SocialMedia-Comment-Dataset/7c5a7d23ac03adffedc907ea4a3aef5f01375c5c/data/Arabic_offensive_comment_detection_annotation_4000_selected.xlsx \
     /models/MPOLD.xlsx
+ADD --checksum=sha256:1da727eb763459f436c4e61f52c6a0bc63d5300af8fcc99b5675ae4616dae04a --chmod=0444 \
+    https://raw.githubusercontent.com/iabufarha/ArSarcasm-v2/eb85513e133cfc67e30aca4968fadbe2594fcb42/ArSarcasm-v2/training_data.csv \
+    /models/ArSarcasm-v2-training.csv
+ADD --checksum=sha256:0f0a77ba8a4a0a9370846a42a93a63244092f1fb30a909595b70e17e299bcf6c --chmod=0444 \
+    https://raw.githubusercontent.com/iabufarha/ArSarcasm-v2/eb85513e133cfc67e30aca4968fadbe2594fcb42/ArSarcasm-v2/testing_data.csv \
+    /models/ArSarcasm-v2-testing.csv
+ADD --checksum=sha256:7a13a6ee8082c7a2f0bfd0d0e2b8bd06549ccb1feff7c013afdd509d473672f0 --chmod=0444 \
+    https://raw.githubusercontent.com/iabufarha/iSarcasmEval/dfc708b53bde1bb571abfb5692f63231c2232195/train/train.Ar.csv \
+    /models/iSarcasmEval.csv
+COPY --from=classify-env /build/EGYPTIAN.csv /models/
 COPY deploy/classify/server.py deploy/classify/test_server.py /opt/classify/
 # Nothing is fetched or reported when it runs.
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1

@@ -776,9 +776,9 @@ Every model gets five comments at once, each under its post, and the whole instr
 
 ## A small model of our own
 
-How well does a small model that we trained ourselves read a comment's mood, and whether it insults, beside a person and beside the big models? (The owner's D-172.) It runs on our own server without a graphics card, costs nothing per comment, and no comment leaves the pod. Built 1 January 2027, **off by default**; nothing live reads what it says.
+How well does a small model that we trained ourselves read a comment, beside a person and beside the big models? (The owner's D-172.) It gives four answers at once: the **mood**, whether it **insults**, whether it is **hate** against a group, and whether it is **sarcastic**. It runs on our own server without a graphics card, costs nothing per comment, and no comment leaves the pod. Built 1 January 2027, **off by default**; nothing live reads what it says.
 
-**1. Build the image** `analysis-classify-trial` of `deploy/docker/Dockerfile` (about 1.8 GB: the base model and the public comments are in it, each pinned by its SHA-256).
+**1. Build the image** `analysis-classify-trial` of `deploy/docker/Dockerfile` (about 2.3 GB: the two base models and the public comments are in it, each pinned by its SHA-256).
 
 **2. Run the Job,** once `marks sheet` has made the run (before or after the marks; the release must have migration 00089):
 
@@ -789,15 +789,34 @@ classifyTrial.image.repository: <the platform's registry>/sb-analysis-classify-t
 ```
 
 - **What it does:** it learns from public comments that people marked, says how well it reads those it left out, then reads the comments of `measure-1` and keeps its answers as one more reader, `small-model`. The log has counts only.
-- **What it learns from:** the mood from 14,000 comments in Iraqi Arabic ([IRAQIDSAD](https://github.com/HafedhHameed/iraqidsad), BSD 2-Clause), insults from 4,000 comments on Arabic news posts ([MPOLD](https://github.com/shammur/Arabic-Offensive-Multi-Platform-SocialMedia-Comment-Dataset), Apache 2.0). Never from our comments and never from another model's answers. Base: [CAMeLBERT](https://huggingface.co/CAMeL-Lab/bert-base-arabic-camelbert-da-sentiment), Apache 2.0.
-- **What it takes:** a little over an hour on four processors (18 minutes for the first training on moods and 25 for the one on all, 9 and 12 for insults), 5 to 6 GB of memory, and no graphics card. Much less time where the processor knows short numbers (`avx512_bf16` or `amx_bf16`); the log says whether it does. It asks for a tenth of a processor, so that everything else goes first; `classifyTrial.priorityClassName` can put it lower still.
+- **What it learns from:** public comments that people marked. Never from our comments and never from another model's answers.
+
+| Answer | Set | Comments | Licence | Of 100 left out, right |
+|---|---|---|---|---|
+| mood | [IRAQIDSAD](https://github.com/HafedhHameed/iraqidsad), Iraqi Arabic | 13,641 | BSD 2-Clause | 90.1 |
+| insult | [MPOLD](https://github.com/shammur/Arabic-Offensive-Multi-Platform-SocialMedia-Comment-Dataset), on Arabic news posts | 4,000 | Apache 2.0 | 84.2 |
+| insult | [Egyptian Arabic Hate Speech](https://huggingface.co/datasets/IbrahimAmin/egyptian-arabic-hate-speech), its neutral and offensive texts | 3,600 | MIT | 96.7 |
+| hate | MPOLD | 4,000 | Apache 2.0 | 69.6 |
+| hate | Egyptian Arabic Hate Speech | 8,169 | MIT | 96.5 |
+| sarcasm | [ArSarcasm-v2](https://github.com/iabufarha/ArSarcasm-v2), mostly in Modern Standard Arabic | 15,500 | MIT | 76.3 |
+| sarcasm | [iSarcasmEval](https://github.com/iabufarha/iSarcasmEval), marked by those who wrote it | 3,100 | MIT | 79.3 |
+
+- **One model, one reading of a comment, four answers:** they share everything but their last layer. What any of them leaves out to be measured on, none of them learns from.
+- **The figures for insult, hate and sarcasm are means of both kinds** (insults found, and ordinary comments left alone), since most comments are neither. The log also gives each kind.
+- **Trust MPOLD and a person's marks over the Egyptian set:** many of its comments on religion and race are there twice with a word changed, so a model recognises them.
+- **Base:** [CAMeLBERT](https://huggingface.co/CAMeL-Lab/bert-base-arabic-camelbert-da-sentiment), Apache 2.0. A second one lies beside it, [CAMeLBERT-Mix](https://huggingface.co/CAMeL-Lab/bert-base-arabic-camelbert-mix) (same makers, same licence): `classifyTrial.base: camelbert-mix`, a new `classifyTrial.run`, and `classifyTrial.args: ["--run", "measure-1", "--name", "small-model-mix"]`, so that the report shows both. In the platform's comparison of 1 January the base made about one point of difference; more marked comments make more.
+- **Not taught:** feelings (joy, anger, fear…), because no public set with a usable licence is good enough, and names.
+- **What it takes:** about three and a half hours on four processors, at most 4.6 GB of memory, and no graphics card. Much less time where the processor knows short numbers (`avx512_bf16` or `amx_bf16`); the log says whether it does. It asks for a tenth of a processor, so that everything else goes first; `classifyTrial.priorityClassName` can put it lower still.
 - **What it learned is gone with the pod.** A run that broke off learns anew. Nothing is uploaded anywhere.
-- **If it gets fewer than 86 of 100 moods right** of the comments it left out, it stops without reading ours: then something isn't as it was when this was tried (89.1 then: positive found 90.3, negative 89.5, neutral 87.5).
+- **If an answer is clearly worse than when this was tried** (mood under 86, insults under 79 and 92, hate under 60 and 92, sarcasm under 72 on both sets), it stops without reading ours: then something isn't as it was.
 
 **3. The report** is the one of [a person's marks](#a-persons-marks): `marks report` has the line `small-model` in every table.
 
-- **Insults:** of the public comments it left out it found 73 of 100, and 64 of 100 that it called an insult were one. The comments are about news and partly in other dialects, so a person's marks decide. It says only whether, not how bad: `mild` for every insult.
-- **`-`** in the last table: it was never asked for that (advertising and spam).
+- **Insults:** On the news comments it finds 76 of 100 insults, and 68 of 100 that it calls one are one. The public comments are about news and partly in other dialects, so a person's marks decide. It says only whether, not how bad: `mild` for every insult.
+- **Hate and sarcasm** are measured where the person was asked for them (the letters `h` and `r`). Expect little of both: of the hate in the news comments it finds 42 of 100, of the sarcasm 64 to 77, and of 100 comments that it calls either, 58 or 59 are.
+- **`small-model-post`** is the same model reading each comment together with its post (and the comment it answers). It never learnt that: the public comments come without their posts, so it may well be worse. It shows whether the post helps at all, costs nothing, and the same way of asking serves a model that learns from our own marked comments later.
+- **Figures on public comments don't carry over.** The platform's own small model, 90 of 100 right on public Iraqi comments, agreed with today's model on only 59 of 100 of ours (1 January 2027; it called 305 of 550 neutral, today's model 130). Which of the two is right, only a person's marks say. So no decision rests on the table above.
+- **`-`** in the table of signs: it was never asked for that (advertising and spam). It names nobody either, so it isn't in the table of names.
 - **One more reader, `classifyTrial.vectors: true`:** a plain classifier on vectors (`marks vectors`), learnt from the same public comments and measured on the same ones left out. We make a vector of every comment anyway, so if this reads moods well enough, they cost nothing more. It stands in the report twice: `vectors-512` with the part of a comment's vector that ClickHouse keeps, `vectors-1024` with all of it.
   - It costs about a cent, at most ten (`--max-usd`). The public comments and the marked ones go to DeepInfra, which has made the marked ones' vectors before; nothing else does.
   - It runs while the small model learns, in a few minutes. If it fails, the log says so and the small model still reads.
