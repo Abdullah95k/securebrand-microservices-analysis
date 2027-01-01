@@ -9,10 +9,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log/slog"
 	"maps"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
@@ -26,9 +29,28 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
 
+// Part is which of the input topics a consumer reads. Two consumers of one
+// group, one for each part, share the topics between them: a wave of comments
+// then holds up nothing but comments (analysis.ingest.comments_apart).
+type Part string
+
+const (
+	// PartAll: every topic.
+	PartAll Part = "all"
+	// PartFirst: everything but the comments and their counts.
+	PartFirst Part = "first"
+	// PartComments: the comments and their counts.
+	PartComments Part = "comments"
+)
+
 // Consumer is the ingest consumer.
 type Consumer struct {
-	cl       *kgo.Client
+	cl       *kgo.Client // from Run on
+	opts     []kgo.Opt
+	after    <-chan struct{}
+	joined   chan struct{} // closed once it is in the group
+	part     Part
+	workers  int
 	prefix   string
 	dec      adapter.Decoder
 	store    *store.Store
@@ -68,8 +90,20 @@ type Config struct {
 	Plan     store.Planner
 	Media    bool   // consume media announcements
 	Consumer string // media ack consumer name
+	// MaxBatch is the most records a worker stores at once.
 	MaxBatch int
 	Linger   time.Duration
+	// Part is which topics it reads ("" = all). Consumers of different parts
+	// belong to the same Group, so a topic's offsets stay where they are.
+	Part Part
+	// Workers store a batch at once, each the records of its own keys: a
+	// post's comments and counts carry its key, so they stay with one worker
+	// and in their order. Each worker holds a database connection. 0 = 1.
+	Workers int
+	// After, when set, is the reader that joins the group first (Joined). A
+	// group takes nobody in while one of its readers stores a batch: with the
+	// comments in first, posts would wait for their first batch at every start.
+	After *Consumer
 	// Gate, when set, pauses the comment topics while the analysis queue is
 	// full; media announcements and erasures keep flowing. PostGate, when
 	// set, pauses the post topics at its own, much higher cap.
@@ -90,26 +124,54 @@ type Config struct {
 	Past func(ctx context.Context, ids []string) error
 }
 
-// New creates the consumer over the decoder's topics.
-func New(cfg Config) (*Consumer, error) {
-	base := cfg.Decoder.ItemTopics()
-	if cfg.Media {
-		base = append(base, cfg.Decoder.MediaTopics()...)
+// topicsOf are the topics a part reads; PartFirst and PartComments together
+// read what PartAll does, each topic once.
+func topicsOf(dec adapter.Decoder, media bool, part Part) []string {
+	ts := dec.ItemTopics()
+	if media {
+		ts = append(ts, dec.MediaTopics()...)
 	}
 	// The candidate scores' inputs (analysis.candidates.enabled): few
 	// records, never paused.
-	base = append(base, cfg.Decoder.CandidateTopics()...)
+	ts = append(ts, dec.CandidateTopics()...)
 	// The comments' counts (analysis.comments.metrics_topic): they only
 	// rank comments, never paused.
-	base = append(base, cfg.Decoder.MetricsTopics()...)
+	ts = append(ts, dec.MetricsTopics()...)
+	if part == PartAll {
+		return ts
+	}
+	comments := append(dec.CommentTopics(), dec.MetricsTopics()...)
+	return slices.DeleteFunc(ts, func(t string) bool { return slices.Contains(comments, t) != (part == PartComments) })
+}
+
+// handover is how long the group waits, when a reader joins or leaves, for the
+// others to finish the batch they are storing (Kafka's default is a minute):
+// with two readers there is always another one, and one that takes longer than
+// this is thrown out and its batch read again.
+const handover = 5 * time.Minute
+
+// joinWait is how long a reader waits for the one before it (Config.After): one
+// whose topics don't exist yet never joins, and mustn't hold up the comments.
+const joinWait = time.Minute
+
+// New creates the consumer over the decoder's topics.
+func New(cfg Config) (*Consumer, error) {
+	if cfg.Part == "" {
+		cfg.Part = PartAll
+	}
+	base := topicsOf(cfg.Decoder, cfg.Media, cfg.Part)
 	if len(base) == 0 {
-		return nil, errors.New("ingest: no input topics (analysis.inputs)")
+		return nil, fmt.Errorf("ingest: no input topics for the part %q (analysis.inputs)", cfg.Part)
 	}
 	ts := make([]string, len(base))
 	for i, t := range base {
 		ts[i] = cfg.Kafka.TopicPrefix + t
 	}
-	cl, err := kgo.NewClient(append(cfg.Kafka.Opts(),
+	opts := cfg.Kafka.Opts()
+	if cfg.Part != PartAll {
+		opts = append(opts, kgo.RebalanceTimeout(handover))
+	}
+	opts = append(opts,
 		kgo.ConsumerGroup(cfg.Kafka.TopicPrefix+cfg.Group),
 		kgo.ConsumeTopics(ts...),
 		kgo.DisableAutoCommit(),
@@ -117,8 +179,8 @@ func New(cfg Config) (*Consumer, error) {
 		kgo.Balancers(kgo.CooperativeStickyBalancer()),
 		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
 		kgo.FetchMaxWait(500*time.Millisecond),
-	)...)
-	if err != nil {
+	)
+	if err := kgo.ValidateOpts(opts...); err != nil {
 		return nil, fmt.Errorf("ingest: %w", err)
 	}
 	if cfg.MaxBatch <= 0 {
@@ -127,6 +189,7 @@ func New(cfg Config) (*Consumer, error) {
 	if cfg.Linger <= 0 {
 		cfg.Linger = 500 * time.Millisecond
 	}
+	cfg.Workers = max(cfg.Workers, 1)
 	// While the queue is full only comments wait (11 Nov): posts are few,
 	// and their media waits for them (analysis.media.owner_wait).
 	content := make([]string, 0, len(cfg.Decoder.CommentTopics()))
@@ -137,14 +200,42 @@ func New(cfg Config) (*Consumer, error) {
 	for _, t := range cfg.Decoder.PostTopics() {
 		posts = append(posts, cfg.Kafka.TopicPrefix+t)
 	}
-	return &Consumer{cl: cl, prefix: cfg.Kafka.TopicPrefix, dec: cfg.Decoder, store: cfg.Store, plan: cfg.Plan,
-		consumer: cfg.Consumer, media: cfg.Media, maxBatch: cfg.MaxBatch, linger: cfg.Linger,
+	var after <-chan struct{}
+	if cfg.After != nil {
+		after = cfg.After.joined
+	}
+	return &Consumer{opts: opts, after: after, joined: make(chan struct{}), part: cfg.Part, workers: cfg.Workers, prefix: cfg.Kafka.TopicPrefix, dec: cfg.Decoder, store: cfg.Store, plan: cfg.Plan,
+		consumer: cfg.Consumer, media: cfg.Media, maxBatch: cfg.MaxBatch * cfg.Workers, linger: cfg.Linger,
 		gate: cfg.Gate, content: content, postGate: cfg.PostGate, posts: posts, hold: cfg.HoldComments, sampleGate: cfg.SampleGate, location: cfg.Location, past: cfg.Past}, nil
+}
+
+// join starts the client, which joins the group by itself, once the reader
+// before it is in. It reports false when ctx ended first.
+func (c *Consumer) join(ctx context.Context) (bool, error) {
+	if c.after != nil {
+		select {
+		case <-c.after:
+		case <-time.After(joinWait):
+			slog.Warn("ingest: the reader before this one isn't in the group yet; going on without it", "part", c.part, "waited", joinWait)
+		case <-ctx.Done():
+			return false, nil
+		}
+	}
+	cl, err := kgo.NewClient(c.opts...)
+	if err != nil {
+		return false, fmt.Errorf("ingest: %w", err)
+	}
+	c.cl = cl
+	return true, nil
 }
 
 // Run consumes until ctx ends.
 func (c *Consumer) Run(ctx context.Context) error {
+	if ok, err := c.join(ctx); !ok {
+		return err
+	}
 	defer c.cl.Close()
+	in := false
 	for {
 		c.backpressure(ctx)
 		var recs []*kgo.Record
@@ -167,33 +258,93 @@ func (c *Consumer) Run(ctx context.Context) error {
 				break
 			}
 		}
+		if _, generation := c.cl.GroupMetadata(); !in && generation > 0 {
+			in = true
+			close(c.joined)
+		}
 		if len(recs) == 0 {
+			ametrics.IngestDelay.WithLabelValues(string(c.part)).Set(0)
 			c.cl.AllowRebalance()
 			continue
 		}
-		for {
-			err := c.Flush(ctx, recs)
-			if err == nil {
-				break
-			}
-			if ctx.Err() != nil {
-				c.cl.AllowRebalance()
-				return nil
-			}
-			// Never commit past unstored records: retry the same batch.
-			slog.Error("ingest: batch failed; retrying", "records", len(recs), "err", err)
-			select {
-			case <-ctx.Done():
-				c.cl.AllowRebalance()
-				return nil
-			case <-time.After(2 * time.Second):
-			}
+		if !c.flushAll(ctx, recs) {
+			c.cl.AllowRebalance()
+			return nil
 		}
 		if err := c.cl.CommitRecords(ctx, recs...); err != nil {
 			slog.Warn("ingest: commit failed", "err", err)
 		}
 		c.cl.AllowRebalance()
 	}
+}
+
+// flushAll stores a batch, its workers at once, and reports whether all of it
+// is stored: only then may its offsets be committed. It gives up only when ctx
+// ends.
+func (c *Consumer) flushAll(ctx context.Context, recs []*kgo.Record) bool {
+	part := string(c.part)
+	oldest := recs[0].Timestamp
+	for _, r := range recs {
+		if r.Timestamp.Before(oldest) {
+			oldest = r.Timestamp
+		}
+	}
+	ametrics.IngestDelay.WithLabelValues(part).Set(max(time.Since(oldest), 0).Seconds())
+	start := time.Now()
+	var failed atomic.Bool
+	var wg sync.WaitGroup
+	for _, share := range shares(recs, c.workers) {
+		wg.Go(func() {
+			if !c.flushShare(ctx, share) {
+				failed.Store(true)
+			}
+		})
+	}
+	wg.Wait()
+	if failed.Load() {
+		return false
+	}
+	ametrics.IngestStore.WithLabelValues(part).Add(time.Since(start).Seconds())
+	ametrics.IngestRecords.WithLabelValues(part).Add(float64(len(recs)))
+	return true
+}
+
+// flushShare stores one worker's share, trying again until it is stored or
+// ctx ends. What the other workers stored stays stored.
+func (c *Consumer) flushShare(ctx context.Context, recs []*kgo.Record) bool {
+	for {
+		err := c.Flush(ctx, recs)
+		if err == nil {
+			return true
+		}
+		if ctx.Err() != nil {
+			return false
+		}
+		// Never commit past unstored records: retry the same batch.
+		slog.Error("ingest: batch failed; retrying", "part", c.part, "records", len(recs), "err", err)
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+// shares splits a batch over n workers by the records' keys, each share in the
+// batch's order. Comments and their counts are keyed by their post
+// (registry/topics.yaml), so a post's records are all in one share.
+func shares(recs []*kgo.Record, n int) [][]*kgo.Record {
+	if n <= 1 {
+		return [][]*kgo.Record{recs}
+	}
+	by := make([][]*kgo.Record, n)
+	for _, r := range recs {
+		h := fnv.New32a()
+		_, _ = h.Write(r.Key)
+		i := int(h.Sum32() % uint32(n)) // #nosec G115 -- n is a small setting
+		by[i] = append(by[i], r)
+	}
+	return slices.DeleteFunc(by, func(s []*kgo.Record) bool { return len(s) == 0 })
 }
 
 // backpressure pauses the comment topics while the gate says the queue is

@@ -1,13 +1,13 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 1 January 2027, 13:33 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 1 January 2027, 15:02 (Iraq time).*
 
 ## Where it stands
 
 | Area | State |
 |---|---|
 | Code | Built and tested: unit and integration tests with race detection against real Postgres, Redpanda and Valkey. In `main` of the public repository `Abdullah95k/securebrand-microservices-analysis`. **A repository of its own since 6 Nov** (REQ-011 fix 1, `b080a72`): fbs's code is removed, and fbs's module is a dependency for the fb protos only. |
-| Running | **Running on the dedicated server** at `4e1bf2d` since 16:38 on 30 Dec (the platform). Collection has run again since 23 Dec, 04:13. AI budget $60 a day in all since 30 Dec, vectors included. Our PostgreSQL there is new; November's data is in the platform's ClickHouse. It hadn't run since 17 Dec. Before that, on DigitalOcean: **started in production (7 Nov, 06:39 Iraq time)** at `5df7e33`: the migrate hook passed and svc-analysis synced. It read `[content, fb]` (`[content, fb-media]` since 11 Nov, 21:45 Iraq time), with a $10 daily hard stop and Claude Haiku. Running at `fdf8e73` since 10:47 Iraq time, 7 Nov (less database use while idle). The whisper server is up: the model download finished and it is Ready. PostgreSQL now allows 200 connections (was 50), since 14:32 Iraq time. No new runs on the shared server (owner's D-026). |
+| Running | **Running on the dedicated server** at `af9e2c9` since about 13:50 on 1 Jan (the platform). Collection has run again since 23 Dec, 04:13. AI budget $60 a day in all since 30 Dec, vectors included. Our PostgreSQL there is new; November's data is in the platform's ClickHouse. It hadn't run since 17 Dec. Before that, on DigitalOcean: **started in production (7 Nov, 06:39 Iraq time)** at `5df7e33`: the migrate hook passed and svc-analysis synced. It read `[content, fb]` (`[content, fb-media]` since 11 Nov, 21:45 Iraq time), with a $10 daily hard stop and Claude Haiku. Running at `fdf8e73` since 10:47 Iraq time, 7 Nov (less database use while idle). The whisper server is up: the model download finished and it is Ready. PostgreSQL now allows 200 connections (was 50), since 14:32 Iraq time. No new runs on the shared server (owner's D-026). |
 | Pilot server | **No new runs there** (owner's D-026, 6 Nov). The Compose deployment next to the fbs pilot (`deploy/analysis/compose.yml`) stays in the repository; it was never started. |
 | Quality | **Not measured, and on hold.** The owner (7 Nov): "just Haiku for now", so the one-off check with Opus labels (about $3–5) doesn't run. Haiku can still be measured at no AI cost if a person labels the sample (`docs/analysis/evaluation.md`, section 2). |
 | Contract | **Contract v1.2.0** (owner, 7 Nov; REQ-022 done on v1.0.0, `fe0dc52`). sb-analysis reads the contract's `content.post.v1`, `content.comment.v1`, `content.media.ready.v1` and `content.media.deleted.v1`, and publishes the contract's `analysis.*` and `content.media.processed.v1` (as `sb-analysis`). In CI, every kind it produces passes the contract's own conformance checks (production mode). It also reads fbs's `fb.*`, whose results stay in Postgres. Record: [`analysis-contract-adoption.md`](master/analysis-contract-adoption.md). |
@@ -1675,7 +1675,7 @@
   - Whether it goes on, and its money, is the owner's decision.
 - **30 Dec, 04:10 Iraq time: every comment of a chosen set is merged** (#242, `4e1bf2d`), off.
 - **30 Dec, 04:22 Iraq time: $10 a day each for pictures and videos is live** (`a68ff05`), with the second speech server.
-- **30 Dec, 16:38 Iraq time: `4e1bf2d` is live.** It still is on 1 January.
+- **30 Dec, 16:38 Iraq time: `4e1bf2d` is live.** It was until 1 January, 13:32.
   - **The groups of 13 named people are cleaned up** (17:25 to 17:28): 525 faces left them. Nothing was deleted; the way back is `clean_back`.
   - **One project's own pages are read in full first** (D-196): 725 posts, $6.65 once from a line of their own, $0.97 a day.
   - **GitHub's checks are off for good** (D-192). Tests, lint and the chart's checks run in the session's workspace before each merge.
@@ -1712,3 +1712,14 @@
   - **Why:** the platform counted places the AI names in posts that our lists didn't know. All 18 governorates were tried here in their usual English spellings. Every governorate had some that worked, but common ones were missing: Sulaimaniyah, Qadisiya, Muthana, Thiqar, Salahuddin.
   - **New:** 34 more names, and "governorate", "province", "city" or "district" after a name counts like "in" before it ("Najaf Governorate"). Salahuddin alone is a common personal name, so it needs one of those words or "Iraq" beside it.
   - **Order:** this should be live before the check of 200 places and before `analysis.location.reread: 1`, since that reads every account only once.
+- **1 Jan, 13:32 Iraq time: `89459f5` is live** (the credit pause, the files' order, the lock fix, the new signs for places). Migration 00087 took under 2 minutes. No errors.
+  - **The hours without credit** (the platform's count, 13:36): at most about 500 files lost. On 1 January 410 were deleted unread and 97 refused, against 1,690 deleted unread in the same hours of the day before. The platform counts the whole day once more on 2 January.
+- **1 Jan, 13:42 Iraq time: the governorates' spellings are merged** (#245, `af9e2c9`), and live since about 13:50.
+  - **Accounts with a place** (the platform's count, 14:10): 3,594 of 8,339, up from 3,216 of 8,327 before the new signs. Without Facebook, whose pages carry no details in ClickHouse, 60 in 100, up from 53. Most accounts were read before the new spellings; `location.reread: 1` reads them again after the check of 200.
+- **1 Jan, 15:02 Iraq time: a wave of comments no longer holds up posts and files** (built and tested, off; [runbook](runbooks/analysis.md#comments-that-arrive-faster-than-they-are-stored)).
+  - **Why:** the platform found our service more than 2 hours behind with comments for about 40 hours, from 30 December, midday, to early 1 January. In the first of those days media announcements waited too, and a file lives only 72 hours. Nothing was lost from Kafka, which keeps a week. About 8,800 pages of the owner's list still come, and would bring the same wave.
+  - **New:** `analysis.ingest.comments_apart` gives comments and their counts a reader of their own, and `comment_workers` lets several store them at once. Four workers need `analysis.postgres.max_conns: 8`.
+  - **Measured here:** 3.4 times as many records a second with four workers; a file waits about a second instead of the whole wave.
+  - **Part of the delay may lie elsewhere:** the platform sees both disks busy with the object storage's index since 30 December. It measures what our database waits for, and looks at a cure for the index.
+  - **Found by the full test run:** if the comments' reader got into the consumer group first, posts and files waited for its first batch, up to 5 minutes. It now joins second.
+  - **Order:** live and measured before the remaining pages are added.

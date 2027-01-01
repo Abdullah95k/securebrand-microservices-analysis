@@ -1085,6 +1085,41 @@ func TestBackpressureParts(t *testing.T) {
 	}
 }
 
+// analysis.ingest: one reader by default; several workers need the comments
+// apart and a connection each beside the process's others.
+func TestIngestReaders(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in := c.Analysis.Ingest; in.CommentsApart || in.CommentWorkers != 1 {
+		t.Fatalf("not off by default: %+v", in)
+	}
+	for _, x := range []struct {
+		apart   bool
+		workers int
+		conns   int32
+		fine    bool
+	}{
+		{false, 1, 4, true},
+		{true, 1, 4, true},
+		{true, 4, 8, true},
+		{true, 4, 7, false},
+		{true, 2, 4, false},
+		{false, 2, 20, false},
+		{true, 0, 20, false},
+		{true, 16, 20, true},
+		{true, 17, 40, false},
+	} {
+		cc := *c
+		cc.Analysis.Ingest = AnalysisIngest{CommentsApart: x.apart, CommentWorkers: x.workers}
+		cc.Analysis.Postgres.MaxConns = x.conns
+		if err := cc.Validate(); (err == nil) != x.fine {
+			t.Errorf("%+v: %v", x, err)
+		}
+	}
+}
+
 // analysis.comments.pieces: off by default; on, it needs the comments held
 // (always_top) and their short records.
 func TestReadBack(t *testing.T) {

@@ -439,14 +439,32 @@ func (a *App) Components(ctx context.Context, roles []string) ([]func(context.Co
 			if cfg.Past.Apply {
 				past = a.Pipeline.TakePast
 			}
-			c, err := ingest.New(ingest.Config{Kafka: a.Kafka, Group: cfg.ConsumerGroup, Decoder: dec,
+			in := ingest.Config{Kafka: a.Kafka, Group: cfg.ConsumerGroup, Decoder: dec,
 				Store: a.Store, Plan: a.Pipeline.Plan, Media: cfg.Media.Enabled, Consumer: cfg.Media.Consumer, Gate: gate, PostGate: postGate,
 				HoldComments: bp.HoldComments, SampleGate: sampleGate,
-				Location: lists, Past: past})
-			if err != nil {
-				return nil, err
+				Location: lists, Past: past}
+			readers := []ingest.Config{in}
+			if cfg.Ingest.CommentsApart && len(dec.CommentTopics()) > 0 {
+				// Each reader has gates of its own: they aren't shared
+				// between goroutines, only their counts of the queue are.
+				first, comments := in, in
+				first.Part, first.Gate, first.SampleGate = ingest.PartFirst, nil, nil
+				comments.Part, comments.PostGate, comments.Workers = ingest.PartComments, nil, cfg.Ingest.CommentWorkers
+				if bp.HoldComments && sampleGate == nil && postGate != nil {
+					comments.SampleGate = &ingest.Gate{Max: bp.MaxQueuePosts, Resume: bp.ResumeQueuePosts, Every: bp.CheckEvery, Depth: depth}
+				}
+				readers = []ingest.Config{first, comments}
 			}
-			fns = append(fns, c.Run)
+			var before *ingest.Consumer
+			for _, r := range readers {
+				r.After = before
+				c, err := ingest.New(r)
+				if err != nil {
+					return nil, err
+				}
+				before = c
+				fns = append(fns, c.Run)
+			}
 			if lists != nil {
 				fns = append(fns, a.accountLocations(lists)...)
 			}

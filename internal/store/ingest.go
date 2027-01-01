@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -145,6 +146,11 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 	}
 	if err := s.EnsureMonths(ctx, months...); err != nil {
 		return st, err
+	}
+	if s.AudienceEdges && slices.ContainsFunc(items, func(it *core.Item) bool { return it.Kind != core.KindPost }) {
+		// Before the transaction: it takes a connection of its own, and with
+		// every connection held by a batch each would wait for the others.
+		s.noteAudienceSince(ctx)
 	}
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		st = IngestStats{Reads: map[string]int{}}
@@ -616,29 +622,12 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 				a.ID, a.Platform, nilIfEmpty(a.Handle), nilIfEmpty(a.DisplayName), nilIfEmpty(a.URL))
 		}
 		queueLocationNames(b, names)
-		for k, c := range counts {
-			b.Queue(`INSERT INTO analysis.comment_sample_daily (day, platform, received, sampled, urgent, share,
-				read_brand, read_hot, read_top, read_sample, held)
-				VALUES ($1::date, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-				ON CONFLICT (day, platform) DO UPDATE SET received = analysis.comment_sample_daily.received + EXCLUDED.received,
-					sampled = analysis.comment_sample_daily.sampled + EXCLUDED.sampled,
-					urgent = analysis.comment_sample_daily.urgent + EXCLUDED.urgent, share = EXCLUDED.share,
-					read_brand = analysis.comment_sample_daily.read_brand + EXCLUDED.read_brand,
-					read_hot = analysis.comment_sample_daily.read_hot + EXCLUDED.read_hot,
-					read_top = analysis.comment_sample_daily.read_top + EXCLUDED.read_top,
-					read_sample = analysis.comment_sample_daily.read_sample + EXCLUDED.read_sample,
-					held = analysis.comment_sample_daily.held + EXCLUDED.held`,
-				k.day, k.platform, c.received, c.sampled, c.urgent, share, c.brand, c.hot, c.top, c.sample, c.held)
-		}
-		queueNameCounts(b, byNames.day, &byNames.counts)
-		st.Names, st.NamesNew, st.NamesHeld = byNames.counts.NameTotals, byNames.counts.ReadNew, byNames.counts.ReadHeld
 		if b.Len() > 0 {
 			if err := tx.SendBatch(ctx, b).Close(); err != nil {
 				return err
 			}
 		}
 		if len(edges) > 0 {
-			s.noteAudienceSince(ctx)
 			n, filled, err := insertAudienceEdges(ctx, tx, edges)
 			if err != nil {
 				return fmt.Errorf("comment network: %w", err)
@@ -675,8 +664,33 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 			}
 			st.Edited++
 		}
-		_, err = republishItems(ctx, tx, moved)
-		return err
+		if _, err := republishItems(ctx, tx, moved); err != nil {
+			return err
+		}
+		// The day's counters last: every batch of a platform adds to the same
+		// few rows, and whoever holds them keeps the others waiting until it
+		// has committed (analysis.ingest.comment_workers).
+		last := &pgx.Batch{}
+		for k, c := range counts {
+			last.Queue(`INSERT INTO analysis.comment_sample_daily (day, platform, received, sampled, urgent, share,
+				read_brand, read_hot, read_top, read_sample, held)
+				VALUES ($1::date, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+				ON CONFLICT (day, platform) DO UPDATE SET received = analysis.comment_sample_daily.received + EXCLUDED.received,
+					sampled = analysis.comment_sample_daily.sampled + EXCLUDED.sampled,
+					urgent = analysis.comment_sample_daily.urgent + EXCLUDED.urgent, share = EXCLUDED.share,
+					read_brand = analysis.comment_sample_daily.read_brand + EXCLUDED.read_brand,
+					read_hot = analysis.comment_sample_daily.read_hot + EXCLUDED.read_hot,
+					read_top = analysis.comment_sample_daily.read_top + EXCLUDED.read_top,
+					read_sample = analysis.comment_sample_daily.read_sample + EXCLUDED.read_sample,
+					held = analysis.comment_sample_daily.held + EXCLUDED.held`,
+				k.day, k.platform, c.received, c.sampled, c.urgent, share, c.brand, c.hot, c.top, c.sample, c.held)
+		}
+		queueNameCounts(last, byNames.day, &byNames.counts)
+		st.Names, st.NamesNew, st.NamesHeld = byNames.counts.NameTotals, byNames.counts.ReadNew, byNames.counts.ReadHeld
+		if last.Len() == 0 {
+			return nil
+		}
+		return tx.SendBatch(ctx, last).Close()
 	})
 	return st, err
 }

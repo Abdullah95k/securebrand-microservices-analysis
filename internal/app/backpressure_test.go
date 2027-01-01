@@ -256,6 +256,11 @@ func TestBackpressureHoldsComments(t *testing.T) {
 // number of posts waiting here: a list full of comments doesn't stop them, and
 // then holds back comments only.
 func TestPostsWaitByTheirOwnNumber(t *testing.T) {
+	t.Run("one reader", func(t *testing.T) { postsWaitByTheirOwnNumber(t, 1) })
+	t.Run("comments apart", func(t *testing.T) { postsWaitByTheirOwnNumber(t, 2) })
+}
+
+func postsWaitByTheirOwnNumber(t *testing.T, workers int) {
 	db := testenv.Postgres(t)
 	brokers := testenv.Kafka(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -270,6 +275,7 @@ func TestPostsWaitByTheirOwnNumber(t *testing.T) {
 	bp := &cfg.Analysis.Backpressure
 	bp.MaxQueue, bp.ResumeQueue, bp.MaxQueuePosts, bp.ResumeQueuePosts = 3, 1, 6, 2
 	bp.HoldComments, bp.MaxWaitingPosts, bp.ResumeWaitingPosts, bp.CheckEvery = true, 4, 1, 50*time.Millisecond
+	cfg.Analysis.Ingest.CommentsApart, cfg.Analysis.Ingest.CommentWorkers = workers > 1, workers
 	cfg.Analysis.Comments.SampleShare, cfg.Analysis.Comments.AlwaysTop = 1, 50
 	ametrics.IngestPaused.Set(0)
 	ametrics.IngestPostsPaused.Set(0)

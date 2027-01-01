@@ -357,6 +357,17 @@ analysis:
     enabled: false
     apply: false
     sweep_every: 30m
+  # How the input topics are read.
+  ingest:
+    # true: comments and their counts have a reader of their own, so a wave of
+    # them holds up no post, no media announcement (its file lives 72 hours)
+    # and no erasure. Same consumer group: nothing is read again, and turning
+    # it off goes on from the same place.
+    comments_apart: false
+    # How many store comments at once, split by their posts (1 = one after the
+    # other). Above 1 it needs comments_apart, and postgres.max_conns of this
+    # many and 4 more.
+    comment_workers: 1
   backpressure:
     max_queue: 200000
     resume_queue: 150000
