@@ -99,7 +99,7 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	if cfg.Analysis.Backpressure.HoldOldTop {
 		st.OldTopsWait = oldTopsWait(st, cfg.Analysis.Backpressure)
 	}
-	st.RankKeep, st.RankMin = cfg.Analysis.Comments.Ranks.Keep, cfg.Analysis.Comments.TopMinScore
+	st.RankKeep, st.RankMin = cfg.Analysis.Comments.Ranks.Keep, cfg.Analysis.Comments.RankMin()
 	st.ReadGoes = cfg.Analysis.Comments.ReadLeaves.Check
 	if n := cfg.Analysis.Names; n.Apply {
 		st.NamesLimit, st.NamesHeldDays = n.DailyLimit, n.HeldDays

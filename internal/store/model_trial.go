@@ -296,6 +296,21 @@ func (s *Store) SampleTrialPictures(ctx context.Context, since time.Time, n int,
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (core.MediaJob, error) { return scanMediaJob(r) })
 }
 
+// PicturesWritten are those of some pictures in which at least so many letters
+// were read before.
+func (s *Store) PicturesWritten(ctx context.Context, mediaIDs []string, letters int) (map[string]bool, error) {
+	rows, err := s.DB.Query(ctx, `SELECT media_id FROM analysis.media_analyses WHERE media_id = ANY($1) AND char_length(text_in_image) >= $2`, mediaIDs, letters)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	out := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, err
+}
+
 // SaveTrialPictures keeps the pictures of a new run.
 func (s *Store) SaveTrialPictures(ctx context.Context, run string, ps []TrialPicture) error {
 	return pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {

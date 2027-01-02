@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 2 January 2027, 04:40 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 2 January 2027, 05:05 (Iraq time).*
 
 ## Where it stands
 
@@ -1823,3 +1823,7 @@
   - **First a comparison:** the same 900 texts twice as today and once with what the post shows, then a page of about 120 that changed, on which a person says which reading is right.
   - **The page for the marked comments** shows the picture's description, writing and speech as well.
   - **Next:** a new post waits up to four hours for its picture or video, a second reading when it comes later, posts without any text, and counts by platform.
+- **2 Jan, 04:45 Iraq time: [#263](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/263) is merged** (`c3bd1ce`), off: posts and comments read with what the post shows. The platform runs the comparison `context-1`.
+- **2 Jan, 05:05 Iraq time: two small things the platform waits for** (built and tested).
+  - **The likes ranking keeps its line.** `comments.top_min_score` said both which comments are read and, once `comments.ranks.keep` is on, which counts are kept. With the 3 that is proposed to save money, the counts with one or two likes would have been deleted even among a post's best 100, which the owner never agreed to. Found before either was on. Now a like or a reply is enough to be kept, whatever is read. `ranks.keep` stays 0 until this version runs.
+  - **Pictures 640 pixels wide** ([runbook](runbooks/analysis.md#text-in-pictures-a-small-reader-of-our-own)): the trial of 300 pictures also has today's model read 100 pictures with writing in them at the width that Instagram gives at once, and says what is lost beside two equal readings. About 6 cents.

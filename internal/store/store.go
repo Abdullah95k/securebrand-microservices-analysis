@@ -58,7 +58,7 @@ type Store struct {
 	CommentTop int
 	// RankKeep is analysis.comments.ranks.keep: how many of a post's comments
 	// keep their counts, its best (TrimRanks; 0: all of them). RankMin is
-	// top_min_score: with less a comment is never a top one.
+	// the least score that keeps them (config.AnalysisComments.RankMin).
 	RankKeep int
 	RankMin  int64
 	// ShortHolds is analysis.comments.short_holds: a held comment's record
