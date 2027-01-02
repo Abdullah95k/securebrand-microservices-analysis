@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 2 January 2027, 05:44 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 2 January 2027, 06:12 (Iraq time).*
 
 ## Where it stands
 
@@ -1839,3 +1839,5 @@
 - **2 Jan, 05:27 Iraq time: the 1 in 10 first** (built; [runbook](runbooks/analysis.md#reading-the-loud-comments)), migration 00093, **off** (`comments.sample_first`). The one comment in ten that stands for all comments waits behind every top comment, those with one or two likes included, so on a day with too little money it is what stays unread. With the setting each batch round reads the sample first, then the others always read, and behind them the top comments with a score under `comments.top_later_below` (3). Which comments are read stays the same (D-166).
 - **2 Jan, 05:41 Iraq time: [#266](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/266) is merged** (`547b15d`): the sample of comments can be read first, off. Migration 00093.
 - **2 Jan, 05:44 Iraq time: a post that names a client's brand doesn't wait for its pictures and videos** (built, the master's question; [runbook](runbooks/analysis.md#posts-wait-for-their-pictures-and-videos)). Alerts look at a post's reading, so with `media_context.wait` on they would have come up to 4 hours later for such a post of an ordinary account. It is read at once, and once more when its files bring something new. Needed before `media_context.wait` is switched on. No migration.
+- **2 Jan, 05:56 Iraq time: [#267](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/267) is merged** (`294c7bf`): a post that names a client's brand doesn't wait. No migration. It goes live on the evening of 2 January with the sample read first; posts' waiting stays off until a person has looked at `context-1`'s page.
+- **2 Jan, 06:12 Iraq time: second readings where they matter most** (built; [runbook](runbooks/analysis.md#posts-wait-for-their-pictures-and-videos)), migration 00094 (one column). Of 12,472 new Instagram posts a day with a file that was read, 12,229 get it too late to wait for, more than the 5,000 a day read once more. So those with little text go first, then the newest. It changes nothing while `media_context.again_daily` is 0. And the waiting list, 7.8 million long, is counted once for all that ask, not three times.

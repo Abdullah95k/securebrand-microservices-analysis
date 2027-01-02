@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -184,6 +185,53 @@ func TestPostWaitAndEdits(t *testing.T) {
 	}
 	if a, b, c := due(t, s, "a"), due(t, s, "b"), due(t, s, "c"); a != 0 || b != 180 || c != 0 {
 		t.Errorf("after an edit that names a brand they wait %d, %d and %d minutes, want 0, 180 and 0", a, b, c)
+	}
+}
+
+// Of the posts read without their files those with little text come first, then
+// the last read: a day allows only so many.
+func TestLittleTextReadAgainFirst(t *testing.T) {
+	s, at := postWaitStore(t)
+	s.PostWait.Little = 60
+	ctx := context.Background()
+	long := strings.Repeat("كلام طويل عن الخبر ", 5)
+	var want []string
+	for i, text := range []string{long, "شوفوا https://example.com/" + strings.Repeat("a", 80), long, "خبر"} {
+		name := fmt.Sprintf("p%d", i)
+		p := waitPost(at, name, text, "m"+name)
+		if _, err := s.Ingest(ctx, []*core.Item{p}, postPlan); err != nil {
+			t.Fatal(err)
+		}
+		readPost(t, s, p, 0, core.Result{Sentiment: core.SentimentNeutral, Topics: []string{"other"}})
+		exec(t, s, `UPDATE analysis.media_waits SET since = now() - make_interval(mins => $2) WHERE content_id = $1`, p.ContentID, 100-i)
+		file(t, s, at, name, "m"+name, "done")
+		want = append(want, p.ContentID)
+	}
+	want = []string{want[3], want[1], want[2], want[0]}
+	came := func() []string {
+		t.Helper()
+		ls, err := s.MediaCame(ctx, false, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, l := range ls {
+			got = append(got, l.Item.ContentID)
+		}
+		return got
+	}
+	if got := came(); !slices.Equal(got, want) {
+		t.Errorf("in the order %v, want %v", got, want)
+	}
+	// A longer text from an edit: it waits with the others.
+	p := waitPost(at, "p3", long, "mp3")
+	p.Version, p.ObservedAt = 2, at.Add(time.Minute)
+	if _, err := s.Ingest(ctx, []*core.Item{p}, postPlan); err != nil {
+		t.Fatal(err)
+	}
+	readPost(t, s, p, 0, core.Result{Sentiment: core.SentimentNeutral, Topics: []string{"other"}})
+	if got, want := came(), []string{want[1], want[0], want[2], want[3]}; !slices.Equal(got, want) {
+		t.Errorf("after the edit in the order %v, want %v", got, want)
 	}
 }
 
