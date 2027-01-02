@@ -64,6 +64,9 @@ type ModelWay struct {
 	// Media tells it what the post's pictures and videos show, too
 	// (prompt.Form.CommentMedia and PostMedia).
 	Media bool
+	// Width: it reads the pictures at most so many pixels wide, and only
+	// those with writing in them that are wider otherwise (0: as they are).
+	Width int
 	// Free asks without an enforced schema: the schema stands in the
 	// instructions.
 	Free bool
@@ -75,10 +78,13 @@ type ModelWay struct {
 // videos show.
 const TrialMedia = "+media"
 
-// ParseModelWay reads MODEL[@EFFORT][+single][+media][:TEXTS], such as
-// "moonshotai/Kimi-K2.6@none:300". The effort "nothink" stands for NoThink.
-// Today's model is always there; on its own account it can be named only as
-// "today+media".
+// trialWidths is how narrow and how wide a picture on trial can be.
+const trialMinWidth, trialMaxWidth = 200, 2000
+
+// ParseModelWay reads MODEL[@EFFORT][+single][+media][+WIDTH][:TEXTS], such
+// as "moonshotai/Kimi-K2.6@none:300". The effort "nothink" stands for
+// NoThink. Today's model is always there; on its own account it can be named
+// only as "today+media" or "today+640".
 func ParseModelWay(s string) (ModelWay, error) {
 	w := ModelWay{}
 	name, n, some := strings.Cut(strings.TrimSpace(s), ":")
@@ -88,14 +94,22 @@ func ParseModelWay(s string) (ModelWay, error) {
 			return w, fmt.Errorf("model %q: after the colon comes how many texts it reads", s)
 		}
 	}
+	if i := strings.LastIndex(name, "+"); i > 0 {
+		if n, err := strconv.Atoi(name[i+1:]); err == nil {
+			if n < trialMinWidth || n > trialMaxWidth {
+				return w, fmt.Errorf("model %q: a picture is %d to %d pixels wide", s, trialMinWidth, trialMaxWidth)
+			}
+			name, w.Width = name[:i], n
+		}
+	}
 	name, w.Media = strings.CutSuffix(name, TrialMedia)
 	name, w.Single = strings.CutSuffix(name, "+single")
 	w.Model, w.Effort, _ = strings.Cut(name, "@")
 	if w.Effort == "nothink" {
 		w.Effort, w.NoThink = "", true
 	}
-	if w.Model == "" || w.Model == TrialToday && w != (ModelWay{Model: TrialToday, Media: true, Texts: w.Texts}) {
-		return w, fmt.Errorf("model %q: want MODEL[@EFFORT][+single][+media][:TEXTS], or today+media", s)
+	if w.Model == "" || w.Model == TrialToday && w.Media == (w.Width > 0) || w.Model == TrialToday && w != (ModelWay{Model: TrialToday, Media: w.Media, Width: w.Width, Texts: w.Texts}) {
+		return w, fmt.Errorf("model %q: want MODEL[@EFFORT][+single][+media][+WIDTH][:TEXTS], today+media or today+640", s)
 	}
 	return w, nil
 }
@@ -114,6 +128,9 @@ func (w ModelWay) Name() string {
 	}
 	if w.Media {
 		n += TrialMedia
+	}
+	if w.Width > 0 {
+		n += "+" + strconv.Itoa(w.Width)
 	}
 	if w.Free {
 		n += " (free)"
@@ -175,6 +192,10 @@ type TrialQuestion struct {
 	// Media makes the same request with what the post's pictures and videos
 	// show (ModelWay.Media; nil for a picture).
 	Media func(ctx context.Context, model string) (provider.Request, error)
+	// Narrow makes the same request with the picture at most so many pixels
+	// wide (ModelWay.Width). A width is there only when the picture has
+	// writing in it and is wider otherwise.
+	Narrow map[int]func(ctx context.Context, model string) (provider.Request, error)
 	// Loose is the schema that stands in the instructions when none is
 	// enforced.
 	Loose map[string]any
@@ -387,6 +408,20 @@ func inTurn(lists map[string][]core.Item, n int) []core.Item {
 	return out
 }
 
+// reads are the requests the way is asked about.
+func (w ModelWay) reads(qs []TrialQuestion) []TrialQuestion {
+	if w.Width > 0 {
+		var narrow []TrialQuestion
+		for _, q := range qs {
+			if q.Narrow[w.Width] != nil {
+				narrow = append(narrow, q)
+			}
+		}
+		qs = narrow
+	}
+	return some(qs, w.Texts)
+}
+
 // some are the first requests that hold n texts together (0: all).
 func some(qs []TrialQuestion, n int) []TrialQuestion {
 	if n <= 0 {
@@ -404,7 +439,7 @@ func some(qs []TrialQuestion, n int) []TrialQuestion {
 // passes is how often a way reads the texts: today's model twice, to see how
 // far two equal readings differ.
 func (w ModelWay) passes() int {
-	if w.Model == TrialToday && !w.Media {
+	if w.Model == TrialToday && !w.Media && w.Width == 0 {
 		return 2
 	}
 	return 1
@@ -419,7 +454,7 @@ func (t *ModelTrial) Expected(ctx context.Context, ways []ModelWay, qs []TrialQu
 	}
 	for _, w := range ways {
 		for pass := 1; pass <= w.passes(); pass++ {
-			for _, q := range some(qs, w.Texts) {
+			for _, q := range w.reads(qs) {
 				if _, ok := done[trialKey{w.Name(), pass, q.Request}]; ok {
 					continue
 				}
@@ -483,7 +518,7 @@ func (t *ModelTrial) Ask(ctx context.Context, ways []ModelWay, qs []TrialQuestio
 	for i, w := range ways {
 		wg.Go(func() {
 			for pass := 1; pass <= w.passes() && errs[i] == nil; pass++ {
-				errs[i] = t.read(ctx, w, pass, some(qs, w.Texts), done)
+				errs[i] = t.read(ctx, w, pass, w.reads(qs), done)
 			}
 		})
 	}
@@ -573,6 +608,11 @@ func (t *ModelTrial) request(ctx context.Context, w ModelWay, q TrialQuestion) (
 	if w.Media {
 		if build = q.Media; build == nil {
 			return provider.Request{}, fmt.Errorf("%s: a picture has no picture beside it", w.Name())
+		}
+	}
+	if w.Width > 0 {
+		if build = q.Narrow[w.Width]; build == nil {
+			return provider.Request{}, fmt.Errorf("%s: there is no smaller picture", w.Name())
 		}
 	}
 	req, err := build(ctx, model)

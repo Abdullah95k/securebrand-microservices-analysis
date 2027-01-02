@@ -305,6 +305,7 @@ func writePictureReport(o *ew, order []trialPass, readings []store.TrialPictureR
 		found(f, func(a eval.ImageAgreement) eval.PRF { return a.Rare[f] })
 	}
 	t.end()
+	writeWidths(o, order, by)
 	if hasWriting(order) {
 		return writeWriting(o, order, by)
 	}

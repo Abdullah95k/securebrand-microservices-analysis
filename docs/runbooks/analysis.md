@@ -371,9 +371,11 @@ Steps:
 
 ## A shorter ranking
 
-`analysis.comments.ranks.keep` (0, off by default; since 27 Dec; [design](../design/comments-kept.md)): `analysis.comment_ranks` keeps the counts of each post's best comments only, planned are 100. It must be at least `always_top`. It needs no ClickHouse login and none of the switches above. **It stays off until the owner has said yes to it:** the owner's yes of 27 December names the comments, their readings and the old list, not these counts, and nothing is looked up in ClickHouse before a row goes.
+`analysis.comments.ranks.keep` (0, off by default; since 27 Dec; [design](../design/comments-kept.md)): `analysis.comment_ranks` keeps the counts of each post's best comments only, planned are 100. It must be at least `always_top`. It needs no ClickHouse login and none of the switches above. **The owner said yes to it on 1 January 2027**, for each post's best 100, once the copies are made and checked. Nothing is looked up in ClickHouse before a row goes.
 
-- **What gets a row:** a comment whose score is at least `top_min_score` and that is among its post's best `keep`. About 70 % have no like or reply and get none. Any other can't be read as a top one.
+**With `top_min_score` above 1 only on a version from 2 January 2027 or later.** Before, the same setting also said which counts are kept: at 3 the comments with one or two likes would have left the ranking even among a post's best 100.
+
+- **What gets a row:** a comment with a like or a reply that is among its post's best `keep`. About 70 % have neither and get none. A higher `top_min_score` changes what is read, not what is kept; only 0 keeps those without any, too.
 - **What goes:** the ranking takes out what fell below the best `keep` of the posts whose counts changed. Once a day the rollup role goes over all posts (1,000 at a time, half of the time waiting, so that the others get their turn) and does the same there. With `days` (35; 0 = never) it also takes out a post none of whose comments was counted for so long. A deleted comment's mark (score -1) stays.
 - **What is lost:** nothing that isn't in ClickHouse: a row holds a comment's likes and replies, and `comments` and `metrics` there have every observation. No comment and no reading is touched. A comment counted again gets its place by its new counts.
 - **Turning it on:** set `keep: 100` once every pod runs a version that has the setting. The table then stops growing with every comment (by about 5.7 GB a day on 27 Dec).
@@ -720,15 +722,16 @@ classifyTrial.image.repository: <the platform's registry>/sb-analysis-ocr-trial
 classifyTrial.activeDeadlineSeconds: "10800"
 classifyTrial.resources.requests.memory: 2Gi
 classifyTrial.resources.limits.memory: 3Gi
-classifyTrial.args: ["--run", "pictures-1", "--pictures", "300", "--models", "Qwen/Qwen3.5-9B@none,google/gemma-4-26B-A4B-it@none,google/gemma-3-12b-it"]
+classifyTrial.args: ["--run", "pictures-1", "--pictures", "300", "--models", "today+640:100,Qwen/Qwen3.5-9B@none,google/gemma-4-26B-A4B-it@none,google/gemma-3-12b-it"]
 ```
 
+- **`today+640:100`: what a smaller picture costs.** Instagram can give a post's picture at once, 640 pixels wide, in place of the larger one a day later. Today's model reads 100 of the 300 once more at that width: those in which at least 20 letters were read before and that are wider otherwise (a story of 1080 x 1920 isn't: it is sent 576 wide). A usual picture of 1080 x 1350 is sent 640 x 800 in place of 819 x 1024. We make it smaller ourselves, so Instagram's own small file can be a little worse. About 6 cents.
 - **Not later in a run of its own:** a collector deletes a picture's file soon after the paid reading. The same `--run` can be started again, but by then most files are gone.
 - **What it takes:** the reader 0.4 GB of memory and, for 300 pictures, about 10 minutes of one processor in all; the command holds the pictures in memory, well under 1 GB.
 - **The paid models cost** what they cost without it. It gets each picture with its longer side up to 2,400 pixels; the paid models get `analysis.media.image_max_side`.
 - **The run keeps small copies** of its first 80 pictures in the database for the page below: whole pictures without cut-outs, about as large as a square of 800 pixels, 5 to 10 MB in all. They go again in step 5.
 
-**3. The report** (the Job's log, or `sb-analysis models report --run pictures-1`) has two tables more: every reader beside every other, and how much each has of the words that two *other* models both read. That is the nearest thing to the truth without a person. It stands under `writing:pp-ocrv5`, and isn't in the tables on moods and topics, since it gives neither.
+**3. The report** (the Job's log, or `sb-analysis models report --run pictures-1`) has two tables more: every reader beside every other, and how much each has of the words that two *other* models both read. That is the nearest thing to the truth without a person. It stands under `writing:pp-ocrv5`, and isn't in the tables on moods and topics, since it gives neither. One more table is about the smaller pictures: on the same 100, how much of what today's model found the first time it finds when asked again, and how much in the smaller picture. Only what the second column has less than the first is lost by the size.
 
 **4. A person says what is right,** in one sitting of at most 30 minutes, on a computer or a phone, for somebody who reads Arabic:
 

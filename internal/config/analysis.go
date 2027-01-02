@@ -1011,11 +1011,16 @@ type ReadLeaves struct {
 	Drop bool `koanf:"drop"`
 }
 
+// RankMin is the least score with which a comment keeps its counts (Ranks): a
+// like or a reply. A higher TopMinScore says what is read, not what is kept:
+// it can be lowered again, and the counts are there then.
+func (c AnalysisComments) RankMin() int64 { return min(c.TopMinScore, 1) }
+
 // CommentRanks says whose counts the ranking keeps. Only a post's top comments
 // (AlwaysTop) are ever read for their place in it.
 type CommentRanks struct {
 	// Keep is how many comments of a post keep their counts, its best; the
-	// others' go, and one without a like or reply (TopMinScore) gets none. They
+	// others' go, and one without a like or reply (RankMin) gets none. They
 	// come again with the comment's next observation. 0: every comment's stay.
 	Keep int `koanf:"keep"`
 	// Days: a post none of whose comments was counted for so many days leaves
