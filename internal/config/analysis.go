@@ -1315,6 +1315,12 @@ type AnalysisMedia struct {
 	// of its cap. 0: they get no money at all. They wait until their collector
 	// deletes them; their posts are read without them.
 	HistoryShare float64 `koanf:"history_share"`
+	// ListPictures: the small picture of an Instagram post that its account's
+	// list shows (igs, ig.list_first.pictures) and the large one of its page
+	// are read once, whichever comes first, and faces are looked for in the
+	// large one alone (core.ListPicture). Off, they are two pictures, both
+	// paid for.
+	ListPictures bool `koanf:"list_pictures"`
 	// ChosenComments: pictures on comments go to the AI only with a comment
 	// chosen for reading.
 	ChosenComments ChosenComments `koanf:"chosen_comments"`

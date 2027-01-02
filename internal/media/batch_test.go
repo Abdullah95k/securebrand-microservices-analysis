@@ -110,6 +110,44 @@ func (e batchEnv) count(t *testing.T, sql string, args ...any) (n int) {
 	return n
 }
 
+// wake makes every file that waits due.
+func (e batchEnv) wake(t *testing.T) {
+	t.Helper()
+	if _, err := e.st.DB.Exec(context.Background(), `UPDATE analysis.media_jobs SET not_before = now()`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// together takes one file, and another while the provider reads the first,
+// which then fails if fail says so.
+func (e batchEnv) together(t *testing.T, fail bool) {
+	t.Helper()
+	reading, second := make(chan struct{}), make(chan struct{})
+	var asked atomic.Bool
+	e.fp.Fail = func(provider.Request) error {
+		if asked.Swap(true) {
+			return nil
+		}
+		close(reading)
+		<-second
+		if fail {
+			return errors.New("no answer")
+		}
+		return nil
+	}
+	done := make(chan error)
+	go func() {
+		_, err := e.w.Once(context.Background())
+		done <- err
+	}()
+	<-reading
+	e.work(t, 1)
+	close(second)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 // batched and sent are the pictures in a batch, and the batches sent.
 func (e batchEnv) batched(t *testing.T) (pictures, sent int) {
 	t.Helper()
@@ -415,50 +453,16 @@ func TestTwinOfPictureInBatch(t *testing.T) {
 // So it does when the first couldn't be read: it is then read itself.
 func TestSameFileAtOnce(t *testing.T) {
 	ctx := context.Background()
-	wake := func(t *testing.T, e batchEnv) {
-		t.Helper()
-		if _, err := e.st.DB.Exec(ctx, `UPDATE analysis.media_jobs SET not_before = now()`); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// both takes the first file, and the second while the first is read.
-	both := func(t *testing.T, e batchEnv, fail bool) {
-		t.Helper()
-		reading, second := make(chan struct{}), make(chan struct{})
-		var asked atomic.Bool
-		e.fp.Fail = func(provider.Request) error {
-			if asked.Swap(true) {
-				return nil
-			}
-			close(reading)
-			<-second
-			if fail {
-				return errors.New("no answer")
-			}
-			return nil
-		}
-		done := make(chan error)
-		go func() {
-			_, err := e.w.Once(ctx)
-			done <- err
-		}()
-		<-reading
-		e.work(t, 1)
-		close(second)
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
-	}
 	sha := strings.Repeat("cd", 32)
 	t.Run("real time", func(t *testing.T) {
 		e := newBatchEnv(t, nil)
 		e.announce(t, sha, "new-1", "new-2")
-		both(t, e, false)
+		e.together(t, false)
 		if n := e.count(t, `SELECT count(*) FROM analysis.media_jobs WHERE state = 'pending' AND tries = 0
 			AND not_before BETWEEN now() AND now() + interval '1 minute'`); n != 1 || e.fp.Calls() != 1 {
 			t.Fatalf("%d waiting, %d answered; want 1 and 1", n, e.fp.Calls())
 		}
-		wake(t, e)
+		e.wake(t)
 		e.work(t, 1)
 		if n := e.count(t, `SELECT count(*) FROM analysis.media_analyses WHERE reused_from IS NOT NULL`); n != 1 || e.fp.Calls() != 1 || e.objs.fetches != 1 {
 			t.Fatalf("%d reused, %d answered, %d fetched; want 1 each", n, e.fp.Calls(), e.objs.fetches)
@@ -469,8 +473,8 @@ func TestSameFileAtOnce(t *testing.T) {
 	t.Run("the first fails", func(t *testing.T) {
 		e := newBatchEnv(t, nil)
 		e.announce(t, sha, "new-1", "new-2")
-		both(t, e, true)
-		wake(t, e)
+		e.together(t, true)
+		e.wake(t)
 		e.work(t, 2)
 		if n := e.count(t, `SELECT count(*) FROM analysis.media_analyses`); n != 2 || e.fp.Calls() != 2 {
 			t.Fatalf("%d results, %d asked; want 2 and 2", n, e.fp.Calls())
@@ -492,14 +496,14 @@ func TestSameFileAtOnce(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
-		wake(t, e)
+		e.wake(t)
 		e.work(t, 1) // the first is in the batch now
 		e.w.SendBatch(ctx, 0)
 		if pictures, sent := e.batched(t); pictures != 1 || sent != 1 {
 			t.Fatalf("%d pictures in %d batches, want 1 in 1", pictures, sent)
 		}
 		e.poll(t)
-		wake(t, e)
+		e.wake(t)
 		e.work(t, 1)
 		if n := e.count(t, `SELECT count(*) FROM analysis.media_analyses WHERE reused_from IS NOT NULL`); n != 1 || e.fp.Calls() != 1 {
 			t.Fatalf("%d reused, %d answered; want 1 and 1", n, e.fp.Calls())

@@ -848,6 +848,12 @@ analysis:
     # A followed account's own picture can arrive before its first post is
     # stored: it waits this long before it is skipped (0 = no wait).
     monitored_wait: 2h
+    # An Instagram post's small picture, which its account's list shows, comes
+    # with the post; the large one of its page about a day later (igs,
+    # ig.list_first.pictures). On: they are read once, whichever comes first,
+    # and faces are looked for in the large one alone. Off: both are paid for.
+    # Switch it on before igs's setting.
+    list_pictures: false
     # Pictures on comments go to the AI only when their comment is chosen for
     # reading (one of its post's top comments, of the sample, naming a brand:
     # the owner's D-217); any other is acknowledged as skipped, so its

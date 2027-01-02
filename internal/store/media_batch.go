@@ -186,15 +186,16 @@ func (s *Store) MediaOfBatch(ctx context.Context, mediaID string) (m MediaOfBatc
 	return m, true, nil
 }
 
-// MediaTwinInBatch reports whether another file with the same bytes (SHA-256)
-// is in a batch now: its result will do for both.
-func (s *Store) MediaTwinInBatch(ctx context.Context, sha256, mediaID string) (bool, error) {
-	if sha256 == "" {
+// MediaTwinInBatch reports whether another file with the same bytes (SHA-256),
+// or the file same ("": none), is in a batch now: its result will do for both.
+func (s *Store) MediaTwinInBatch(ctx context.Context, sha256, mediaID, same string) (bool, error) {
+	if sha256 == "" && same == "" {
 		return false, nil
 	}
 	var ok bool
 	err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.media_jobs
-		WHERE sha256 = $1 AND media_id <> $2 AND state = 'pending' AND `+mediaInBatch+`)`, sha256, mediaID).Scan(&ok)
+			WHERE $1 <> '' AND sha256 = $1 AND media_id <> $2 AND state = 'pending' AND `+mediaInBatch+`)
+		OR EXISTS (SELECT 1 FROM analysis.media_jobs WHERE media_id = $3 AND state = 'pending' AND `+mediaInBatch+`)`, sha256, mediaID, same).Scan(&ok)
 	return ok, err
 }
 
