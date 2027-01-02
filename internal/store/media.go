@@ -766,6 +766,9 @@ type Owner struct {
 	// HeldAt is when a comment kept unread (outside the sample) was
 	// published; zero when the owner is stored, or not known here.
 	HeldAt time.Time
+	// Light: that comment came with a light reading (core.Item.Selection), so
+	// the sample never takes it, whatever its ID says.
+	Light bool
 }
 
 // Published is when the owner was published, stored or held (zero: not
@@ -787,9 +790,9 @@ func (s *Store) OwnerContext(ctx context.Context, ownerID string) (Owner, error)
 	it, ok := items[ownerID]
 	if !ok {
 		var o Owner
-		if err := s.DB.QueryRow(ctx, `SELECT created_at FROM analysis.comment_holds WHERE content_id = $1
-			UNION ALL SELECT owner_created_at FROM analysis.media_jobs WHERE owner_content_id = $1 AND owner_created_at IS NOT NULL LIMIT 1`, ownerID).
-			Scan(&o.HeldAt); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err := s.DB.QueryRow(ctx, `SELECT created_at, coalesce(item->>'Selection', '') <> '' FROM analysis.comment_holds WHERE content_id = $1
+			UNION ALL SELECT owner_created_at, false FROM analysis.media_jobs WHERE owner_content_id = $1 AND owner_created_at IS NOT NULL LIMIT 1`, ownerID).
+			Scan(&o.HeldAt, &o.Light); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return Owner{}, fmt.Errorf("owner held: %w", err)
 		}
 		return o, nil

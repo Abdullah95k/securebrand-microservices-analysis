@@ -272,13 +272,19 @@ func (w *Worker) waitForOwner(j core.MediaJob, owner store.Owner) error {
 	if owner.Stored || j.OwnerContentID == "" || w.Cfg.OwnerWait <= 0 || !storedKind(j.OwnerContentID) {
 		return nil
 	}
-	if isComment(j.OwnerContentID) && !core.InSample(j.OwnerContentID, w.commentShare()) {
+	if isComment(j.OwnerContentID) && !w.inSample(j, owner) {
 		return nil
 	}
 	if until := w.waitUntil(j, w.Cfg.OwnerWait); time.Now().Before(until) {
 		return &ownerWait{Until: until}
 	}
 	return nil
+}
+
+// inSample reports whether the sample takes the comment a file is on: by its
+// ID, unless it is held here as one of a light reading.
+func (w *Worker) inSample(j core.MediaJob, owner store.Owner) bool {
+	return !owner.Light && core.InSample(j.OwnerContentID, w.commentShare())
 }
 
 // waitUntil is when a file has waited long enough for its owner: d after it
@@ -308,9 +314,9 @@ func (w *Worker) onlyIfChosen(j core.MediaJob) bool {
 // stored, so not chosen: for a comment of the sample as long as for any owner
 // (it comes, or waits for room in the queue), for any other
 // chosen_comments.wait. Nil: it has waited, and is skipped.
-func (w *Worker) waitForChoice(j core.MediaJob) error {
+func (w *Worker) waitForChoice(j core.MediaJob, owner store.Owner) error {
 	d := w.Cfg.ChosenComments.Wait
-	if core.InSample(j.OwnerContentID, w.commentShare()) {
+	if w.inSample(j, owner) {
 		d = max(d, w.Cfg.OwnerWait)
 	}
 	if until := w.waitUntil(j, d); time.Now().Before(until) {
@@ -972,7 +978,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 	// Its faces are looked for, as a commenter's profile picture's are: that
 	// costs nothing.
 	if w.onlyIfChosen(j) && !owner.Stored {
-		if err := w.waitForChoice(j); err != nil {
+		if err := w.waitForChoice(j, owner); err != nil {
 			return nil, provider.Request{}, err
 		}
 		if err := w.facesOnly(ctx, j); err != nil {

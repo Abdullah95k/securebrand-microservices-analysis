@@ -153,6 +153,23 @@ func TestTitleOnly(t *testing.T) {
 	}
 }
 
+// A comment of a light reading says what was taken; the others, and a partial
+// record, say nothing.
+func TestSelection(t *testing.T) {
+	for sel, want := range map[contentv1.CommentSelection]string{
+		contentv1.CommentSelection_COMMENT_SELECTION_UNSPECIFIED: "",
+		contentv1.CommentSelection_COMMENT_SELECTION_TOP:         "top",
+		contentv1.CommentSelection_COMMENT_SELECTION_NEWEST:      "newest",
+		7: "7", // one that a later contract adds is no fair draw either
+	} {
+		it := FromContractComment(&contentv1.Comment{Envelope: &contentv1.Envelope{Id: "ig:comment:1", Platform: "ig", Version: 1, ObservedAt: timestamppb.Now()},
+			PostId: "ig:post:1", AccountId: "ig:account:2", Text: text("تعليق"), Selection: sel})
+		if it == nil || it.Selection != want {
+			t.Errorf("%v: %+v, want %q", sel, it, want)
+		}
+	}
+}
+
 func TestDecodeContractAndFB(t *testing.T) {
 	d := NewDecoder([]string{"fb", "content"})
 	if len(d.ItemTopics()) != 5 || len(d.ContentTopics()) != 4 || len(d.MediaTopics()) != 3 {

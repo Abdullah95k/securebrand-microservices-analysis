@@ -11,6 +11,7 @@ var (
 	IngestPaused      = metrics.AnalysisIngestPaused
 	CommentsHolding   = metrics.AnalysisCommentsHolding
 	CommentsLeftOut   = metrics.AnalysisCommentsLeftOut
+	CommentsLight     = metrics.AnalysisCommentsLight
 	IngestPostsPaused = metrics.AnalysisIngestPostsPaused
 	IngestRecords     = metrics.AnalysisIngestRecords
 	IngestStore       = metrics.AnalysisIngestStore

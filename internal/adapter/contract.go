@@ -151,6 +151,9 @@ func FromContractComment(m *contentv1.Comment) *core.Item {
 	if env.GetPartial() {
 		return partial(it)
 	}
+	if s := m.GetSelection(); s != contentv1.CommentSelection_COMMENT_SELECTION_UNSPECIFIED {
+		it.Selection = enumName(s.String(), "COMMENT_SELECTION_")
+	}
 	it.Score, it.Counted = commentScore(m.GetCounts())
 	it.Text, it.RemoveSpans = joinTexts(m.GetText())
 	it.LangHint = m.GetText().GetPlatformLanguage()
