@@ -182,63 +182,6 @@ func TestPicturesOfCommentsNotChosenOff(t *testing.T) {
 	}
 }
 
-// TestPicturesOfLightComments: a picture waits for a comment that its ID puts
-// in the sample, but not for one of a light reading (the owner's D-232), which
-// the sample never takes: with chosen_comments it waits no longer than for any
-// comment outside it.
-func TestPicturesOfLightComments(t *testing.T) {
-	for _, chosen := range []bool{false, true} {
-		t.Run(fmt.Sprint("chosen ", chosen), func(t *testing.T) {
-			st, w, _, objs := setupWith(t, map[bool]func(*config.Analysis){false: waitForPosts, true: chosenOnly}[chosen])
-			st.CommentShare, st.CommentTop, st.ShortHolds = 0.10, 50, true
-			ctx := context.Background()
-			now := time.Now().UTC().Truncate(time.Second)
-			ids := commentIDs(2, true)
-			var jobs []*core.MediaJob
-			for i, id := range []string{"light", "full"} {
-				j := contractJob(id, "attachment", "", 72*time.Hour)
-				j.OwnerContentID = ids[i]
-				objs["b/"+id] = pngBytes(t, 100+i, 100)
-				jobs = append(jobs, j)
-				it := &core.Item{ContentID: ids[i], Platform: "tiktok", Kind: core.KindComment, SourceID: "tt:account:1", ThreadID: "tt:post:1",
-					CreatedAt: now.Add(-time.Hour), ObservedAt: now, Text: "تعليق", Status: core.StatusVisible, Version: 1, Counted: true}
-				if id == "light" {
-					it.Selection = "top"
-				}
-				// No room in the queue: the sample's one is held too.
-				if _, err := st.Ingest(ctx, []*core.Item{it}, func(it *core.Item) store.Plan {
-					p := w.P.Plan(it)
-					p.NoRoom = true
-					return p
-				}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if _, err := st.InsertMediaJobs(ctx, jobs, "analysis"); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := st.DB.Exec(ctx, `UPDATE analysis.media_jobs SET received_at = now() - interval '25 hours'`); err != nil {
-				t.Fatal(err)
-			}
-			for n := 1; n > 0; {
-				var err error
-				if n, err = w.Once(ctx); err != nil {
-					t.Fatal(err)
-				}
-			}
-			want := map[string]string{"light": "done", "full": "pending"}
-			if chosen {
-				want["light"] = "skipped"
-			}
-			for id, s := range want {
-				if got, _, _ := due(t, st, id); got != s {
-					t.Errorf("the %s one's picture is %s, want %s", id, got, s)
-				}
-			}
-		})
-	}
-}
-
 // TestFacesOfCommentsNotChosen: such a picture's faces are looked for before
 // it is skipped; while the face server is down it comes back for them.
 func TestFacesOfCommentsNotChosen(t *testing.T) {

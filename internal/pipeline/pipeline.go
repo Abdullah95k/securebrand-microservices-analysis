@@ -200,9 +200,12 @@ func (p *Pipeline) SetTaxonomy(t *taxonomy.Taxonomy) {
 func (p *Pipeline) Taxonomy() *taxonomy.Taxonomy { return p.tax.Load().tax }
 
 // MediaParts are the optional questions asked about every image and video.
-func (p *Pipeline) MediaParts() prompt.MediaParts {
-	return prompt.MediaParts{Screenshots: p.Cfg.Media.Screenshots.Enabled, NewsCards: p.Cfg.Media.NewsCards.Enabled,
-		LogoTypes: p.Cfg.Media.LogoTypes.Enabled}
+func (p *Pipeline) MediaParts() prompt.MediaParts { return MediaPartsOf(&p.Cfg.Media) }
+
+// MediaPartsOf are those of these settings.
+func MediaPartsOf(c *config.AnalysisMedia) prompt.MediaParts {
+	return prompt.MediaParts{Screenshots: c.Screenshots.Enabled, NewsCards: c.NewsCards.Enabled, LogoTypes: c.LogoTypes.Enabled,
+		Perceive: c.PerceiveOnly, NameMoods: c.PerceiveOnly && c.NameMoods}
 }
 
 // MediaPrompt returns the media system prompt and schema of the topic list

@@ -41,12 +41,13 @@ func (u TopicsUse) Below(share float64) (ids []string, uses int) {
 }
 
 // TopicsUse counts, for shares up to share, the use since a time of the
-// topics that were on the list by then and may rest.
+// topics that were on the list by then and may rest. A file that was only
+// perceived was asked for no topic, so it doesn't count as read.
 func (s *Store) TopicsUse(ctx context.Context, since time.Time, share float64) (TopicsUse, error) {
 	u := TopicsUse{Topics: map[string]int{}}
 	if err := s.DB.QueryRow(ctx, `SELECT (SELECT coalesce(sum(items), 0) FROM analysis.provider_requests
 				WHERE created_at >= $1 AND status = 'done' AND route = ANY($2))
-			+ (SELECT count(*) FROM analysis.media_analyses WHERE analyzed_at >= $1)`,
+			+ (SELECT count(*) FROM analysis.media_analyses WHERE analyzed_at >= $1 AND taxonomy_version <> '')`,
 		since, []string{core.RouteComment, core.RoutePost}).Scan(&u.Read); err != nil {
 		return u, fmt.Errorf("topics use: %w", err)
 	}

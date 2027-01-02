@@ -33,6 +33,7 @@ const modelsUsage = `usage: sb-analysis models ask --run r --models "MODEL[@EFFO
        sb-analysis models ask --run r --models today+media --with-media [--comments 600] [--posts 300]
        sb-analysis models ask --run r --models today+media --with-speech 60 [--comments 400] [--posts 0]
        sb-analysis models ask --run r --models today+about,today+seen [--posts 200]
+       sb-analysis models ask --run r --models today+see --pictures 300
        sb-analysis models report --run r | --run r,r2
        sb-analysis models sheet --run r[,r2] --models "MODEL,MODEL" [--texts 200] [--only little,speech] [--hide-shown] > models-sheet.html
        sb-analysis models score --run r[,r2] --models "MODEL,MODEL" [--texts 200] [--only little,speech] "CODE 1A 2= 3B 4x"
@@ -62,7 +63,7 @@ func modelsCmd(args []string) error {
 	switch args[0] {
 	case "ask":
 		var c modelsAsk
-		fs.StringVar(&c.models, "models", "", `the other models, comma-separated: MODEL[@EFFORT][+single][+media][+WIDTH][:TEXTS]; the effort goes along as reasoning_effort, "nothink" says it in the chat template; +single asks for each label on its own; +media tells it what the post's pictures and videos show, and today+media is today's model told so (+media2 to +media9: the same, asked anew in a run that has it from an older version); today+about asks about posts once more, with what they show, and only what each is about as a whole; today+seen asks the same along with the post's picture, in a run of its own that draws --posts posts whose one picture still waits; +640 (with --pictures) gives it the pictures with writing in them at most 640 pixels wide, and today+640 is today's model; TEXTS: only so many`)
+		fs.StringVar(&c.models, "models", "", `the other models, comma-separated: MODEL[@EFFORT][+single][+media][+WIDTH][:TEXTS]; the effort goes along as reasoning_effort, "nothink" says it in the chat template; +single asks for each label on its own; +media tells it what the post's pictures and videos show, and today+media is today's model told so (+media2 to +media9: the same, asked anew in a run that has it from an older version); today+about asks about posts once more, with what they show, and only what each is about as a whole; today+seen asks the same along with the post's picture, in a run of its own that draws --posts posts whose one picture still waits; today+see (with --pictures) asks only what is in a picture, as with analysis.media.perceive_only; +640 (with --pictures) gives it the pictures with writing in them at most 640 pixels wide, and today+640 is today's model; TEXTS: only so many`)
 		fs.StringVar(&c.provider, "provider", "deepinfra", "where the other models are (analysis.providers, an openai_compat one); on a server of our own (server: vllm) they cost nothing")
 		fs.IntVar(&c.comments, "comments", 600, "comments a new run reads, the same number from each platform")
 		fs.IntVar(&c.posts, "posts", 400, "posts a new run reads, the same number from each platform")
@@ -245,6 +246,9 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 		}
 		if way.Width > 0 && c.pictures == 0 {
 			return fmt.Errorf("%s: a width is for --pictures", way.Name())
+		}
+		if way.See && c.pictures == 0 {
+			return fmt.Errorf("%s is for --pictures", way.Name())
 		}
 		if way.Model != pipeline.TrialToday && !pc.Own() && !p.Pricing.Known(way.Model) {
 			return fmt.Errorf("no price for %q in analysis.pricing", way.Model)

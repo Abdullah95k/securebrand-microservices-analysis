@@ -77,6 +77,9 @@ type ModelWay struct {
 	// Picture reads the posts' pictures as production does: what Seen is
 	// measured by, and what About is told of them (ModelTrial.Picture).
 	Picture bool
+	// See asks only what is written and shown in a picture, as production does
+	// with media.perceive_only (TrialQuestion.See).
+	See bool
 	// Width: it reads the pictures at most so many pixels wide, and only
 	// those that are wider otherwise and in which today's model found writing
 	// (trialWritten) the first time (0: every picture as it is).
@@ -91,6 +94,10 @@ type ModelWay struct {
 // TrialMedia ends the name of a way that is told what the post's pictures and
 // videos show.
 const TrialMedia = "+media"
+
+// TrialSee is today's model asked about pictures as with media.perceive_only
+// (ModelWay.See): its readings have no mood and no topics.
+const TrialSee = TrialToday + "+see"
 
 // trialAbout and TrialSeen end the names of the ways asked about posts as a
 // whole (ModelWay.About, ModelWay.Seen), today's model alone.
@@ -151,7 +158,8 @@ const trialMinWidth, trialMaxWidth = 200, 2000
 // ParseModelWay reads MODEL[@EFFORT][+single][+media[2-9]][+WIDTH][:TEXTS],
 // such as "moonshotai/Kimi-K2.6@none:300". The effort "nothink" stands for
 // NoThink. Today's model is always there; on its own account it can be named
-// only as "today+media", "today+640", "today+about" or "today+seen".
+// only as "today+media", "today+640", "today+about", "today+seen" or
+// "today+see".
 func ParseModelWay(s string) (ModelWay, error) {
 	w := ModelWay{}
 	name, n, some := strings.Cut(strings.TrimSpace(s), ":")
@@ -163,6 +171,10 @@ func ParseModelWay(s string) (ModelWay, error) {
 	}
 	if WholeWay(name) {
 		w.Model, w.About, w.Seen = TrialToday, name == TrialToday+trialAbout, name == TrialToday+TrialSeen
+		return w, nil
+	}
+	if name == TrialSee {
+		w.Model, w.See = TrialToday, true
 		return w, nil
 	}
 	if i := strings.LastIndex(name, "+"); i > 0 {
@@ -182,8 +194,8 @@ func ParseModelWay(s string) (ModelWay, error) {
 	if w.Effort == "nothink" {
 		w.Effort, w.NoThink = "", true
 	}
-	if w.Model == "" || slices.ContainsFunc([]string{TrialMedia, trialAbout, TrialSeen}, func(s string) bool { return strings.Contains(w.Model+w.Effort, s) }) || w.Model == TrialToday && w.Media == (w.Width > 0) || w.Model == TrialToday && w != (ModelWay{Model: TrialToday, Media: w.Media, Again: w.Again, Width: w.Width, Texts: w.Texts}) {
-		return w, fmt.Errorf("model %q: want MODEL[@EFFORT][+single][+media][+WIDTH][:TEXTS], today+media, today+about, today+seen or today+640", s)
+	if w.Model == "" || slices.ContainsFunc([]string{TrialMedia, trialAbout, TrialSeen, strings.TrimPrefix(TrialSee, TrialToday)}, func(s string) bool { return strings.Contains(w.Model+w.Effort, s) }) || w.Model == TrialToday && w.Media == (w.Width > 0) || w.Model == TrialToday && w != (ModelWay{Model: TrialToday, Media: w.Media, Again: w.Again, Width: w.Width, Texts: w.Texts}) {
+		return w, fmt.Errorf("model %q: want MODEL[@EFFORT][+single][+media][+WIDTH][:TEXTS], today+media, today+about, today+seen, today+see or today+640", s)
 	}
 	return w, nil
 }
@@ -211,6 +223,9 @@ func (w ModelWay) Name() string {
 	}
 	if w.Picture {
 		n = TrialPictures
+	}
+	if w.See {
+		n = TrialSee
 	}
 	if w.Width > 0 {
 		n += "+" + strconv.Itoa(w.Width)
@@ -296,6 +311,12 @@ type TrialQuestion struct {
 	// wide (ModelWay.Width). A width is there only when the picture is wider
 	// otherwise.
 	Narrow map[int]func(ctx context.Context, model string) (provider.Request, error)
+	// See makes the request that only perceives the picture (ModelWay.See), and
+	// CheckSee reads its answer (nil for texts).
+	See      func(ctx context.Context, model string) (provider.Request, error)
+	CheckSee func(answer string) (readings map[string]any, dropped int)
+	// SeeOut is Out for that request.
+	SeeOut int
 	// Loose is the schema that stands in the instructions when none is
 	// enforced.
 	Loose map[string]any
@@ -661,12 +682,20 @@ func (t *ModelTrial) Expected(ctx context.Context, ways []ModelWay, qs []TrialQu
 				if w.About && len(t.Picture) > 0 { // the pictures aren't read yet
 					req.User += strings.Repeat(" ", 2*q.Size*t.P.Cfg.MediaContext.MaxChars)
 				}
-				usd += t.expected(w, req, q.Out)
+				usd += t.expected(w, req, q.out(w))
 			}
 		}
 	}
 	spent, err = t.P.Store.TrialSpend(ctx)
 	return usd, spent, err
+}
+
+// out is the answer expected from a way, in tokens.
+func (q TrialQuestion) out(w ModelWay) int {
+	if w.See {
+		return q.SeeOut
+	}
+	return q.Out
 }
 
 func (t *ModelTrial) expected(w ModelWay, req provider.Request, out int) float64 {
@@ -878,6 +907,11 @@ func (t *ModelTrial) request(ctx context.Context, w ModelWay, q TrialQuestion) (
 			return provider.Request{}, fmt.Errorf("%s: a picture has no picture beside it", w.Name())
 		}
 	}
+	if w.See {
+		if build = q.See; build == nil {
+			return provider.Request{}, fmt.Errorf("%s: a text has no picture to look at", w.Name())
+		}
+	}
 	if w.Width > 0 {
 		if build = q.Narrow[w.Width]; build == nil {
 			return provider.Request{}, fmt.Errorf("%s: there is no smaller picture", w.Name())
@@ -928,7 +962,7 @@ func (t *ModelTrial) ask(ctx context.Context, w ModelWay, pass int, q TrialQuest
 	if err != nil {
 		return "", err
 	}
-	aside := t.expected(w, req, q.Out)
+	aside := t.expected(w, req, q.out(w))
 	if !t.take(aside) {
 		return "", ErrTrialSpent
 	}
@@ -973,7 +1007,11 @@ func (t *ModelTrial) ask(ctx context.Context, w ModelWay, pass int, q TrialQuest
 			if w.Single {
 				answer = prompt.FromSingle(answer)
 			}
-			readings, r.InvalidTopics = q.Check(answer)
+			check := q.Check
+			if w.See {
+				check = q.CheckSee
+			}
+			readings, r.InvalidTopics = check(answer)
 			r.Answered, r.Outcome = len(readings), store.TrialOK
 			if len(readings) == 0 {
 				r.Outcome = store.TrialInvalid

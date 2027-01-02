@@ -36,6 +36,7 @@ func TestModelsWhole(t *testing.T) {
 	}
 	p.SetEntities(names)
 	p.Cfg.Grouping.PostShortChars = 0
+	p.Cfg.Media.PerceiveOnly = true // this trial needs the whole answer all the same
 	posts, jobs := trialPosts(8)
 	for _, it := range posts {
 		it.SourceName = "أخبار الاختبار"

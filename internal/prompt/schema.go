@@ -174,14 +174,18 @@ func MediaSchema(tax *taxonomy.Taxonomy, parts MediaParts) map[string]any {
 		"desc":   str(),
 		"labels": array(str()),
 		"people": integer(),
-		"sent":   enum(Sentiments),
-		"score":  integer(),
-		"conf":   integer(),
-		"ents":   array(entitySchema()),
-		"topics": array(enum(tax.IDs())),
-		"flags":  array(enum(MediaFlags)),
 	}
-	order := []string{"logos", "ocr", "desc", "labels", "people", "sent", "score", "conf", "ents", "topics", "flags"}
+	order := []string{"logos", "ocr", "desc", "labels", "people", "ents", "flags"}
+	if parts.Perceive {
+		props["ents"], props["flags"] = array(seenEntitySchema()), array(enum(VisualFlags))
+		if parts.NameMoods {
+			props["ents"] = array(entitySchema())
+		}
+	} else {
+		props["sent"], props["score"], props["conf"] = enum(Sentiments), integer(), integer()
+		props["ents"], props["topics"], props["flags"] = array(entitySchema()), array(enum(tax.IDs())), array(enum(MediaFlags))
+		order = []string{"logos", "ocr", "desc", "labels", "people", "sent", "score", "conf", "ents", "topics", "flags"}
+	}
 	if parts.Screenshots {
 		props["shot"] = shotSchema()
 		order = append(order, "shot")

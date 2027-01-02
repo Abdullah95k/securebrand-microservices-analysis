@@ -25,6 +25,9 @@ const (
 	// trialOut is the answer expected for a picture, in tokens, on the high
 	// side.
 	trialOut = 500
+	// trialSeeOut is the same for a request that only perceives: more writing,
+	// a longer description, and nothing judged.
+	trialSeeOut = 700
 	// trialWholeOut is what the answer about the whole post adds (TrialSeen).
 	trialWholeOut = 80
 	// trialSpares is how many times the pictures wanted are drawn, since
@@ -64,7 +67,7 @@ func (w *Worker) TrialPictures(ctx context.Context, run string, c TrialSample) (
 		return w.drawPictures(ctx, run, c)
 	}
 	for _, p := range ps {
-		q, err := w.trialQuestion(ctx, p.Job, c)
+		q, err := w.trialQuestion(ctx, p.Job, w.asks(), c)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -127,7 +130,7 @@ func (w *Worker) samplePictures(ctx context.Context, c TrialSample) (qs []pipeli
 		if enough(j.Platform, have) || j.Sha256 != "" && seen[j.Sha256] || w.policySkip(j) != "" {
 			continue
 		}
-		q, err := w.trialQuestion(ctx, j, c)
+		q, err := w.trialQuestion(ctx, j, w.asks(), c)
 		if err != nil {
 			return nil, nil, 0, err
 		}
@@ -189,7 +192,8 @@ func (w *Worker) TrialSeen(ctx context.Context, t *pipeline.ModelTrial, c TrialS
 	if err != nil {
 		return 0, err
 	}
-	parts, tax := w.P.MediaParts(), w.P.Taxonomy()
+	judged, tax := w.asksAs(false), w.P.Taxonomy()
+	parts := judged.parts
 	parts.Whole = true
 	system, schema := prompt.MediaSystem(tax, parts), prompt.MediaSchema(tax, parts)
 	var drawn []core.Item
@@ -202,7 +206,7 @@ func (w *Worker) TrialSeen(ctx context.Context, t *pipeline.ModelTrial, c TrialS
 		if len(drawn) == c.All {
 			break
 		}
-		q, err := w.trialQuestion(ctx, j, TrialSample{})
+		q, err := w.trialQuestion(ctx, j, judged, TrialSample{})
 		if err != nil {
 			return 0, err
 		}
@@ -284,15 +288,18 @@ func TrialCopy(picture []byte) ([]byte, error) {
 	return shrink(img, int(trialCopySide*math.Sqrt(max(w, h)/min(w, h))))
 }
 
-// trialQuestion asks about one picture; nil when there is nothing to ask:
+// trialQuestion asks about one picture, this way; nil when there is nothing to ask:
 // its file is gone or can't be read, or its post isn't stored yet.
-func (w *Worker) trialQuestion(ctx context.Context, j core.MediaJob, c TrialSample) (*pipeline.TrialQuestion, error) {
+func (w *Worker) trialQuestion(ctx context.Context, j core.MediaJob, asks asking, c TrialSample) (*pipeline.TrialQuestion, error) {
 	owner, err := w.P.Store.OwnerContext(ctx, j.OwnerContentID)
 	if err != nil {
 		return nil, err
 	}
 	if w.waitForOwner(j, owner) != nil {
 		return nil, nil
+	}
+	if err := w.ownPage(ctx, j, &owner); err != nil {
+		return nil, err
 	}
 	var img, larger []byte
 	var full image.Image
@@ -315,30 +322,33 @@ func (w *Worker) trialQuestion(ctx context.Context, j core.MediaJob, c TrialSamp
 		}
 		return nil, err
 	}
-	system, schema := w.prompts()
+	see := w.asksAs(true)
 	var picture *pipeline.TrialPicture
 	if larger != nil {
 		picture = &pipeline.TrialPicture{MediaID: j.MediaID, JPEG: larger}
 	}
-	build := func(img []byte) func(context.Context, string) (provider.Request, error) {
+	build := func(asks asking, img []byte) func(context.Context, string) (provider.Request, error) {
 		return func(_ context.Context, model string) (provider.Request, error) {
 			rc := w.P.Cfg.Routes[core.RouteImage]
 			rc.Model = model
-			return w.request(rc, j, owner, system, schema, prompt.MediaAbout(j.Role), "", []provider.Image{{MediaType: "image/jpeg", Data: img}}), nil
+			return w.request(rc, j, owner, asks, prompt.MediaAbout(j.Role), "", []provider.Image{{MediaType: "image/jpeg", Data: img}}), nil
 		}
 	}
-	q := &pipeline.TrialQuestion{Route: core.RouteImage, Size: 1, Out: trialOut, Loose: schema, Picture: picture, Build: build(img),
-		Check: func(answer string) (map[string]any, int) {
-			r, problems, err := w.reading(j, answer)
+	check := func(asks asking) func(string) (map[string]any, int) {
+		return func(answer string) (map[string]any, int) {
+			r, problems, err := w.reading(j, asks.parts.PromptVersion(), answer)
 			if err != nil {
 				return nil, 0
 			}
 			return map[string]any{j.MediaID: r}, problems.InvalidTopics
-		}}
+		}
+	}
+	q := &pipeline.TrialQuestion{Route: core.RouteImage, Size: 1, Out: trialOut, Loose: asks.schema, Picture: picture, Build: build(asks, img),
+		Check: check(asks), See: build(see, img), CheckSee: check(see), SeeOut: trialSeeOut}
 	if len(narrow) > 0 {
 		q.Narrow = map[int]func(context.Context, string) (provider.Request, error){}
 		for width, small := range narrow {
-			q.Narrow[width] = build(small)
+			q.Narrow[width] = build(asks, small)
 		}
 	}
 	return q, nil

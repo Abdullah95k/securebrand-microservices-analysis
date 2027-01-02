@@ -381,6 +381,10 @@ func Entities(in []entityOut, reg *entities.Registry, ppl int, p *Problems) ([]c
 // ParseMedia validates an image or video answer. A screenshot or a news
 // card is read when the answer has one, that is, when it was asked for.
 func ParseMedia(raw string, tax *taxonomy.Taxonomy, reg *entities.Registry) (core.MediaResult, Problems, error) {
+	return parseMedia(raw, tax, reg, false, true)
+}
+
+func parseMedia(raw string, tax *taxonomy.Taxonomy, reg *entities.Registry, perceived, moods bool) (core.MediaResult, Problems, error) {
 	var p Problems
 	js, err := ExtractJSON(raw)
 	if err != nil {
@@ -409,14 +413,19 @@ func ParseMedia(raw string, tax *taxonomy.Taxonomy, reg *entities.Registry) (cor
 	if err := json.Unmarshal([]byte(js), &o); err != nil {
 		return core.MediaResult{}, p, fmt.Errorf("%w: %w", ErrInvalidJSON, err)
 	}
+	ocrRunes, descRunes := maxOCRRunes, maxDescRunes
+	if perceived {
+		ocrRunes, descRunes = maxSeenOCRRunes, maxSeenDescRunes
+	}
 	r := core.MediaResult{
-		TextInImage: cut(strings.TrimSpace(o.OCR), maxOCRRunes),
-		Description: cut(strings.TrimSpace(o.Desc), maxDescRunes),
+		TextInImage: cut(strings.TrimSpace(o.OCR), ocrRunes),
+		Description: cut(strings.TrimSpace(o.Desc), descRunes),
 		PeopleCount: max(o.People, 0),
-		Sentiment:   pick(o.Sent, Sentiments, core.SentimentNeutral, &p),
-		Score:       clamp(percent(o.Score), -1, 1, &p),
-		Confidence:  clamp(percent(o.Conf), 0, 1, &p),
-		Topics:      Topics(o.Topics, tax, &p),
+	}
+	if !perceived {
+		r.Sentiment = pick(o.Sent, Sentiments, core.SentimentNeutral, &p)
+		r.Score, r.Confidence = clamp(percent(o.Score), -1, 1, &p), clamp(percent(o.Conf), 0, 1, &p)
+		r.Topics = Topics(o.Topics, tax, &p)
 	}
 	for _, l := range o.Labels {
 		if l = strings.TrimSpace(l); l != "" && len(r.Labels) < maxLabels {
@@ -451,9 +460,19 @@ func ParseMedia(raw string, tax *taxonomy.Taxonomy, reg *entities.Registry) (cor
 		seen[key] = true
 		r.Logos = append(r.Logos, core.Logo{ID: id, Name: cut(name, maxNameRunes), Type: typ, Confidence: clamp(percent(l.Conf), 0, 1, &p)})
 	}
+	if !moods {
+		for i := range o.Ents {
+			o.Ents[i].Sent, o.Ents[i].Score = core.SentimentNeutral, 0
+		}
+	}
 	r.Entities, _ = Entities(o.Ents, reg, 0, &p)
+	if !moods { // nobody was asked what it thinks of them
+		for i := range r.Entities {
+			r.Entities[i].Sentiment, r.Entities[i].Aspect = "", ""
+		}
+	}
 	for _, f := range o.Flags {
-		if !legalOrAd(f, &r.Legal, &r.AdType) {
+		if perceived && !oneOf(f, VisualFlags) || !legalOrAd(f, &r.Legal, &r.AdType) {
 			p.FixedValues++
 		}
 	}

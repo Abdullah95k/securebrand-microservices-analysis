@@ -13,6 +13,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/eval"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/prompt"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
 
@@ -304,26 +305,35 @@ func writePictureReport(o *ew, order []trialPass, readings []store.TrialPictureR
 	of := func(share float64, n int) string {
 		return fmt.Sprintf("%.1f ± %.1f", 100*share, 196*math.Sqrt(share*(1-share)/float64(n)))
 	}
-	t.row(cols, "mood", func(i int) string { return of(all[i].Sentiment, all[i].Answered) })
+	judges := func(i int) bool { return order[i].way != pipeline.TrialSee } // the other only says what is there
+	t.row(cols, "mood", func(i int) string {
+		if !judges(i) {
+			return "not asked"
+		}
+		return of(all[i].Sentiment, all[i].Answered)
+	})
 	t.row(cols, "people in it, or none", func(i int) string { return of(all[i].People, all[i].Answered) })
 	t.row(cols, "writing: either read some, both did", func(i int) string { return fmt.Sprintf("%d, %d", all[i].Text, all[i].TextBoth) })
 	t.end()
 	o.printf("\nwhat today's model found in them, and how much of it the other one too, then how much only the other one did\n")
 	t = table(o)
 	t.row(cols, "", mark)
-	found := func(name string, of func(eval.ImageAgreement) eval.PRF) {
+	found := func(name string, judged bool, of func(eval.ImageAgreement) eval.PRF) {
 		t.row(cols, name, func(i int) string {
 			x := of(all[i])
+			if judged && !judges(i) {
+				return "not asked"
+			}
 			if x.TP+x.FN == 0 {
 				return fmt.Sprintf("0: -, +%d", x.FP)
 			}
 			return fmt.Sprintf("%d: %.1f%%, +%d", x.TP+x.FN, 100*x.R, x.FP)
 		})
 	}
-	found("words of the writing", func(a eval.ImageAgreement) eval.PRF { return a.Words })
-	found("logos", func(a eval.ImageAgreement) eval.PRF { return a.Logos })
-	found("names", func(a eval.ImageAgreement) eval.PRF { return a.Entities })
-	found("topics", func(a eval.ImageAgreement) eval.PRF { return a.Topics })
+	found("words of the writing", false, func(a eval.ImageAgreement) eval.PRF { return a.Words })
+	found("logos", false, func(a eval.ImageAgreement) eval.PRF { return a.Logos })
+	found("names", false, func(a eval.ImageAgreement) eval.PRF { return a.Entities })
+	found("topics", true, func(a eval.ImageAgreement) eval.PRF { return a.Topics })
 	rare := map[string]bool{}
 	for _, i := range cols {
 		for f := range all[i].Rare {
@@ -331,7 +341,8 @@ func writePictureReport(o *ew, order []trialPass, readings []store.TrialPictureR
 		}
 	}
 	for _, f := range slices.Sorted(maps.Keys(rare)) {
-		found(f, func(a eval.ImageAgreement) eval.PRF { return a.Rare[f] })
+		kind, what, _ := strings.Cut(f, ": ")
+		found(f, kind == "ad" || kind == "legal" && !slices.Contains(prompt.VisualFlags, what), func(a eval.ImageAgreement) eval.PRF { return a.Rare[f] })
 	}
 	t.end()
 	writeWidths(o, order, by)

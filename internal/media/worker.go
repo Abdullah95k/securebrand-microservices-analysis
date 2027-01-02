@@ -31,6 +31,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/qr"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/speech"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/taxonomy"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
 )
 
@@ -272,19 +273,13 @@ func (w *Worker) waitForOwner(j core.MediaJob, owner store.Owner) error {
 	if owner.Stored || j.OwnerContentID == "" || w.Cfg.OwnerWait <= 0 || !storedKind(j.OwnerContentID) {
 		return nil
 	}
-	if isComment(j.OwnerContentID) && !w.inSample(j, owner) {
+	if isComment(j.OwnerContentID) && !core.InSample(j.OwnerContentID, w.commentShare()) {
 		return nil
 	}
 	if until := w.waitUntil(j, w.Cfg.OwnerWait); time.Now().Before(until) {
 		return &ownerWait{Until: until}
 	}
 	return nil
-}
-
-// inSample reports whether the sample takes the comment a file is on: by its
-// ID, unless it is held here as one of a light reading.
-func (w *Worker) inSample(j core.MediaJob, owner store.Owner) bool {
-	return !owner.Light && core.InSample(j.OwnerContentID, w.commentShare())
 }
 
 // waitUntil is when a file has waited long enough for its owner: d after it
@@ -314,9 +309,9 @@ func (w *Worker) onlyIfChosen(j core.MediaJob) bool {
 // stored, so not chosen: for a comment of the sample as long as for any owner
 // (it comes, or waits for room in the queue), for any other
 // chosen_comments.wait. Nil: it has waited, and is skipped.
-func (w *Worker) waitForChoice(j core.MediaJob, owner store.Owner) error {
+func (w *Worker) waitForChoice(j core.MediaJob) error {
 	d := w.Cfg.ChosenComments.Wait
-	if w.inSample(j, owner) {
+	if core.InSample(j.OwnerContentID, w.commentShare()) {
 		d = max(d, w.Cfg.OwnerWait)
 	}
 	if until := w.waitUntil(j, d); time.Now().Before(until) {
@@ -459,10 +454,34 @@ func errCode(err error) string {
 	return "error"
 }
 
-// prompts returns the media prompt and schema of the topic list in use.
-func (w *Worker) prompts() (string, map[string]any) {
-	sys, schema, _ := w.P.MediaPrompt()
-	return sys, schema
+// asking is how a file is asked about: the parts of its request, their
+// instructions and answer form, and the version of the topic list in them.
+type asking struct {
+	parts  prompt.MediaParts
+	system string
+	schema map[string]any
+	topics string // "" when it only perceives
+}
+
+// asks is how files are asked about now.
+func (w *Worker) asks() asking {
+	a := asking{parts: w.P.MediaParts()}
+	var tax *taxonomy.Taxonomy
+	if a.system, a.schema, tax = w.P.MediaPrompt(); !a.parts.Perceive {
+		a.topics = tax.Version
+	}
+	return a
+}
+
+// asksAs is asks as it is with media.perceive_only on, or off.
+func (w *Worker) asksAs(perceive bool) asking {
+	a, tax := asking{parts: w.P.MediaParts()}, w.P.Taxonomy()
+	a.parts.Perceive, a.parts.NameMoods = perceive, perceive && w.P.Cfg.Media.NameMoods
+	if !perceive {
+		a.topics = tax.Version
+	}
+	a.system, a.schema = prompt.MediaSystem(tax, a.parts), prompt.MediaSchema(tax, a.parts)
+	return a
 }
 
 func (w *Worker) analysed(kind string) bool {
@@ -974,11 +993,14 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 	if err != nil {
 		return nil, provider.Request{}, err
 	}
+	if err := w.ownPage(ctx, j, &owner); err != nil {
+		return nil, provider.Request{}, err
+	}
 	// A picture on a comment that isn't chosen for reading isn't paid for.
 	// Its faces are looked for, as a commenter's profile picture's are: that
 	// costs nothing.
 	if w.onlyIfChosen(j) && !owner.Stored {
-		if err := w.waitForChoice(j, owner); err != nil {
+		if err := w.waitForChoice(j); err != nil {
 			return nil, provider.Request{}, err
 		}
 		if err := w.facesOnly(ctx, j); err != nil {
@@ -1173,12 +1195,12 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 	} else {
 		heardAll()
 	}
-	system, schema := w.prompts()
+	ask := w.asks()
 	spoken := int(minutes * 900) // characters a transcript of this audio will add
 	if transcript != "" {
 		spoken = len(transcript)
 	}
-	price := w.P.Pricing.Estimate(rc.Model, len(system), len(owner.Text)+spoken, len(images), 250, batch)
+	price := w.P.Pricing.Estimate(rc.Model, len(ask.system), len(owner.Text)+spoken, len(images), 250, batch)
 	if batch {
 		price = w.batchPrice(ctx, route, price)
 	}
@@ -1251,11 +1273,11 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 			return nil, provider.Request{}, fmt.Errorf("transcribe: %w", err)
 		}
 	}
-	about, version := prompt.MediaAbout(j.Role), w.P.MediaParts().PromptVersion()
+	about, version := prompt.MediaAbout(j.Role), ask.parts.PromptVersion()
 	if with != nil {
-		about, version = prompt.CoverToo, version+prompt.WithCover
+		about, version = ask.parts.Cover(), version+prompt.WithCover
 	}
-	req := w.request(rc, j, owner, system, schema, about, transcript, images)
+	req := w.request(rc, j, owner, ask, about, transcript, images)
 	var said *store.MediaSpeech
 	if j.IsVideo() {
 		said = &store.MediaSpeech{Transcript: transcript, Cut: transcriptCut, Pieces: pieces, USD: speechCost}
@@ -1278,8 +1300,8 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 		ametrics.KurdishVideos.WithLabelValues(kurdish, outcome).Inc()
 	}
 	if batch {
-		kept := store.MediaBatchContext{PromptVersion: version, SchemaVersion: w.P.MediaParts().SchemaVersion(),
-			TaxonomyVersion: w.P.Taxonomy().Version, Codes: codes, Speech: said}
+		kept := store.MediaBatchContext{PromptVersion: version, SchemaVersion: ask.parts.SchemaVersion(),
+			TaxonomyVersion: ask.topics, Codes: codes, Speech: said}
 		if with != nil {
 			kept.Cover = with.job.MediaID
 		}
@@ -1300,8 +1322,7 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 	if resp.Refused {
 		return &store.MediaResult{Job: j, Consumer: w.Cfg.Consumer, SkipReason: "refused:" + model}, req, nil
 	}
-	tax := w.P.Taxonomy()
-	mr, err := w.described(j, route, resp.Text, codes)
+	mr, err := w.described(j, route, version, resp.Text, codes)
 	if err != nil {
 		return nil, provider.Request{}, err
 	}
@@ -1312,14 +1333,15 @@ func (w *Worker) analyse(ctx context.Context, j core.MediaJob, sound *heard) (*s
 		read, with = &with.job, nil // acknowledged with the video's result
 	}
 	return &store.MediaResult{Job: j, Result: mr, OwnerTime: ownerAt, Consumer: w.Cfg.Consumer, CostUSD: cost + speechCost, Cover: read,
-		Prov: core.Provenance{Provider: prov, Model: model, PromptVersion: version, TaxonomyVersion: tax.Version,
-			SchemaVersion: w.P.MediaParts().SchemaVersion(), Route: route, Lane: core.LaneRealtime, Fallback: fallback, AnalyzedAt: time.Now().UTC(),
+		Prov: core.Provenance{Provider: prov, Model: model, PromptVersion: version, TaxonomyVersion: ask.topics,
+			SchemaVersion: ask.parts.SchemaVersion(), Route: route, Lane: core.LaneRealtime, Fallback: fallback, AnalyzedAt: time.Now().UTC(),
 			RequestID: req.ID}}, req, nil
 }
 
 // request asks a route's model about a file: its images, what they are, its
-// post's text and, for a video, what is said in it.
-func (w *Worker) request(rc config.Route, j core.MediaJob, owner store.Owner, system string, schema map[string]any, about, transcript string, images []provider.Image) provider.Request {
+// post's text and, for a video, what is said in it. One that only perceives is
+// also told whose page it is from and how the platform itself describes it.
+func (w *Worker) request(rc config.Route, j core.MediaJob, owner store.Owner, ask asking, about, transcript string, images []provider.Image) provider.Request {
 	if w.P.Cfg.Privacy.MaskPII {
 		transcript = textnorm.MaskPII(transcript)
 	}
@@ -1330,13 +1352,17 @@ func (w *Worker) request(rc config.Route, j core.MediaJob, owner store.Owner, sy
 	for _, m := range w.P.Entities().Find(owner.Text + " " + j.AltText) {
 		hints = append(hints, prompt.Hint{ID: m.EntityID, Name: m.Name, Ambiguous: m.Ambiguous})
 	}
+	if ask.parts.Perceive {
+		about = prompt.MediaFrom(about, owner.Page, isComment(j.OwnerContentID), w.P.Outbound(prompt.AltText(j.AltText), nil, 0))
+		rc.MaxTokens = max(rc.MaxTokens, prompt.PerceiveTokens)
+	}
 	return provider.Request{
 		ID:         uuid.NewString(),
 		Model:      rc.Model,
-		System:     system,
+		System:     ask.system,
 		User:       prompt.MediaUser(about, ownerText, hints, transcript, len(images)),
 		Images:     images,
-		Schema:     schema,
+		Schema:     ask.schema,
 		SchemaName: "media",
 		MaxTokens:  rc.MaxTokens,
 		Effort:     rc.Effort,
@@ -1344,10 +1370,10 @@ func (w *Worker) request(rc config.Route, j core.MediaJob, owner store.Owner, sy
 	}
 }
 
-// described reads the model's answer about a file, with the QR codes found in
-// it here.
-func (w *Worker) described(j core.MediaJob, route, answer string, codes []core.QRCode) (core.MediaResult, error) {
-	mr, problems, err := w.reading(j, answer)
+// described reads the model's answer about a file, asked with this prompt
+// version, with the QR codes found in it here.
+func (w *Worker) described(j core.MediaJob, route, version, answer string, codes []core.QRCode) (core.MediaResult, error) {
+	mr, problems, err := w.reading(j, version, answer)
 	if err != nil {
 		return mr, err
 	}
@@ -1356,8 +1382,24 @@ func (w *Worker) described(j core.MediaJob, route, answer string, codes []core.Q
 	return mr, nil
 }
 
-// reading checks a model's answer about a file.
-func (w *Worker) reading(j core.MediaJob, answer string) (core.MediaResult, prompt.Problems, error) {
+// ownPage names the page whose profile picture or banner a file is: no post
+// that it is on does.
+func (w *Worker) ownPage(ctx context.Context, j core.MediaJob, owner *store.Owner) (err error) {
+	if owner.Page == "" && accountPicture(j) && j.OwnerContentID != "" && !storedKind(j.OwnerContentID) {
+		owner.Page, err = w.P.Store.PageName(ctx, j.OwnerContentID)
+	}
+	return err
+}
+
+// reading checks a model's answer about a file, asked with this prompt version.
+func (w *Worker) reading(j core.MediaJob, version, answer string) (core.MediaResult, prompt.Problems, error) {
+	if prompt.Perceived(version) {
+		mr, problems, err := prompt.ParsePerceived(answer, version, w.P.Entities())
+		if err == nil {
+			ownCards(j, &mr)
+		}
+		return mr, problems, err
+	}
 	mr, problems, err := prompt.ParseMedia(answer, w.P.Taxonomy(), w.P.Entities())
 	if err != nil {
 		return mr, problems, err

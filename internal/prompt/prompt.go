@@ -190,9 +190,15 @@ func TextSystem(tax *taxonomy.Taxonomy, f Form) string {
 }
 
 // MediaSystem is the static system prompt of the image and video routes,
-// with the optional questions that are on.
+// with the optional questions that are on. One that only perceives has no topic
+// list.
 func MediaSystem(tax *taxonomy.Taxonomy, parts MediaParts) string {
 	s := mediaInstructions
+	if parts.Perceive {
+		if s = perceiveInstructions; parts.NameMoods {
+			s += perceiveMoods
+		}
+	}
 	if parts.Screenshots {
 		s += shotInstructions
 	}
@@ -204,6 +210,9 @@ func MediaSystem(tax *taxonomy.Taxonomy, parts MediaParts) string {
 	}
 	if parts.Whole {
 		s += wholeMedia + "\n" + wholeRules()
+	}
+	if parts.Perceive {
+		return s + perceiveEnd
 	}
 	return s + mediaEnd + tax.Prompt()
 }

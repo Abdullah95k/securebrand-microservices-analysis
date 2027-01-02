@@ -94,7 +94,7 @@ func (w *Worker) secondReading(ctx context.Context, j core.MediaJob, r *store.Me
 	case resp.Truncated:
 		m.Outcome = store.CompareCutShort
 	default:
-		res, _, err := w.reading(j, resp.Text)
+		res, _, err := w.reading(j, r.Prov.PromptVersion, resp.Text)
 		if err != nil {
 			m.Outcome = store.CompareInvalid
 			break

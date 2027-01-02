@@ -137,8 +137,10 @@ type Item struct {
 	// Selection: the comment came with a reading that left others of its post
 	// out, because its page is followed lightly (the owner's D-232), and says
 	// which it took: "top", the platform's own best, or "newest". Empty: all
-	// were asked for. Such a comment is never part of the sample (Item.InSample).
-	// Kept with a comment held unread, not with one that is read.
+	// were asked for. It is read by the same rules as every other one, the
+	// sample's too: that stands for the comments held here unread, not for a
+	// post's (contract v1.23.1). Kept with a comment held unread, not with one
+	// that is read.
 	Selection string
 	// Accounts the record names, with their handles and display names: its
 	// account, its author, and the accounts it mentions, tags or has as
@@ -227,23 +229,6 @@ func (it *Item) FromContract() bool { return it.Version > 0 }
 
 // Analyzable reports whether the item has text worth analysing.
 func (it *Item) Analyzable() bool { return textnorm.Analyzable(it.Text, it.RemoveSpans) }
-
-// InSample reports whether a comment is in the fixed share of all comments
-// (the function InSample): one of a light reading never is. The platform or
-// the time chose it, so it can't stand for those that were left out. Where
-// every comment is read (a share of 1), it is too.
-func (it *Item) InSample(share float64) bool {
-	return (it.Selection == "" || share >= 1) && InSample(it.ContentID, share)
-}
-
-// OldOrder is the item's place among the old ones (the function OldOrder), by
-// Item.InSample.
-func (it *Item) OldOrder(share float64) int {
-	if it.Selection != "" && share < 1 {
-		share = 0
-	}
-	return OldOrder(it.ContentID, share)
-}
 
 // InputHash is the item's analysis idempotency key.
 func (it *Item) InputHash() []byte { return textnorm.InputHash(it.Kind, it.Text, it.MediaIDs) }
