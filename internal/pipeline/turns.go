@@ -19,19 +19,25 @@ import (
 // history still go after every live item of every platform, and each
 // platform's own requests keep the order they were claimed in. With
 // batch.posts_first the new short posts of every platform go before the live
-// comments of any.
+// comments of any. With comments.sample_first the sample's requests go before
+// the live comments, while there is money for that.
 type turns struct {
 	// waiting are the requests not handed out yet, by place in line and
 	// platform, each in claim order.
 	waiting map[place]map[string][]turn
 	// spent is each platform's money today, this round's included.
 	spent map[string]float64
+	// postsFirst is batch.posts_first.
+	postsFirst bool
+	// sampleUSD is what the sample's requests may still cost while they go
+	// before the live comments; after that they take their own places.
+	sampleUSD float64
 }
 
 // place is where a request stands in line: its priority; behind is 1 for live
 // comments that let new posts go first (batch.posts_first), 0 otherwise; and
 // among old items (history) their order while history.newest_first is on
-// (store.Claimed.Old, 0 otherwise).
+// (store.Claimed.Old, 0 otherwise; -1 for the sample before the live comments).
 type place struct{ priority, behind, old int }
 
 func (p place) before(q place) bool {
@@ -52,28 +58,70 @@ type turn struct {
 
 // newTurns shares groups out by spent, the platforms' spend today on the
 // route (by platform code; nil: none). postsFirst puts live comments behind
-// new posts.
-func newTurns(groups []group, spent map[string]float64, postsFirst bool) *turns {
-	t := &turns{waiting: map[place]map[string][]turn{}, spent: map[string]float64{}}
+// new posts. sampleUSD is what the sample's requests may cost before those of
+// the live comments (0: they wait behind them).
+func newTurns(groups []group, spent map[string]float64, postsFirst bool, sampleUSD float64) *turns {
+	t := &turns{waiting: map[place]map[string][]turn{}, spent: map[string]float64{}, postsFirst: postsFirst, sampleUSD: sampleUSD}
 	for code, usd := range spent {
 		t.spent[code] = usd
 	}
 	for i, g := range groups {
-		at := place{priority: g.priority, old: g.old}
-		if postsFirst && g.priority == core.PriorityNormal && !allPosts(g.items) {
-			at.behind = 1
+		at := t.placeOf(g)
+		if g.sample && sampleUSD > 0 {
+			at = t.sampleFirst()
 		}
-		if t.waiting[at] == nil {
-			t.waiting[at] = map[string][]turn{}
-		}
-		code := g.platform()
-		t.waiting[at][code] = append(t.waiting[at][code], turn{i, g})
+		t.add(at, turn{i, g})
 	}
 	return t
 }
 
+// placeOf is a request's own place in line.
+func (t *turns) placeOf(g group) place {
+	at := place{priority: g.priority, old: g.old}
+	if t.postsFirst && g.priority == core.PriorityNormal && !allPosts(g.items) {
+		at.behind = 1
+	}
+	return at
+}
+
+// sampleFirst is the place right before the live comments.
+func (t *turns) sampleFirst() place {
+	at := place{priority: core.PriorityNormal, old: -1}
+	if t.postsFirst {
+		at.behind = 1
+	}
+	return at
+}
+
+func (t *turns) add(at place, w turn) {
+	if t.waiting[at] == nil {
+		t.waiting[at] = map[string][]turn{}
+	}
+	code := w.g.platform()
+	t.waiting[at][code] = append(t.waiting[at][code], w)
+}
+
+// sampleBack gives the sample's requests still waiting their own places, each
+// platform's in the order claimed.
+func (t *turns) sampleBack() {
+	first := t.sampleFirst()
+	by := t.waiting[first]
+	delete(t.waiting, first)
+	for code, ts := range by {
+		for _, w := range ts {
+			t.add(t.placeOf(w.g), w)
+		}
+		for _, in := range t.waiting {
+			slices.SortFunc(in[code], func(a, b turn) int { return cmp.Compare(a.at, b.at) })
+		}
+	}
+}
+
 // next is the request whose turn it is (false: none is left).
 func (t *turns) next() (group, bool) {
+	if t.sampleUSD <= 0 {
+		t.sampleBack()
+	}
 	var first place
 	found := false
 	for at := range t.waiting {
@@ -98,11 +146,19 @@ func (t *turns) next() (group, bool) {
 	if len(by) == 0 {
 		delete(t.waiting, first)
 	}
+	if first == t.sampleFirst() {
+		g.priority = core.PriorityNormal // it is paid for as the live ones are
+	}
 	return g, true
 }
 
 // paid counts what a request handed out is expected to cost.
-func (t *turns) paid(g group, usd float64) { t.spent[g.platform()] += usd }
+func (t *turns) paid(g group, usd float64) {
+	t.spent[g.platform()] += usd
+	if g.sample {
+		t.sampleUSD -= usd
+	}
+}
 
 // rest is every request not handed out yet, in claim order.
 func (t *turns) rest() []group {
@@ -157,8 +213,10 @@ func byTurns(keys []string) []string {
 }
 
 // groupPriority is the priority a request takes its turn at, its most urgent
-// item's, and for one of old items only the first of their places in line.
+// item's, and for one of old items only the first of their places in line. It
+// is the sample's if it has a comment claimed as one of the sample.
 func groupPriority(g *group, c store.Claimed) {
+	g.sample = g.sample || c.Sample
 	if len(g.items) == 0 || c.Priority < g.priority {
 		g.priority, g.old = c.Priority, c.Old
 	} else if c.Priority == g.priority && c.Old < g.old {

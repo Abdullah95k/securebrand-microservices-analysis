@@ -96,6 +96,12 @@ type Store struct {
 	// PostsFirst is analysis.batch.posts_first: a batch claim of the comment
 	// route takes the new short posts waiting before any comment.
 	PostsFirst bool
+	// SampleFirst is the part of a round's claim of comments that the waiting
+	// comments of the sample may take before the others (0: they wait behind
+	// them), and TopLater the score under which a waiting top comment goes
+	// behind everything new (0: none does; analysis.comments.sample_first).
+	SampleFirst float64
+	TopLater    int64
 	// CompanyWait is analysis.batch.comments_wait: how long a new comment of
 	// the top or the sample waits for others of its post (0: none does).
 	CompanyWait time.Duration

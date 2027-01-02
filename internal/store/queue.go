@@ -28,6 +28,9 @@ type Claimed struct {
 	// Old is a history entry's place in the order old items are read in, 1
 	// first (oldPlace), while NewestFirst is on; 0 otherwise.
 	Old int
+	// Sample: it was claimed before the others as one of the sample
+	// (Store.SampleFirst).
+	Sample bool
 }
 
 // ItemFault reports whether a queue entry's last failure was about its own
@@ -160,16 +163,24 @@ func (s *Store) Claim(ctx context.Context, lane, route string, limit int, lease,
 //
 // With s.PostsFirst, a claim of the comment route starts with the new short
 // posts waiting there (claimPosts), and only what they leave is shared out as
-// above.
+// above. With s.SampleFirst the sample's recent comments come next
+// (claimWithSample).
 func (s *Store) ClaimShared(ctx context.Context, lane, route string, limit int, lease, recent time.Duration) ([]Claimed, error) {
-	if !s.PostsFirst || route != core.RouteComment {
+	if route != core.RouteComment {
 		return s.claimShared(ctx, lane, route, limit, lease, recent)
 	}
-	posts, err := s.claimPosts(ctx, lane, route, limit, lease, recent)
-	if err != nil || len(posts) >= limit {
-		return posts, err
+	var posts []Claimed
+	if s.PostsFirst {
+		var err error
+		if posts, err = s.claimPosts(ctx, lane, route, limit, lease, recent); err != nil || len(posts) >= limit {
+			return posts, err
+		}
 	}
-	more, err := s.claimShared(ctx, lane, route, limit-len(posts), lease, recent)
+	claim := s.claimShared
+	if s.SampleFirst > 0 && lane == core.LaneBatch {
+		claim = s.claimWithSample
+	}
+	more, err := claim(ctx, lane, route, limit-len(posts), lease, recent)
 	return append(posts, more...), err
 }
 
@@ -457,6 +468,7 @@ func (s *Store) claimBy(ctx context.Context, col, lane, route string, keys []str
 				SELECT content_id, route FROM analysis.analysis_queue
 				WHERE `+col+` = t.key AND route = $2 AND lane = $1 AND NOT `+itemFaultSQL+`
 				  AND `+due+` AND (lease_until IS NULL OR lease_until < now()) AND priority BETWEEN $10 AND $7
+				  AND NOT ($12 AND priority = 2 AND old_order <> 2)
 				  AND CASE WHEN $11 THEN old_order = 9
 					ELSE priority < 3 OR old_order <> 9 AND ($8::int >= 7 OR old_order > 0 AND `+place+` <= $8::int) END
 				ORDER BY `+order+`
@@ -468,7 +480,7 @@ func (s *Store) claimBy(ctx context.Context, col, lane, route string, keys []str
 			RETURNING q.content_id, q.created_at, q.route, q.lane, q.priority, q.reason, q.attempts, q.enqueued_at, q.last_error)
 		SELECT content_id, created_at, route, lane, priority, reason, attempts, coalesce(last_error, '') FROM u
 		ORDER BY priority, enqueued_at, content_id`,
-		lane, route, keys, room, limit, lease.Seconds(), maxPriority(ctx), old, s.oldFrom(), minPriority(ctx), full)
+		lane, route, keys, room, limit, lease.Seconds(), maxPriority(ctx), old, s.oldFrom(), minPriority(ctx), full, onlyNeeded(ctx))
 	if err != nil {
 		return nil, err
 	}

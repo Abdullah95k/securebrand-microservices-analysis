@@ -10,3 +10,14 @@ func TestRankMin(t *testing.T) {
 		}
 	}
 }
+
+// The defaults leave the order of comments as it was.
+func TestSampleFirstOff(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := c.Analysis.Comments; o.SampleFirst || o.TopLaterBelow != 3 {
+		t.Errorf("sample_first %v, top_later_below %d; want off, and 3 for when it is on", o.SampleFirst, o.TopLaterBelow)
+	}
+}

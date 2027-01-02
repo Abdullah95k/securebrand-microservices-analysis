@@ -343,7 +343,8 @@ func (p *Pipeline) lineRound(ctx context.Context, line store.Line, route string,
 // posts pack together whatever their page). The platforms' threads and pages
 // take turns (byTurns), so the limit doesn't go to one platform. With
 // history.newest_first, old comments join only once the round has come to
-// their place in line (store.ClaimThreads).
+// their place in line (store.ClaimThreads), and with comments.sample_first so
+// do the top comments with few likes (store.OnlyNeeded).
 func (p *Pipeline) topUp(ctx context.Context, route string, claimed []store.Claimed, limit int, lease time.Duration) ([]store.Claimed, error) {
 	per := p.Cfg.Grouping.MaxItems
 	if limit <= 0 || per <= 1 || route == core.RoutePost {
@@ -351,8 +352,12 @@ func (p *Pipeline) topUp(ctx context.Context, route string, claimed []store.Clai
 	}
 	var threads, pages keyRoom
 	old := 0 // how far the round has come in the order of old items
+	behind := p.Store.SampleFirst > 0
 	for _, c := range claimed {
 		old = max(old, c.Old)
+		if c.Priority >= core.PriorityBackground && !c.Sample {
+			behind = false // the round has come to those that wait behind
+		}
 		switch {
 		case soloRetry(c):
 		case c.Item.Kind == core.KindPost:
@@ -360,6 +365,9 @@ func (p *Pipeline) topUp(ctx context.Context, route string, claimed []store.Clai
 		default:
 			threads.add(c.Item.ThreadID)
 		}
+	}
+	if behind {
+		ctx = store.OnlyNeeded(ctx)
 	}
 	tk, tr := threads.room(per)
 	more, err := p.Store.ClaimThreads(ctx, core.LaneBatch, route, tk, tr, limit, lease, old)
@@ -502,6 +510,13 @@ func (p *Pipeline) submitRoute(ctx context.Context, route, prov, model string) e
 	if route == core.RouteComment && p.Cfg.Batch.CommentsWait > 0 {
 		if _, err := p.Store.FullThreads(ctx, route, p.Cfg.Grouping.MaxItems); err != nil {
 			return err
+		}
+	}
+	if route == core.RouteComment {
+		if n, err := p.Store.SetLowTopsBack(ctx, route); err != nil {
+			return err
+		} else if n > 0 {
+			slog.Info("analysis: top comments with few likes put behind the others", "route", route, "comments", n)
 		}
 	}
 	ctx, claimed, size, err := p.claimRound(ctx, route, 0, p.submitLease())
@@ -672,7 +687,15 @@ func (p *Pipeline) sendRound(ctx context.Context, route, prov, model string, cla
 	if err != nil {
 		return false, giveBack(err)
 	}
-	queue := newTurns(groups, spent, p.Cfg.Batch.PostsFirst && route == core.RouteComment)
+	sampleUSD := 0.0
+	if p.Store.SampleFirst > 0 && line == store.LineDay {
+		open, err := p.Budget.Left(ctx, route)
+		if err != nil {
+			return false, giveBack(err)
+		}
+		sampleUSD = open * p.Store.SampleFirst
+	}
+	queue := newTurns(groups, spent, p.Cfg.Batch.PostsFirst && route == core.RouteComment, sampleUSD)
 	for {
 		g, ok := queue.next()
 		if !ok {
