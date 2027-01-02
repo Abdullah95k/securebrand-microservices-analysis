@@ -184,7 +184,8 @@ func OwnLetters(text string) int {
 
 // InputHash is the idempotency key of an analysis input: kind, normalised
 // whitespace of the text, and the media ids. Unchanged re-scrapes give the
-// same hash; an edit or a new attachment changes it.
+// same hash; an edit or a new attachment changes it (a new attachment alone is
+// no reason to read a text again: store.Ingest).
 func InputHash(kind, text string, mediaIDs []string) []byte {
 	h := sha256.New()
 	h.Write([]byte(kind))

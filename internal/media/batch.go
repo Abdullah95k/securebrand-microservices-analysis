@@ -52,8 +52,9 @@ const (
 	// twinRetry and fullRetry are how long a picture waits while the same
 	// one is in a batch, and while too many batches are open. One with less
 	// than batchMargin to its deadline doesn't wait: once in a batch it is
-	// safe.
+	// safe. twinSoon is how long while the same file is being read.
 	twinRetry   = 30 * time.Minute
+	twinSoon    = time.Minute
 	fullRetry   = 10 * time.Minute
 	batchMargin = 2 * time.Hour
 	// A batch is sent sendTries times at most, sendPause apart, then twice

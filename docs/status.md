@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 2 January 2027, 13:51 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 2 January 2027, 15:55 (Iraq time).*
 
 ## Where it stands
 
@@ -1897,3 +1897,6 @@
 - **2 Jan, 14:09 Iraq time: [pull request 280](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/280) is merged** (`b3962ef`: the trials `today+about` and `today+seen`), live since about 14:26 (the platform). No migration, no setting.
 - **2 Jan, 14:52 Iraq time: both trials have run** ($0.55; all trials $6.77 of $15). Asking about the whole post along with its picture (`today+seen`) is out: it takes from the picture's own reading. The short second request (`today+about`) changes what a client sees first in 15 of 100 posts more than repetition does on the one run, in 8 more on the other. So it isn't for every post, and the platform asks for which posts it is.
 - **2 Jan, 15:00 Iraq time: for which posts a second answer is worth it** (built; [runbook](runbooks/analysis.md#posts-and-comments-with-what-the-post-shows)). `models report --run context-1,seen-1` puts both runs together and shows the change by how much a post says itself and by what its pictures and videos show. It uses the stored readings, so it costs nothing. What a group must show stands in the runbook, set before the table was printed. `models sheet` and `score` take several runs too, for a page of about 60 posts on which a person says which reading is better. Nothing is switched on. No migration, no setting.
+- **2 Jan, 15:16 Iraq time: fewer comments of a post's top 50 are read** (the owner's yes, 15:07; the platform's setting `comments.top_min_score: "3"`): only those with at least 3 likes and replies together. The pages of both projects were put into the set read in full first, so their comments are all read as before.
+- **2 Jan, 15:20 Iraq time: [pull request 281](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/281) is merged** (`e75b62b`: for which posts a second answer is worth it). No migration, no setting. It goes live tonight; the table is printed right after.
+- **2 Jan, 15:55 Iraq time: a post isn't paid for twice because its files are named later** ([runbook](runbooks/analysis.md#fbss-cut-over-to-the-contract)). Facebook's next version names the file of every single photo, video and reel, which its posts lacked until now. Our check took that for an edit, so every such post would have been read, paid for and published again when Facebook showed it once more. Found before that version went live; the platform holds it back until this one runs. Also: two copies of one picture that come at the same moment, as Instagram sends them for a carousel, are paid for once. No migration, no setting.
