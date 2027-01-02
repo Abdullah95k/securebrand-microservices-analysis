@@ -171,6 +171,9 @@ TAXONOMY (id: English / Arabic)
 // TextSystem is the static system prompt of the text routes. It is
 // byte-identical across requests so providers can cache it.
 func TextSystem(tax *taxonomy.Taxonomy, f Form) string {
+	if f.Whole {
+		return wholeSystem(tax, f)
+	}
 	s := textInstructions
 	if f.Threads {
 		s = change(s, threadsChange)
@@ -198,6 +201,9 @@ func MediaSystem(tax *taxonomy.Taxonomy, parts MediaParts) string {
 	}
 	if parts.LogoTypes {
 		s += logoTypeInstructions
+	}
+	if parts.Whole {
+		s += wholeMedia + "\n" + wholeRules()
 	}
 	return s + mediaEnd + tax.Prompt()
 }

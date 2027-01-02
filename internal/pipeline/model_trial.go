@@ -69,6 +69,14 @@ type ModelWay struct {
 	// today's, but with trialNamed posts are asked about each name in their
 	// text, too (prompt.Form.Named).
 	Again string
+	// About asks about posts a second time, with what their pictures and videos
+	// show, and only what each is about as a whole (prompt.Form.Whole); Seen
+	// asks the same along with the post's picture (ModelTrial.Seen). Both leave
+	// the names to the reading of the text (WholePost).
+	About, Seen bool
+	// Picture reads the posts' pictures as production does: what Seen is
+	// measured by, and what About is told of them (ModelTrial.Picture).
+	Picture bool
 	// Width: it reads the pictures at most so many pixels wide, and only
 	// those that are wider otherwise and in which today's model found writing
 	// (trialWritten) the first time (0: every picture as it is).
@@ -84,9 +92,29 @@ type ModelWay struct {
 // videos show.
 const TrialMedia = "+media"
 
+// trialAbout and TrialSeen end the names of the ways asked about posts as a
+// whole (ModelWay.About, ModelWay.Seen), today's model alone.
+const (
+	trialAbout = "+about"
+	TrialSeen  = "+seen"
+)
+
+// TrialPictures is the way that reads the pictures of a run's posts as
+// production does (ModelWay.Picture). Its readings aren't the posts'.
+const TrialPictures = TrialToday + "+picture"
+
+// WholeWay says whether the name of a way is that of one asked about posts as a
+// whole: its readings are parts that go over today's first (WholePost).
+func WholeWay(name string) bool {
+	return name == TrialToday+trialAbout || name == TrialToday+TrialSeen
+}
+
 // MediaWay says whether the name of a way is that of one told what the posts
 // show, and what the same way without it is called.
 func MediaWay(name string) (base string, ok bool) {
+	if WholeWay(name) {
+		return TrialToday, true
+	}
 	base, _, ok = cutMedia(name)
 	return base, ok
 }
@@ -123,7 +151,7 @@ const trialMinWidth, trialMaxWidth = 200, 2000
 // ParseModelWay reads MODEL[@EFFORT][+single][+media[2-9]][+WIDTH][:TEXTS],
 // such as "moonshotai/Kimi-K2.6@none:300". The effort "nothink" stands for
 // NoThink. Today's model is always there; on its own account it can be named
-// only as "today+media" or "today+640".
+// only as "today+media", "today+640", "today+about" or "today+seen".
 func ParseModelWay(s string) (ModelWay, error) {
 	w := ModelWay{}
 	name, n, some := strings.Cut(strings.TrimSpace(s), ":")
@@ -132,6 +160,10 @@ func ParseModelWay(s string) (ModelWay, error) {
 		if w.Texts, err = strconv.Atoi(n); err != nil || w.Texts < 1 {
 			return w, fmt.Errorf("model %q: after the colon comes how many texts it reads", s)
 		}
+	}
+	if WholeWay(name) {
+		w.Model, w.About, w.Seen = TrialToday, name == TrialToday+trialAbout, name == TrialToday+TrialSeen
+		return w, nil
 	}
 	if i := strings.LastIndex(name, "+"); i > 0 {
 		if n, err := strconv.Atoi(name[i+1:]); err == nil {
@@ -150,8 +182,8 @@ func ParseModelWay(s string) (ModelWay, error) {
 	if w.Effort == "nothink" {
 		w.Effort, w.NoThink = "", true
 	}
-	if w.Model == "" || strings.Contains(w.Model+w.Effort, TrialMedia) || w.Model == TrialToday && w.Media == (w.Width > 0) || w.Model == TrialToday && w != (ModelWay{Model: TrialToday, Media: w.Media, Again: w.Again, Width: w.Width, Texts: w.Texts}) {
-		return w, fmt.Errorf("model %q: want MODEL[@EFFORT][+single][+media][+WIDTH][:TEXTS], today+media or today+640", s)
+	if w.Model == "" || slices.ContainsFunc([]string{TrialMedia, trialAbout, TrialSeen}, func(s string) bool { return strings.Contains(w.Model+w.Effort, s) }) || w.Model == TrialToday && w.Media == (w.Width > 0) || w.Model == TrialToday && w != (ModelWay{Model: TrialToday, Media: w.Media, Again: w.Again, Width: w.Width, Texts: w.Texts}) {
+		return w, fmt.Errorf("model %q: want MODEL[@EFFORT][+single][+media][+WIDTH][:TEXTS], today+media, today+about, today+seen or today+640", s)
 	}
 	return w, nil
 }
@@ -170,6 +202,15 @@ func (w ModelWay) Name() string {
 	}
 	if w.Media {
 		n += TrialMedia + w.Again
+	}
+	if w.About {
+		n += trialAbout
+	}
+	if w.Seen {
+		n += TrialSeen
+	}
+	if w.Picture {
+		n = TrialPictures
 	}
 	if w.Width > 0 {
 		n += "+" + strconv.Itoa(w.Width)
@@ -194,9 +235,16 @@ type ModelTrial struct {
 	Run    string
 	// Pictures: the run reads pictures, not texts.
 	Pictures bool
+	// Picture asks about the pictures of a run's posts as production does, Seen
+	// with each about its whole post, too (ModelWay.Picture, ModelWay.Seen).
+	Picture, Seen []TrialQuestion
 	// MaxUSD ends the trial once all runs together have cost this much.
 	MaxUSD      float64
 	Temperature float64
+
+	// seen is what the run read in its posts' pictures itself, for About (nil:
+	// what is stored counts).
+	seen map[string]store.SeenPicture
 
 	mu    sync.Mutex
 	spent float64 // answered requests, and those under way at their estimate
@@ -237,6 +285,9 @@ type TrialQuestion struct {
 	// Named is Media that asks about each name in a post's text, too
 	// (trialNamed).
 	Named func(ctx context.Context, model string) (provider.Request, error)
+	// About asks only what the posts are about as a whole (ModelWay.About; nil
+	// for comments and pictures).
+	About func(ctx context.Context, model string) (provider.Request, error)
 	// Narrow makes the same request with the picture at most so many pixels
 	// wide (ModelWay.Width). A width is there only when the picture is wider
 	// otherwise.
@@ -299,6 +350,7 @@ func (t *ModelTrial) Plan(ctx context.Context, c TrialSample) ([]TrialQuestion, 
 	shown := newTextAsk(t.P.Taxonomy(), withMedia)
 	withMedia.Named = true
 	named := newTextAsk(t.P.Taxonomy(), withMedia)
+	about := newTextAsk(t.P.Taxonomy(), prompt.Form{IDs: form.IDs, ShortNames: form.ShortNames, PostMedia: true, Whole: true})
 	var out []TrialQuestion
 	for i := 0; i < len(texts); {
 		g, request := group{route: texts[i].Route}, texts[i].Request
@@ -308,15 +360,16 @@ func (t *ModelTrial) Plan(ctx context.Context, c TrialSample) ([]TrialQuestion, 
 			}
 		}
 		if len(g.items) > 0 {
-			out = append(out, t.question(g, request, ask, shown, named, form))
+			out = append(out, t.question(g, request, ask, shown, named, about, form))
 		}
 	}
 	return out, nil
 }
 
 // question asks about a request's texts, the way ask (of form) does, or the way
-// shown does, with what the posts show, or named, about each name in a post too.
-func (t *ModelTrial) question(g group, request int, ask, shown, named *textAsk, form prompt.Form) TrialQuestion {
+// shown does, with what the posts show, or named, about each name in a post too,
+// or about, for what a post is about as a whole alone.
+func (t *ModelTrial) question(g group, request int, ask, shown, named, about *textAsk, form prompt.Form) TrialQuestion {
 	if g.route != core.RoutePost {
 		named = shown
 	}
@@ -337,7 +390,7 @@ func (t *ModelTrial) question(g group, request int, ask, shown, named *textAsk, 
 			return b.req, err
 		}
 	}
-	return TrialQuestion{Request: request, Route: g.route, Size: len(want), Out: trialOut * len(want),
+	q := TrialQuestion{Request: request, Route: g.route, Size: len(want), Out: trialOut * len(want),
 		Build: as(ask), Media: as(shown), Named: as(named),
 		Loose: prompt.TextSchema(t.P.Taxonomy(), g.route == core.RoutePost, form),
 		Check: func(answer string) (map[string]any, int) {
@@ -351,6 +404,23 @@ func (t *ModelTrial) question(g group, request int, ask, shown, named *textAsk, 
 			}
 			return out, probs.InvalidTopics
 		}}
+	if g.route == core.RoutePost {
+		q.About = func(ctx context.Context, model string) (provider.Request, error) {
+			g := g
+			if t.seen != nil {
+				files := map[string][]store.PostMedia{}
+				for _, it := range g.items {
+					if s, ok := t.seen[it.ContentID]; ok {
+						files[it.ContentID] = []store.PostMedia{s.PostMedia()}
+					}
+				}
+				g.shows = t.P.showsIn(g.items, files)
+			}
+			b, err := t.P.buildAs(ctx, g, model, about)
+			return b.req, err
+		}
+	}
+	return q
 }
 
 // draw picks the texts and packs them as the routes do. The requests are
@@ -381,7 +451,22 @@ func (t *ModelTrial) draw(ctx context.Context, c TrialSample) ([]store.TrialText
 		}
 		groups = append(groups, t.P.Groups(ctx, r.route, cs)...)
 	}
-	rnd := rand.New(rand.NewPCG(c.Seed, 1)) // #nosec G404 -- a sample's order
+	return numbered(groups, c.Seed), nil
+}
+
+// Take makes these posts the texts of a new run.
+func (t *ModelTrial) Take(ctx context.Context, posts []core.Item, seed uint64) error {
+	cs := make([]store.Claimed, len(posts))
+	for i, it := range posts {
+		cs[i] = store.Claimed{Item: it, Route: core.RoutePost, Priority: core.PriorityNormal}
+	}
+	return t.P.Store.SaveTrialTexts(ctx, t.Run, numbered(t.P.Groups(ctx, core.RoutePost, cs), seed))
+}
+
+// numbered are the texts of these requests, which and whose numbers are drawn
+// at random (draw).
+func numbered(groups []group, seed uint64) []store.TrialText {
+	rnd := rand.New(rand.NewPCG(seed, 1)) // #nosec G404 -- a sample's order
 	rnd.Shuffle(len(groups), func(i, j int) { groups[i], groups[j] = groups[j], groups[i] })
 	var out []store.TrialText
 	for i, g := range groups {
@@ -399,7 +484,7 @@ func (t *ModelTrial) draw(ctx context.Context, c TrialSample) ([]store.TrialText
 	for i, place := range rnd.Perm(len(out)) {
 		out[i].Place = place + 1
 	}
-	return out, nil
+	return out
 }
 
 // withMedia draws n texts of a route whose post shows something that was read,
@@ -484,6 +569,14 @@ func (t *ModelTrial) Reads(ctx context.Context, w ModelWay, qs []TrialQuestion) 
 // them is known once today's model has read them (read); before, every one that
 // is wider otherwise may be one.
 func (t *ModelTrial) reads(ctx context.Context, w ModelWay, qs []TrialQuestion, read bool) ([]TrialQuestion, error) {
+	switch {
+	case w.Seen:
+		qs = t.Seen
+	case w.Picture:
+		qs = t.Picture
+	case w.About:
+		qs = slices.DeleteFunc(slices.Clone(qs), func(q TrialQuestion) bool { return q.About == nil })
+	}
 	if w.Width > 0 {
 		qs = narrower(qs, w.Width)
 		if read {
@@ -524,7 +617,7 @@ func some(qs []TrialQuestion, n int) []TrialQuestion {
 // passes is how often a way reads the texts: today's model twice, to see how
 // far two equal readings differ.
 func (w ModelWay) passes() int {
-	if w.Model == TrialToday && !w.Media && w.Width == 0 {
+	if w.Name() == TrialToday || w.Picture {
 		return 2
 	}
 	return 1
@@ -554,6 +647,9 @@ func (t *ModelTrial) Expected(ctx context.Context, ways []ModelWay, qs []TrialQu
 				req, err := t.request(ctx, w, q)
 				if err != nil {
 					return 0, 0, err
+				}
+				if w.About && len(t.Picture) > 0 { // the pictures aren't read yet
+					req.User += strings.Repeat(" ", 2*q.Size*t.P.Cfg.MediaContext.MaxChars)
 				}
 				usd += t.expected(w, req, q.Out)
 			}
@@ -595,8 +691,8 @@ func (t *ModelTrial) answered(ctx context.Context) (map[trialKey]string, error) 
 }
 
 // Ask has every model read the requests, all models side by side; only who gets
-// the pictures smaller waits until today's model has read them once. It goes on
-// where a run stopped. It returns ErrTrialSpent when the money is used up;
+// the pictures smaller, or is told what they show, waits until today's model has
+// read them once. It goes on where a run stopped. It returns ErrTrialSpent when the money is used up;
 // what was answered until then is kept.
 func (t *ModelTrial) Ask(ctx context.Context, ways []ModelWay, qs []TrialQuestion) error {
 	var err error
@@ -613,6 +709,15 @@ func (t *ModelTrial) Ask(ctx context.Context, ways []ModelWay, qs []TrialQuestio
 	if !slices.ContainsFunc(ways, today) {
 		through()
 	}
+	seen := make(chan struct{}) // closed when the posts' pictures were read once
+	looked := sync.OnceFunc(func() { close(seen) })
+	if !slices.ContainsFunc(ways, func(w ModelWay) bool { return w.Picture }) {
+		looked()
+	}
+	told := sync.OnceValue(func() error {
+		<-seen
+		return t.takeSeen(ctx)
+	})
 	errs := make([]error, len(ways))
 	var wg sync.WaitGroup
 	for i, w := range ways {
@@ -620,8 +725,16 @@ func (t *ModelTrial) Ask(ctx context.Context, ways []ModelWay, qs []TrialQuestio
 			if today(w) {
 				defer through()
 			}
+			if w.Picture {
+				defer looked()
+			}
 			if w.Width > 0 {
 				<-read
+			}
+			if w.About {
+				if errs[i] = told(); errs[i] != nil {
+					return
+				}
 			}
 			its, err := t.reads(ctx, w, qs, true)
 			errs[i] = err
@@ -630,11 +743,39 @@ func (t *ModelTrial) Ask(ctx context.Context, ways []ModelWay, qs []TrialQuestio
 				if today(w) {
 					through()
 				}
+				if w.Picture {
+					looked()
+				}
 			}
 		})
 	}
 	wg.Wait()
 	return errors.Join(errs...)
+}
+
+// takeSeen has About told what the run itself read in its posts' pictures the
+// first time, if it did: they aren't stored yet, or read anew since.
+func (t *ModelTrial) takeSeen(ctx context.Context) error {
+	rs, err := t.P.Store.TrialReadings(ctx, t.Run)
+	if err != nil {
+		return err
+	}
+	if seen := SeenFirst(rs); len(seen) > 0 {
+		t.seen = seen
+	}
+	return nil
+}
+
+// SeenFirst is what a run read in its posts' pictures the first time as
+// production does, by post.
+func SeenFirst(rs []store.TrialReading) map[string]store.SeenPicture {
+	out := map[string]store.SeenPicture{}
+	for _, r := range rs {
+		if r.Way == TrialPictures && r.Pass == 1 && r.Seen != nil {
+			out[r.ContentID] = *r.Seen
+		}
+	}
+	return out
 }
 
 // read has one model read the requests once. A model that can't give its
@@ -715,7 +856,10 @@ func (t *ModelTrial) request(ctx context.Context, w ModelWay, q TrialQuestion) (
 	if model == TrialToday {
 		model = t.P.Cfg.Routes[q.Route].Model
 	}
-	build := q.Build
+	build := q.Build // for Seen and Picture, too: theirs ask nothing else
+	if w.About {
+		build = q.About
+	}
 	if w.Media {
 		if build = q.Media; w.Again == trialNamed {
 			build = q.Named

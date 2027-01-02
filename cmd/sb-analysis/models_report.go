@@ -22,14 +22,32 @@ type trialPass struct {
 	pass int
 }
 
+// byWay are a run's readings by who read them. What a way says about posts as a
+// whole goes over today's first reading of them, whose names stay.
 func byWay(rs []store.TrialReading) map[trialPass]map[string]core.Result {
 	out := map[trialPass]map[string]core.Result{}
 	for _, r := range rs {
+		if r.Way == pipeline.TrialPictures {
+			continue // of their pictures, not of the posts
+		}
 		k := trialPass{r.Way, r.Pass}
 		if out[k] == nil {
 			out[k] = map[string]core.Result{}
 		}
 		out[k][r.ContentID] = r.Result
+	}
+	first := out[trialPass{pipeline.TrialToday, 1}]
+	for k, its := range out {
+		if !pipeline.WholeWay(k.way) {
+			continue
+		}
+		for id, r := range its {
+			if text, ok := first[id]; ok {
+				its[id] = pipeline.WholePost(text, r)
+			} else {
+				delete(its, id)
+			}
+		}
 	}
 	return out
 }
@@ -114,6 +132,9 @@ func writeModelReport(ctx context.Context, w io.Writer, st *store.Store, run str
 		o.printf("run %s: %d pictures (%s)\n", run, len(pictures), counted(kinds))
 	} else {
 		o.printf("run %s: %d texts in %d requests (%s)\n", run, len(texts), len(asked), counted(kinds))
+	}
+	if slices.ContainsFunc(order, func(k trialPass) bool { return pipeline.WholeWay(k.way) }) {
+		o.printf("today+about and today+seen were asked about posts as a whole only: their names, language and toxicity are those of today's first reading.\n")
 	}
 	o.printf("this run and all others so far: $%.2f\n\n", spent)
 	t := table(o)
@@ -229,7 +250,7 @@ func writeModelReport(ctx context.Context, w io.Writer, st *store.Store, run str
 	counts("topics and names, all texts together", pipeline.Given)
 	counts("each mood", pipeline.Moods)
 	counts("what is seldom there", pipeline.Findings)
-	return writeMediaReport(ctx, o, st, texts, by, order)
+	return writeMediaReport(ctx, o, st, texts, readings, by, order)
 }
 
 // writePictureReport prints what the models saw in the same pictures, beside
@@ -316,6 +337,8 @@ func mark(i int) string { return fmt.Sprintf("[%d]", i+1) }
 
 func passName(k trialPass, x *modelTotals) string {
 	switch {
+	case k.way != pipeline.TrialToday && k.pass == 2:
+		return k.way + " again"
 	case k.way != pipeline.TrialToday:
 		return k.way
 	case k.pass == 1:

@@ -24,6 +24,9 @@ type MediaParts struct {
 	NewsCards bool
 	// LogoTypes: what each logo stands for (LogoTypes, the list).
 	LogoTypes bool
+	// Whole: what the whole post is about that the image belongs to (on trial
+	// only).
+	Whole bool
 }
 
 // suffix marks the versions of a request with optional questions.
@@ -36,6 +39,9 @@ func (p MediaParts) suffix() (s string) {
 	}
 	if p.LogoTypes {
 		s += "+logo"
+	}
+	if p.Whole {
+		s += "+whole"
 	}
 	return s
 }

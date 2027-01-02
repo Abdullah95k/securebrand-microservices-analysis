@@ -31,6 +31,10 @@ type Form struct {
 	// then. So leaving one out is an answer and no oversight (on trial only;
 	// needs PostMedia).
 	Named bool
+	// Whole asks only what a post as a whole is about, its text together with
+	// its pictures and videos, and for no name (WholeFields; on trial only;
+	// needs PostMedia).
+	Whole bool
 }
 
 // PromptVersion is what a text's reading is recorded with: another form is a
@@ -57,6 +61,9 @@ func (f Form) PromptVersion() string {
 	if f.Named {
 		v += "+named"
 	}
+	if f.Whole {
+		v += "+whole"
+	}
 	return v
 }
 
@@ -68,6 +75,9 @@ func (f Form) SchemaVersion() string {
 	}
 	if f.Named {
 		v += "+named"
+	}
+	if f.Whole {
+		v += "+whole"
 	}
 	return v
 }

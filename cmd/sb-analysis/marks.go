@@ -182,7 +182,7 @@ func (c marksSheet) sheet(ctx context.Context, st *store.Store, w, log io.Writer
 	if err != nil {
 		return err
 	}
-	shows, err := postsShow(ctx, st, around, pageShown)
+	shows, err := postsShow(ctx, st, around, nil, pageShown)
 	if err != nil {
 		return err
 	}

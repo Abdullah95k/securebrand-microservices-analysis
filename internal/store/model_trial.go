@@ -60,6 +60,28 @@ type TrialReading struct {
 	// Fields are the answers it has at all: a model made for a few things
 	// gives no others.
 	Fields map[string]bool
+	// Seen is what the same answer says of the post's picture (nil: none was
+	// read along).
+	Seen *SeenPicture
+}
+
+// SeenPicture is a post's picture as a run that reads posts read it.
+type SeenPicture struct {
+	MediaID string           `json:"media_id"`
+	Kind    string           `json:"kind"`
+	Result  core.MediaResult `json:"result"`
+}
+
+// SeenPost is how model_trial_readings keeps a post's reading as a whole that
+// came with its picture's. The picture's alone is kept as its "seen".
+type SeenPost struct {
+	core.Result
+	Seen SeenPicture `json:"seen"`
+}
+
+// PostMedia is the picture as PostsMedia has one.
+func (p *SeenPicture) PostMedia() PostMedia {
+	return PostMedia{MediaID: p.MediaID, Kind: p.Kind, Description: p.Result.Description, Writing: p.Result.TextInImage}
 }
 
 // SampleTextsEvenly draws up to n texts of each platform at random, among
@@ -233,6 +255,13 @@ func (s *Store) TrialReadings(ctx context.Context, run string) ([]TrialReading, 
 		for f := range has {
 			t.Fields[f] = true
 		}
+		var with struct {
+			Seen *SeenPicture `json:"seen"`
+		}
+		if err = json.Unmarshal(b, &with); err != nil {
+			return t, err
+		}
+		t.Seen = with.Seen
 		return t, json.Unmarshal(b, &t.Result)
 	})
 }
@@ -291,6 +320,39 @@ func (s *Store) SampleTrialPictures(ctx context.Context, since time.Time, platfo
 			SELECT m.media_id, row_number() OVER (PARTITION BY m.platform ORDER BY md5(m.media_id || $3), m.media_id) AS nth
 			FROM analysis.media_jobs m WHERE m.received_at >= $1 AND (coalesce(cardinality($4::text[]), 0) = 0 OR m.platform = ANY($4)) AND `+trialPictureSQL+`
 		) d JOIN analysis.media_jobs m USING (media_id) WHERE d.nth <= $2 ORDER BY m.platform, d.nth`, since, n, strconv.FormatUint(seed, 10), platforms)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (core.MediaJob, error) { return scanMediaJob(r) })
+}
+
+// onlyPictureSQL: a picture (m) of a post, not the cover of one with a video.
+const onlyPictureSQL = trialPictureSQL + ` AND m.owner_content_id LIKE '%:post:%'
+	AND coalesce(m.role, '') NOT IN ('cover', 'thumbnail') AND m.kind NOT IN ('cover', 'thumbnail')`
+
+// SampleOnlyPictures draws up to n pictures of each platform at random among
+// those announced since a time that still wait to be read, and gives those of
+// them that are their post's only file: the same ones for the same seed, as long
+// as nothing changes. Read-only.
+func (s *Store) SampleOnlyPictures(ctx context.Context, since time.Time, n int, seed uint64) ([]core.MediaJob, error) {
+	rows, err := s.DB.Query(ctx, `SELECT `+mediaJobColumns+` FROM (
+			SELECT m.media_id, row_number() OVER (PARTITION BY m.platform ORDER BY md5(m.media_id || $3), m.media_id) AS nth
+			FROM analysis.media_jobs m WHERE m.received_at >= $1 AND m.state = 'pending' AND `+onlyPictureSQL+`
+		) d JOIN analysis.media_jobs m USING (media_id) WHERE d.nth <= $2
+			AND NOT EXISTS (SELECT FROM analysis.media_jobs o WHERE o.owner_content_id = m.owner_content_id AND o.media_id <> m.media_id)
+		ORDER BY m.platform, d.nth`, since, n, strconv.FormatUint(seed, 10))
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (core.MediaJob, error) { return scanMediaJob(r) })
+}
+
+// PicturesOfPosts are these posts' pictures, one each: the one announced first.
+// Read-only.
+func (s *Store) PicturesOfPosts(ctx context.Context, posts []string) ([]core.MediaJob, error) {
+	rows, err := s.DB.Query(ctx, `SELECT DISTINCT ON (m.owner_content_id) `+mediaJobColumns+`
+		FROM analysis.media_jobs m WHERE m.owner_content_id = ANY($1) AND `+onlyPictureSQL+`
+		ORDER BY m.owner_content_id, m.received_at, m.media_id`, posts)
 	if err != nil {
 		return nil, err
 	}
