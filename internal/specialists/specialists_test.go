@@ -154,7 +154,7 @@ func TestLeft(t *testing.T) {
 	var n Names
 	n.left(reg, of, given)
 	want := []Left{{"brand", 2, 2}, {"place", 1, 2}, {"media_outlet", 1, 1}, {sorts[1], 2, 2}, {sorts[2], 1, 2}, {sorts[3], 1, 1}, {sorts[4], 1, 1}, {sorts[5], 1, 1}, {sorts[6], 1, 1},
-		{sortFollowed, 2, 2}, {sortFull, 1, 2}}
+		{sortPlain, 1, 2}, {sortFollowed, 2, 2}, {sortFull, 1, 2}}
 	if !slices.Equal(n.Left, want) || n.Different != 3 || n.Ten != 4 {
 		t.Errorf("%v, %d different, %d; want %v", n.Left, n.Different, n.Ten, want)
 	}

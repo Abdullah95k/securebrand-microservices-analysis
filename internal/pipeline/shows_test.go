@@ -96,8 +96,8 @@ func TestMediaContext(t *testing.T) {
 				if got := strings.Contains(postReq, `"shows":[{"kind":"image","desc":"A phone by Zain Iraq."`); got != c.posts {
 					t.Errorf("the post: %s", postReq)
 				}
-				if got := strings.Contains(postReq, `"hints":[{"id":"zain`); got != c.posts {
-					t.Errorf("names shown are hinted at: %s", postReq)
+				if got := strings.Contains(postReq, `"shows_hints":[{"id":"zain`); got != c.posts || strings.Contains(postReq, `"hints":[{"id":"zain`) {
+					t.Errorf("names shown are hinted at, apart from those of the text: %s", postReq)
 				}
 				if got := strings.Contains(commentReq, `post_shows: [{"kind":"image","desc":"A phone by Zain Iraq."`); got != c.comments {
 					t.Errorf("the comment: %s", commentReq)

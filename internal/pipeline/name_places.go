@@ -27,6 +27,8 @@ type NamePlaces struct {
 	// Clear are the names that stand in the texts by a clear spelling, and how
 	// many of them each reading gives.
 	Clear, FirstClear, AgainClear, MediaClear int
+	// Followed are those of them that a client follows, counted the same way.
+	Followed, FirstFollowed, AgainFollowed, MediaFollowed int
 	// Change is the share of Clear that the reading with the pictures gives, less
 	// the mean share of the other two; Margin is twice its standard error.
 	Change, Margin float64
@@ -79,6 +81,10 @@ func PlacesOfNames(reg *entities.Registry, of []NameReadings) NamePlaces {
 			a, b, c := one(first[id]), one(again[id]), one(media[id])
 			n.Clear++
 			n.FirstClear, n.AgainClear, n.MediaClear = n.FirstClear+a, n.AgainClear+b, n.MediaClear+c
+			if e, ok := reg.Get(id); ok && e.Tracked {
+				n.Followed++
+				n.FirstFollowed, n.AgainFollowed, n.MediaFollowed = n.FirstFollowed+a, n.AgainFollowed+b, n.MediaFollowed+c
+			}
 			changes[x.Request] = append(changes[x.Request], float64(c)-float64(a+b)/2)
 		}
 		besides := func(p *NamesBeside, these, those map[string]bool) {

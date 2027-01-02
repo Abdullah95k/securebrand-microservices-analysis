@@ -109,6 +109,7 @@ type item struct {
 	Kind  string `json:"kind"`
 	Text  string `json:"text"`
 	Hints []hint `json:"hints"`
+	Shown []hint `json:"shows_hints"`
 	Page  []hint `json:"page_hints"`
 }
 
@@ -195,7 +196,7 @@ func (p *Provider) textAnswer(req provider.Request) string {
 			intent = "question"
 		}
 		ents := []map[string]any{}
-		for _, h := range it.Hints {
+		for _, h := range slices.Concat(it.Hints, it.Shown) {
 			if h.Ambiguous {
 				// Like the model: a generic title without Iraqi context is
 				// someone else, listed as written without the id.

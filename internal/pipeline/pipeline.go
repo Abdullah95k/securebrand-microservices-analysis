@@ -588,6 +588,27 @@ func hints(ms []entities.Match) []prompt.Hint {
 	return out
 }
 
+// postHints are the names of our list in a post's text, and apart from them
+// those found only in what its pictures and videos show, or only there by a
+// clear name: in one list, a name in the picture took the place of one in the
+// text (2 January 2027).
+func postHints(reg *entities.Registry, text string, shows []prompt.Shown) (own, shown []prompt.Hint) {
+	found := reg.Find(text)
+	isClear := map[string]bool{}
+	for _, m := range found {
+		isClear[m.EntityID] = !m.Ambiguous
+	}
+	var more []entities.Match
+	if len(shows) > 0 {
+		for _, m := range reg.Find(prompt.ShownText(shows)) {
+			if sure, ok := isClear[m.EntityID]; !ok || !sure && !m.Ambiguous {
+				more = append(more, m)
+			}
+		}
+	}
+	return hints(found), hints(more)
+}
+
 // build renders a group's request: the thread's post and page as context
 // (comment routes; each thread's own, when it holds several), each item's text
 // (masked), its alias hints and its parent comment.
@@ -660,7 +681,7 @@ func (p *Pipeline) buildAs(ctx context.Context, g group, model string, ask *text
 			in := prompt.ItemInput{I: i, Kind: it.Kind, Text: p.Outbound(it.Text, it.RemoveSpans, 0), ReplyTo: -1, Hints: hints(reg.Find(it.Text))}
 			if posts && len(shows[it.ContentID].list) > 0 {
 				in.Shows = shows[it.ContentID].list
-				in.Hints = hints(reg.Find(it.Text + "\n" + prompt.ShownText(in.Shows)))
+				in.Hints, in.ShowsHints = postHints(reg, it.Text, in.Shows)
 			}
 			if it.Kind == core.KindReply {
 				if j, ok := inGroup[it.ParentID]; ok {
@@ -718,13 +739,10 @@ func (p *Pipeline) buildAs(ctx context.Context, g group, model string, ask *text
 		}
 		for i, it := range g.items {
 			if lead[i] == i {
-				text := it.Text
-				if len(shows[it.ContentID].list) > 0 {
-					text += "\n" + prompt.ShownText(shows[it.ContentID].list)
-				}
+				own, shown := postHints(reg, it.Text, shows[it.ContentID].list)
 				// A request holds several pages' posts: each names its own.
 				inputs = append(inputs, prompt.ItemInput{I: i, Kind: it.Kind, Text: p.Outbound(it.Text, it.RemoveSpans, 0), ReplyTo: -1,
-					Hints: hints(reg.Find(text)), Page: it.SourceName, PageHints: hints(reg.Find(it.SourceName)), Shows: shows[it.ContentID].list})
+					Hints: own, Page: it.SourceName, PageHints: hints(reg.Find(it.SourceName)), Shows: shows[it.ContentID].list, ShowsHints: shown})
 			}
 		}
 		b.req.User = prompt.TextUser(prompt.Context{}, inputs)

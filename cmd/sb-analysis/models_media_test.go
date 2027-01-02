@@ -123,6 +123,19 @@ func TestModelsWithMedia(t *testing.T) {
 			t.Errorf("%q is in:\n%s", no, b.String())
 		}
 	}
+	// Another name for the same way asks anew, beside what the run has.
+	asked := len(with)
+	c.models = "today+media2"
+	b.Reset()
+	if err := c.ask(ctx, p, nil, &b); err != nil {
+		t.Fatal(err, b.String())
+	}
+	if len(with) != 2*asked || len(without) != 2*asked || strings.Count(b.String(), "how many of 100 readings change") != 2 {
+		t.Errorf("%d requests with the pictures, %d without:\n%s", len(with), len(without), b.String())
+	}
+	if pairs, err := modelPairsOf(ctx, st, "context-1", []string{"today+media2"}, 120); err != nil || len(pairs.pairs) != 6 {
+		t.Error(err, len(pairs.pairs))
+	}
 	// A picture has no picture beside it, and nobody asks for today's twice.
 	for _, bad := range []modelsAsk{{run: "x", models: "today+media", pictures: 4}, {run: "x", models: "today"}, {run: "x", models: "today+single+media"}} {
 		bad.provider, bad.perPost, bad.days, bad.maxUSD = "deepinfra", 1, 1, 15

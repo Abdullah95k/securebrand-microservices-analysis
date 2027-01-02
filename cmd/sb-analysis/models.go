@@ -57,7 +57,7 @@ func modelsCmd(args []string) error {
 	switch args[0] {
 	case "ask":
 		var c modelsAsk
-		fs.StringVar(&c.models, "models", "", `the other models, comma-separated: MODEL[@EFFORT][+single][+media][+WIDTH][:TEXTS]; the effort goes along as reasoning_effort, "nothink" says it in the chat template; +single asks for each label on its own; +media tells it what the post's pictures and videos show, and today+media is today's model told so; +640 (with --pictures) gives it the pictures with writing in them at most 640 pixels wide, and today+640 is today's model; TEXTS: only so many`)
+		fs.StringVar(&c.models, "models", "", `the other models, comma-separated: MODEL[@EFFORT][+single][+media][+WIDTH][:TEXTS]; the effort goes along as reasoning_effort, "nothink" says it in the chat template; +single asks for each label on its own; +media tells it what the post's pictures and videos show, and today+media is today's model told so (+media2 to +media9: the same, asked anew in a run that has it from an older version); +640 (with --pictures) gives it the pictures with writing in them at most 640 pixels wide, and today+640 is today's model; TEXTS: only so many`)
 		fs.StringVar(&c.provider, "provider", "deepinfra", "where the other models are (analysis.providers, an openai_compat one); on a server of our own (server: vllm) they cost nothing")
 		fs.IntVar(&c.comments, "comments", 600, "comments a new run reads, the same number from each platform")
 		fs.IntVar(&c.posts, "posts", 400, "posts a new run reads, the same number from each platform")
@@ -410,7 +410,7 @@ func modelPairsOf(ctx context.Context, st *store.Store, run string, names []stri
 		for i := range p.names {
 			m := (int(h%1024) + i) % len(p.names)
 			other, ok := by[trialPass{p.names[m], 1}][x.ContentID]
-			if strings.HasSuffix(p.names[m], pipeline.TrialMedia) {
+			if _, media := pipeline.MediaWay(p.names[m]); media {
 				// Only where the model says the same twice without the
 				// picture: what differs then comes from the picture.
 				again, twice := by[trialPass{pipeline.TrialToday, 2}][x.ContentID]
@@ -445,7 +445,7 @@ func (p *modelPairs) groups(ctx context.Context, st *store.Store) (map[string][]
 	var media []store.TrialText
 	for _, x := range p.pairs {
 		out[x.text.ContentID] = []string{routeName(x.text.Route)}
-		if strings.HasSuffix(p.names[x.model], pipeline.TrialMedia) {
+		if _, ok := pipeline.MediaWay(p.names[x.model]); ok {
 			media = append(media, x.text)
 		}
 	}

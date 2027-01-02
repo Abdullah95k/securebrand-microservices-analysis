@@ -6,10 +6,11 @@ import (
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/prompt"
 )
 
 func TestPlacesOfNames(t *testing.T) {
-	reg := entities.New([]entities.Entity{{ID: "a", Name: "Alpha"}, {ID: "b", Name: "Beta"}, {ID: "c", Name: "Gamma"}},
+	reg := entities.New([]entities.Entity{{ID: "a", Name: "Alpha"}, {ID: "b", Name: "Beta", Tracked: true}, {ID: "c", Name: "Gamma"}},
 		[]entities.Alias{{Alias: "alpha", EntityID: "a"}, {Alias: "beta", EntityID: "b"}, {Alias: "gamma", EntityID: "c"}, {Alias: "shop", EntityID: "c", Ambiguous: true}}, map[string]string{"old": "b"})
 	names := func(ids ...string) *core.Result {
 		r := &core.Result{}
@@ -29,6 +30,7 @@ func TestPlacesOfNames(t *testing.T) {
 		{Request: 3, First: names(), Again: names(make([]string, 11)...), Media: names(make([]string, 12)...)},
 	})
 	want := NamePlaces{Texts: 4, First: 4, Again: 4, Media: 6, MediaFull: 1, Clear: 3, FirstClear: 2, AgainClear: 3, MediaClear: 2, Change: -0.5 / 3,
+		Followed: 2, FirstFollowed: 1, AgainFollowed: 2, MediaFollowed: 1,
 		AgainLost: NamesBeside{All: 1, Own: 1}, AgainNew: NamesBeside{All: 1, Own: 1},
 		MediaLost: NamesBeside{All: 1, Own: 1}, MediaNew: NamesBeside{All: 3, Own: 1, Shown: 2}}
 	if got.Margin <= 0 || math.IsInf(got.Margin, 0) {
@@ -44,5 +46,36 @@ func TestPlacesOfNames(t *testing.T) {
 	}
 	if none := PlacesOfNames(reg, nil); none != (NamePlaces{}) {
 		t.Errorf("of nothing: %+v", none)
+	}
+}
+
+// A post's names stand apart from those that only its pictures show. Without
+// pictures the list is what it was.
+func TestPostHints(t *testing.T) {
+	reg := entities.New([]entities.Entity{{ID: "a", Name: "Alpha"}, {ID: "b", Name: "Beta"}, {ID: "c", Name: "Gamma"}},
+		[]entities.Alias{{Alias: "alpha", EntityID: "a"}, {Alias: "beta", EntityID: "b"}, {Alias: "gamma", EntityID: "c"}, {Alias: "shop", EntityID: "c", Ambiguous: true}}, nil)
+	ids := func(hs []prompt.Hint) (s string) {
+		for _, h := range hs {
+			if s += h.ID; h.Ambiguous {
+				s += "?"
+			}
+		}
+		return s
+	}
+	for name, c := range map[string]struct{ text, desc, speech, own, shown string }{
+		"no pictures":                            {"beta at the shop", "", "", "bc?", ""},
+		"a name of the text that is shown, too":  {"beta", "alpha and beta", "", "b", "a"},
+		"only shown, and not surely":             {"beta", "a shop", "", "b", "c?"},
+		"the picture says who the text may mean": {"the shop", "gamma", "", "c?", "c"},
+		"no surer in the picture":                {"the shop", "a shop", "", "c?", ""},
+		"said":                                   {"hello", "a man", "alpha", "", "a"},
+	} {
+		var shows []prompt.Shown
+		if c.desc != "" {
+			shows = []prompt.Shown{{Kind: prompt.ShownVideo, Desc: c.desc, Speech: c.speech}}
+		}
+		if own, shown := postHints(reg, c.text, shows); ids(own) != c.own || ids(shown) != c.shown {
+			t.Errorf("%s: %s and %s, want %s and %s", name, ids(own), ids(shown), c.own, c.shown)
+		}
 	}
 }

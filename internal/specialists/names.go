@@ -70,7 +70,13 @@ const noLonger = "no longer on the list"
 // sorts are what a clear find can be, besides its type.
 var sorts = []string{"one word of up to 3 letters", "one word of 4 or 5", "one word of 6 or more", "several words",
 	"only in hashtags", "also in the page's own name", fmt.Sprintf("only after the first %d letters", TextMost), "found in over 5% of the texts",
-	sortFollowed, sortFull}
+	sortPlain, sortFollowed, sortFull}
+
+// sortPlain is a find that nothing excuses: it has more than 3 letters, stands
+// in the text itself and near its beginning, isn't the page's own name, and
+// isn't found everywhere. What neither reading gave of these is the most that
+// can really be missing.
+const sortPlain = "none of these: more than 3 letters, in the text itself, not the page's, not frequent"
 
 // A find can also be a name that a client follows, and stand in a text of which
 // a reading holds as many names as are kept: there it may have been cut.
@@ -99,6 +105,9 @@ func (x Text) sortsOf(id string, often bool) []string {
 		if is {
 			out = append(out, sorts[4+i])
 		}
+	}
+	if len(out) == 1 && out[0] != sorts[0] {
+		out = append(out, sortPlain)
 	}
 	return out
 }
