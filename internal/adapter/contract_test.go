@@ -1,6 +1,7 @@
 package adapter
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	contentv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/content/v1"
@@ -153,6 +155,55 @@ func TestTitleOnly(t *testing.T) {
 	}
 }
 
+// A post from Instagram's list says that more of it comes, unless the list
+// showed as many files as the post has. One from its own page never does.
+func TestMoreFiles(t *testing.T) {
+	for name, c := range map[string]struct {
+		reason string
+		count  any
+		files  int
+		want   bool
+	}{
+		"fewer than it has":  {"list_only", 5, 1, true},
+		"none of them":       {"list_only", 2, 0, true},
+		"no number":          {"list_only", nil, 1, true},
+		"no number as such":  {"list_only", "5", 5, true},
+		"as many as it has":  {"list_only", 1, 1, false},
+		"from its page":      {"", 5, 1, false},
+		"partial otherwise":  {"login_wall", 5, 1, false},
+		"from its page, all": {"", nil, 3, false},
+	} {
+		p := &contentv1.Post{Envelope: &contentv1.Envelope{Id: "ig:post:1", Platform: "ig", Version: 1, ObservedAt: timestamppb.Now()},
+			AccountId: "ig:account:2", Text: text("صورة"), Coverage: &contentv1.ItemCoverage{Reason: c.reason}}
+		if c.count != nil {
+			var err error
+			if p.Extras, err = structpb.NewStruct(map[string]any{"ig.media_count": c.count}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i := range c.files {
+			p.Media = append(p.Media, &contentv1.MediaRef{MediaId: fmt.Sprintf("ig:media:%d", i)})
+		}
+		if it := FromContractPost(p); it == nil || it.More != c.want || len(it.MediaIDs) != c.files {
+			t.Errorf("%s: %+v", name, it)
+		}
+	}
+}
+
+// The files of the post that one shares are kept apart from its own.
+func TestSharedFiles(t *testing.T) {
+	p := &contentv1.Post{Envelope: &contentv1.Envelope{Id: "fb:post:1", Platform: "fb", Version: 1, ObservedAt: timestamppb.Now()},
+		AccountId: "fb:account:2", Text: text("شاهدوا"), Media: []*contentv1.MediaRef{{MediaId: "fb:media:own"}},
+		Reshare: &contentv1.Reshare{Media: []*contentv1.MediaRef{{MediaId: "fb:media:theirs"}, {}}}}
+	it := FromContractPost(p)
+	if it == nil || !slices.Equal(it.MediaIDs, []string{"fb:media:own"}) || !slices.Equal(it.SharedMediaIDs, []string{"fb:media:theirs"}) {
+		t.Fatalf("%+v", it)
+	}
+	if got := it.Files(); !slices.Equal(got, []string{"own", "theirs"}) {
+		t.Errorf("files %v", got)
+	}
+}
+
 // A comment of a light reading says what was taken; the others, and a partial
 // record, say nothing.
 func TestSelection(t *testing.T) {
@@ -222,6 +273,11 @@ func TestDecodeContractMedia(t *testing.T) {
 	evs, err = d.Decode(topics.ContentMediaDeleted, b)
 	if err != nil || len(evs) != 1 || evs[0].MediaGone == nil || *evs[0].MediaGone != (core.MediaGone{MediaID: "fb:media:1", Reason: "expired"}) {
 		t.Fatalf("deleted %v %v", evs, err)
+	}
+	b, _ = proto.Marshal(&mediav1.MediaDeleted{EventId: "e3", MediaId: "ig:media:2", Platform: "ig", Reason: mediav1.DeleteReason_DELETE_REASON_NEVER_STORED})
+	evs, err = d.Decode(topics.ContentMediaDeleted, b)
+	if err != nil || len(evs) != 1 || evs[0].MediaGone == nil || *evs[0].MediaGone != (core.MediaGone{MediaID: "ig:media:2", Platform: "instagram", Reason: core.NeverStored}) {
+		t.Fatalf("never stored %v %v", evs, err)
 	}
 }
 

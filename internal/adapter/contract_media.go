@@ -36,7 +36,7 @@ func decodeContractMedia(topic string, value []byte) ([]Event, error) {
 		if m.GetMediaId() == "" {
 			return nil, fmt.Errorf("media deleted without media_id")
 		}
-		return []Event{{MediaGone: &core.MediaGone{MediaID: m.GetMediaId(),
+		return []Event{{MediaGone: &core.MediaGone{MediaID: m.GetMediaId(), Platform: PlatformName(m.GetPlatform()),
 			Reason: enumName(m.GetReason().String(), "DELETE_REASON_")}}}, nil
 	}
 	return nil, nil

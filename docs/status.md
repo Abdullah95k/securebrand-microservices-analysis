@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 2 January 2027, 21:27 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 2 January 2027, 22:13 (Iraq time).*
 
 ## Where it stands
 
@@ -1919,3 +1919,10 @@
 - **2 Jan, 21:27 Iraq time: the owner's D-234: nothing is judged twice, and a post is judged once its text and all its files are there.** The platform's request REQ-034 has five steps. **The first is built, off** (`media.perceive_only`; contracts v1.23.0; [runbook](runbooks/analysis.md#a-file-is-only-perceived)): a picture or video is only perceived. The request has no topic list any more and asks for no mood, topics or advertising; in return the writing may be three times as long and the description says more. About half the money per file. With it off, every request stays letter for letter as it is. The names found keep their mood until the portal reads the posts' names (`media.name_moods`). `models ask --models today+see` compares both ways on the same pictures first. No migration.
   - **Older posts off the list for a second reading:** `sb-analysis second-readings` counts them (the platform counted 194,895 of YouTube, about $17), and with `--apply` takes them off. Posts and readings stay ([runbook](runbooks/analysis.md#posts-that-wait-for-a-second-reading)).
   - **Comments of pages followed lightly take part in the 1 in 10 after all** (contracts v1.23.1; in place of #285): the drawn comments stand for the stored ones that nobody read, and these are some of them. No page was followed lightly in between.
+- **2 Jan, 21:58 Iraq time: [#287](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/287) is merged** (`ef280fd`): files are only perceived, older posts off the list for a second reading, and comments of pages followed lightly in the 1 in 10. All off but the last, no migration. The platform runs the comparison `see-1` (about $0.30 by our estimate) before it is switched on.
+- **2 Jan, 22:13 Iraq time: a post waits until it is whole** (step 2 of REQ-034, first half; built, **all off**; migration 00099; contracts v1.24.0; [runbook](runbooks/analysis.md#posts-wait-for-their-pictures-and-videos)). Until now the waiting (`media_context.wait`) ended when the files that had been announced were read, and posts that concern a client didn't wait at all.
+  - **Whole:** each file that the post names, or that came for it, has an end: read, given up, skipped, deleted, or never to be stored, which the collectors now say themselves. An Instagram post from the list waits for its own page, a YouTube video for its description.
+  - **How long:** 36 hours at most are planned, and one hour for posts that concern a client (`media_context.client_wait`), whose files are read before all others. After 12 hours every other waiting post's files go first too.
+  - **Waits that end at the limit** are counted by platform and by reason, so it shows whose side it is: the file never came, Instagram's page never came, or we hadn't read it yet.
+  - **Found on the way, and mended:** fbs's posts name a picture `fb:media:<id>`, and its files come as `<id>`. With the new rule every Facebook post would have waited the full time. Until now it mixed up the order in which a Facebook post's pictures were shown to the AI (only with `media_context` on, which is off).
+  - The second half is the request itself: all parts of a post with their names, and what is missing said. Nothing is switched on before both are there and the portal is ready.

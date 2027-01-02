@@ -132,7 +132,7 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 		st.SampleFirst, st.TopLater = c.SampleBudgetShare, c.TopLaterBelow
 	}
 	if m := cfg.Analysis.MediaContext; m.Posts {
-		st.PostWait = store.PostWait{For: m.Wait, First: m.FirstWait, Late: m.AgainWithin, Again: m.AgainDaily > 0, NoText: m.WithoutText, Little: pipeline.LittleText}
+		st.PostWait = store.PostWait{For: m.Wait, Client: m.ClientWait, First: m.FirstWait, Names: m.NamesFiles, Late: m.AgainWithin, Again: m.AgainDaily > 0, NoText: m.WithoutText, Little: pipeline.LittleText}
 	}
 	st.KeywordOutcomes = cfg.Analysis.Keywords.Discover.Actions.Outcomes
 	st.AudienceEdges = cfg.Analysis.Audience.Enabled

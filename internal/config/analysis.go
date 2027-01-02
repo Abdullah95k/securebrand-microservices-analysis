@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -736,14 +737,20 @@ type MediaContext struct {
 	// MaxChars is how many letters of it go along, of a post's pictures and
 	// videos together: the speech is cut first (prompt.CapShown).
 	MaxChars int `koanf:"max_chars"`
-	// The rest says what happens to a post whose files weren't read yet, and
-	// needs Posts. Wait: a new one waits up to so long for them (0: it doesn't).
+	// The rest says what happens to a post that isn't whole yet, and needs
+	// Posts. Wait: a new one waits until each of its files has an end (read,
+	// given up, skipped, deleted, or never stored), up to so long (0: it doesn't
+	// wait). ClientWait: the same for the posts of hot and clients' accounts,
+	// those of the set read in full, and those whose text names a client's
+	// brand, whose files are read before all others (0: these don't wait).
 	// FirstWait: one that names no file waits only this long for a first one to
-	// be announced, and as long after the last for those that never are. Old
-	// posts, those of hot or clients' accounts, and those whose text names a
-	// client's brand don't wait.
-	Wait      time.Duration `koanf:"wait"`
-	FirstWait time.Duration `koanf:"first_wait"`
+	// be announced, and as long after the last. NamesFiles: the platforms whose
+	// posts name all of their files, so that one that names none has none and
+	// doesn't wait. Old posts never wait.
+	Wait       time.Duration `koanf:"wait"`
+	ClientWait time.Duration `koanf:"client_wait"`
+	FirstWait  time.Duration `koanf:"first_wait"`
+	NamesFiles []string      `koanf:"names_files"`
 	// AgainDaily: one that was read without them is read once more when they
 	// come and can change something, at most so many a day (0: none), while it
 	// was read no longer than AgainWithin ago.
@@ -761,8 +768,13 @@ func (m MediaContext) validate() (errs []error) {
 	if m.CommentsSpeech < 0 || m.Comments && m.CommentsSpeech > m.MaxChars/2 {
 		errs = append(errs, fmt.Errorf("analysis.media_context.comments_speech %d must be from 0 to half of max_chars", m.CommentsSpeech))
 	}
-	if m.Wait < 0 || m.Wait > 24*time.Hour || m.AgainDaily < 0 {
-		errs = append(errs, errors.New("analysis.media_context: wait must be from 0 to 24h and again_daily at least 0"))
+	if m.Wait < 0 || m.Wait > 48*time.Hour || m.ClientWait < 0 || m.ClientWait > m.Wait || m.AgainDaily < 0 {
+		errs = append(errs, errors.New("analysis.media_context: wait must be from 0 to 48h, client_wait from 0 to wait and again_daily at least 0"))
+	}
+	for _, p := range m.NamesFiles {
+		if !slices.Contains([]string{"facebook", "instagram", "tiktok", "youtube"}, p) {
+			errs = append(errs, fmt.Errorf("analysis.media_context.names_files: %q is no platform", p))
+		}
 	}
 	if m.Wait > 0 || m.AgainDaily > 0 || m.WithoutText {
 		if !m.Posts {
@@ -1383,8 +1395,9 @@ type AnalysisMedia struct {
 	// and comments; the accounts' own pictures come after them (1 Jan 2027).
 	RecentFirst time.Duration `koanf:"recent_first"`
 	// PagesFirst: the profile pictures and banners of pages (accounts with a
-	// stored item) are claimed before every other file. Otherwise they stand
-	// in one line with all commenters' pictures, after posts' files.
+	// stored item) are claimed before every other file, and so are the files
+	// that a post waits for (MediaContext.ClientWait). Otherwise they stand in
+	// one line with all commenters' pictures, after posts' files.
 	PagesFirst bool `koanf:"pages_first"`
 	// DeadlineOld: deadline_share's claims take old posts' files too
 	// (history), not only new ones: while there is money for more than what
@@ -2021,6 +2034,9 @@ func (a *Analysis) Validate() error {
 	}
 	if w := a.Batch.CommentsWait; w < 0 || w > 12*time.Hour {
 		errs = append(errs, fmt.Errorf("analysis.batch.comments_wait %s: want 0 to 12h", w))
+	}
+	if a.MediaContext.ClientWait > 0 && !a.Media.PagesFirst {
+		errs = append(errs, errors.New("analysis.media_context.client_wait needs analysis.media.pages_first: these posts' files go before all others"))
 	}
 	if w := a.Batch.TitleWait; w < 0 || w > 6*time.Hour {
 		errs = append(errs, fmt.Errorf("analysis.batch.title_wait %s: want 0 to 6h", w))

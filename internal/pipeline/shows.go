@@ -18,12 +18,12 @@ import (
 // read, and the platform's captions are its speech when no file brought one.
 // limit is how many letters are kept (prompt.CapShown).
 func Shown(post *core.Item, files []store.PostMedia, limit int) []prompt.Shown {
-	files = slices.Clone(files)
+	files, names := slices.Clone(files), post.Files()
 	place := func(m store.PostMedia) int {
-		if i := slices.Index(post.MediaIDs, m.MediaID); i >= 0 {
+		if i := slices.Index(names, core.FileID(m.MediaID)); i >= 0 {
 			return i
 		}
-		return len(post.MediaIDs) // announced, but not named by the post: after the others
+		return len(names) // announced, but not named by the post: after the others
 	}
 	slices.SortStableFunc(files, func(a, b store.PostMedia) int { return place(a) - place(b) })
 	cover := func(m store.PostMedia) bool {

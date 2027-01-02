@@ -44,7 +44,7 @@ type Store struct {
 	FBResult  func(outcome string, n int)
 	// PagesFirst is analysis.media.pages_first: a page's own waiting
 	// picture is marked (media_jobs.page), so the workers can take it before
-	// all commenters' pictures.
+	// all commenters' pictures. So are files that posts wait for (PostWait).
 	PagesFirst bool
 	// ChosenPictures are the platforms whose pictures on comments are read
 	// only once their comment is chosen for reading (analysis.media.
@@ -126,8 +126,7 @@ type Store struct {
 	// TitleWait is analysis.batch.title_wait: how long a new YouTube post with a
 	// title alone waits for its description (0: it doesn't).
 	TitleWait time.Duration
-	// PostWait is analysis.media_context's rule for posts whose pictures and
-	// videos weren't read yet.
+	// PostWait is analysis.media_context's rule for posts that aren't whole yet.
 	PostWait PostWait
 	// EmbedEnabled is analysis.embed.enabled: analysed posts and comments
 	// are queued in analysis.embed_queue for the embed role.

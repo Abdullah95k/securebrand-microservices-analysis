@@ -283,7 +283,7 @@ func (p *Pipeline) Plan(it *core.Item) store.Plan {
 		pl.ReadNames = f.Readable(pl.Names)
 	}
 	if m := p.Cfg.MediaContext; !comment && (m.Posts && m.Wait > 0 || it.TitleOnly && p.Cfg.Batch.TitleWait > 0) {
-		pl.NoWait = p.namesClient(it.Text)
+		pl.Client = p.full.Hot(it.SourceID) || p.namesClient(it.Text)
 	}
 	return pl
 }
@@ -291,7 +291,8 @@ func (p *Pipeline) Plan(it *core.Item) store.Plan {
 // namesClient reports whether text names what a client follows: a tracked
 // entity, a keyword tied to one, or a name of a portal's organisation that
 // comments may be read for. Alerts look at a post's reading, so such a post
-// doesn't wait for its pictures and videos, or for its description.
+// doesn't wait for its description, and for its files only as long as clients'
+// posts do.
 func (p *Pipeline) namesClient(text string) bool {
 	if p.trackedHit(text) || p.brand.Load().hit(text) {
 		return true

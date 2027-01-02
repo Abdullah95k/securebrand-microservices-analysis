@@ -116,13 +116,13 @@ func TestBrandPostsDontWait(t *testing.T) {
 			it := post()
 			it.Text = text
 			p := e.p.Plan(it)
-			if p.NoWait != (brand && wait > 0) || p.Looked || p.Names != nil || p.Read != core.ReadPost {
+			if p.Client != (brand && wait > 0) || p.Looked || p.Names != nil || p.Read != core.ReadPost {
 				t.Errorf("waiting %v, %q: %+v", wait, text, p)
 			}
 		}
 		it := post()
 		it.Kind, it.Text = core.KindComment, "zaiin"
-		if p := e.p.Plan(it); p.NoWait {
+		if p := e.p.Plan(it); p.Client {
 			t.Error("a comment was asked about, though comments never wait")
 		}
 	}
