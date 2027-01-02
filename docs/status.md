@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 2 January 2027, 19:52 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 2 January 2027, 20:22 (Iraq time).*
 
 ## Where it stands
 
@@ -1909,3 +1909,5 @@
 - **2 Jan, 19:13 Iraq time: the marks are in** (the owner's D-231: a stronger AI's answers are the yardstick, in place of a person's). With the media the readings are no better in general: 58 to 56 of 120 texts; a second answer for posts 32 to 21, not decided. Where the video has speech, both look better (14 to 6 each), but that group was picked afterwards. So nothing is switched on, and a fresh sample of such posts decides. The marked texts stay out of any training.
 - **2 Jan, 19:33 Iraq time: what the speech would cost** (the platform's count): 50,800 of 212,200 comments a day stand under a video with speech, about $0.28 a day more; for posts a second answer would cost about $0.45 a day. Instagram's and Facebook's videos come only since this afternoon, so both grow.
 - **2 Jan, 19:52 Iraq time: three small things in one** (built, all off). **Comments under a video with speech** can be read with what the post shows, and only those; every other request stays letter for letter as it is ([runbook](runbooks/analysis.md#posts-and-comments-with-what-the-post-shows)). **The fresh sample:** `models ask --with-speech 60` draws only posts in whose video at least 60 letters are said and that no run had before, and `models sheet --hide-shown` leaves out what our AI found, so the judge has to play the video ([steps and bar](runbooks/analysis.md#the-sample-under-videos-with-speech)). **A new YouTube video waits up to 20 minutes for its description** (`batch.title_wait`) instead of being read twice, for about $0.40 a day. No migration.
+- **2 Jan, 20:17 Iraq time: [pull request 284](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/284) is merged** (`fd63a09`): comments under a video with speech, the sample that decides about them, and YouTube's wait for the description. No migration, all off. The two runs of the sample can start; who judges them is the owner's decision.
+- **2 Jan, 20:22 Iraq time: comments of pages followed lightly stay out of the 1 in 10** (the owner's D-232; contracts v1.22.0, out today with v1.21.0; [runbook](runbooks/analysis.md#reading-the-loud-comments)). Many more pages fit when the quieter ones bring only their posts and the best comments. Such a comment says so itself, and is read only as a top one, for a client's brand, or on a page read in full. When its page is followed in full again, it comes once more and can be drawn. No migration, no setting. No platform follows lightly before this version is live.

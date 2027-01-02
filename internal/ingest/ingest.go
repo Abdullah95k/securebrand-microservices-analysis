@@ -509,6 +509,9 @@ func (c *Consumer) Flush(ctx context.Context, recs []*kgo.Record) error {
 		if st.NamesNew > 0 {
 			ametrics.NamesReads.WithLabelValues("new").Add(float64(st.NamesNew))
 		}
+		for selection, v := range st.Light {
+			ametrics.CommentsLight.WithLabelValues(platform, selection).Add(float64(v))
+		}
 		for reason, v := range st.Reads {
 			if v > 0 {
 				ametrics.CommentReads.WithLabelValues(platform, reason).Add(float64(v))
