@@ -31,6 +31,9 @@ var (
 	FollowUps         = metrics.AnalysisFollowUps
 	ToppedUp          = metrics.AnalysisToppedUp
 	Deduplicated      = metrics.AnalysisDeduplicated
+	ReadWithMedia     = metrics.AnalysisReadWithMedia
+	PostWaits         = metrics.AnalysisPostWaits
+	PostsWaitMedia    = metrics.AnalysisPostsWaitMedia
 	DeadLetters       = metrics.AnalysisDeadLetters
 	QueueDepth        = metrics.AnalysisQueueDepth
 	QueueAge          = metrics.AnalysisQueueAge

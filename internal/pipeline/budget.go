@@ -35,6 +35,10 @@ type Budget struct {
 	// route's cap up to which history is sent; the rest is kept for live
 	// items. 0 or 1 = no reserve.
 	HistoryShare float64
+	// MediaHistoryShare (analysis.media.history_share) is the same for the
+	// files of old posts and comments, on the image and video routes. 0 is no
+	// money for them at all, not no reserve.
+	MediaHistoryShare float64
 	// Spread (analysis.budget.spread) opens the caps hour by hour.
 	Spread config.BudgetSpread
 	// Line (analysis.history.line) is the old text's own money, beside all
@@ -171,6 +175,17 @@ func (b *Budget) spreads(route string) bool {
 	return b != nil && b.Spread.Enabled && spreadRoutes[route] && b.RouteUSD[route] > 0
 }
 
+// historyShare is history's share of the route's cap; 1: no reserve.
+func (b *Budget) historyShare(route string) float64 {
+	if route == core.RouteImage || route == core.RouteVideo {
+		return b.MediaHistoryShare
+	}
+	if b.HistoryShare <= 0 {
+		return 1
+	}
+	return b.HistoryShare
+}
+
 // left is the money open now to the route's requests of priority pri
 // (+Inf without a cap; the caller holds mu). With Spread:
 //   - live items may use what the hours begun so far opened, but for the
@@ -183,6 +198,9 @@ func (b *Budget) spreads(route string) bool {
 //     history. Embeddings don't: their queue is never empty.
 func (b *Budget) left(route string, pri int) float64 {
 	left := b.leftToday(route)
+	if pri >= core.PriorityHistory && b.historyShare(route) <= 0 {
+		return 0
+	}
 	if !b.spreads(route) {
 		return left
 	}
@@ -198,8 +216,8 @@ func (b *Budget) left(route string, pri int) float64 {
 		if pri >= core.PriorityBackground && b.SampleShare > 0 {
 			share = min(share, b.SampleShare)
 		}
-		if pri >= core.PriorityHistory && b.HistoryShare > 0 {
-			share = min(share, b.HistoryShare)
+		if pri >= core.PriorityHistory {
+			share = min(share, b.historyShare(route))
 		}
 		return min(left, open*share-waiting-b.route[route])
 	}
@@ -332,11 +350,15 @@ func (b *Budget) HistoryWaits(ctx context.Context, route string) (bool, error) {
 	if b == nil {
 		return false, nil
 	}
+	share := b.historyShare(route)
+	if share <= 0 {
+		return true, nil
+	}
 	if reserved, err := b.Reserved(ctx, route); err != nil || reserved {
 		return reserved, err
 	}
 	limit := b.RouteUSD[route]
-	if b.HistoryShare <= 0 || b.HistoryShare >= 1 || b.DailyUSD <= 0 && limit <= 0 {
+	if share >= 1 || b.DailyUSD <= 0 && limit <= 0 {
 		return false, nil
 	}
 	if err := b.refresh(ctx); err != nil {
@@ -348,9 +370,9 @@ func (b *Budget) HistoryWaits(ctx context.Context, route string) (bool, error) {
 		return b.left(route, core.PriorityHistory) <= 0, nil
 	}
 	if limit > 0 {
-		return b.route[route] >= b.HistoryShare*limit, nil
+		return b.route[route] >= share*limit, nil
 	}
-	return b.spent >= b.HistoryShare*b.DailyUSD, nil
+	return b.spent >= share*b.DailyUSD, nil
 }
 
 // Add records spend this process just committed to (until the next

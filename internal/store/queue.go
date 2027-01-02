@@ -501,9 +501,10 @@ func (s *Store) waitForCompany(it *core.Item, p Plan, read string) time.Duration
 	return s.CompanyWait
 }
 
-// waitsForCompanySQL: an entry never claimed yet that isn't due waits for
-// others of its post, not after a failure.
-const waitsForCompanySQL = `attempts = 0 AND last_error IS NULL AND lease_until IS NULL AND not_before > now()`
+// waitsForCompanySQL: a comment's entry never claimed yet that isn't due waits
+// for others of its post, not after a failure. (A post's waits for its pictures
+// and videos: PostWait.)
+const waitsForCompanySQL = `thread_id <> content_id AND attempts = 0 AND last_error IS NULL AND lease_until IS NULL AND not_before > now()`
 
 // FullThreads ends the wait (CompanyWait) of the comments of every post that
 // has enough of them waiting to fill a request, size of them: more company
@@ -512,7 +513,7 @@ func (s *Store) FullThreads(ctx context.Context, route string, size int) (int, e
 	tag, err := s.DB.Exec(ctx, `
 		WITH w AS MATERIALIZED (
 			SELECT content_id, thread_id FROM analysis.analysis_queue
-			WHERE lane = $1 AND route = $2 AND priority IN ($3, $4) AND thread_id <> content_id AND `+waitsForCompanySQL+`),
+			WHERE lane = $1 AND route = $2 AND priority IN ($3, $4) AND `+waitsForCompanySQL+`),
 		c AS (
 			SELECT q.content_id, q.route FROM analysis.analysis_queue q
 			JOIN w ON w.content_id = q.content_id
@@ -588,7 +589,8 @@ func (s *Store) loadClaimed(ctx context.Context, cs []Claimed) ([]Claimed, error
 	var gone []string
 	for _, c := range cs {
 		it, ok := items[c.Item.ContentID]
-		if !ok || it.Text == "" || it.Status == core.StatusRedacted {
+		noText := it.Text == "" && c.Reason != ReasonMedia // a post's pictures may say it all
+		if !ok || noText || it.Status == core.StatusRedacted {
 			gone = append(gone, c.Item.ContentID)
 			continue
 		}
@@ -683,6 +685,9 @@ type RequestRow struct {
 	ContentIDs []string
 	// InputHashes are the items' input hashes when sent, in ContentIDs order.
 	InputHashes [][]byte
+	// MediaSeen is how many of a post's pictures and videos went with each
+	// item, in the same order (nil: the settings give none).
+	MediaSeen []int16
 	// EstCostUSD is the expected cost; EstMaxUSD the worst case (the
 	// prefix missing the cache), at least EstCostUSD (0: EstCostUSD).
 	EstCostUSD, EstMaxUSD float64
@@ -705,10 +710,10 @@ func (s *Store) StartRequest(ctx context.Context, r RequestRow) error {
 // insertRequest records a provider request.
 func insertRequest(ctx context.Context, tx pgx.Tx, r RequestRow) error {
 	_, err := tx.Exec(ctx, `INSERT INTO analysis.provider_requests (request_id, batch_id, route, lane, provider, model,
-		items, content_ids, input_hashes, status, fallback, est_cost_usd, est_max_usd, old_line, full_line)
-		VALUES ($1, NULLIF($2,''), $3, $4, $5, $6, $7, $8, $9, 'submitted', $10, $11, $12, $13, $14)`,
+		items, content_ids, input_hashes, status, fallback, est_cost_usd, est_max_usd, old_line, full_line, media_seen)
+		VALUES ($1, NULLIF($2,''), $3, $4, $5, $6, $7, $8, $9, 'submitted', $10, $11, $12, $13, $14, $15)`,
 		r.ID, r.BatchID, r.Route, r.Lane, r.Provider, r.Model, len(r.ContentIDs), r.ContentIDs, r.InputHashes, r.Fallback,
-		r.EstCostUSD, max(r.EstMaxUSD, r.EstCostUSD), r.Line == LineOld, r.Line == LineFull)
+		r.EstCostUSD, max(r.EstMaxUSD, r.EstCostUSD), r.Line == LineOld, r.Line == LineFull, r.MediaSeen)
 	return err
 }
 
@@ -1153,14 +1158,15 @@ type SentRequest struct {
 	Status      string
 	ContentIDs  []string
 	InputHashes [][]byte
+	MediaSeen   []int16
 }
 
 // Request loads a recorded request.
 func (s *Store) Request(ctx context.Context, id uuid.UUID) (*SentRequest, error) {
 	r := &SentRequest{ID: id}
-	err := s.DB.QueryRow(ctx, `SELECT route, lane, provider, model, fallback, status, content_ids, input_hashes
+	err := s.DB.QueryRow(ctx, `SELECT route, lane, provider, model, fallback, status, content_ids, input_hashes, media_seen
 		FROM analysis.provider_requests WHERE request_id = $1`, id).Scan(&r.Route, &r.Lane, &r.Provider, &r.Model, &r.Fallback,
-		&r.Status, &r.ContentIDs, &r.InputHashes)
+		&r.Status, &r.ContentIDs, &r.InputHashes, &r.MediaSeen)
 	if err != nil {
 		return nil, err
 	}

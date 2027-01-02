@@ -701,6 +701,39 @@ type MediaContext struct {
 	// MaxChars is how many letters of it go along, of a post's pictures and
 	// videos together: the speech is cut first (prompt.CapShown).
 	MaxChars int `koanf:"max_chars"`
+	// The rest says what happens to a post whose files weren't read yet, and
+	// needs Posts. Wait: a new one waits up to so long for them (0: it doesn't).
+	// FirstWait: one that names no file waits only this long for a first one to
+	// be announced, and as long after the last for those that never are. Old
+	// posts, and those of hot or clients' accounts, don't wait.
+	Wait      time.Duration `koanf:"wait"`
+	FirstWait time.Duration `koanf:"first_wait"`
+	// AgainDaily: one that was read without them is read once more when they
+	// come and can change something, at most so many a day (0: none), while it
+	// was read no longer than AgainWithin ago.
+	AgainDaily  int           `koanf:"again_daily"`
+	AgainWithin time.Duration `koanf:"again_within"`
+	// WithoutText: a post without a word of its own, which is never read
+	// otherwise, is read once its files were.
+	WithoutText bool `koanf:"without_text"`
+}
+
+func (m MediaContext) validate() (errs []error) {
+	if (m.Comments || m.Posts) && (m.MaxChars < 200 || m.MaxChars > 4000) {
+		errs = append(errs, fmt.Errorf("analysis.media_context.max_chars %d must be from 200 to 4000", m.MaxChars))
+	}
+	if m.Wait < 0 || m.Wait > 24*time.Hour || m.AgainDaily < 0 {
+		errs = append(errs, errors.New("analysis.media_context: wait must be from 0 to 24h and again_daily at least 0"))
+	}
+	if m.Wait > 0 || m.AgainDaily > 0 || m.WithoutText {
+		if !m.Posts {
+			errs = append(errs, errors.New("analysis.media_context: wait, again_daily and without_text need posts"))
+		}
+		if m.FirstWait < time.Minute || m.FirstWait > 24*time.Hour || m.AgainWithin < time.Hour || m.AgainWithin > 30*24*time.Hour {
+			errs = append(errs, errors.New("analysis.media_context: first_wait must be from 1m to 24h and again_within from 1h to 720h"))
+		}
+	}
+	return errs
 }
 
 // AnalysisAnswers is the form of the text routes' answers.
@@ -1188,6 +1221,11 @@ type AnalysisMedia struct {
 	// is skipped: a followed account's own picture can be announced before
 	// its first post is stored. 0 = no wait.
 	MonitoredWait time.Duration `koanf:"monitored_wait"`
+	// HistoryShare: old posts' and comments' files (history.after) are sent
+	// until the image route's, or the video route's, spend reaches this share
+	// of its cap. 0: they get no money at all. They wait until their collector
+	// deletes them; their posts are read without them.
+	HistoryShare float64 `koanf:"history_share"`
 	// ChosenComments: pictures on comments go to the AI only with a comment
 	// chosen for reading.
 	ChosenComments ChosenComments `koanf:"chosen_comments"`
@@ -1608,6 +1646,9 @@ func (a *Analysis) Validate() error {
 	if p := a.Past; p.Apply && !p.Enabled || p.Enabled && p.SweepEvery <= 0 {
 		errs = append(errs, errors.New("analysis.past_readings needs enabled for apply, and a sweep_every above 0 when enabled"))
 	}
+	if s := a.Media.HistoryShare; s < 0 || s > 1 {
+		errs = append(errs, fmt.Errorf("analysis.media.history_share %v must be from 0 to 1", s))
+	}
 	if a.Media.MonitoredWait < 0 {
 		errs = append(errs, errors.New("analysis.media.monitored_wait must be >= 0"))
 	}
@@ -1649,9 +1690,7 @@ func (a *Analysis) Validate() error {
 	if n := a.Grouping.PackItems; n != 0 && (n < 2 || n > a.Grouping.MaxItems) {
 		errs = append(errs, fmt.Errorf("analysis.grouping.pack_items %d must be 0, or from 2 to max_items (%d)", n, a.Grouping.MaxItems))
 	}
-	if m := a.MediaContext; (m.Comments || m.Posts) && (m.MaxChars < 200 || m.MaxChars > 4000) {
-		errs = append(errs, fmt.Errorf("analysis.media_context.max_chars %d must be from 200 to 4000", m.MaxChars))
-	}
+	errs = append(errs, a.MediaContext.validate()...)
 	if a.Answers.SkipEmpty {
 		// Their strict schemas want every field answered; a vLLM server's don't.
 		for _, name := range []string{"comment", "post", "escalation", "audit"} {

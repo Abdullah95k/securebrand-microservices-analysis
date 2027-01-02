@@ -77,7 +77,25 @@ analysis:
   # (comments) and when the post itself is (posts). max_chars: so many letters
   # for a post, the speech cut first. Compare first: sb-analysis models ask
   # --with-media --models today+media.
-  media_context: {comments: false, posts: false, max_chars: 900}
+  # A post whose files aren't read yet, with posts on (all off; a hot or
+  # client's account's post, and an old one, never waits):
+  #   wait: a new post waits this long for them, then it is read without (0 =
+  #     it doesn't; planned 4h). One that names no file waits first_wait for a
+  #     first one to be announced.
+  #   again_daily: one read without them is read once more when they come within
+  #     again_within, if it has little text of its own or they bring a name, a
+  #     topic or a mood that its reading lacks: at most so many a day.
+  #   without_text: a post without a word of its own, never read otherwise, is
+  #     read once one of its files was.
+  media_context:
+    comments: false
+    posts: false
+    max_chars: 900
+    wait: 0s
+    first_wait: 30m
+    again_daily: 0
+    again_within: 72h
+    without_text: false
   grouping:
     max_items: 40          # items of one thread per request
     max_chars: 12000       # items' text per request
@@ -787,6 +805,10 @@ analysis:
       enabled: false
       platforms: [tiktok]
       wait: 24h
+    # The files of old posts and comments (history.after) are sent until their
+    # route's spend, image or video, reaches this share of its cap. 0 = no money
+    # for them, at any hour: they go unread when their collector deletes them.
+    history_share: 0.5
     thumbnail_max_side: 512
     # Per process; lowered at start to fit the container's memory limit
     # (worker_memory_mib each, after 256 MiB for the rest): 4 fit in 2 GiB.

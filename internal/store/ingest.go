@@ -578,6 +578,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 					chosen = append(chosen, it.ContentID)
 				}
 			}
+			s.queueMediaWait(b, it, pl, analyzable, seen)
 			if !analyzable {
 				st.Skipped++
 				continue
@@ -595,11 +596,15 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 				// the same place, or it would be read and paid for on both.
 				priority = `LEAST($6, (SELECT min(o.priority) FROM analysis.analysis_queue o WHERE o.content_id = $1 AND o.route = ANY(` + postRoutes + `)))`
 			}
+			from := `now()`
+			if s.waitsForMedia(it, p) {
+				from = `GREATEST(now(), ` + mediaUntilSQL + `)` // NULL counts for nothing
+			}
 			b.Queue(`INSERT INTO analysis.analysis_queue (content_id, route, created_at, thread_id, source_id, lane, priority, reason, old_order, not_before)
-				VALUES ($1,$2,$3,$4,$8,$5,`+priority+`,$7,$9,now() + make_interval(secs => $10))
+				VALUES ($1,$2,$3,$4,$8,$5,`+priority+`,$7,$9,`+from+` + make_interval(secs => $10))
 				ON CONFLICT (content_id, route) DO UPDATE SET lane = EXCLUDED.lane,
 					priority = LEAST(analysis.analysis_queue.priority, EXCLUDED.priority), reason = EXCLUDED.reason,
-					not_before = now(), lease_until = NULL, request_id = NULL, attempts = 0, enqueued_at = now(),
+					not_before = `+from+`, lease_until = NULL, request_id = NULL, attempts = 0, enqueued_at = now(),
 					source_id = EXCLUDED.source_id, old_order = EXCLUDED.old_order`,
 				it.ContentID, p.Route, it.CreatedAt, nilIfEmpty(it.ThreadID), p.Lane, p.Priority, reason, QueueSource(*it, p.Route),
 				cmp.Or(p.Place, core.OldOrder(it.ContentID, share)), s.waitForCompany(it, p, read).Seconds())
