@@ -238,6 +238,9 @@ func movePost(ctx context.Context, tx pgx.Tx, old, to string) (movedPost, error)
 		sql string
 	}{
 		{nil, `UPDATE analysis.analysis_queue SET thread_id = $2 WHERE thread_id = $1`},
+		{nil, `WITH d AS (DELETE FROM analysis.media_waits WHERE content_id = $1 RETURNING created_at, platform, kind, files, since, until)
+			INSERT INTO analysis.media_waits (content_id, created_at, platform, kind, files, since, until)
+			SELECT $2, created_at, platform, kind, files, since, until FROM d ON CONFLICT (content_id) DO NOTHING`},
 		{&out.held, `UPDATE analysis.comment_holds SET post_id = $2, updated_at = now(), item = item || jsonb_build_object('ThreadID', $2::text,
 				'ParentID', CASE WHEN item->>'ParentID' = $1 THEN $2 ELSE coalesce(item->>'ParentID', $2) END)
 			WHERE post_id = $1`},

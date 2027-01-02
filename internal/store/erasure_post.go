@@ -63,6 +63,7 @@ func eraseAccountPost(ctx context.Context, tx pgx.Tx, post, rep string, stats ma
 		for _, q := range []string{
 			`DELETE FROM analysis.entity_mentions WHERE content_id = $1`,
 			`DELETE FROM analysis.analysis_queue WHERE content_id = $1`,
+			`DELETE FROM analysis.media_waits WHERE content_id = $1`,
 			`DELETE FROM analysis.dead_letters WHERE content_id = $1`,
 			`DELETE FROM analysis.embed_queue WHERE content_id = $1`,
 			`DELETE FROM analysis.past_readings WHERE content_id = $1`,

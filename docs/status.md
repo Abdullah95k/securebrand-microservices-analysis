@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 2 January 2027, 05:05 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 2 January 2027, 05:16 (Iraq time).*
 
 ## Where it stands
 
@@ -1827,3 +1827,11 @@
 - **2 Jan, 05:05 Iraq time: two small things the platform waits for** (built and tested).
   - **The likes ranking keeps its line.** `comments.top_min_score` said both which comments are read and, once `comments.ranks.keep` is on, which counts are kept. With the 3 that is proposed to save money, the counts with one or two likes would have been deleted even among a post's best 100, which the owner never agreed to. Found before either was on. Now a like or a reply is enough to be kept, whatever is read. `ranks.keep` stays 0 until this version runs.
   - **Pictures 640 pixels wide** ([runbook](runbooks/analysis.md#text-in-pictures-a-small-reader-of-our-own)): the trial of 300 pictures also has today's model read 100 pictures with writing in them at the width that Instagram gives at once, and says what is lost beside two equal readings. About 6 cents.
+- **2 Jan, 05:07 Iraq time: [#264](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/264) is merged** (`f064a0a`): the likes ranking's own line and the pictures 640 wide on trial. No migration. `comments.ranks.keep` needs it whenever `comments.top_min_score` is above 1.
+- **2 Jan, 05:16 Iraq time: posts wait for their pictures and videos** (built; [runbook](runbooks/analysis.md#posts-wait-for-their-pictures-and-videos)), migration 00092, **all off**. The second part of reading posts with what they show:
+  - a new post waits up to 4 hours for its files to be read, one that names none half an hour; hot and clients' accounts' posts and old ones don't wait;
+  - one that was read without them is read once more when they come, only where they can change something, at most 5,000 a day;
+  - a post without a word of its own, never read until now, is read once its picture or video was;
+  - every reading says how many of the post's files it saw, and the counts come by platform;
+  - old posts' files can be given no money (`media.history_share: 0`), so it goes to new posts.
+  - **Order:** first the result of `context-1` and a person's look at its page, then `media_context.posts` and these.

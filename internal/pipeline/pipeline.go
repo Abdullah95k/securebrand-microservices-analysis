@@ -93,7 +93,7 @@ func New(st *store.Store, providers *registry.Registry, tax *taxonomy.Taxonomy, 
 		routeCaps[core.RouteEmbed] = cfg.Embed.DailyUSD
 	}
 	p.Budget = &Budget{Store: st, DailyUSD: cfg.Budget.DailyUSD, RouteUSD: routeCaps, UrgentExempt: cfg.Budget.UrgentExempt,
-		HistoryShare: cfg.History.BudgetShare, Spread: cfg.Budget.Spread, Line: cfg.History.Line,
+		HistoryShare: cfg.History.BudgetShare, MediaHistoryShare: cfg.Media.HistoryShare, Spread: cfg.Budget.Spread, Line: cfg.History.Line,
 		Full: cfg.Comments.Full.Line}
 	if cfg.Comments.SampleShare < 1 {
 		// The sample waits behind the comments always read (owner D-093).
@@ -301,7 +301,7 @@ type group struct {
 	alone           bool
 	// shows is what the posts' pictures and videos show, by post, once Groups
 	// has asked for it (nil: it hasn't).
-	shows map[string][]prompt.Shown
+	shows map[string]postShows
 }
 
 // Groups packs claimed items into requests: a thread's items together (up
@@ -330,7 +330,7 @@ func (p *Pipeline) groups(ctx context.Context, route string, cs []store.Claimed,
 	var order []string
 	var out []group
 	// What a post shows fills a request as its text does.
-	var shows map[string][]prompt.Shown
+	var shows map[string]postShows
 	if route == core.RoutePost && p.Form().PostMedia {
 		posts := make([]core.Item, len(cs))
 		for i, c := range cs {
@@ -393,7 +393,7 @@ func (p *Pipeline) groups(ctx context.Context, route string, cs []store.Claimed,
 					continue
 				}
 			}
-			n := len([]rune(c.Item.Text)) + prompt.Letters(shows[c.Item.ContentID])
+			n := len([]rune(c.Item.Text)) + prompt.Letters(shows[c.Item.ContentID].list)
 			if len(g.items) > 0 && (len(open) >= maxItems || chars+n > maxChars) {
 				flush()
 			}
@@ -495,6 +495,9 @@ type built struct {
 	// schemaChars is the size of the request's schema in JSON (the
 	// estimate prices it with the system prompt).
 	schemaChars int
+	// seen is how many of a post's pictures and videos went with each item
+	// (nil: the settings give none).
+	seen []int16
 }
 
 func (p *Pipeline) mask(s string) string {
@@ -566,7 +569,7 @@ func (p *Pipeline) buildAs(ctx context.Context, g group, model string, ask *text
 		var parts []prompt.Thread
 		part := map[string]int{}
 		posts := allPosts(g.items)
-		var shows map[string][]prompt.Shown
+		var shows map[string]postShows
 		switch {
 		case posts && ask.form.PostMedia:
 			shows, err = p.shows(ctx, g.items)
@@ -582,13 +585,22 @@ func (p *Pipeline) buildAs(ctx context.Context, g group, model string, ask *text
 		if err != nil {
 			return b, err
 		}
+		if shows != nil {
+			for _, it := range g.items {
+				of := it.ThreadID
+				if posts {
+					of = it.ContentID
+				}
+				b.seen = append(b.seen, shows[of].files)
+			}
+		}
 		for i, it := range g.items {
 			if lead[i] != i {
 				continue // a follower: gets its leader's answer
 			}
 			in := prompt.ItemInput{I: i, Kind: it.Kind, Text: p.Outbound(it.Text, it.RemoveSpans, 0), ReplyTo: -1, Hints: hints(reg.Find(it.Text))}
-			if posts && len(shows[it.ContentID]) > 0 {
-				in.Shows = shows[it.ContentID]
+			if posts && len(shows[it.ContentID].list) > 0 {
+				in.Shows = shows[it.ContentID].list
 				in.Hints = hints(reg.Find(it.Text + "\n" + prompt.ShownText(in.Shows)))
 			}
 			if it.Kind == core.KindReply {
@@ -609,7 +621,7 @@ func (p *Pipeline) buildAs(ctx context.Context, g group, model string, ask *text
 					c.Post = p.Outbound(post.Text, post.RemoveSpans, p.Cfg.Grouping.ContextChars)
 					c.Page = post.SourceName
 					if !posts {
-						c.Shows = shows[post.ContentID]
+						c.Shows = shows[post.ContentID].list
 					}
 				}
 				if c.Page == "" && it.Kind == core.KindPost {
@@ -633,7 +645,7 @@ func (p *Pipeline) buildAs(ctx context.Context, g group, model string, ask *text
 		}
 	} else {
 		var inputs []prompt.ItemInput
-		var shows map[string][]prompt.Shown
+		var shows map[string]postShows
 		if ask.form.PostMedia {
 			if shows = g.shows; shows == nil {
 				var err error
@@ -641,16 +653,19 @@ func (p *Pipeline) buildAs(ctx context.Context, g group, model string, ask *text
 					return b, err
 				}
 			}
+			for _, it := range g.items {
+				b.seen = append(b.seen, shows[it.ContentID].files)
+			}
 		}
 		for i, it := range g.items {
 			if lead[i] == i {
 				text := it.Text
-				if len(shows[it.ContentID]) > 0 {
-					text += "\n" + prompt.ShownText(shows[it.ContentID])
+				if len(shows[it.ContentID].list) > 0 {
+					text += "\n" + prompt.ShownText(shows[it.ContentID].list)
 				}
 				// A request holds several pages' posts: each names its own.
 				inputs = append(inputs, prompt.ItemInput{I: i, Kind: it.Kind, Text: p.Outbound(it.Text, it.RemoveSpans, 0), ReplyTo: -1,
-					Hints: hints(reg.Find(text)), Page: it.SourceName, PageHints: hints(reg.Find(it.SourceName)), Shows: shows[it.ContentID]})
+					Hints: hints(reg.Find(text)), Page: it.SourceName, PageHints: hints(reg.Find(it.SourceName)), Shows: shows[it.ContentID].list})
 			}
 		}
 		b.req.User = prompt.TextUser(prompt.Context{}, inputs)
@@ -696,6 +711,8 @@ type sent struct {
 	model    string
 	fallback bool
 	urgent   bool
+	// seen is the request's built.seen.
+	seen []int16
 }
 
 // handle validates an answer and stores it: valid items written (with
@@ -734,7 +751,7 @@ func (p *Pipeline) handle(ctx context.Context, s sent, items []core.Item, hashes
 		}
 		per := cost / float64(len(items))
 		for i := range items {
-			results = append(results, p.result(s, items[i], hashes[i], core.Result{Refused: true, Sentiment: core.SentimentNeutral,
+			results = append(results, p.result(s, i, items[i], hashes[i], core.Result{Refused: true, Sentiment: core.SentimentNeutral,
 				Lang: "other", Dialect: "none", Script: "none", Intent: "other", Emotion: "none", Toxicity: "none"}, per))
 		}
 		out.Reason = "refused"
@@ -776,7 +793,7 @@ func (p *Pipeline) handle(ctx context.Context, s sent, items []core.Item, hashes
 			}
 			r.Entities = append([]core.Entity(nil), r.Entities...)
 			prompt.Finish(&r, p.Outbound(items[i].Text, items[i].RemoveSpans, 0))
-			results = append(results, p.result(s, items[i], hashes[i], r, per))
+			results = append(results, p.result(s, i, items[i], hashes[i], r, per))
 			if lead[i] != i {
 				ametrics.Deduplicated.WithLabelValues(s.route).Inc()
 			}
@@ -796,8 +813,9 @@ func (p *Pipeline) handle(ctx context.Context, s sent, items []core.Item, hashes
 	return nil
 }
 
-// result builds a stored result: calibration, provenance, follow-ups.
-func (p *Pipeline) result(s sent, it core.Item, hash []byte, r core.Result, cost float64) store.ItemResult {
+// result builds a stored result of the request's item i: calibration,
+// provenance, follow-ups.
+func (p *Pipeline) result(s sent, i int, it core.Item, hash []byte, r core.Result, cost float64) store.ItemResult {
 	if c := p.Calib[s.model]; c != nil {
 		r.CalibratedConfidence = c.Apply(r.Confidence)
 	} else {
@@ -808,6 +826,10 @@ func (p *Pipeline) result(s sent, it core.Item, hash []byte, r core.Result, cost
 		Prov: core.Provenance{Provider: s.provider, Model: s.model, PromptVersion: form.PromptVersion(), TaxonomyVersion: p.Taxonomy().Version,
 			SchemaVersion: form.SchemaVersion(), Route: s.route, Lane: s.lane, Fallback: s.fallback, AnalyzedAt: p.now().UTC(),
 			RequestID: s.id.String()}}
+	if i < len(s.seen) {
+		ir.MediaSeen = &s.seen[i]
+		countMedia(&it, s.seen[i])
+	}
 	ir.Prov.Routing, ir.Prov.MatchedEntityIDs, ir.Prov.KeywordEntityIDs = p.routing(&it)
 	if s.route == core.RouteComment || s.route == core.RoutePost {
 		if p.escalate(r) {
@@ -856,7 +878,7 @@ func (p *Pipeline) fallbackFor(s sent) (sent, bool) {
 		return sent{}, false
 	}
 	return sent{id: s.id, route: s.route, lane: core.LaneRealtime, provider: rc.FallbackProvider, model: rc.FallbackModel,
-		fallback: true, urgent: s.urgent}, true
+		fallback: true, urgent: s.urgent, seen: s.seen}, true
 }
 
 // rebuildFor rebuilds a request for another model (fallback).
@@ -1021,6 +1043,7 @@ func (p *Pipeline) RunGroup(ctx context.Context, g group, lane string) error {
 		return notSent(err)
 	}
 	b.req.ID = s.id.String()
+	s.seen = b.seen
 	var est, worst float64
 	if !p.own(s.provider) {
 		est, worst = p.estimate(ctx, g.route, b, false)
@@ -1032,7 +1055,8 @@ func (p *Pipeline) RunGroup(ctx context.Context, g group, lane string) error {
 		}
 	}
 	if err := p.Store.StartRequest(ctx, store.RequestRow{ID: s.id, Route: g.route, Lane: core.LaneRealtime, Provider: s.provider,
-		Model: s.model, Fallback: s.fallback, ContentIDs: ids(b.items), InputHashes: b.hashes, EstCostUSD: est, EstMaxUSD: worst}); err != nil {
+		Model: s.model, Fallback: s.fallback, ContentIDs: ids(b.items), InputHashes: b.hashes, MediaSeen: b.seen,
+		EstCostUSD: est, EstMaxUSD: worst}); err != nil {
 		return notSent(err)
 	}
 	start := p.now()

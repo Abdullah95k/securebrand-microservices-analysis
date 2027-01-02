@@ -179,10 +179,10 @@ Credentials come from the platform's secrets (`platform-credentials`, `ai-provid
   - **What waited before this** (migration 00067) gets its place in line once the switch is on, 10,000 entries every 2 seconds: about 10 minutes for 2 million. Until then those entries come last. `sb-analysis stats` shows how far it is.
   - **To see it:** `sb-analysis stats` lists, by platform, the old posts, sample comments and other comments not sent yet, and how many of them are of the last 30 days.
   - **To go back:** set it to `false` and restart. Nothing is lost either way.
-- **The budget:** history is sent only while its route's spend today is under `analysis.history.budget_share` (0.5) of the route's `daily_usd`, or of the day's cap for a route without its own. It also waits whenever the comment sample does (`sample_budget_share`). The route's whole spend counts, live items too, so half of each cap is always left for live items.
+- **The budget:** history is sent only while its route's spend today is under `analysis.history.budget_share` (0.5; for pictures and videos `analysis.media.history_share`, 0.5) of the route's `daily_usd`, or of the day's cap for a route without its own. It also waits whenever the comment sample does (`sample_budget_share`). The route's whole spend counts, live items too, so half of each cap is always left for live items.
 - **Nothing is dropped here:** posts and comments wait in the queue. **Pictures and videos can be lost:** they look again every hour, but their collector deletes them at their deadline (72 hours). Old files come after new ones (see [Media](#media)). Watch `sb_analysis_media_ttl_at_risk`; `sb_analysis_media_total{outcome="history_waits"}` counts each time one was put back.
 - **To see it:** `sb-analysis stats` gives each platform's history among the waiting. `sb_analysis_queue_oldest_seconds` leaves history out.
-- **To change it:** set either value and restart. `after: 0` leaves only the marked backfills; `budget_share: 1` removes the reserve but keeps the order. An item keeps the priority it got when it came in.
+- **To change it:** set either value and restart. `after: 0` leaves only the marked backfills; `budget_share: 1` removes the reserve but keeps the order. Pictures and videos have a share of their own since 2 January 2027: `analysis.media.history_share`. An item keeps the priority it got when it came in.
 - **Migration 00053** gave the priority to what was already waiting, with 3 days whatever the setting.
 
 **The comment sample** (the owner's D-053, 11 Nov): `analysis.comments.sample_share` (production 0.10) is the share of comments analysed.
@@ -429,7 +429,7 @@ Steps:
 - **Old posts' files after new ones** (since 25 Dec; no setting, only with `media.recent_first`; migration 00065). Before, a new post's picture that had waited for the budget longer than `recent_first` stood in one line with all the old posts' pictures.
   - **How:** at its first look, a file whose post or comment is history (`analysis.history.after`) is marked (`media_jobs.history`), its faces are looked for, and it goes back, due at once (`sb_analysis_media_total{outcome="history_marked"}`). Every claim above takes unmarked files only. A marked one is taken when no unmarked file is due, nearest deadline first.
   - **So old files get what is left.** When new files use up each hour's money, old ones are deleted by their collector unread. Their faces were looked for.
-  - **`media.deadline_old`** (off by default, since 26 Dec) lets `deadline_share`'s claims take old posts' files too. For days with money for more than what is new: without it an old file in its last hours still waits for every new one. History's part of the cap (`history.budget_share`) holds for them as before.
+  - **`media.deadline_old`** (off by default, since 26 Dec) lets `deadline_share`'s claims take old posts' files too. For days with money for more than what is new: without it an old file in its last hours still waits for every new one. History's part of the cap (`media.history_share`) holds for them as before.
   - **A file whose post's date isn't known, and an account's own picture, count as new.**
   - **A file past its deadline** is looked up in storage before it waits for the budget again. When its collector has deleted it, the job is closed (`gone`). Before, it came back every hour.
 - **Old posts' pictures at half price** (since 26 Dec; `media.batch.enabled`, off by default; migration 00069). The pictures of old posts and comments (`history`) go through the provider's batch API: half the price, the answer within 24 hours, mostly within one. New posts' pictures, accounts' own pictures and every video go in real time as before.
@@ -539,7 +539,7 @@ Most posts say the main thing in their picture or video, not in their text (the 
 | `analysis.media_context.max_chars: 900` | So many letters of it go along for one post. |
 
 - **What goes along** is what the AI read in each file before: the description, the writing in it and what is said, in the post's order. When it doesn't fit, the speech is cut first, then the writing; descriptions take at most half. A video's cover counts only while the video itself isn't read. The platform's own captions stand in where no speech was written down.
-- **Only what was read before.** A post or comment that comes before its picture was read is read as until now. Nothing waits and nothing is read again for it.
+- **Only what was read before.** A post or comment that comes before its picture was read is read as until now, unless posts wait (below).
 - **Privacy:** the same rules as for the post's text (`privacy.mask_pii`, `privacy.mask_tagged_users`); a person tagged in the text is hidden in the picture's text, too.
 - **In the readings:** the stored version ends in `+media` (both), `+cmedia` (comments only) or `+pmedia` (posts only). To go back: `false`. The first requests after a change write the prompt's cache once more (a few cents).
 
@@ -567,6 +567,32 @@ sb-analysis models score --run context-1 --models "today+media" --texts 120 "m1a
 
 - **The page holds what people wrote.** Keep it on that computer, out of chats and git, never print it in a Job, and delete it when the marks are sent.
 - **Other models** can be told the same: `MODEL@none+media`. And [a person's marks](#a-persons-marks) can judge it: `--run measure-1 --models "today+media"` reads the marked comments that way, and `marks report` sets it beside the person.
+
+### Posts wait for their pictures and videos
+
+Most posts are read before their files: 92 of 100 on TikTok, whose videos are read 1.4 hours later in the middle (the platform's count, 2 January 2027). With `media_context.posts` on, these settings (migration 00092, **all off by default**) give a post its files:
+
+| Setting | What changes |
+|---|---|
+| `media_context.wait: 4h` | A new post waits until its files were read, at most this long, then it is read without them. |
+| `media_context.first_wait: 30m` | One that names no file waits only this long for a first one to be announced. Once one is, it waits as the others do. |
+| `media_context.again_daily: 5000` | A post read without its files is read once more when they come, at most so many a day. 0: never. |
+| `media_context.again_within: 72h` | How long after the reading that is possible, and how long a post without text waits. |
+| `media_context.without_text: true` | A post without a word of its own, which is never read otherwise, is read once one of its files was. |
+
+- **Who doesn't wait:** posts of hot and clients' accounts, everything in real time, and old posts (`history.after`).
+- **An edit** neither ends the wait nor begins it again.
+- **Read once more only where it can matter:** the post has under 60 letters of its own, or its files bring a name, a topic or a mood its reading lacks. Once a post, at the priority of the comment sample, so new posts come first. The reading before it stays, as with every new version. What the day's number leaves over is looked at the next day, while `again_within` lasts.
+- **Comments don't wait for it.** Nearly all are read later anyway (89 of 100 on TikTok come after their post's video was read).
+- **Each reading says how many of the post's files it saw** (`analyses.media_seen`; empty: the settings give none).
+- **To watch:**
+  - `sb_analysis_read_with_media_total{platform, kind, media}`: readings with and without what the post shows.
+  - `sb_analysis_post_media_waits_total{platform, outcome}`: of new posts `ready`, `unread` (none of their files could be read), `missing` (not read in time) and `none` (they have none); of the others `read_again`, `first_read`, `same` (the files add nothing), `too_late` and `no_files`. Many `missing` on one platform: its files are read too late, or don't come.
+  - `sb_analysis_posts_waiting_for_media{kind}`: waiting now.
+  - The log line `analysis: posts whose pictures and videos were read after them` gives each round's counts, posts without text among them.
+- **To go back:** `wait: 0s`. Posts already waiting go at their time or when their files are read.
+
+**Old posts' files** (`analysis.media.history_share`, 0.5 by default, as before): the share of the picture and the video money up to which the files of posts older than `history.after` are read. With `0` they take none, at any hour, so it is all there for new posts. They wait until their collector deletes them; their faces were looked for. Texts keep `history.budget_share`.
 
 ## Speech-to-text
 

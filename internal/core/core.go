@@ -519,9 +519,10 @@ type Provenance struct {
 }
 
 // RouteFor picks the route of an item from its kind and length: short posts
-// read like comments.
+// read like comments. One without a text of its own is read for its pictures
+// and videos, as a post.
 func RouteFor(it *Item, postShortChars int) string {
-	if it.Kind == KindPost && len([]rune(it.Text)) > postShortChars {
+	if n := len([]rune(it.Text)); it.Kind == KindPost && (n == 0 || n > postShortChars) {
 		return RoutePost
 	}
 	return RouteComment

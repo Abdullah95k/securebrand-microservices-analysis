@@ -65,29 +65,38 @@ func Shown(post *core.Item, files []store.PostMedia, limit int) []prompt.Shown {
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
+// postShows is what a post's pictures and videos show, and in how many of them
+// it was read.
+type postShows struct {
+	list  []prompt.Shown
+	files int16
+}
+
 // shows is what the pictures and videos of these posts show, as it may leave
 // the service: under the same rules as the posts' texts (Outbound).
-func (p *Pipeline) shows(ctx context.Context, posts []core.Item) (map[string][]prompt.Shown, error) {
+func (p *Pipeline) shows(ctx context.Context, posts []core.Item) (map[string]postShows, error) {
 	files, err := p.Store.PostsMedia(ctx, ids(posts))
 	if err != nil {
 		return nil, err
 	}
-	out := map[string][]prompt.Shown{}
+	out := map[string]postShows{}
 	for i := range posts {
 		post := &posts[i]
 		if len(files[post.ContentID]) == 0 {
 			continue
 		}
 		hide, of := p.hidden(post), files[post.ContentID]
+		var s postShows
 		for k := range of { // before anything is cut: half a number isn't found
+			if of[k].MediaID != "" { // not the platform's captions
+				s.files++
+			}
 			for _, text := range []*string{&of[k].Description, &of[k].Writing, &of[k].Speech} {
 				*text = p.mask(hide.Replace(oneLine(*text)))
 			}
 		}
-		shown := Shown(post, of, p.Cfg.MediaContext.MaxChars)
-		if len(shown) > 0 {
-			out[post.ContentID] = shown
-		}
+		s.list = Shown(post, of, p.Cfg.MediaContext.MaxChars)
+		out[post.ContentID] = s
 	}
 	return out, nil
 }

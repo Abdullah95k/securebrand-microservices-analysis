@@ -35,6 +35,9 @@ type ItemResult struct {
 	// again (analysis.past_readings). It is stored as it was read then and
 	// marked, but not published: the platform has it already.
 	Taken *Taken
+	// MediaSeen is how many of the post's pictures and videos were given with
+	// it (analysis.media_context); nil: the settings give none.
+	MediaSeen *int16
 }
 
 // Taken says where a reading was taken over from, and the routes its item's
@@ -244,14 +247,14 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 		route, lane, provider, model, prompt_version, taxonomy_version, schema_version, input_hash, fallback, analyzed_at, request_id,
 		lang, dialect, script, code_switch, sentiment, sentiment_score, confidence, calibrated_confidence, intent, emotion, toxicity,
 		spam, sarcasm, urgent, topics, keywords, private_person_mentions, refused, result, cost_usd, ad_type, legal, author_key,
-		taken_from, taken_at)
+		taken_from, taken_at, media_seen)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,
-		        $31,$32,$33,$34,$35,$36,$37,$38,$39,NULLIF($40,''),$41,$42,$43::text,CASE WHEN $43::text IS NOT NULL THEN now() END)`,
+		        $31,$32,$33,$34,$35,$36,$37,$38,$39,NULLIF($40,''),$41,$42,$43::text,CASE WHEN $43::text IS NOT NULL THEN now() END,$44)`,
 		it.CreatedAt, it.ContentID, version, !r.Audit, purpose, it.Platform, it.SourceID, it.Kind,
 		r.Route, p.Lane, p.Provider, p.Model, p.PromptVersion, p.TaxonomyVersion, p.SchemaVersion, r.InputHash, p.Fallback, p.AnalyzedAt, reqID,
 		x.Lang, x.Dialect, x.Script, x.CodeSwitch, x.Sentiment, x.Score, x.Confidence, x.CalibratedConfidence, x.Intent, x.Emotion, x.Toxicity,
 		x.Spam, x.Sarcasm, x.Urgent, x.Topics, x.Keywords, x.PrivatePersonMentions, x.Refused, res, r.CostUSD,
-		x.AdType, nilIfNone(x.Legal), nilIfEmptyBytes(it.AuthorKey), takenFrom)
+		x.AdType, nilIfNone(x.Legal), nilIfEmptyBytes(it.AuthorKey), takenFrom, r.MediaSeen)
 	if r.Taken != nil {
 		w.queue(it.ContentID, `UPDATE analysis.past_readings SET taken_at = now() WHERE content_id = $1`, it.ContentID)
 	}
@@ -276,6 +279,7 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 	w.queue(it.ContentID, `UPDATE analysis.content_index SET analysis_version = $2, analyzed_hash = $3, analyzed_route = $4,
 		state = 'analyzed', updated_at = now() WHERE content_id = $1`, it.ContentID, version, r.InputHash, r.Route)
 	w.days = append(w.days, day)
+	s.mediaRead(w, r)
 	if s.EmbedEnabled && (it.Kind == core.KindPost || it.Kind == core.KindComment || it.Kind == core.KindReply) {
 		// Its text, now analysed, is embedded (again, after an edit); an old
 		// item's behind the new ones', or not for now (analysis.embed.skip_old).
@@ -330,7 +334,8 @@ func (s *Store) embedOld(before, now []byte) (string, []any) {
 // taxonomy (a re-polled batch), or it is an escalation that a late
 // comment/post result must not replace. A re-analysis with another model,
 // prompt or taxonomy is not a duplicate, nor is one of a past reading the item
-// took: that is how taking it is undone.
+// took: that is how taking it is undone. Nor is one that saw more of the post's
+// pictures and videos.
 func (s *Store) duplicate(ctx context.Context, tx pgx.Tx, r *ItemResult, curRoute string) (bool, error) {
 	late := curRoute == core.RouteEscalation && (r.Route == core.RouteComment || r.Route == core.RoutePost)
 	if curRoute != r.Route && !late {
@@ -338,13 +343,17 @@ func (s *Store) duplicate(ctx context.Context, tx pgx.Tx, r *ItemResult, curRout
 	}
 	var model, promptV, taxV string
 	var taken bool
-	err := tx.QueryRow(ctx, `SELECT model, prompt_version, taxonomy_version, taken_at IS NOT NULL FROM analysis.analyses
-		WHERE created_at = $1 AND content_id = $2 AND is_current`, r.Item.CreatedAt, r.Item.ContentID).Scan(&model, &promptV, &taxV, &taken)
+	var seen int16
+	err := tx.QueryRow(ctx, `SELECT model, prompt_version, taxonomy_version, taken_at IS NOT NULL, coalesce(media_seen, 0) FROM analysis.analyses
+		WHERE created_at = $1 AND content_id = $2 AND is_current`, r.Item.CreatedAt, r.Item.ContentID).Scan(&model, &promptV, &taxV, &taken, &seen)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return late, nil
 	}
 	if err != nil {
 		return false, err
+	}
+	if r.MediaSeen != nil && *r.MediaSeen > seen {
+		return false, nil
 	}
 	return !taken && (late || model == r.Prov.Model && promptV == r.Prov.PromptVersion && taxV == r.Prov.TaxonomyVersion), nil
 }

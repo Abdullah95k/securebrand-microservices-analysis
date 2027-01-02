@@ -171,6 +171,11 @@ func (p *Pipeline) RunBatch(ctx context.Context) error {
 	wg.Go(func() { p.RunDirect(ctx) })
 	wg.Add(3)
 	go loop("posts to their route", time.Hour, p.PostsToTheirRoute)
+	if p.Cfg.MediaContext.Posts {
+		wg.Add(2)
+		go loop("posts waiting for their files", time.Minute, p.EndMediaWaits)
+		go loop("posts whose files came late", 5*time.Minute, p.ReadForMedia)
+	}
 	go loop("batch submit", p.Cfg.Batch.SubmitEvery, p.SubmitBatches)
 	go loop("batch poll", p.Cfg.Batch.PollEvery, p.PollBatches)
 	wg.Wait()
@@ -717,7 +722,7 @@ func (p *Pipeline) sendRound(ctx context.Context, route, prov, model string, cla
 		}
 		queue.paid(g, est)
 		row := store.RequestRow{ID: id, Route: route, Lane: core.LaneBatch, Provider: prov, Model: model,
-			ContentIDs: ids(b.items), InputHashes: b.hashes, EstCostUSD: est, EstMaxUSD: worst, Line: line}
+			ContentIDs: ids(b.items), InputHashes: b.hashes, MediaSeen: b.seen, EstCostUSD: est, EstMaxUSD: worst, Line: line}
 		if err := p.Store.StartRequest(ctx, row); err != nil {
 			return false, giveBack(err)
 		}
@@ -993,7 +998,8 @@ func (p *Pipeline) collectOne(ctx context.Context, r provider.BatchResult) error
 		}
 	}
 	ametrics.Requests.WithLabelValues(req.Provider, req.Model, core.LaneBatch, "ok").Inc()
-	s := sent{id: id, route: req.Route, lane: core.LaneBatch, provider: req.Provider, model: req.Model, fallback: req.Fallback}
+	s := sent{id: id, route: req.Route, lane: core.LaneBatch, provider: req.Provider, model: req.Model, fallback: req.Fallback,
+		seen: req.MediaSeen}
 	return p.handle(ctx, s, items, req.InputHashes, r.Response)
 }
 
