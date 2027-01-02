@@ -341,7 +341,7 @@ func (s *Store) ResendDrawn(ctx context.Context, f FullSource) (sent int, err er
 		start := time.Now()
 		var n int
 		if err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-			n, err = resendAs(ctx, tx, some, core.ReadHot)
+			n, err = s.resendAs(ctx, tx, some, core.ReadHot)
 			return err
 		}); err != nil {
 			return sent, fullErr("send the drawn ones again", err)

@@ -96,6 +96,7 @@ func newE2E(t *testing.T, ctx context.Context, inputs []string) *e2e {
 		r.Provider, r.Lane = "fake", "realtime"
 		cfg.Analysis.Routes[name] = r
 	}
+	cfg.Analysis.Entities.PublishNamed = true
 	cfg.Analysis.Realtime.Wait, cfg.Analysis.Realtime.Poll = 0, 100*time.Millisecond
 	cfg.Analysis.ConsumerGroup = fmt.Sprintf("sb-analysis-%d", rand.Int64N(1<<30))
 	kc := kafka.ClientConfig{Brokers: brokers, ClientID: "e2e", TopicPrefix: cfg.Kafka.TopicPrefix}

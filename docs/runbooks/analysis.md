@@ -2008,6 +2008,14 @@ Since 20 Dec 2026 (the owner: "Show the names and all information of all account
 Since 20 Dec 2026 (contracts v1.4.0; the master confirmed the rules), the published records say how each mention and topic was found:
 - **Mentions** (`entities[].matched_by`, `match_score`): `keyword` with score 1 when the entity finder saw one of the entity's aliases in the text, unambiguously; this is the same finder that fills `matched_entity_ids`, but tracked or not. Otherwise `ai`, with the model's confidence (0 to 1). Image and video mentions are always `ai`, on `analysis.result.v1` and `analysis.media.v1`.
 - **Topics** (`topic_matches` on `analysis.result.v1`): one per topic in `topics`, `matched_by: ai`, score 0. The model gives no confidence per topic; asking for one would change the prompt and analyse everything again.
+- **Names found without the AI** (`named_entities`; `analysis.entities.publish_named`, off by default; contracts v1.21.0, since 2 Jan 2027): the names of our list that stand clearly in an item's own text, whether the AI gave them or not. Today's two readings of 446 posts left out 325 of 676 such names. Each has the list's ID, name and type, and no mood: it says that the name is there, not what is said about it.
+  - **Which:** only names of several words that one entry alone has; only public people, organizations, media outlets and brands; not the name of the page it is on; not a name that is only part of a longer one ("Baghdad" in "University of Baghdad"). Not a spelling known only from the portal, as that would show what a client follows. A tagged person isn't taken for a public one of the same name.
+  - **It costs nothing** and asks nobody. The instructions stay as they are, and nothing is read again.
+  - **An empty list means "none" only from the day it is on.** Tell whoever reads the field which day that is. Older results aren't filled in later; one that is sent again for another reason gets its names then.
+  - A name can be in `entities` and here. Count an entity once per item.
+  - **Watch:** `sb_analysis_named_entities_total{platform,type}` rises. In ClickHouse: `item_analysis.named_entity_ids`.
+  - **Off again:** new results have an empty list. Those already sent keep theirs.
+- **A result that is sent again** (a drawn comment now among its post's top ones, a post that came under another ID) also says again how it was found (`routing`, `matched_entity_ids`, `matched_by`), since 2 Jan 2027. None of this is stored, so it is worked out anew from the text and today's list. Before, such a result went out without it.
 - **Not yet:** `embedding` matches. They wait for embeddings to run on the new server (an anchor per topic, and a second record for the item, its shape to be decided then).
 
 ## Keyword variants
@@ -2816,7 +2824,7 @@ fbs moves from its own `fb.*` topics to the contract's `content.*` (REQ-018, fro
   - The item takes the contract's fields and envelope.version.
   - Its stored analysis is published on `analysis.result.v1` in the contract's format, with no AI call. Results of `fb.*` items stayed in Postgres until then (decision 17).
   - It counts as `sb_analysis_items_ingested_total{outcome="adopted"}`.
-  - Not stored with the old analysis, so the published record lacks them: why the item took its lane (`routing` reads `normal`) and the tracked entities matched (`matched_entity_ids` is empty). The entities the model found are there, each marked as found by the AI (no keyword finding is stored either).
+  - Why the item took its lane (`routing`), the tracked entities matched (`matched_entity_ids`) and how each name was found aren't stored with the old analysis. They are worked out anew from the text ([How a match was found](#how-a-match-was-found)).
   - The adopted item keeps its `fb.*` source and author keys in Postgres. The published record carries the contract's account and author IDs.
 - **Not adopted:**
   - later versions (edits), which are analysed as usual;
@@ -2900,6 +2908,7 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 |---|---|
 | `sb_analysis_items_ingested_total{outcome}` | new, edited, unchanged, new_files (the same text with other pictures or videos in its record: not read again), skipped, deleted, redacted, suppressed; refiled (a post that took its real ID) and moved (a comment that changed post) |
 | `sb_analysis_comment_reads_total{platform,reason}` | new comments queued to be read, by reason: brand, hot, top, sample ([Reading the loud comments](#reading-the-loud-comments)) |
+| `sb_analysis_named_entities_total{platform,type}` | names found without the AI in the texts of published results ([How a match was found](#how-a-match-was-found)) |
 | `sb_analysis_comments_light_total{platform,selection}` | new comments of pages that are followed lightly, by what was taken (top, newest); never drawn for the sample ([Reading the loud comments](#reading-the-loud-comments)) |
 | `sb_analysis_comments_left_out_total{platform}`, `sb_analysis_comments_holding` | comments of the sample held unread because the queue was full, and 1 while that happens ([Queue backlog](#queue-backlog)) |
 | `sb_analysis_ingest_delay_seconds{part}`, `sb_analysis_ingest_store_seconds_total{part}`, `sb_analysis_ingest_records_total{part}`, `sb_analysis_ingest_retries_total{part}` | each reader of the input topics: the age of its oldest record, its time spent storing, its records, the shares it had to store again ([Comments that arrive faster than they are stored](#comments-that-arrive-faster-than-they-are-stored)) |

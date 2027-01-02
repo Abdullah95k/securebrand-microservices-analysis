@@ -681,6 +681,9 @@ type AnalysisEntities struct {
 	Auto        bool          `koanf:"auto"`
 	MinSeen     int           `koanf:"min_seen"`
 	CurateEvery time.Duration `koanf:"curate_every"`
+	// PublishNamed: each result carries the names of the registry that code
+	// finds in the item's text (named_entities, contracts v1.21.0).
+	PublishNamed bool `koanf:"publish_named"`
 }
 
 // AnalysisBots configures bot detection from behaviour.

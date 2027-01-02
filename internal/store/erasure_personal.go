@@ -581,7 +581,7 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 	if err := exec("", `DELETE FROM analysis.outbox WHERE topic = $1 AND key = $2`, topics.AnalysisAuthor, id); err != nil {
 		return nil, err
 	}
-	if stats["republished_results"], err = republishItems(ctx, tx, keys); err != nil {
+	if stats["republished_results"], err = s.republishItems(ctx, tx, keys); err != nil {
 		return nil, err
 	}
 	// The QR codes in its own pictures (its phone number, a link to its

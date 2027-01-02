@@ -296,6 +296,7 @@ func (s *Store) writeOne(ctx context.Context, tx pgx.Tx, r *ItemResult, req uuid
 	if it.FromContract() && r.Taken == nil {
 		ev := ItemEvent(it, &x, &p, r.Route, r.InputHash, version)
 		itemNames(ev, it, w.names)
+		s.named(ev, it)
 		if ev.AuthorBot, err = authorBot(ctx, tx, it.Platform, it.AuthorKey); err != nil {
 			return false, false, err
 		}
@@ -548,13 +549,24 @@ func orDefault(s, d string) string {
 	return s
 }
 
+// named fills a result's named_entities (contracts v1.21.0), if they are
+// published (Store.Named).
+func (s *Store) named(ev *analysisv1.ItemAnalysis, it *core.Item) {
+	if s.Named == nil {
+		return
+	}
+	for _, e := range s.Named(it, ev.GetAccountName()) {
+		ev.NamedEntities = append(ev.NamedEntities, &analysisv1.NamedEntity{EntityId: e.ID, Name: e.Name, Type: e.Type})
+	}
+}
+
 // publishCurrent publishes an item's current analysis on
 // analysis.result.v1, in the contract's format with the contract's IDs and
 // envelope.version, as if it had just been analysed: no AI call. It serves
 // adopted items, items republished under an erased account's replacement ID
 // (D-098), and comments of the sample now among their post's top ones. It reports false when the item has no current
 // analysis.
-func publishCurrent(ctx context.Context, tx pgx.Tx, it *core.Item) (bool, error) {
+func (s *Store) publishCurrent(ctx context.Context, tx pgx.Tx, it *core.Item) (bool, error) {
 	var res []byte
 	var p core.Provenance
 	var route string
@@ -579,12 +591,16 @@ func publishCurrent(ctx context.Context, tx pgx.Tx, it *core.Item) (bool, error)
 	}
 	stored := *it
 	stored.ReadReason = reason // the decoded item carries none
+	if s.Found != nil {
+		s.Found(&stored, &p)
+	}
 	ev := ItemEvent(&stored, &x, &p, route, inputHash, version)
 	names, err := accountNames(ctx, tx, it.SourceID, it.AuthorID)
 	if err != nil {
 		return false, err
 	}
 	itemNames(ev, it, names)
+	s.named(ev, it)
 	if ev.AuthorBot, err = authorBot(ctx, tx, it.Platform, it.AuthorKey); err != nil {
 		return false, err
 	}

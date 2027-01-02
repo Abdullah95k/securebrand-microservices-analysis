@@ -87,8 +87,6 @@ const (
 	sortLong  = "several words, a person, organization, media outlet or brand, not the page's nor inside a longer name"
 )
 
-var longTypes = []string{"person_public", "organization", "media_outlet", "brand"}
-
 // A find can also be a name that a client follows, and stand in a text of which
 // a reading holds as many names as are kept: there it may have been cut.
 var (
@@ -120,7 +118,7 @@ func (x Text) sortsOf(id, typ string, often bool) []string {
 	if len(out) == 1 && out[0] != sorts[0] {
 		out = append(out, sortPlain)
 	}
-	if words && slices.Contains(longTypes, typ) && !x.page[id] && !x.inside[id] {
+	if words && slices.Contains(entities.NamedTypes, typ) && !x.page[id] && !x.inside[id] {
 		out = append(out, sortLong)
 	}
 	return out

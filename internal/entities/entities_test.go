@@ -295,3 +295,52 @@ func TestInside(t *testing.T) {
 		t.Errorf("no registry: %v", got)
 	}
 }
+
+// TestNamed: what stands in a text so clearly that nobody has to read it: a name
+// of several words that one entity alone has, of a person, organisation, media
+// outlet or brand, by itself and not the page's own.
+func TestNamed(t *testing.T) {
+	r := New([]Entity{
+		{ID: "uni", Name: "University of Light", Type: "organization"},
+		{ID: "press", Name: "University of Light Press", Type: "media_outlet"},
+		{ID: "light", Name: "Light", Type: "brand"},
+		{ID: "city", Name: "City of Light", Type: "place"},
+		{ID: "sami", Name: "Sami Example", Type: "person_public"},
+		{ID: "two", Name: "Two Names", Type: "brand"},
+		{ID: "other", Name: "Other", Type: "brand"},
+		{ID: "old", Name: "Old", Type: "brand"},
+	}, []Alias{
+		{Alias: "the big one", EntityID: "two", Ambiguous: true},
+		{Alias: "portal line", EntityID: "other", Portal: true},
+		{Alias: "شركة الضياء", EntityID: "light"},
+		{Alias: "older name", EntityID: "old"},
+	}, map[string]string{"old": "two"})
+	for _, c := range []struct{ text, account, want string }{
+		{"the University of Light and Sami Example", "", "sami uni"},
+		{"Sami Example, Sami Example", "", "sami"},
+		{"Light", "", ""},                          // one word
+		{"City of Light", "", ""},                  // a place
+		{"the big one", "", ""},                    // could be anything
+		{"the big one, Two Names", "", "two"},      // settled by the other
+		{"portal line", "", ""},                    // only a client calls it so
+		{"older name", "", "two"},                  // merged since
+		{"University of Light Press", "", "press"}, // not the university
+		{"University of Light Press, University of Light", "", "press uni"},
+		{"بشركة الضياء", "", "light"},
+		{"University of Light and Sami Example", "University of Light", "sami"},
+		{"Two Names", "The Big One", ""}, // the page's, by an unsure name
+		{"nothing", "", ""},
+		{"", "University of Light", ""},
+	} {
+		var got []string
+		for _, e := range r.Named(c.text, c.account) {
+			got = append(got, e.ID)
+		}
+		if g := strings.Join(got, " "); g != c.want {
+			t.Errorf("Named(%q, %q) = %q, want %q", c.text, c.account, g, c.want)
+		}
+	}
+	if got := (*Registry)(nil).Named("Sami Example", ""); got != nil {
+		t.Errorf("no registry: %v", got)
+	}
+}

@@ -193,7 +193,7 @@ func (s *Store) renamePost(ctx context.Context, tx pgx.Tx, old, to string, at ti
 	if err != nil {
 		return fmt.Errorf("refile post: %w", err)
 	}
-	if _, err := republishItems(ctx, tx, append(moved.comments, itemKey{createdAt: at, contentID: to})); err != nil {
+	if _, err := s.republishItems(ctx, tx, append(moved.comments, itemKey{createdAt: at, contentID: to})); err != nil {
 		return err
 	}
 	_, err = s.republishMedia(ctx, tx, moved.media, nil)

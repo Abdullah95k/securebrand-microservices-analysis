@@ -388,6 +388,70 @@ func (r *Registry) walkAt(text string, hit func(key string, from, to int)) {
 	}
 }
 
+// place is where a name of an entity stands in a text: which of its words it
+// takes, whether only that entity has the name (sure), and whether only the
+// portal spells it so.
+type place struct {
+	id           string
+	from, to     int
+	sure, portal bool
+}
+
+func (r *Registry) places(text string) []place {
+	var out []place
+	r.walkAt(text, func(key string, from, to int) {
+		for _, id := range r.aliases[key] {
+			if e, ok := r.Get(id); ok {
+				out = append(out, place{e.ID, from, to, !r.ambiguous[pairKey(key, id)], r.portal[pairKey(key, id)]})
+			}
+		}
+	})
+	return out
+}
+
+// within reports whether p is only a part of another entity's longer name.
+func (p place) within(all []place) bool {
+	return slices.ContainsFunc(all, func(o place) bool {
+		return o.id != p.id && o.from <= p.from && o.to >= p.to && o.to-o.from > p.to-p.from
+	})
+}
+
+// NamedTypes are the types of the entities that Named finds.
+var NamedTypes = []string{"person_public", "organization", "media_outlet", "brand"}
+
+// Named returns the entities of NamedTypes that a text names so clearly that
+// nobody has to read it: by a name of several words that only they have, and
+// that stands there by itself, not as a part of another's longer name. Without
+// those that account, the name of the account it is on, has too, and without
+// those found only as the portal spells them: what a client follows isn't told
+// (docs/runbooks, Tracked names). Each once, by ID.
+func (r *Registry) Named(text, account string) []Entity {
+	if r == nil || len(r.aliases) == 0 {
+		return nil
+	}
+	all := r.places(text)
+	found := map[string]*Entity{}
+	for _, p := range all {
+		if !p.sure || p.portal || p.to-p.from < 2 || found[p.id] != nil {
+			continue
+		}
+		if e, ok := r.Get(p.id); ok && slices.Contains(NamedTypes, e.Type) && !p.within(all) {
+			found[p.id] = e
+		}
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	for _, m := range r.Find(account) {
+		delete(found, m.EntityID)
+	}
+	out := make([]Entity, 0, len(found))
+	for _, id := range slices.Sorted(maps.Keys(found)) {
+		out = append(out, *found[id])
+	}
+	return out
+}
+
 // Inside returns those of the entities that Spellings finds in a text that
 // stand there only as a part of another entity's longer name ("Baghdad" in
 // "University of Baghdad").
@@ -396,25 +460,12 @@ func (r *Registry) Inside(text string) map[string]bool {
 	if r == nil || len(r.aliases) == 0 {
 		return out
 	}
-	type place struct {
-		id       string
-		from, to int
-	}
-	var all, sure []place
-	r.walkAt(text, func(key string, from, to int) {
-		for _, id := range r.aliases[key] {
-			if e, ok := r.Get(id); ok {
-				p := place{e.ID, from, to}
-				if all = append(all, p); !r.ambiguous[pairKey(key, id)] {
-					sure = append(sure, p)
-				}
-			}
+	all := r.places(text)
+	for _, p := range all {
+		if !p.sure {
+			continue
 		}
-	})
-	for _, p := range sure {
-		part := slices.ContainsFunc(all, func(o place) bool {
-			return o.id != p.id && o.from <= p.from && o.to >= p.to && o.to-o.from > p.to-p.from
-		})
+		part := p.within(all)
 		if was, ok := out[p.id]; !ok || was {
 			out[p.id] = part
 		}

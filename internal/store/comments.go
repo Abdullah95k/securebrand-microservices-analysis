@@ -447,7 +447,7 @@ func (s *Store) resendAsTop(ctx context.Context, ids []string) (int, error) {
 	n := 0
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		var err error
-		if n, err = resendAs(ctx, tx, ids, core.ReadTop); err != nil {
+		if n, err = s.resendAs(ctx, tx, ids, core.ReadTop); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO analysis.comment_rank_todo (post_id)
@@ -466,7 +466,7 @@ func (s *Store) resendAsTop(ctx context.Context, ids []string) (int, error) {
 // resendAs gives the comments of the sample among ids that have been read another
 // reason, publishes their results once more with it and says how many. One whose
 // row somebody else holds now is left out.
-func resendAs(ctx context.Context, tx pgx.Tx, ids []string, reason string) (int, error) {
+func (s *Store) resendAs(ctx context.Context, tx pgx.Tx, ids []string, reason string) (int, error) {
 	rows, err := tx.Query(ctx, `WITH i AS (
 			SELECT i.content_id, i.created_at FROM analysis.content_index i
 			JOIN analysis.content_items c ON c.created_at = i.created_at AND c.content_id = i.content_id
@@ -484,7 +484,7 @@ func resendAs(ctx context.Context, tx pgx.Tx, ids []string, reason string) (int,
 	if err != nil {
 		return 0, err
 	}
-	_, err = republishItems(ctx, tx, keys)
+	_, err = s.republishItems(ctx, tx, keys)
 	return len(keys), err
 }
 
