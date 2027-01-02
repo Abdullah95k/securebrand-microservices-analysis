@@ -176,17 +176,21 @@ func moveHeld(ctx context.Context, tx pgx.Tx, piece time.Time, ids []string, now
 // keepAtOnce is how many waiting comments are looked for in a piece at once.
 const keepAtOnce = 5000
 
-// keepWaiting moves the comments of a piece that wait for their turn to be read
-// to the piece of now: those over the day's limit of the followed names
-// (tracked_name_waiting) and those of the set read in full, which wait for its
-// money (full_read_waiting). Who reads them takes their text from here.
-func keepWaiting(ctx context.Context, tx pgx.Tx, piece, now time.Time) error {
+// waitForTurn gives the comments that wait for their turn to be read: those over
+// the day's limit of the followed names (tracked_name_waiting) and those of the
+// set read in full, which wait for its money (full_read_waiting).
+func waitForTurn(ctx context.Context, tx pgx.Tx) ([]string, error) {
 	rows, err := tx.Query(ctx, `SELECT content_id FROM analysis.tracked_name_waiting UNION SELECT content_id FROM analysis.full_read_waiting ORDER BY 1`)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// keepWaiting moves those of these waiting comments that are in the piece to the
+// piece of now: who reads them takes their text from here.
+func keepWaiting(ctx context.Context, tx pgx.Tx, piece, now time.Time, ids []string) error {
+	if err := holdsByIndex(ctx, tx); err != nil {
 		return err
 	}
 	kept := int64(0)
@@ -212,7 +216,7 @@ func keepWaiting(ctx context.Context, tx pgx.Tx, piece, now time.Time) error {
 	if kept == 0 {
 		return nil
 	}
-	_, err = tx.Exec(ctx, `UPDATE analysis.comment_hold_pieces SET moved = moved + $2 WHERE piece = $1`, piece, kept)
+	_, err := tx.Exec(ctx, `UPDATE analysis.comment_hold_pieces SET moved = moved + $2 WHERE piece = $1`, piece, kept)
 	return err
 }
 
@@ -235,16 +239,30 @@ func (s *Store) PieceChecked(ctx context.Context, piece time.Time, c PieceCheck)
 // turn and stays); then, with nobody waiting, what has to stay is written where
 // it belongs and the piece is dropped.
 func (s *Store) DropPiece(ctx context.Context, piece, now time.Time) (dropped int64, busy bool, err error) {
-	if err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error { return keepWaiting(ctx, tx, piece, now) }); err != nil {
+	var kept []string
+	if err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) (err error) {
+		if kept, err = waitForTurn(ctx, tx); err != nil {
+			return err
+		}
+		return keepWaiting(ctx, tx, piece, now, kept)
+	}); err != nil {
 		return 0, false, fmt.Errorf("held comments: piece %s: %w", holdPieceName(piece), err)
 	}
+	slices.Sort(kept)
 	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, holdsLockTimeout+`; LOCK TABLE ONLY `+holdsTable+` IN ACCESS EXCLUSIVE MODE`); err != nil {
 			return err
 		}
-		// Those put on a list since. From here on nobody can put one of the
-		// piece on it, nor look for one and not find it.
-		if err := keepWaiting(ctx, tx, piece, now); err != nil {
+		// Those put on a list since, and no others, for the intake waits for
+		// this: nothing comes into a piece whose time is over. From here on
+		// nobody can put one of the piece on a list, nor look for one and not
+		// find it.
+		late, err := waitForTurn(ctx, tx)
+		if err != nil {
+			return err
+		}
+		late = slices.DeleteFunc(late, func(id string) bool { _, seen := slices.BinarySearch(kept, id); return seen })
+		if err := keepWaiting(ctx, tx, piece, now, late); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `ALTER TABLE `+holdsTable+` DETACH PARTITION analysis.`+holdPieceName(piece)); err != nil {
