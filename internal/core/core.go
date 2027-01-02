@@ -238,18 +238,32 @@ func (it *Item) FromContract() bool { return it.Version > 0 }
 // Analyzable reports whether the item has text worth analysing.
 func (it *Item) Analyzable() bool { return textnorm.Analyzable(it.Text, it.RemoveSpans) }
 
-// InputHash is the item's analysis idempotency key.
-// FileID is the ID that a file's job has here. fbs announces its files under
+// fbFile is how the contract's records name a file of Facebook.
+const fbFile = "fb:media:"
+
+// FileID is one ID for a file, whoever names it. fbs announces its files under
 // IDs of its own ("<id>"), while the contract's records name the same file
 // "fb:media:<id>"; every other file has one ID everywhere.
 func FileID(mediaID string) string {
-	if id, ok := strings.CutPrefix(mediaID, "fb:media:"); ok && id != "" {
+	if id, ok := strings.CutPrefix(mediaID, fbFile); ok && id != "" {
 		return id
 	}
 	return mediaID
 }
 
-// Files are the jobs' IDs (FileID) of the files that the item names, the
+// FileForms are the IDs that a file's job may have here: as its collector
+// announced it.
+func FileForms(mediaID string) []string {
+	if id := FileID(mediaID); id != mediaID {
+		return []string{mediaID, id}
+	}
+	if strings.Contains(mediaID, ":") {
+		return []string{mediaID}
+	}
+	return []string{mediaID, fbFile + mediaID}
+}
+
+// Files are the IDs (FileID) of the files that the item names, the
 // shared post's after its own, each once.
 func (it *Item) Files() []string {
 	out := make([]string, 0, len(it.MediaIDs)+len(it.SharedMediaIDs))
@@ -263,6 +277,7 @@ func (it *Item) Files() []string {
 	return out
 }
 
+// InputHash is the item's analysis idempotency key.
 func (it *Item) InputHash() []byte { return textnorm.InputHash(it.Kind, it.Text, it.MediaIDs) }
 
 // MediaJob is a downloaded media file to analyse and acknowledge.

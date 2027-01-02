@@ -816,9 +816,9 @@ Most posts are read before their files: 92 of 100 on TikTok, whose videos are re
 | `media_context.client_wait: 60m` | The same for the posts that concern a client. `0s`: they are read at once. Needs `media.pages_first`. |
 | `media_context.first_wait: 30m` | One that names no file waits only this long for a first one to be announced. Once one is, it waits as the others do. |
 | `media_context.names_files: [facebook, instagram, tiktok, youtube]` | Platforms whose posts name all their files. There, a post that names none has none, and doesn't wait. |
-| `media_context.without_text: true` | A post without a word of its own, which is never read otherwise, is read once it is whole and one of its files was read; at the limit with what was read by then. |
+| `media_context.without_text: true` | A post without a word of its own, which is never read otherwise, is read once it is whole and one of its files was read; at the limit with what was read by then. If nothing was, it is read with the first file that comes within `again_within`: that is its first reading. |
 | `media_context.again_daily: 0` | A post read without its files is read once more when they come, at most so many a day. 0: never, as D-234 wants it. |
-| `media_context.again_within: 72h` | How long after the reading that is possible. |
+| `media_context.again_within: 72h` | How long after the reading that is possible, and how long a post without a word is kept for its files. |
 
 - **A post is whole** when each file it names, or that was announced for it, has an end: it was read, given up, skipped or deleted, or its collector said that it will never be stored. The pictures of a post that it shares count too, where the collector names them.
   - **A file that will never be stored** (contracts v1.24.0, `content.media.deleted.v1` with `NEVER_STORED`) is kept in `analysis.media_never` for a week, as this can be said before the post comes. If the file comes all the same, the post waits for its reading.

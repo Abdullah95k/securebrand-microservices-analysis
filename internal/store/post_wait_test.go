@@ -341,10 +341,48 @@ func TestPostWithoutTextIsReadForItsFiles(t *testing.T) {
 	if got, err := s.MediaWaiting(ctx); err != nil || got["no_text"] != 1 || got["late"] != 0 {
 		t.Errorf("waiting %v, %v", got, err)
 	}
-	// The other's time runs out.
+	// The other's time runs out. A file that comes later still has it read: it
+	// never was. After Late it is forgotten.
 	exec(t, s, `UPDATE analysis.media_waits SET until = now()`)
+	if cs, err := s.ExpireMediaWaits(ctx); err != nil || len(cs) != 0 {
+		t.Errorf("expired %v, %v", cs, err)
+	}
+	if ls, err := s.MediaCame(ctx, true, 10); err != nil || len(ls) != 0 {
+		t.Errorf("came without a file read: %+v, %v", ls, err)
+	}
+	file(t, s, at, "2", "m3", "done")
+	if ls, err := s.MediaCame(ctx, true, 10); err != nil || len(ls) != 1 {
+		t.Errorf("came late: %+v, %v", ls, err)
+	}
+	exec(t, s, `UPDATE analysis.media_waits SET since = since - interval '73 hours'`)
+	if cs, err := s.ExpireMediaWaits(ctx); err != nil || len(cs) != 0 {
+		t.Errorf("expired with a file read: %v, %v", cs, err)
+	}
+	exec(t, s, `UPDATE analysis.media_jobs SET state = 'failed' WHERE media_id = 'm3'`)
 	if cs, err := s.ExpireMediaWaits(ctx); err != nil || !maps.Equal(counts(cs), map[string]int64{"no_text": 1}) {
 		t.Errorf("expired %v, %v", cs, err)
+	}
+}
+
+// A file of Facebook has its contract's ID here when it was announced through
+// the contract: the post that waits for it is whole with it all the same, and
+// the word that it was deleted finds it, by either ID.
+func TestFacebookFilesByEitherID(t *testing.T) {
+	s, at := postWaitStore(t)
+	ctx := context.Background()
+	if _, err := s.Ingest(ctx, []*core.Item{waitPost(at, "1", "خبر", "fb:media:m1", "fb:media:m2", "fb:media:m3")}, postPlan); err != nil {
+		t.Fatal(err)
+	}
+	file(t, s, at, "1", "fb:media:m1", "done")
+	file(t, s, at, "1", "fb:media:m2", "pending")
+	file(t, s, at, "1", "m3", "pending")
+	for _, id := range []string{"m2", "fb:media:m3"} {
+		if n, err := s.MediaGone(ctx, []*core.MediaGone{{MediaID: id, Platform: "facebook", Reason: "expired"}}); err != nil || n != 1 {
+			t.Errorf("%s: %d jobs closed, %v", id, n, err)
+		}
+	}
+	if cs, err := s.EndMediaWaits(ctx); err != nil || !maps.Equal(counts(cs), map[string]int64{"ready": 1}) {
+		t.Errorf("ended %v, %v", counts(cs), err)
 	}
 }
 

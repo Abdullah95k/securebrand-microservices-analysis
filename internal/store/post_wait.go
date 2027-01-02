@@ -165,7 +165,7 @@ const postFilesSQL = `CROSS JOIN LATERAL (
 		FROM analysis.media_jobs WHERE owner_content_id = w.content_id) f
 	CROSS JOIN LATERAL (
 		SELECT count(*) AS lacking FROM unnest(w.media_ids) AS n(media_id)
-		WHERE NOT EXISTS (SELECT 1 FROM analysis.media_jobs j WHERE j.media_id = n.media_id)
+		WHERE NOT EXISTS (SELECT 1 FROM analysis.media_jobs j WHERE j.media_id IN (n.media_id, 'fb:media:' || n.media_id)) -- core.FileForms
 		  AND NOT EXISTS (SELECT 1 FROM analysis.media_never v WHERE v.media_id = n.media_id)) g`
 
 // wholeSQL: nothing more of the post is to come, and each of its files has an
@@ -395,15 +395,18 @@ func (s *Store) ReadAgainSince(ctx context.Context, t time.Time) (n int, err err
 
 // ExpireMediaWaits forgets the posts whose pictures and videos didn't come in
 // time, and reports them: "no_text" (never read), "late" (not read again) and
-// "no_files" (read, and none was ever announced).
+// "no_files" (read, and none was ever announced). One without a text can only be
+// read by its files, so it is kept for PostWait.Late, and read by the first that
+// comes after its own time (MediaCame): that is no second reading.
 func (s *Store) ExpireMediaWaits(ctx context.Context) ([]PlatformCount, error) {
 	rows, err := s.DB.Query(ctx, `WITH d AS (
-			DELETE FROM analysis.media_waits w WHERE kind <> $1 AND until <= now() AND NOT (kind = $4 AND EXISTS (
-				SELECT 1 FROM analysis.media_jobs m WHERE m.owner_content_id = w.content_id AND m.state = 'done')) -- MediaCame's
+			DELETE FROM analysis.media_waits w WHERE kind <> $1 AND until <= now() AND NOT (kind = $4 AND (
+				since > now() - make_interval(secs => $5) OR EXISTS (
+				SELECT 1 FROM analysis.media_jobs m WHERE m.owner_content_id = w.content_id AND m.state = 'done'))) -- MediaCame's
 			RETURNING content_id, platform, kind, files)
 		SELECT platform, CASE WHEN kind = $3 AND files = 0 AND NOT EXISTS (
 			SELECT 1 FROM analysis.media_jobs m WHERE m.owner_content_id = d.content_id) THEN 'no_files' ELSE kind END, count(*)
-		FROM d WHERE kind <> $2 GROUP BY 1, 2`, waitFirst, waitAgain, waitLate, waitNoText)
+		FROM d WHERE kind <> $2 GROUP BY 1, 2`, waitFirst, waitAgain, waitLate, waitNoText, s.PostWait.Late.Seconds())
 	if err != nil {
 		return nil, err
 	}

@@ -716,9 +716,9 @@ func (s *Store) MediaGone(ctx context.Context, gone []*core.MediaGone) (int, err
 			}
 		}
 		tag, err := s.DB.Exec(ctx, `UPDATE analysis.media_jobs SET state = 'gone', lease_until = NULL, done_at = now(),
-			last_error = 'file deleted: ' || $2 WHERE media_id = $1 AND state = 'pending' AND NOT EXISTS (
+			last_error = 'file deleted: ' || $2 WHERE media_id = ANY($1) AND state = 'pending' AND NOT EXISTS (
 				SELECT 1 FROM analysis.provider_requests r WHERE r.request_id = batch_request AND r.batch_id IS NOT NULL AND r.status = 'submitted')`,
-			id, g.Reason)
+			core.FileForms(g.MediaID), g.Reason)
 		if err != nil {
 			return n, err
 		}
