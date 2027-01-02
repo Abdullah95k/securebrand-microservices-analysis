@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"time"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/ametrics"
@@ -30,6 +31,7 @@ const (
 // and puts them in the queue for the set's own money.
 func (a *App) fullRead() func(context.Context) error {
 	looked := map[string]time.Time{} // account -> when it was last looked at
+	var last map[string]bool         // the last run's accounts, and whether all of each counts
 	paid := false
 	return func(ctx context.Context) error {
 		began := time.Now()
@@ -46,6 +48,24 @@ func (a *App) fullRead() func(context.Context) error {
 		if err != nil {
 			return err
 		}
+		here := map[string]bool{}
+		for _, f := range sources {
+			here[f.ID] = f.Whole
+		}
+		gone := last == nil // since the start it isn't known
+		for id, whole := range last {
+			now, ok := here[id]
+			gone = gone || !ok || whole && !now
+		}
+		if gone {
+			if n, err := a.Store.LeaveWaiting(ctx); err != nil {
+				return err
+			} else if n > 0 {
+				slog.Info("analysis: set read in full: comments of pages that left it are off its list", "comments", n)
+			}
+			maps.DeleteFunc(looked, func(id string, _ time.Time) bool { _, ok := here[id]; return !ok }) // back later: looked at anew
+		}
+		last = here
 		var sum store.FullSearch
 		n, left := 0, 0
 		for i, f := range sources {

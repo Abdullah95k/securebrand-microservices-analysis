@@ -321,6 +321,18 @@ Steps:
 3. Switch on `config.analysis.comments.full.enabled: "true"`, and for the older ones `config.analysis.comments.full.line.daily_usd` and `total_usd`. The ingest role looks through the accounts within minutes (a new entry too, no restart) and puts at most 10,000 at a time in the queue.
 4. Watch `sb-analysis stats` ("line for the set read in full"), `sb_analysis_full_line_today_usd`, `sb_analysis_full_line_left_usd` and `sb_analysis_full_read_waiting{where}`: at 0 everything of the last `days` is sent. Then run the count again.
 
+**Clients' own pages by themselves:** `config.analysis.comments.full.own_pages: "true"` (off by default; needs `full.enabled` and `client_sources.enabled`, not `client_sources.apply`). Every page that one of the portal's organisations lists as its own then belongs to the set, for as long as it is listed. Pages that an organisation only watches don't, and nothing becomes urgent by it.
+
+- **Count first,** also each time a client is added: it prints what these pages' new comments cost a day. A large page's comments are paid from the comments' daily amount, before the 1 in 10 of everybody else.
+
+  ```
+  sb-analysis full-read count --own-pages
+  ```
+
+- A new page counts within two minutes, without a restart. Its older comments are read only if `line` has money.
+- A page that is no longer listed, or whose organisation is closed, leaves the set; what waited on its list is taken off. What was read stays read.
+- `full-read add --replace` and `clear` change only the set filled by hand.
+
 `sb-analysis full-read clear` empties the set. An erased account leaves it; its posts stay in it under the replacement (D-098).
 
 **No field says "read for the set".** Reason `hot` marks only the comments that nothing else would have read. A report on the set counts each read comment under its posts once and never multiplies as it does with the sample.

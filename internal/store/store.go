@@ -65,6 +65,9 @@ type Store struct {
 	// ShortHolds is analysis.comments.short_holds: a held comment's record
 	// is kept without its empty fields and those that are columns.
 	ShortHolds bool
+	// FullOwn is analysis.comments.full.own_pages: the organisations' own
+	// pages belong to the set read in full (fullKeys).
+	FullOwn bool
 	// HoldsGo is analysis.comments.pieces.drop: held comments leave once
 	// ClickHouse has them (DropPiece). So a comment that isn't here may have
 	// been: its rank says that it was deleted, the comment network that it

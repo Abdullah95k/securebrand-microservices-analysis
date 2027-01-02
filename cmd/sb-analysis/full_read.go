@@ -22,7 +22,7 @@ import (
 
 const fullReadUsage = `usage: sb-analysis full-read add [--replace] < list      one "account <id>" or "post <id>" a line; the IDs as on the topics
        sb-analysis full-read clear                         takes everything out of the set; what was read stays read
-       sb-analysis full-read count [--days 30] [--request-usd 0.000185] [--comment-usd 0.000042] [--post-usd 0.000165]`
+       sb-analysis full-read count [--own-pages] [--days 30] [--request-usd 0.000185] [--comment-usd 0.000042] [--post-usd 0.000165]`
 
 // fullReadCmd keeps the set of accounts and posts whose comments are all read
 // (analysis.comments.full), and counts what reading them costs. It prints
@@ -123,12 +123,14 @@ func fullReadCountCmd(args []string) error {
 	fs.Float64Var(&price.Request, "request-usd", 0.000185, "what a batch request costs before its comments (measured 29 Dec 2026)")
 	fs.Float64Var(&price.Comment, "comment-usd", 0.000042, "what each comment in a batch request adds (measured 29 Dec 2026)")
 	fs.Float64Var(&price.Post, "post-usd", 0.000165, "what a post costs in a batch (estimated 29 Dec 2026)")
+	own := fs.Bool("own-pages", false, "with the pages the portal's organisations list as their own, as analysis.comments.full.own_pages would")
 	cfg := config.MustLoadFromFlags(fs, args)
 	st, closeDB, err := storeOf(cfg)
 	if err != nil {
 		return err
 	}
 	defer closeDB()
+	st.FullOwn = st.FullOwn || *own
 	if *days <= 0 {
 		*days = cfg.Analysis.Comments.Full.Days
 	}
