@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
 )
 
 // PostWait says what happens to a post whose pictures and videos weren't
@@ -24,6 +25,9 @@ type PostWait struct {
 	// Again: one read without them is read once more when they come.
 	// NoText: one without text of its own is read once they were.
 	Again, NoText bool
+	// Little: of those read without them, one with fewer letters of its own
+	// (textnorm.OwnLetters) is read once more before the others.
+	Little int
 }
 
 // The kinds of analysis.media_waits (migration 00092).
@@ -155,8 +159,10 @@ type LateMedia struct {
 	Files []core.MediaResult
 }
 
-// MediaCame returns up to limit such posts, the longest waiting first: those
-// without text (Read is nil), or those read without their files.
+// MediaCame returns up to limit such posts: those without text (Read is nil),
+// or those read without their files. Those with little text first, then the
+// last read: a day allows only so many, and what is left over should be what
+// matters least.
 func (s *Store) MediaCame(ctx context.Context, noText bool, limit int) ([]LateMedia, error) {
 	kind := waitLate
 	if noText {
@@ -164,7 +170,7 @@ func (s *Store) MediaCame(ctx context.Context, noText bool, limit int) ([]LateMe
 	}
 	rows, err := s.DB.Query(ctx, `SELECT w.created_at, w.content_id FROM analysis.media_waits w `+postFilesSQL+`
 		WHERE w.kind = $2 AND w.until > now() AND f.read > 0 AND `+filesInSQL+`
-		ORDER BY w.since, w.content_id LIMIT $3`, s.PostWait.First.Seconds(), kind, limit)
+		ORDER BY w.little DESC, w.since DESC, w.content_id LIMIT $3`, s.PostWait.First.Seconds(), kind, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -336,10 +342,11 @@ func (s *Store) mediaRead(w *pendingWrites, r *ItemResult) {
 		return
 	}
 	// Not an old post: its entry, still there, says so.
-	w.queue(it.ContentID, `INSERT INTO analysis.media_waits AS w (content_id, created_at, platform, kind, files, until)
-		SELECT $1, $2, $3, $4, $5, now() + make_interval(secs => $6)
+	w.queue(it.ContentID, `INSERT INTO analysis.media_waits AS w (content_id, created_at, platform, kind, files, until, little)
+		SELECT $1, $2, $3, $4, $5, now() + make_interval(secs => $6), $9
 		WHERE NOT EXISTS (SELECT 1 FROM analysis.analysis_queue WHERE content_id = $1 AND priority = $7)
-		ON CONFLICT (content_id) DO UPDATE SET kind = EXCLUDED.kind, files = EXCLUDED.files, since = now(), until = EXCLUDED.until
+		ON CONFLICT (content_id) DO UPDATE SET kind = EXCLUDED.kind, files = EXCLUDED.files, since = now(), until = EXCLUDED.until, little = EXCLUDED.little
 		WHERE w.kind <> $8`,
-		it.ContentID, it.CreatedAt, it.Platform, waitLate, len(it.MediaIDs), s.PostWait.Late.Seconds(), core.PriorityHistory, waitAgain)
+		it.ContentID, it.CreatedAt, it.Platform, waitLate, len(it.MediaIDs), s.PostWait.Late.Seconds(), core.PriorityHistory, waitAgain,
+		textnorm.OwnLetters(it.Text) < s.PostWait.Little)
 }

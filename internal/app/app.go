@@ -72,6 +72,18 @@ type App struct {
 	// File is the taxonomy file: the fixed list, or the seed of the
 	// dynamic one.
 	File *taxonomy.Taxonomy
+	// depth is queueDepth's count, shared by all that ask.
+	depth func(context.Context) (int64, error)
+}
+
+// queueDepth is how many items wait for analysis. The readers' gates, the
+// ranking and the old top comments all ask for it, and one count, of the whole
+// list, serves them for analysis.backpressure.check_every.
+func (a *App) queueDepth(ctx context.Context) (int64, error) {
+	if a.depth == nil {
+		return a.Store.QueueDepth(ctx)
+	}
+	return a.depth(ctx)
 }
 
 // New wires the store, providers, taxonomy, registry and pipeline. db must
@@ -96,8 +108,9 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	st.CommentTop = cfg.Analysis.Comments.AlwaysTop
 	st.ShortHolds = cfg.Analysis.Comments.ShortHolds
 	st.HoldsGo = cfg.Analysis.Comments.Pieces.Drop
+	depth := ingest.SharedDepth(st.QueueDepth, cfg.Analysis.Backpressure.CheckEvery)
 	if cfg.Analysis.Backpressure.HoldOldTop {
-		st.OldTopsWait = oldTopsWait(st, cfg.Analysis.Backpressure)
+		st.OldTopsWait = oldTopsWait(depth, cfg.Analysis.Backpressure)
 	}
 	st.RankKeep, st.RankMin = cfg.Analysis.Comments.Ranks.Keep, cfg.Analysis.Comments.RankMin()
 	st.ReadGoes = cfg.Analysis.Comments.ReadLeaves.Check
@@ -113,7 +126,7 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 		st.SampleFirst, st.TopLater = c.SampleBudgetShare, c.TopLaterBelow
 	}
 	if m := cfg.Analysis.MediaContext; m.Posts {
-		st.PostWait = store.PostWait{For: m.Wait, First: m.FirstWait, Late: m.AgainWithin, Again: m.AgainDaily > 0, NoText: m.WithoutText}
+		st.PostWait = store.PostWait{For: m.Wait, First: m.FirstWait, Late: m.AgainWithin, Again: m.AgainDaily > 0, NoText: m.WithoutText, Little: pipeline.LittleText}
 	}
 	st.KeywordOutcomes = cfg.Analysis.Keywords.Discover.Actions.Outcomes
 	st.AudienceEdges = cfg.Analysis.Audience.Enabled
@@ -139,7 +152,7 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 		return nil, err
 	}
 	p := pipeline.New(st, providers, tax, a, calib)
-	return &App{Cfg: cfg, DB: db, Store: st, Pipeline: p, Kafka: kc, File: tax}, nil
+	return &App{Cfg: cfg, DB: db, Store: st, Pipeline: p, Kafka: kc, File: tax, depth: depth}, nil
 }
 
 // Prepare migrates, seeds the registry when empty, creates the partitions
@@ -243,7 +256,7 @@ func (a *App) RankComments(ctx context.Context) error {
 	// At the post cap nothing more is queued that can wait: the work list
 	// keeps the posts (analysis.backpressure.hold_comments).
 	if bp := a.Cfg.Analysis.Backpressure; bp.HoldComments && bp.MaxQueuePosts > 0 {
-		if n, err := a.Store.QueueDepth(ctx); err != nil {
+		if n, err := a.queueDepth(ctx); err != nil {
 			return err
 		} else if n >= bp.MaxQueuePosts {
 			slog.Info("analysis: comments not ranked while the queue is at the post cap", "waiting", n)
@@ -299,9 +312,9 @@ const laterPosts = 2000
 // oldTopsWait is whether the queue is too full for old posts' top comments:
 // from max_queue on, until it is down to resume_queue. The ranking and the
 // fetching job both ask, so one at a time.
-func oldTopsWait(st *store.Store, bp config.AnalysisBackpressure) func(context.Context) bool {
+func oldTopsWait(depth func(context.Context) (int64, error), bp config.AnalysisBackpressure) func(context.Context) bool {
 	var mu sync.Mutex
-	gate := &ingest.Gate{Max: bp.MaxQueue, Resume: bp.ResumeQueue, Every: bp.CheckEvery, Depth: st.QueueDepth}
+	gate := &ingest.Gate{Max: bp.MaxQueue, Resume: bp.ResumeQueue, Every: bp.CheckEvery, Depth: depth}
 	return func(ctx context.Context) bool {
 		mu.Lock()
 		defer mu.Unlock()
@@ -414,12 +427,10 @@ func (a *App) Components(ctx context.Context, roles []string) ([]func(context.Co
 		switch r {
 		case "ingest":
 			bp := cfg.Backpressure
-			// Both gates read one count of the queue per check.
-			depth := ingest.SharedDepth(a.Store.QueueDepth, bp.CheckEvery/2)
-			gate := &ingest.Gate{Max: bp.MaxQueue, Resume: bp.ResumeQueue, Every: bp.CheckEvery, Depth: depth}
+			gate := &ingest.Gate{Max: bp.MaxQueue, Resume: bp.ResumeQueue, Every: bp.CheckEvery, Depth: a.queueDepth}
 			var postGate, sampleGate *ingest.Gate
 			if bp.MaxQueuePosts > 0 {
-				postGate = &ingest.Gate{Max: bp.MaxQueuePosts, Resume: bp.ResumeQueuePosts, Every: bp.CheckEvery, Depth: depth}
+				postGate = &ingest.Gate{Max: bp.MaxQueuePosts, Resume: bp.ResumeQueuePosts, Every: bp.CheckEvery, Depth: a.queueDepth}
 			}
 			if bp.MaxWaitingPosts > 0 {
 				sampleGate = postGate
@@ -461,7 +472,7 @@ func (a *App) Components(ctx context.Context, roles []string) ([]func(context.Co
 				first.Part, first.Gate, first.SampleGate = ingest.PartFirst, nil, nil
 				comments.Part, comments.PostGate, comments.Workers = ingest.PartComments, nil, cfg.Ingest.CommentWorkers
 				if bp.HoldComments && sampleGate == nil && postGate != nil {
-					comments.SampleGate = &ingest.Gate{Max: bp.MaxQueuePosts, Resume: bp.ResumeQueuePosts, Every: bp.CheckEvery, Depth: depth}
+					comments.SampleGate = &ingest.Gate{Max: bp.MaxQueuePosts, Resume: bp.ResumeQueuePosts, Every: bp.CheckEvery, Depth: a.queueDepth}
 				}
 				readers = []ingest.Config{first, comments}
 			}
