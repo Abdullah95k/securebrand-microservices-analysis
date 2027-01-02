@@ -30,6 +30,10 @@ type Provider struct {
 	Media func(req provider.Request) string
 	// Drop, when set, leaves item i out of a text answer.
 	Drop func(i int) bool
+	// Named, when set, answers whether a post is about a name of its text, and
+	// whether that name's line is there at all (prompt.Form.Named; not set:
+	// about each).
+	Named func(id string) (about, ok bool)
 	// Transcribing, when set, runs inside Transcribe (tests hold a
 	// transcription open with it); its error is returned.
 	Transcribing func(ctx context.Context) error
@@ -171,6 +175,7 @@ func (p *Provider) textAnswer(req provider.Request) string {
 	out := []map[string]any{}
 	kw := wantsKeywords(req.Schema)
 	skip := maySkip(req.Schema)
+	named := asksNamed(req.Schema)
 	for _, it := range items {
 		if p.Drop != nil && p.Drop(it.I) {
 			continue
@@ -196,7 +201,16 @@ func (p *Provider) textAnswer(req provider.Request) string {
 			intent = "question"
 		}
 		ents := []map[string]any{}
+		lines := []map[string]any{} // one for each clear name of the text, when asked
 		for _, h := range slices.Concat(it.Hints, it.Shown) {
+			if named && !h.Ambiguous && slices.Contains(it.Hints, h) {
+				if p.Named == nil {
+					lines = append(lines, map[string]any{"id": h.ID, "about": true, "sent": sent, "score": score, "aspect": "general"})
+				} else if about, ok := p.Named(h.ID); ok {
+					lines = append(lines, map[string]any{"id": h.ID, "about": about, "sent": sent, "score": score, "aspect": "general"})
+				}
+				continue
+			}
 			if h.Ambiguous {
 				// Like the model: a generic title without Iraqi context is
 				// someone else, listed as written without the id.
@@ -237,6 +251,9 @@ func (p *Provider) textAnswer(req provider.Request) string {
 		}
 		if kw {
 			ans["kw"] = []string{"fake"}
+		}
+		if named {
+			ans["named"] = lines
 		}
 		if skip {
 			for _, k := range []string{"emotion", "tox", "ppl"} {
@@ -342,6 +359,13 @@ func entityCurationAnswer(req provider.Request) string {
 func wantsKeywords(schema map[string]any) bool {
 	b, _ := json.Marshal(schema)
 	return strings.Contains(string(b), `"kw":`)
+}
+
+// asksNamed reports whether the request's schema asks about each name of a
+// post's text.
+func asksNamed(schema map[string]any) bool {
+	b, _ := json.Marshal(schema)
+	return strings.Contains(string(b), `"named":`)
 }
 
 func contains(norm string, words []string) bool {

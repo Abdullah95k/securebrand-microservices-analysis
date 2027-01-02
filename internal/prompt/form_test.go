@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
 )
 
 // TestForm: every part changes the instructions where it says so, and with none
@@ -35,6 +37,7 @@ func TestForm(t *testing.T) {
 		{Form{CommentMedia: true}, PromptVersion + "+cmedia", SchemaVersion, nil},
 		{Form{PostMedia: true}, PromptVersion + "+pmedia", SchemaVersion, nil},
 		{Form{Threads: true, CommentMedia: true, PostMedia: true}, PromptVersion + "+threads+media", SchemaVersion, [][2]string{threadsChange}},
+		{Form{CommentMedia: true, PostMedia: true, Named: true}, PromptVersion + "+media+named", SchemaVersion + "+named", nil},
 	} {
 		if p, s := c.f.PromptVersion(), c.f.SchemaVersion(); p != c.prompt || s != c.schema {
 			t.Errorf("%+v is recorded as %s/%s, want %s/%s", c.f, p, s, c.prompt, c.schema)
@@ -46,12 +49,47 @@ func TestForm(t *testing.T) {
 			}
 		}
 		if got, want := strings.Contains(sys, shownComments), c.f.CommentMedia; got != want || strings.Contains(sys, shownPosts) != c.f.PostMedia ||
-			strings.Contains(sys, shownHead) != (c.f.CommentMedia || c.f.PostMedia) {
+			strings.Contains(sys, shownHead) != (c.f.CommentMedia || c.f.PostMedia) ||
+			strings.Contains(sys, shownNames) != (c.f.PostMedia && !c.f.Named) || strings.Contains(sys, shownNamed) != c.f.Named {
 			t.Errorf("%+v: what is said about pictures and videos", c.f)
 		}
 		if !strings.Contains(SingleSystem(sys), "Check every item for each of these") {
 			t.Errorf("%+v: the signals aren't asked one by one", c.f)
 		}
+	}
+}
+
+// TestNamed: a post's answer has a line for each name of our list in its text.
+// What the post is about counts as an entity, the rest only as answered.
+func TestNamed(t *testing.T) {
+	f := Form{IDs: TopicIDsTopics, CommentMedia: true, PostMedia: true, Named: true}
+	_, raw := decode(t, TextSchema(tax(t), true, f))
+	if at := strings.Index(raw, `"named":{`); at < 0 || at > strings.Index(raw, `"ents":{`) {
+		t.Errorf("the names don't come before the other entities: %s", raw)
+	}
+	// Comments aren't asked, and nobody else's schema changes.
+	for name, s := range map[string]map[string]any{"comments": TextSchema(tax(t), false, f), "without": TextSchema(tax(t), true, Form{PostMedia: true})} {
+		if _, raw := decode(t, s); strings.Contains(raw, `"named"`) {
+			t.Errorf("%s: asked about each name", name)
+		}
+	}
+
+	reg := entities.New([]entities.Entity{{ID: "a", Name: "Alpha", Type: "brand"}, {ID: "b", Name: "Beta", Type: "place"}, {ID: "c", Name: "Gamma", Type: "brand"}}, nil, nil)
+	answer := `{"items":[{"i":0,"lng":"ar-iq","sent":"neutral","score":0,"conf":80,
+		"named":[{"id":"a","about":true,"sent":"negative","score":-60,"aspect":"service"},{"id":"b","about":false,"sent":"neutral","score":0,"aspect":"other"},
+			{"id":"b","about":false,"sent":"neutral","score":0,"aspect":"other"},{"id":"nobody","about":true,"sent":"neutral","score":0,"aspect":"other"}],
+		"ents":[{"name":"Alpha","type":"brand","id":"a","sent":"positive","score":50,"aspect":"price"},{"name":"Gamma","type":"brand","id":"c","sent":"neutral","score":0,"aspect":"other"}],
+		"topics":["other"],"kw":[],"new_topics":[],"intent":"other","emotion":"none","tox":"none","flags":[],"ppl":0}]}`
+	got, missing, p, err := ParseText(answer, []int{0}, tax(t), reg)
+	if err != nil || len(missing) != 0 {
+		t.Fatal(err, missing)
+	}
+	r := got[0]
+	if len(r.Entities) != 2 || r.Entities[0].ID != "a" || r.Entities[0].Sentiment != "negative" || r.Entities[0].Score != -0.6 || r.Entities[1].ID != "c" {
+		t.Errorf("entities %+v", r.Entities)
+	}
+	if !slices.Equal(r.NotAbout, []string{"b"}) || p.FixedValues != 1 {
+		t.Errorf("not about %v, %d values mended", r.NotAbout, p.FixedValues)
 	}
 }
 

@@ -26,6 +26,11 @@ type Form struct {
 	// comments are read, PostMedia when the post itself is (Shown;
 	// analysis.media_context).
 	CommentMedia, PostMedia bool
+	// Named asks a post's reading about each clear name of our list in its text
+	// on its own line: whether the post is about it, and the mood toward it only
+	// then. So leaving one out is an answer and no oversight (on trial only;
+	// needs PostMedia).
+	Named bool
 }
 
 // PromptVersion is what a text's reading is recorded with: another form is a
@@ -49,15 +54,22 @@ func (f Form) PromptVersion() string {
 	case f.PostMedia:
 		v += "+pmedia"
 	}
+	if f.Named {
+		v += "+named"
+	}
 	return v
 }
 
 // SchemaVersion is PromptVersion's schema.
 func (f Form) SchemaVersion() string {
+	v := SchemaVersion
 	if f.SkipEmpty {
-		return SchemaVersion + "+skip"
+		v += "+skip"
 	}
-	return SchemaVersion
+	if f.Named {
+		v += "+named"
+	}
+	return v
 }
 
 // threadsChange and skipChanges are what the instructions say differently.

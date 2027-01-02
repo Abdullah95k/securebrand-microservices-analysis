@@ -30,6 +30,7 @@ func TestPlacesOfNames(t *testing.T) {
 		{Request: 3, First: names(), Again: names(make([]string, 11)...), Media: names(make([]string, 12)...)},
 	})
 	want := NamePlaces{Texts: 4, First: 4, Again: 4, Media: 6, MediaFull: 1, Clear: 3, FirstClear: 2, AgainClear: 3, MediaClear: 2, Change: -0.5 / 3,
+		Silent: 1, Sure: 2, SureGone: 1,
 		Followed: 2, FirstFollowed: 1, AgainFollowed: 2, MediaFollowed: 1,
 		AgainLost: NamesBeside{All: 1, Own: 1}, AgainNew: NamesBeside{All: 1, Own: 1},
 		MediaLost: NamesBeside{All: 1, Own: 1}, MediaNew: NamesBeside{All: 3, Own: 1, Shown: 2}}
@@ -43,6 +44,19 @@ func TestPlacesOfNames(t *testing.T) {
 	got.Change = want.Change
 	if got != want {
 		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+	// A way that is asked about each name says "no" or nothing. Alpha, which
+	// both others give, gets a no; beta, which one gives, no line.
+	no := names("c")
+	no.NotAbout = []string{"a", "gone"}
+	got = PlacesOfNames(reg, nil, []NameReadings{
+		{Request: 1, Text: "alpha, beta and gamma", First: names("a", "b", "c"), Again: names("a", "c"), Media: no},
+		// Given after all: that counts.
+		{Request: 2, Text: "alpha", First: names("a"), Again: names("a"), Media: &core.Result{Entities: names("a").Entities, NotAbout: []string{"a"}}},
+		{Request: 3, Text: "beta", First: names("b"), Again: names("b"), Media: names()},
+	})
+	if got.Clear != 5 || got.MediaClear != 2 || got.No != 1 || got.Silent != 2 || got.Sure != 4 || got.SureNo != 1 || got.SureGone != 1 {
+		t.Errorf("asked about each: %+v", got)
 	}
 	if none := PlacesOfNames(reg, nil, nil); none != (NamePlaces{}) {
 		t.Errorf("of nothing: %+v", none)

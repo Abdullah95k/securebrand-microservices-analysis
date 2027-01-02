@@ -229,6 +229,14 @@ func writeMediaReport(ctx context.Context, o *ew, st *store.Store, texts []store
 			}
 			return "-"
 		})
+		if pipeline.NamedWay(k.way) { // it was asked about each of them
+			row("  not given: answered that the post isn't about it / no answer", func(p *both) string { return fmt.Sprintf("%d / %d", p.places.No, p.places.Silent) })
+			row("  given by both without the pictures", func(p *both) string { return fmt.Sprint(p.places.Sure) })
+			row("    of 100 of these: isn't about it / no answer", func(p *both) string {
+				n := p.places
+				return fmt.Sprintf("%.1f / %.1f", per(n.SureNo, n.Sure), per(n.SureGone, n.Sure))
+			})
+		}
 		row("  followed by a client, and of 100 of these", func(p *both) string {
 			n := p.places
 			return fmt.Sprintf("%d: %.0f / %.0f → %.0f", n.Followed, per(n.FirstFollowed, n.Followed), per(n.AgainFollowed, n.Followed), per(n.MediaFollowed, n.Followed))
