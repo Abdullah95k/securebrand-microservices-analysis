@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 2 January 2027, 09:00 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 2 January 2027, 09:13 (Iraq time).*
 
 ## Where it stands
 
@@ -1861,3 +1861,6 @@
 - **2 Jan, 08:54 Iraq time: the old list is complete in ClickHouse** (the platform; its check closed at 08:49): 67,011,252 comments looked up, all the same there, none missing. So it can go on the evening of 2 January, as planned.
 - **2 Jan, 08:56 Iraq time: pages from abroad, a plan sent to the platform; nothing is built.** The platform counted that 43 of 100 posts of a week come from pages that hardly mention Iraq, and asked for a rule that reads less of them. Our answer: its count takes comments of emojis alone for a foreign language and has to be repeated; the owner already drew the line at 10 of 100 (D-055, D-077); first the collectors, then a person's look at the clear cases, and a rule only if it is still worth it. The owner decides.
 - **2 Jan, 09:00 Iraq time: each name says where it stands** (built and tested; asked for by the client portal through the platform; [runbook](runbooks/analysis.md#posts-and-comments-with-what-the-post-shows)). A post read with its pictures and videos can have names that its text doesn't hold. Those now have the origin `image` or `video` in the post's reading, not `text`. The contract has these values already. Only with `media_context.posts`, which stays off. No migration, no setting.
+- **2 Jan, 09:05 Iraq time: pages from abroad: no rule is built** (agreed with the platform). Counted again by the owner's own line of 10 of 100, 111 pages are clearly from abroad. They bring 26,154 posts in 7 days and took 47,826 of the 262,945 comments read in 24 hours (18 of 100). Without them the 1 in 10 would be 37.2 % positive instead of 34.5 %, and 32.7 % negative instead of 35.9 %. The platform asks YouTube's collector why such channels are collected in full, and offers the owner the list of the others to go through. A rule only if new pages keep bringing as many.
+- **2 Jan, 09:12 Iraq time: [#272](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/272) is merged** (`dd67d8b`): each name says where it stands. No migration, no setting.
+- **2 Jan, 09:13 Iraq time: clients' own pages read in full by themselves** (built and tested, **off**; asked for by the platform at 08:54, before the second paying client; [runbook](runbooks/analysis.md#every-comment-of-a-chosen-set)). With `comments.full.own_pages` every page that one of the portal's organisations lists as its own belongs to the set read in full while it is listed, without `client_sources.apply`, without the pages it only watches, and without anything becoming urgent. `full-read count --own-pages` says before what it costs. No migration.

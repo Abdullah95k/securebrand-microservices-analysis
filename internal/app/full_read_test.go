@@ -82,6 +82,15 @@ func TestFullReadJob(t *testing.T) {
 	run(0, 40)
 	a.Pipeline.Budget.Full = config.HistoryLine{}
 	run(0, 0)
+	// A page that left: what waits for it goes off the list.
+	if _, err := db.Exec(ctx, `INSERT INTO analysis.full_read_waiting (content_id, source_id, post_id, created_at) VALUES ('fb:comment:x', $1, 'fb:post:1', now())`, page); err != nil {
+		t.Fatal(err)
+	}
+	run(1, 0)
+	if _, err := db.Exec(ctx, `DELETE FROM analysis.full_read_set`); err != nil {
+		t.Fatal(err)
+	}
+	run(0, 0)
 	if out := log.String(); !strings.Contains(out, "found_set_aside=") || strings.Contains(out, "777123") || strings.Contains(out, "fb:") {
 		t.Fatalf("the log:\n%s", out)
 	}

@@ -998,6 +998,7 @@ func TestCommentsFull(t *testing.T) {
 		t.Fatal(err)
 	}
 	full := CommentsFull{Enabled: true, Days: 14, Line: HistoryLine{DailyUSD: 3, TotalUSD: 20}}
+	own := CommentsFull{Enabled: true, OwnPages: true, Days: 30}
 	if c.Analysis.Comments.Full != full {
 		t.Fatalf("%+v", c.Analysis.Comments.Full)
 	}
@@ -1012,11 +1013,20 @@ func TestCommentsFull(t *testing.T) {
 		"a line without order":    {full, false, false},
 		"no days":                 {CommentsFull{Enabled: true}, true, false},
 		"a negative amount":       {CommentsFull{Days: 30, Line: HistoryLine{TotalUSD: -1}}, true, false},
+		"own pages unheard of":    {own, true, false},
 	} {
 		c.Analysis.Comments.Full, c.Analysis.History.NewestFirst = x.full, x.newest
 		if err := c.Analysis.Validate(); (err == nil) != x.ok {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+	c.Analysis.Clients.Enabled, c.Analysis.Comments.Full = true, own
+	if err := c.Analysis.Validate(); err != nil {
+		t.Errorf("own pages: %v", err)
+	}
+	c.Analysis.Comments.Full.Enabled = false
+	if c.Analysis.Validate() == nil {
+		t.Error("own pages pass without the set")
 	}
 }
 

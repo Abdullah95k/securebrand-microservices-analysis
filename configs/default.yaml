@@ -391,8 +391,12 @@ analysis:
     # own, beside that budget, for the older ones set aside unread, back to days
     # and the newest first: at most daily_usd a day and total_usd in all, then it
     # stops by itself. Off unless both are above 0; needs history.newest_first.
+    # own_pages: the pages the portal's organisations list as their own (role own
+    # in client_sources, which must be enabled; apply isn't needed) belong to the
+    # set as long as they are listed. Pages that they only watch don't.
     full:
       enabled: false
+      own_pages: false
       days: 30
       line:
         daily_usd: 0

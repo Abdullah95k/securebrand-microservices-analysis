@@ -954,6 +954,10 @@ type CommentsFull struct {
 	// Enabled reads the set's new comments, with reason hot, through the
 	// batch API like a post's most liked ones and from the day's budget.
 	Enabled bool `koanf:"enabled"`
+	// OwnPages: the pages that the portal's organisations list as their own
+	// (analysis.client_sources, role own, whether or not its sets are applied)
+	// belong to the set while they are listed. Not those they only watch.
+	OwnPages bool `koanf:"own_pages"`
 	// Days: its older ones that nobody has read are read back to this many
 	// days, the newest first, paid from Line alone.
 	Days int `koanf:"days"`
@@ -1693,6 +1697,8 @@ func (a *Analysis) Validate() error {
 			f.Days, f.Line.DailyUSD, f.Line.TotalUSD))
 	} else if f.Line.On() && (!f.Enabled || !a.History.NewestFirst) {
 		errs = append(errs, errors.New("analysis.comments.full.line needs comments.full.enabled and history.newest_first"))
+	} else if f.OwnPages && (!f.Enabled || !a.Clients.Enabled) {
+		errs = append(errs, errors.New("analysis.comments.full.own_pages needs comments.full.enabled and client_sources.enabled"))
 	}
 	if p := a.Past; p.Apply && !p.Enabled || p.Enabled && p.SweepEvery <= 0 {
 		errs = append(errs, errors.New("analysis.past_readings needs enabled for apply, and a sweep_every above 0 when enabled"))

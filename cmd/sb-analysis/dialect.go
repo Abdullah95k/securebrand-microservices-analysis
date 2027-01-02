@@ -62,6 +62,7 @@ func storeOf(cfg *config.Config) (*store.Store, func(), error) {
 	}
 	st := store.New(db, loc)
 	st.CommentShare = cfg.Analysis.Comments.SampleShare
+	st.FullOwn = cfg.Analysis.Comments.Full.OwnPages
 	if n := cfg.Analysis.Names; n.Apply {
 		st.NamesLimit, st.NamesHeldDays = n.DailyLimit, n.HeldDays
 	}

@@ -107,6 +107,7 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	st.CommentShare = cfg.Analysis.Comments.SampleShare
 	st.CommentTop = cfg.Analysis.Comments.AlwaysTop
 	st.ShortHolds = cfg.Analysis.Comments.ShortHolds
+	st.FullOwn = cfg.Analysis.Comments.Full.OwnPages
 	st.HoldsGo = cfg.Analysis.Comments.Pieces.Drop
 	depth := ingest.SharedDepth(st.QueueDepth, cfg.Analysis.Backpressure.CheckEvery)
 	if cfg.Analysis.Backpressure.HoldOldTop {

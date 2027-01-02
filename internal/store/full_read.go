@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 )
@@ -27,12 +28,32 @@ import (
 //     where an old one waits (LeaveFull).
 //   - The set's own posts are read anyway; its old ones that still wait far back
 //     in the queue are taken along.
+//
+// With analysis.comments.full.own_pages (Store.FullOwn) the pages that the
+// portal's organisations list as their own belong to the set as well, as long
+// as they are listed, without a row in full_read_set.
 
 // Kinds of a key of the set.
 const (
 	FullAccount = "account" // the comments under all of its posts
 	FullPost    = "post"
 )
+
+// ownPages are the pages the portal's organisations list as their own, as on the
+// contract's topics, and since when each is listed.
+const ownPages = `(SELECT p.account_id, max(p.added_at) AS added_at FROM analysis.portal_sources p
+	JOIN analysis.portal_clients c ON c.client_id = p.client_id AND NOT c.closed
+	WHERE p.role = '` + PortalOwn + `' AND p.removed_at IS NULL GROUP BY 1)`
+
+// fullKeys are the keys of the set, the rows of full_read_set and with FullOwn
+// those pages.
+func (s *Store) fullKeys() string {
+	keys := `SELECT key, kind, source_id, added_at FROM analysis.full_read_set`
+	if s.FullOwn {
+		keys += ` UNION ALL SELECT account_id, '` + FullAccount + `', account_id, added_at FROM ` + ownPages + ` o`
+	}
+	return `(` + keys + `)`
+}
 
 // FullKey is an entry of the set: an account's or a post's ID as on the topics.
 type FullKey struct{ Kind, Key string }
@@ -59,8 +80,7 @@ func (s *Store) SetFull(ctx context.Context, keys []FullKey, replace bool) (Full
 				return err
 			}
 			c.Removed = int(tag.RowsAffected())
-			if _, err := tx.Exec(ctx, `DELETE FROM analysis.full_read_waiting w
-				WHERE NOT EXISTS (SELECT 1 FROM analysis.full_read_set f WHERE f.key IN (w.source_id, w.post_id))`); err != nil {
+			if _, err := s.leaveWaiting(ctx, tx); err != nil {
 				return err
 			}
 		}
@@ -78,6 +98,23 @@ func (s *Store) SetFull(ctx context.Context, keys []FullKey, replace bool) (Full
 	return c, fullErr("change the set", err)
 }
 
+// leaveWaiting takes the comments off the list that no key of the set is for.
+func (s *Store) leaveWaiting(ctx context.Context, db interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}) (int, error) {
+	tag, err := db.Exec(ctx, `WITH k AS MATERIALIZED (SELECT DISTINCT key FROM `+s.fullKeys()+` f)
+		DELETE FROM analysis.full_read_waiting w WHERE w.source_id NOT IN (SELECT key FROM k) AND w.post_id NOT IN (SELECT key FROM k)`)
+	return int(tag.RowsAffected()), err
+}
+
+// LeaveWaiting takes the comments of pages and posts that left the set off the
+// list, and says how many: an own page leaves when its organisation no longer
+// lists it, or when own_pages goes off.
+func (s *Store) LeaveWaiting(ctx context.Context) (int, error) {
+	n, err := s.leaveWaiting(ctx, s.DB)
+	return n, fullErr("take what left off the list", err)
+}
+
 // fullErr says what failed. PostgreSQL names the values of a row in the detail
 // of its error, which isn't part of the message.
 func fullErr(what string, err error) error {
@@ -89,7 +126,7 @@ func fullErr(what string, err error) error {
 
 // FullSet gives the set's keys, for the plan of new comments.
 func (s *Store) FullSet(ctx context.Context) ([]string, error) {
-	rows, err := s.DB.Query(ctx, `SELECT key FROM analysis.full_read_set`)
+	rows, err := s.DB.Query(ctx, `SELECT DISTINCT key FROM `+s.fullKeys()+` f`)
 	if err != nil {
 		return nil, fullErr("the set", err)
 	}
@@ -119,7 +156,7 @@ func (s *Store) FullSources(ctx context.Context) (sources []FullSource, unknown 
 		return nil, 0, fullErr("the accounts", err)
 	}
 	rows, err := s.DB.Query(ctx, `SELECT source_id, bool_or(kind = 'account'), coalesce(array_agg(key) FILTER (WHERE kind = 'post'), '{}'), max(added_at)
-		FROM analysis.full_read_set WHERE source_id IS NOT NULL GROUP BY 1 ORDER BY 1`)
+		FROM `+s.fullKeys()+` f WHERE source_id IS NOT NULL GROUP BY 1 ORDER BY 1`)
 	if err != nil {
 		return nil, 0, fullErr("the accounts", err)
 	}

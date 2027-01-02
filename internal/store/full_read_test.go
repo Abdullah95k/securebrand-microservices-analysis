@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +37,81 @@ func TestSetFull(t *testing.T) {
 	if keys, err := s.FullSet(ctx); err != nil || len(keys) != 0 {
 		t.Fatalf("an emptied set holds %d keys (%v)", len(keys), err)
 	}
+}
+
+// TestFullOwnPages: with the setting the pages an organisation lists as its own
+// belong to the set while it lists them, those it only watches and those of a
+// closed one don't; the comments of a page that left go off the list.
+func TestFullOwnPages(t *testing.T) {
+	s, ctx := testStore(t), context.Background()
+	list := func(client, event string, closed bool, roles map[string]string) {
+		t.Helper()
+		set := ClientSet{ClientID: client, EventID: event, SentAt: time.Now(), Closed: closed}
+		for id, role := range roles {
+			set.Accounts = append(set.Accounts, PortalAccount{ID: id, Role: role})
+		}
+		if _, err := s.StoreClientSet(ctx, set, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	one, two := "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	list(one, "e1", false, map[string]string{"fb:account:1": PortalOwn, "ig:account:2": PortalOwn, "tt:account:3": PortalWatched})
+	list(two, "e2", false, map[string]string{"fb:account:1": PortalOwn, "yt:account:4": PortalOwn, "ig:account:2": PortalWatched})
+	if _, err := s.SetFull(ctx, []FullKey{{FullAccount, "ig:account:2"}, {FullPost, "tt:post:9"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	check := func(own bool, want string, wantSources int) {
+		t.Helper()
+		s.FullOwn = own
+		keys, err := s.FullSet(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(keys)
+		if got := strings.Join(keys, " "); got != want {
+			t.Errorf("own pages %v: %s", own, got)
+		}
+		sources, unknown, err := s.FullSources(ctx)
+		if err != nil || len(sources) != wantSources || unknown != 1 {
+			t.Errorf("own pages %v: %+v, %d unknown (%v)", own, sources, unknown, err)
+		}
+		for _, f := range sources {
+			if !f.Whole || f.At.IsZero() {
+				t.Errorf("own pages %v: %+v", own, f)
+			}
+		}
+	}
+	check(false, "ig:account:2 tt:post:9", 1)
+	check(true, "fb:account:1 ig:account:2 tt:post:9 yt:account:4", 3)
+
+	for id, of := range map[string][2]string{"fb:comment:1": {"fb:account:1", "fb:post:1"}, "ig:comment:1": {"ig:account:2", "ig:post:1"}, "yt:comment:1": {"yt:account:4", "yt:post:1"},
+		"tt:comment:1": {"tt:account:8", "tt:post:9"}} {
+		if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.full_read_waiting (content_id, source_id, post_id, created_at) VALUES ($1, $2, $3, now())`, id, of[0], of[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	leave := func(want int, left string) {
+		t.Helper()
+		n, err := s.LeaveWaiting(ctx)
+		var got string
+		if err == nil {
+			err = s.DB.QueryRow(ctx, `SELECT coalesce(string_agg(content_id, ' ' ORDER BY content_id), '') FROM analysis.full_read_waiting`).Scan(&got)
+		}
+		if err != nil || n != want || got != left {
+			t.Errorf("%d left, the list holds %q (%v); want %d and %q", n, got, err, want, left)
+		}
+	}
+	leave(0, "fb:comment:1 ig:comment:1 tt:comment:1 yt:comment:1")
+	list(two, "e3", true, nil) // closed: its page goes, the other's stays
+	check(true, "fb:account:1 ig:account:2 tt:post:9", 2)
+	leave(1, "fb:comment:1 ig:comment:1 tt:comment:1")
+	// A new list of the team's own leaves the organisations' pages alone.
+	if _, err := s.SetFull(ctx, []FullKey{{FullPost, "tt:post:9"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	leave(0, "fb:comment:1 ig:comment:1 tt:comment:1")
+	s.FullOwn = false
+	leave(2, "tt:comment:1")
 }
 
 // TestFullRead follows the set's older comments: found among those set aside
