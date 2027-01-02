@@ -974,6 +974,22 @@ analysis:
     # contract has the field.
     logo_types:
       enabled: false
+    # Every image and video request only asks what is in the file (the owner's
+    # D-234: a post is judged once, with everything that belongs to it): the
+    # writing in it (up to 1,500 letters in place of 500), what it shows, in up
+    # to three sentences, its logos, labels, people and names, and the four
+    # breaches only whoever sees it can find (child_safety, sexual_content,
+    # graphic_violence, weapons). It gets the name of its page and the
+    # platform's own description of it (alt_text). No topic list, mood, topics,
+    # advertising or other breaches: those stay empty in the store and in
+    # analysis.media.v1 (contract v1.23.0). About half of today's money per
+    # file. Each result keeps how it was asked (prompt_version with "+see"), so
+    # switching it on or off is safe with batches under way.
+    perceive_only: false
+    # With perceive_only: each name found keeps the mood toward it, which the
+    # portal's "Brands found" reads. Off only when the posts' reading also gives
+    # the names that only their pictures show, and the portal reads those.
+    name_moods: true
     # A test (D-108): a second model, on a server of our own, reads a sample
     # of the images after today's model has. Its answers go to
     # analysis.media_comparisons and change nothing; "sb-analysis

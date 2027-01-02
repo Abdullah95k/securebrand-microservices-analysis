@@ -130,7 +130,7 @@ func (t *CoverTrial) read(ctx context.Context, p store.CoverPair, ways *[coverWa
 		}{
 			coverAlone: {core.RouteImage, prompt.MediaAbout(p.Cover.Role), p.Cover, c},
 			videoAlone: {core.RouteVideo, prompt.MediaAbout(p.Video.Role), p.Video, frames},
-			bothInOne:  {core.RouteVideo, prompt.CoverToo, p.Video, slices.Concat(frames, c)},
+			bothInOne:  {core.RouteVideo, t.W.P.MediaParts().Cover(), p.Video, slices.Concat(frames, c)},
 		} {
 			if r[way][pass], err = t.ask(ctx, &ways[way], ask.route, ask.about, ask.job, owner, ask.images); err != nil {
 				return nil, err
@@ -193,8 +193,8 @@ func (t *CoverTrial) ask(ctx context.Context, way *CoverWay, route, about string
 	}
 	w := t.W
 	rc := w.P.Cfg.Routes[route]
-	system, schema := w.prompts()
-	req := w.request(rc, j, owner, system, schema, about, "", images)
+	asks := w.asks()
+	req := w.request(rc, j, owner, asks, about, "", images)
 	resp, err := w.P.Providers.Complete(ctx, rc.Provider, req)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -220,7 +220,7 @@ func (t *CoverTrial) ask(ctx context.Context, way *CoverWay, route, about string
 	way.Usage.CacheReadTokens += resp.Usage.CacheReadTokens
 	way.Usage.CacheWriteTokens += resp.Usage.CacheWriteTokens
 	if !resp.Refused {
-		if r, _, err := w.reading(j, resp.Text); err == nil {
+		if r, _, err := w.reading(j, asks.parts.PromptVersion(), resp.Text); err == nil {
 			return &r, nil
 		}
 	}

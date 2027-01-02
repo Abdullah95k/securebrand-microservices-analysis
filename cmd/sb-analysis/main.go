@@ -108,6 +108,8 @@ func main() {
 		err = trackedNamesCmd(args)
 	case "past-readings":
 		err = pastReadingsCmd(args)
+	case "second-readings":
+		err = secondReadingsCmd(args)
 	case "full-read":
 		err = fullReadCmd(args)
 	case "comments":
@@ -126,7 +128,7 @@ func main() {
 	}
 }
 
-const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|tracked-names|past-readings|full-read|comments|models|media-compare|speech-compare|logos|marks|places|server-load|specialists] [flags]
+const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay-failed|agent-role|rollups|topics|authors|kafka-topics|erasures|batches|stats|media-retry|keywords|faces|dialect|client-sources|tracked-names|past-readings|second-readings|full-read|comments|models|media-compare|speech-compare|logos|marks|places|server-load|specialists] [flags]
   run            run the service (--roles ingest,pipeline,media,relay,rollup,embed,vectors; default all)
   migrate        apply the analysis migrations
   entities       import [--file f] | review [--min-seen n] | resolve --norm n --type t --action accept|merge|reject [--entity-id id] [--name n]
@@ -184,6 +186,8 @@ const usage = `usage: sb-analysis [run|migrate|entities|sources|reanalyze|replay
   client-sources report [--days 30] [--cost-days 7]: the portal's organisation sets (D-102), per organisation and in
                  total: pages listed, with comments, ours already, comments and posts a day from the comment network,
                  and the estimated AI cost a day at real-time prices (read-only; counts only, never a page ID)
+  second-readings [--platform CODE --apply]: the posts that wait and were read already, by platform; --apply takes the old ones whose
+                 text changed since off the list (D-234: nothing is judged twice); the posts and their readings stay; counts only
   tracked-names  report [--days 7] [--cost-days 7] [--price USD] [--limit 50] [--texts FILE|-]: what reading every comment that holds
                  a name the portal's organisations follow would add and cost (D-112), in total and by a name's place in
                  the list (read-only; counts only, never a name); --texts counts over comment texts, one a line;

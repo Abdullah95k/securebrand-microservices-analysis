@@ -1403,7 +1403,16 @@ type AnalysisMedia struct {
 	NewsCards   Switch `koanf:"news_cards"`
 	// LogoTypes: each logo in an answer also says what it stands for (a
 	// brand, an organization, a public person and so on).
-	LogoTypes Switch        `koanf:"logo_types"`
+	LogoTypes Switch `koanf:"logo_types"`
+	// PerceiveOnly: every image and video request asks only what is written,
+	// shown and said in the file, with its page's name and the platform's own
+	// description, and not what it means: no mood, topics or advertising, and
+	// no topic list (the owner's D-234). Its post's reading says that.
+	PerceiveOnly bool `koanf:"perceive_only"`
+	// NameMoods: with PerceiveOnly, each name found keeps the mood toward it.
+	// The portal reads it until the posts' reading also names what only their
+	// pictures show.
+	NameMoods bool          `koanf:"name_moods"`
 	Compare   CompareConfig `koanf:"compare"`
 	// FacebookResults: the results of the files fbs announces on its own
 	// topic (inputs fb and fb-media).

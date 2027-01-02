@@ -83,7 +83,7 @@ type IngestStats struct {
 	// want of room in the queue (Plan.NoRoom).
 	LeftOut int
 	// Light counts the new comments of a light reading, by what it took
-	// (core.Item.Selection): never drawn for the sample.
+	// (core.Item.Selection).
 	Light map[string]int
 	// Reads counts the comments stored to be read, by reason (core.ReadBrand,
 	// ReadHot, ReadTop, ReadSample).
@@ -374,7 +374,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 					c = &sampleCount{}
 					counts[k] = c
 				}
-				inSample := it.InSample(share)
+				inSample := core.InSample(it.ContentID, share)
 				if it.Selection != "" && !seen && it.ReadAs == "" {
 					st.Light[it.Selection]++
 				}
@@ -642,7 +642,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 					not_before = `+from+`, lease_until = NULL, request_id = NULL, attempts = 0, enqueued_at = now(),
 					source_id = EXCLUDED.source_id, old_order = EXCLUDED.old_order`,
 				it.ContentID, p.Route, it.CreatedAt, nilIfEmpty(it.ThreadID), p.Lane, p.Priority, reason, QueueSource(*it, p.Route),
-				cmp.Or(p.Place, it.OldOrder(share)), wait.Seconds())
+				cmp.Or(p.Place, core.OldOrder(it.ContentID, share)), wait.Seconds())
 			if seen && it.Kind == core.KindPost {
 				b.Queue(`DELETE FROM analysis.analysis_queue WHERE content_id = $1 AND route <> $2 AND route = ANY(`+postRoutes+`)`, it.ContentID, p.Route)
 			}
@@ -702,7 +702,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 					request_id = NULL, attempts = 0, enqueued_at = now(), reason = 'edit', source_id = EXCLUDED.source_id,
 					old_order = EXCLUDED.old_order`,
 				it.ContentID, p.Route, it.CreatedAt, nilIfEmpty(it.ThreadID), p.Lane, p.Priority, QueueSource(*it, p.Route),
-				it.OldOrder(share)); err != nil {
+				core.OldOrder(it.ContentID, share)); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(ctx, `UPDATE analysis.content_index SET state = 'queued' WHERE content_id = $1`, it.ContentID); err != nil {

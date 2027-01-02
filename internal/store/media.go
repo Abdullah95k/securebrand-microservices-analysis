@@ -425,7 +425,7 @@ func (s *Store) FinishMedia(ctx context.Context, r MediaResult) error {
 			if _, err := tx.Exec(ctx, `INSERT INTO analysis.entity_mentions (created_at, content_id, version, ord, day, platform, source_id, kind,
 				entity_id, name, entity_type, sentiment, score, confidence, aspect, origin, topics)
 				VALUES ($1,$2,1,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10,$11,$12,$13,$14,$15,$16)`,
-				r.OwnerTime, mediaContent, ord, day, j.Platform, j.SourceID, origin, e.ID, e.Name, e.Type, e.Sentiment, e.Score,
+				r.OwnerTime, mediaContent, ord, day, j.Platform, j.SourceID, origin, e.ID, e.Name, e.Type, cmp.Or(e.Sentiment, Unjudged), e.Score,
 				e.Confidence, e.Aspect, origin, r.Result.Topics); err != nil {
 				return err
 			}
@@ -484,6 +484,11 @@ func ofErasedAccount(ctx context.Context, tx pgx.Tx, j *core.MediaJob) (bool, er
 	return core.IsReplacementID(author), nil
 }
 
+// Unjudged stands for the mood in the mentions of a file that was only
+// perceived (analysis.media.perceive_only): nobody was asked for one, which is
+// not the same as neutral.
+const Unjudged = "none"
+
 // mediaEntities merges logos into the entity list (a logo is a mention with
 // the image's sentiment: of a brand, unless its type is known).
 func mediaEntities(m *core.MediaResult, origin string) []core.Entity {
@@ -537,12 +542,15 @@ func mediaEvent(r *MediaResult, version int) *analysisv1.MediaAnalysis {
 		TextInImage: m.TextInImage, Description: m.Description, Labels: m.Labels,
 		PeopleCount: int32(m.PeopleCount), Topics: m.Topics, Transcript: m.Transcript, TranscriptLang: m.TranscriptLang,
 		TranscriptSource: m.TranscriptSource, AdType: m.AdType, Legal: m.Legal,
-		Sentiment: &analysisv1.Sentiment{Label: m.Sentiment, Score: float32(m.Score), Confidence: float32(m.Confidence)},
 		Provenance: &analysisv1.Provenance{Producer: Producer, ProducerVersion: ProducerVersion, Provider: r.Prov.Provider,
 			Model: r.Prov.Model, PromptVersion: r.Prov.PromptVersion, TaxonomyVersion: r.Prov.TaxonomyVersion,
 			SchemaVersion: r.Prov.SchemaVersion, Route: r.Prov.Route, Lane: r.Prov.Lane,
 			AnalyzedAt: timestamppb.New(r.Prov.AnalyzedAt), Purpose: "current", Fallback: r.Prov.Fallback,
 			AnalysisVersion: uint32(max(version, 1))}, // #nosec G115 -- a re-analysis count
+	}
+	// Unset for a file that was only perceived (contract v1.23.0).
+	if m.Sentiment != "" {
+		ev.Sentiment = &analysisv1.Sentiment{Label: m.Sentiment, Score: float32(m.Score), Confidence: float32(m.Confidence)}
 	}
 	for _, c := range m.QRCodes {
 		ev.QrCodes = append(ev.QrCodes, &analysisv1.QrCode{Kind: qrKinds[c.Kind], Content: c.Content, Domain: c.Domain, Phone: c.Phone,
@@ -564,7 +572,10 @@ func mediaEvent(r *MediaResult, version int) *analysisv1.MediaAnalysis {
 	// Image and video mentions are always the AI's.
 	for _, e := range m.Entities {
 		em := &analysisv1.EntityMention{EntityId: e.ID, Name: e.Name, Type: e.Type, Aspect: e.Aspect,
-			Origin: e.Origin, Sentiment: &analysisv1.Sentiment{Label: e.Sentiment, Score: float32(e.Score)}}
+			Origin: e.Origin}
+		if e.Sentiment != "" {
+			em.Sentiment = &analysisv1.Sentiment{Label: e.Sentiment, Score: float32(e.Score)}
+		}
 		matchedBy(em, false, e.Confidence)
 		ev.Entities = append(ev.Entities, em)
 	}
@@ -760,15 +771,14 @@ type Owner struct {
 	Stored    bool
 	CreatedAt time.Time
 	Text      string
-	Tags      []textnorm.Span
+	// Page is the name of the page it is on ("" when it isn't known).
+	Page string
+	Tags []textnorm.Span
 	// The post's caption track (contract posts), its language and source.
 	Captions, CaptionsLang, CaptionsSource string
 	// HeldAt is when a comment kept unread (outside the sample) was
 	// published; zero when the owner is stored, or not known here.
 	HeldAt time.Time
-	// Light: that comment came with a light reading (core.Item.Selection), so
-	// the sample never takes it, whatever its ID says.
-	Light bool
 }
 
 // Published is when the owner was published, stored or held (zero: not
@@ -790,20 +800,32 @@ func (s *Store) OwnerContext(ctx context.Context, ownerID string) (Owner, error)
 	it, ok := items[ownerID]
 	if !ok {
 		var o Owner
-		if err := s.DB.QueryRow(ctx, `SELECT created_at, coalesce(item->>'Selection', '') <> '' FROM analysis.comment_holds WHERE content_id = $1
-			UNION ALL SELECT owner_created_at, false FROM analysis.media_jobs WHERE owner_content_id = $1 AND owner_created_at IS NOT NULL LIMIT 1`, ownerID).
-			Scan(&o.HeldAt, &o.Light); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err := s.DB.QueryRow(ctx, `SELECT created_at FROM analysis.comment_holds WHERE content_id = $1
+			UNION ALL SELECT owner_created_at FROM analysis.media_jobs WHERE owner_content_id = $1 AND owner_created_at IS NOT NULL LIMIT 1`, ownerID).
+			Scan(&o.HeldAt); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return Owner{}, fmt.Errorf("owner held: %w", err)
 		}
 		return o, nil
 	}
-	o := Owner{Stored: true, CreatedAt: it.CreatedAt, Text: it.Text, Tags: it.RemoveSpans}
+	o := Owner{Stored: true, CreatedAt: it.CreatedAt, Text: it.Text, Page: it.SourceName, Tags: it.RemoveSpans}
 	if err := s.DB.QueryRow(ctx, `SELECT coalesce(captions, ''), coalesce(captions_lang, ''), coalesce(captions_source, '')
 		FROM analysis.content_items WHERE created_at = $1 AND content_id = $2`, it.CreatedAt, ownerID).
 		Scan(&o.Captions, &o.CaptionsLang, &o.CaptionsSource); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return Owner{}, fmt.Errorf("owner captions: %w", err)
 	}
 	return o, nil
+}
+
+// PageName is the name an account's latest post or comment here gives its page;
+// "" for an account without any: a commenter's.
+func (s *Store) PageName(ctx context.Context, accountID string) (string, error) {
+	var name string
+	err := s.DB.QueryRow(ctx, `SELECT source_name FROM analysis.content_items WHERE source_id = ANY($1) AND source_name IS NOT NULL
+		ORDER BY created_at DESC LIMIT 1`, core.AccountForms(accountID)).Scan(&name)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("page name: %w", err)
+	}
+	return name, nil
 }
 
 // KurdishPosts reads the language of an account's latest analysed posts (at

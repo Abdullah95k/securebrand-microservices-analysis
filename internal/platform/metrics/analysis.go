@@ -27,7 +27,7 @@ var (
 	AnalysisIngestPaused      = analysisGauge("ingest_paused", "1 while new comments wait in Kafka because the analysis queue is full (analysis.backpressure); posts keep flowing.")
 	AnalysisCommentsHolding   = analysisGauge("comments_holding", "1 while the analysis queue is full and old comments of the sample are held unread instead of queued (analysis.backpressure.hold_comments).")
 	AnalysisNamedEntities     = analysisCounter("named_entities_total", "Names of our list found by code in the texts of published results (named_entities), by platform and type.", "platform", "type")
-	AnalysisCommentsLight     = analysisCounter("comments_light_total", "New comments of a page that is followed lightly, by platform and what was taken (top, newest): never drawn for the sample; one sent again while unread counts again.", "platform", "selection")
+	AnalysisCommentsLight     = analysisCounter("comments_light_total", "New comments of a page that is followed lightly, by platform and what was taken (top, newest); one sent again while unread counts again.", "platform", "selection")
 	AnalysisCommentsLeftOut   = analysisCounter("comments_left_out_total", "Comments of the sample held unread because the queue was full, by platform; one sent again counts again (sb-analysis stats counts each once).", "platform")
 	AnalysisIngestPostsPaused = analysisGauge("ingest_posts_paused", "1 while new posts wait in Kafka too, the queue being at its much higher post cap (analysis.backpressure.max_queue_posts), or max_waiting_posts posts waiting here.")
 	AnalysisIngestRecords     = analysisCounter("ingest_records_total", "Records read from the input topics and stored, by reader: all, or first and comments (analysis.ingest.comments_apart).", "part")

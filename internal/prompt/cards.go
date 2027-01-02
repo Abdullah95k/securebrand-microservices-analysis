@@ -27,10 +27,21 @@ type MediaParts struct {
 	// Whole: what the whole post is about that the image belongs to (on trial
 	// only).
 	Whole bool
+	// Perceive: only what is written, shown and said in it, not what it means
+	// (perceive.go). Not together with Whole.
+	Perceive bool
+	// NameMoods, with Perceive: the mood toward each name too.
+	NameMoods bool
 }
 
 // suffix marks the versions of a request with optional questions.
 func (p MediaParts) suffix() (s string) {
+	if p.Perceive {
+		s += perceived
+		if p.NameMoods {
+			s += nameMoods
+		}
+	}
 	if p.Screenshots {
 		s += "+shot"
 	}

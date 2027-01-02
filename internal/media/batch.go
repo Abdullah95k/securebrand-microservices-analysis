@@ -448,7 +448,7 @@ func (w *Worker) storeBatched(ctx context.Context, req *store.SentRequest, resp 
 		}
 		return j.Kind, nil
 	}
-	mr, err := w.described(j, req.Route, resp.Text, m.Context.Codes)
+	mr, err := w.described(j, req.Route, m.Context.PromptVersion, resp.Text, m.Context.Codes)
 	if err != nil {
 		return "", w.alone(ctx, req, err.Error(), false)
 	}

@@ -36,6 +36,9 @@ func TestTopicsRest(t *testing.T) {
 		`INSERT INTO analysis.provider_requests (request_id, route, lane, provider, model, items, status) VALUES (gen_random_uuid(), 'comment', 'batch', 'p', 'm', 99997, 'done')`,
 		`INSERT INTO analysis.media_analyses (media_id, platform, kind, analyzed_at, provider, model, prompt_version, taxonomy_version, result)
 			SELECT 'm' || n, 'facebook', 'image', now(), 'p', 'm', 'p1', 't1', '{"topics": ["economy.camels"]}' FROM generate_series(1, 3) n`,
+		// Asked for no topic (media.perceive_only).
+		`INSERT INTO analysis.media_analyses (media_id, platform, kind, analyzed_at, provider, model, prompt_version, taxonomy_version, result)
+			SELECT 'seen' || n, 'facebook', 'image', now(), 'p', 'm', 'p5+see', '', '{"sentiment": ""}' FROM generate_series(1, 500) n`,
 	} {
 		if _, err := db.Exec(ctx, q); err != nil {
 			t.Fatal(err)

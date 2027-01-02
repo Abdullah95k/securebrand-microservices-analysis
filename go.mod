@@ -3,7 +3,7 @@ module github.com/abdullah95k/securebrand-microservices-analysis
 go 1.27.2
 
 require (
-	github.com/abdullah95k/securebrand-contracts v1.20.1-0.20270102170434-4e95e4eb13d3
+	github.com/abdullah95k/securebrand-contracts v1.20.1-0.20270102180540-c50df5d49cee
 	github.com/abdullah95k/securebrand-microservices v0.0.0-20261105235346-f87d6aef08b9
 	github.com/anthropics/anthropic-sdk-go/v2 v2.4.0
 	github.com/google/uuid v1.6.0

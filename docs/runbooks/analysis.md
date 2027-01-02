@@ -292,12 +292,11 @@ A comment stored before (or by an older version) keeps its stored reason, or non
   - Each round first puts the waiting top comments with few likes behind (log line `analysis: top comments with few likes put behind the others`). The first round after switching it on does this for all that wait.
   - **If the money never reaches line 3, its comments pile up.** Watch the whole queue against `backpressure.max_queue_posts`: once it is full, the sample's comments, new ones too, are left unread and the ranking stops. (From `max_queue` on only old ones are.) To stop that, they would have to be left out (`top_min_score`), which changes what is read.
   - **Off again:** the sample waits behind once more, and the top comments already put behind wait with it until they are read. `top_later_below: 0` keeps the sample first and puts no top comment behind.
-- **Pages followed lightly** (the owner's D-232, since 2 Jan 2027; contracts v1.22.0): of their posts only some comments are fetched, and each says so itself (`selection`: `top`, the platform's own best, or `newest`). Such a comment never belongs to the sample, whatever its ID says, for it was chosen and can't stand for those left out.
-  - It is read as `brand`, `hot` or `top` like any other, else held unread with its mark. No setting: without the mark nothing changes. Where `sample_share` is 1, it is read too.
-  - **The page is followed in full again:** the collectors send its comments of 30 days once more without the mark, and then the draw applies to them. One that was read already isn't paid for again and keeps its reason.
-  - **Whoever scales the sample to all comments** must leave out comments with the mark (`comments.selection` in ClickHouse): by its ID alone one in ten of them looks drawn. The result then speaks for the pages followed in full.
-  - **Rising words** ([the keyword list that grows](#the-keyword-list-that-grows-req-027)) still count these comments. On the day a platform's pages go light the counts fall a little without anybody talking less, so a platform goes in one step, on a day that is named before.
-  - A picture on such a comment waits for it only as long as one on any comment outside the sample.
+- **Pages followed lightly** (the owner's D-232, since 2 Jan 2027; contracts v1.22.0): of their posts only some comments are fetched, and each says so itself (`selection`: `top`, the platform's own best, or `newest`). **Here they are comments like all others:** their ID decides whether the 1 in 10 takes them, brand, hot and top go first, and the rest is held unread (contracts v1.23.1; the version `9f565aa` left them out of the draw, and never ran with a light page).
+  - **Why:** the drawn comments stand for the stored ones that nobody read, and these are some of them. Left out, the pages followed in full would speak for the quiet ones.
+  - **No estimate about a post or a platform** may be made from them: nobody knows what was not fetched. The number of comments on the post is the truth.
+  - **The page is followed in full again:** the collectors send its comments of 30 days once more without the mark. One that was read isn't paid for again.
+  - **Rising words** ([the keyword list that grows](#the-keyword-list-that-grows-req-027)) count these comments too. On the day a platform's pages go light the counts fall a little without anybody talking less, so a platform goes in one step, on a day that is named before.
   - **Watch:** `sb_analysis_comments_light_total{platform,selection}` rises from the day the platform sends the mark.
 - **Erasure (D-098):** an erased account's held comments stay, with their counts, under its replacement ID (the account is replaced in the held copy too). See [Erasure](#erasure).
 - **To read it:** `sb-analysis stats` prints per platform and Iraq day the new comments read by reason and those held. Only the sample scales to all comments (×1/share); brand, hot and top reads are chosen, not random.
@@ -446,6 +445,26 @@ Steps:
 - **Turning it on:** first `check` alone, until a line with `ended=true`. Then `set_aside`, only after the platform's daily copy of ClickHouse has been read back and after `pieces.drop` has run well.
 - **How far it is:** `analysis.old_comment_passes` has a row for each pass.
 
+## Posts that wait for a second reading
+
+Nothing is judged twice (the owner's D-234). Old posts that were read and whose text changed then, such as YouTube videos whose description came after their title, wait for a second reading behind everything new: 194,895 on 2 January 2027, about $17.
+
+```bash
+sb-analysis second-readings
+```
+
+It prints per platform how many posts wait, how many of them were read already, and how many of those are old and wait only because their text changed. It changes nothing.
+
+```bash
+sb-analysis second-readings --platform yt --apply
+```
+
+This takes that platform's last column off the list, 1,000 at a time. **Only the entries on the list go: the posts and their readings stay as they are.** What stays on the list too: a post that isn't old, one that the AI has at that moment, one that waits for another reason (`reanalyze`), and one that was never read.
+
+- **What is lost:** the changed text isn't judged. Of a YouTube video that often means its description, where the title alone was read.
+- **The way back:** `sb-analysis reanalyze --platform youtube --since ... --until ...` with `--dry-run` first. It costs what was saved.
+- **New ones** still come: a description that arrives after `batch.title_wait`, and edits.
+
 ## A shorter ranking
 
 `analysis.comments.ranks.keep` (0, off by default; since 27 Dec; [design](../design/comments-kept.md)): `analysis.comment_ranks` keeps the counts of each post's best comments only, planned are 100. It must be at least `always_top`. It needs no ClickHouse login and none of the switches above. **The owner said yes to it on 1 January 2027**, for each post's best 100, once the copies are made and checked. Nothing is looked up in ClickHouse before a row goes.
@@ -592,6 +611,38 @@ Steps:
 - **Cost:** no more requests; about 340 characters more of instructions and a word for each logo, under $0.01 more per 1,000 images (an estimate).
 - **A logo's mention** is then stored with its type. Today every logo counts as a brand, so a ministry that isn't in our registry yet is stored twice when the AI also reads its name: as an organisation and as a brand.
 - **Published** once the contract has the field (`Logo.type`). Until then it is stored in `media_analyses.logos` only. Files read before have no type.
+
+### A file is only perceived
+
+`analysis.media.perceive_only` (off by default; the owner's D-234 of 2 Jan 2027: nothing is judged twice, and a post is judged once everything that belongs to it is there). The paid request for a picture or video then asks what is **in** it and not what it means. Its post's own reading judges, with what was perceived in all its files.
+
+| Asked | No longer asked |
+|---|---|
+| the writing in it, up to 1,500 letters (500 before) | the file's mood, score and certainty |
+| what it shows, in up to three sentences, with what carries a mood (mockery, mourning, celebration); for a video also the main points of what is said | its topics, and the list of all topics in the request |
+| logos, labels, people, and names shown, written or spoken | advertising |
+| `sexual_content`, `graphic_violence`, `weapons`, `child_safety`: what only whoever sees it can find | the other legal signs |
+
+- **New in the request:** the name of the page (also for its own profile picture and banner; on a file in a comment, with the note that it isn't from the page), and the platform's own description of the picture (`alt_text`). Of that only what describes the picture goes along, without who published it, who is tagged, and handles; the AI is told that it is a machine's guess.
+- **`analysis.media.name_moods`** (on by default): each name found keeps the mood toward it, since the portal's "Brands found" reads it. Off only once the posts' reading gives the names that only their pictures show, and the portal reads those.
+- **In the store and on `analysis.media.v1`** (contracts v1.23.0) the file's `sentiment`, `topics` and `ad_type` are empty, and so is the version of the topic list. A name without a mood has none in the event and `none` in `entity_mentions`: nobody was asked, which isn't the same as neutral. A logo that is only seen is such a name.
+- **Who reads a file's mood or topics here:** whether a file that came late has a post read again ([below](#posts-wait-for-their-pictures-and-videos)) goes by the names in it alone, [topics that rest](#topics-that-rest) doesn't count such a file as read, and the daily totals count a mention without a mood as a mention only.
+- **Between this step and the posts' new reading,** a mood, a topic or an advertisement that only a picture shows is noted nowhere. So the two go out days apart, not weeks.
+- **Each result keeps how it was asked** (`prompt_version` with `+see`, and `+moods` with the names' mood), and a batch's answer is read as it was asked for. So both settings can be switched with batches under way, and back.
+- **Cost:** the topic list was most of the request. The platform expects $0.00015 in place of $0.00029 for a picture and $0.0002 in place of $0.00037 for a video, about $7 a day less (an estimate; `sb-analysis stats` shows what 1,000 files cost).
+
+**Before it goes on: is anything seen less well?** Today's AI reads the same pictures twice as today and once in the new way:
+
+```yaml
+archiveReport.run: "see-1"
+archiveReport.report: models
+archiveReport.activeDeadlineSeconds: 7200
+archiveReport.args: ["--run", "see-1", "--pictures", "300", "--models", "today+see"]
+```
+
+- **The last table decides.** The writing, logos and names that the first reading found should be found again in the new way at most 3 of 100 less often than when today's request is asked again.
+- **"not asked"** stands where the new way has no answer: mood, topics, advertising and the legal signs that need no eyes.
+- **It holds the pictures in memory,** so their files may go meanwhile. The run says what it will cost at most before it asks.
 
 ### Customer screenshots and news cards (D-109)
 
@@ -1000,7 +1051,7 @@ ssh root@SERVER "k3s kubectl -n analysis exec deploy/<release>-analysis -- sb-an
 ```
 
 - **What is on it:** 500 comments of the last 3 days that the AI has read, 125 from each platform, each under its post and what a program found in the post's pictures and videos, at most 3 of one post. 50 of them come twice, to see how often the person agrees with themself.
-- **Half are drawn by chance** from the 1-in-10 sample, so they stand for all comments. (Comments of [pages followed lightly](#reading-the-loud-comments) that are read as top ones can be among them, as their mark isn't kept once they are read. Before the next run, such pages have to be left out.) The other half are picked by their wording as ones that models may read differently: laughing (often sarcasm), "but" (often two moods), a question or a prayer for the dead (often neutral), at most three words. No model's answer plays a part, or that model would be measured on its own mistakes. The report keeps the halves apart.
+- **Half are drawn by chance** from the 1-in-10 sample, so they stand for all comments. (Since pages are [followed lightly](#reading-the-loud-comments), some of them stand only for what was fetched of their post. Before the next run, such pages have to be left out.) The other half are picked by their wording as ones that models may read differently: laughing (often sarcasm), "but" (often two moods), a question or a prayer for the dead (often neutral), at most three words. No model's answer plays a part, or that model would be measured on its own mistakes. The report keeps the halves apart.
 - **Nothing on the page says what any model answered,** nowhere in its source either.
 - **The same command makes the same page again.** `--run measure-2` draws new comments. The set and what the service had read in them stay in the database; an erased comment leaves the page, and the other cards keep their numbers.
 - **The page holds what people wrote.** Keep it on that computer, out of git and chats, never make it in a Job, and delete it once every line is sent.
@@ -2909,7 +2960,7 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 | `sb_analysis_items_ingested_total{outcome}` | new, edited, unchanged, new_files (the same text with other pictures or videos in its record: not read again), skipped, deleted, redacted, suppressed; refiled (a post that took its real ID) and moved (a comment that changed post) |
 | `sb_analysis_comment_reads_total{platform,reason}` | new comments queued to be read, by reason: brand, hot, top, sample ([Reading the loud comments](#reading-the-loud-comments)) |
 | `sb_analysis_named_entities_total{platform,type}` | names found without the AI in the texts of published results ([How a match was found](#how-a-match-was-found)) |
-| `sb_analysis_comments_light_total{platform,selection}` | new comments of pages that are followed lightly, by what was taken (top, newest); never drawn for the sample ([Reading the loud comments](#reading-the-loud-comments)) |
+| `sb_analysis_comments_light_total{platform,selection}` | new comments of pages that are followed lightly, by what was taken (top, newest) ([Reading the loud comments](#reading-the-loud-comments)) |
 | `sb_analysis_comments_left_out_total{platform}`, `sb_analysis_comments_holding` | comments of the sample held unread because the queue was full, and 1 while that happens ([Queue backlog](#queue-backlog)) |
 | `sb_analysis_ingest_delay_seconds{part}`, `sb_analysis_ingest_store_seconds_total{part}`, `sb_analysis_ingest_records_total{part}`, `sb_analysis_ingest_retries_total{part}` | each reader of the input topics: the age of its oldest record, its time spent storing, its records, the shares it had to store again ([Comments that arrive faster than they are stored](#comments-that-arrive-faster-than-they-are-stored)) |
 | `sb_analysis_posts_waiting`, `sb_analysis_comment_tops_waiting_total{platform}` | posts waiting for analysis (with `max_waiting_posts`); old comments among their post's top ones that stay held for want of room, each time the post is ranked (with `hold_old_top`; [Queue backlog](#queue-backlog)) |
