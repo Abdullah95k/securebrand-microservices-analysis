@@ -169,7 +169,7 @@ func WriteReadingMarks(w io.Writer, second string, pairs []TextPair, last int, m
 		return err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%-24s %8s %8s %8s %8s %8s  %s\n", "", "marked", "new", "today's", "alike", "wrong", "decided")
+	fmt.Fprintf(&b, "%-30s %8s %8s %8s %8s %8s  %s\n", "", "marked", "new", "today's", "alike", "wrong", "decided")
 	for _, g := range slices.Sorted(maps.Keys(groups)) {
 		x := *groups[g]
 		decided := "no"
@@ -178,7 +178,7 @@ func WriteReadingMarks(w io.Writer, second string, pairs []TextPair, last int, m
 				decided = "today's"
 			}
 		}
-		fmt.Fprintf(&b, "%-24s %8d %8d %8d %8d %8d  %s\n", g, x.total(), x.second, x.first, x.same, x.bad, decided)
+		fmt.Fprintf(&b, "%-30s %8d %8d %8d %8d %8d  %s\n", g, x.total(), x.second, x.first, x.same, x.bad, decided)
 	}
 	b.WriteString("(new, today's: whose reading is the better one; decided: so many would go one way by luck less than once in 20 such tests)\n\n")
 	_, err = io.WriteString(w, b.String())
