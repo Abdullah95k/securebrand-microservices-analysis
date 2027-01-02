@@ -35,7 +35,7 @@ func TestDropPiece(t *testing.T) {
 	}
 	hold("fb:comment:1", at)
 	hold("fb:comment:2", at)
-	if _, _, err := s.DropPiece(ctx, at); err == nil {
+	if _, _, err := s.DropPiece(ctx, at, at); err == nil {
 		t.Fatal("a piece never looked up was dropped")
 	}
 	held(2)
@@ -54,7 +54,7 @@ func TestDropPiece(t *testing.T) {
 	if _, err := tx.Exec(ctx, `SELECT count(*) FROM analysis.comment_holds`); err != nil {
 		t.Fatal(err)
 	}
-	if n, busy, err := s.DropPiece(ctx, at); err != nil || !busy || n != 0 {
+	if n, busy, err := s.DropPiece(ctx, at, at); err != nil || !busy || n != 0 {
 		t.Fatalf("in use: %d dropped, busy %v, %v", n, busy, err)
 	}
 	if err := tx.Rollback(ctx); err != nil {
@@ -63,7 +63,7 @@ func TestDropPiece(t *testing.T) {
 	held(2)
 
 	// One more than was looked up: it goes back.
-	if _, _, err := s.DropPiece(ctx, at); !errors.Is(err, ErrPieceChanged) {
+	if _, _, err := s.DropPiece(ctx, at, at); !errors.Is(err, ErrPieceChanged) {
 		t.Fatalf("more than looked up: %v", err)
 	}
 	held(2)
@@ -118,7 +118,7 @@ func TestDropFirstPiece(t *testing.T) {
 	if err := s.PieceChecked(ctx, HoldsFirst, PieceCheck{Comments: 1, Same: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.DropPiece(ctx, HoldsFirst); !errors.Is(err, ErrPieceChanged) {
+	if _, _, err := s.DropPiece(ctx, HoldsFirst, time.Now()); !errors.Is(err, ErrPieceChanged) {
 		t.Fatalf("more than looked up: %v", err)
 	}
 	if n := count(t, s, `SELECT count(*) FROM analysis.comment_holds`); n != 2 {

@@ -119,8 +119,9 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	}
 	st.RankKeep, st.RankMin = cfg.Analysis.Comments.Ranks.Keep, cfg.Analysis.Comments.RankMin()
 	st.ReadGoes = cfg.Analysis.Comments.ReadLeaves.Check
+	st.NamesHeldDays = cfg.Analysis.Names.HeldDays
 	if n := cfg.Analysis.Names; n.Apply {
-		st.NamesLimit, st.NamesHeldDays = n.DailyLimit, n.HeldDays
+		st.NamesLimit = n.DailyLimit
 	}
 	st.EmbedEnabled = cfg.Analysis.Embed.Enabled
 	st.HistoryAfter = cfg.Analysis.History.After
@@ -531,7 +532,7 @@ func (a *App) Components(ctx context.Context, roles []string) ([]func(context.Co
 				fns = append(fns, a.trackedNames, a.lookForNames, a.trackedNamesTotals)
 			}
 			if cfg.Names.Apply {
-				if cfg.Comments.Pieces.Drop {
+				if cfg.Comments.Pieces.Drop && cfg.Names.HeldDays > 0 {
 					slog.Warn("analysis: tracked names are looked for only among the held comments still here (comments.pieces.drop is on)")
 				}
 				fns = append(fns, a.readHeldNames)

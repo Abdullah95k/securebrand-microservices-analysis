@@ -8,7 +8,10 @@ import (
 	"testing"
 	"time"
 
+	analysisv1 "github.com/abdullah95k/securebrand-contracts/gen/go/securebrand/analysis/v1"
+
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/topics"
 )
 
 // TestSetFull: runs add to the set and never double; with replace the list is
@@ -215,7 +218,7 @@ func testFullRead(t *testing.T, s *Store) {
 
 	read := func(most, want int, more bool) {
 		t.Helper()
-		if n, m, err := s.ReadFull(ctx, since, most, plan); err != nil || n != want || m != more {
+		if n, m, err := s.ReadFull(ctx, most, plan); err != nil || n != want || m != more {
 			t.Fatalf("read %d, more %v (%v); want %d, %v", n, m, err, want, more)
 		}
 	}
@@ -309,7 +312,7 @@ func TestFullAsItComes(t *testing.T) {
 	if _, err := s.DB.Exec(ctx, `UPDATE analysis.comment_holds SET status = 'deleted'`); err != nil {
 		t.Fatal(err)
 	}
-	if n, _, err := s.ReadFull(ctx, now.AddDate(0, 0, -30), 10, plan); err != nil || n != 0 || count(t, s, `SELECT count(*) FROM analysis.full_read_waiting`) != 0 {
+	if n, _, err := s.ReadFull(ctx, 10, plan); err != nil || n != 0 || count(t, s, `SELECT count(*) FROM analysis.full_read_waiting`) != 0 {
 		t.Errorf("%d read (%v) of a deleted comment, or it stays on the list", n, err)
 	}
 }
@@ -320,5 +323,200 @@ func TestFullNamesNobody(t *testing.T) {
 	_, err := s.SetFull(context.Background(), []FullKey{{"nobody", "fb:account:secret"}}, false)
 	if err == nil || strings.Contains(err.Error()+fmt.Sprintf("%+v", err), "secret") {
 		t.Fatalf("%v", err)
+	}
+}
+
+// drawnTest is a page of the set with comments that were drawn for the sample
+// before it was added, and others that weren't.
+type drawnTest struct {
+	*testing.T
+	s     *Store
+	ctx   context.Context
+	now   time.Time
+	items map[string]*core.Item
+}
+
+func (x *drawnTest) plan(it *core.Item) Plan {
+	pl := Plan{Route: core.RouteComment, Lane: core.LaneBatch, Priority: core.PriorityHistory}
+	if x.now.Sub(it.CreatedAt) < 72*time.Hour {
+		pl.Priority = core.PriorityNormal
+	}
+	return pl
+}
+
+// came takes in a comment of the page published days ago.
+func (x *drawnTest) came(id, post string, days int) {
+	x.Helper()
+	it := &core.Item{ContentID: id, Platform: "facebook", Kind: core.KindComment, SourceID: "fb:account:1", ThreadID: post, ParentID: post,
+		AuthorKey: []byte(id), CreatedAt: x.now.AddDate(0, 0, -days), ObservedAt: x.now, Text: "نص " + id, Status: core.StatusVisible, Version: 1}
+	x.items[id] = it
+	if _, err := x.s.Ingest(x.ctx, []*core.Item{it}, x.plan); err != nil {
+		x.Fatal(err)
+	}
+}
+
+func (x *drawnTest) analysed(ids ...string) {
+	x.Helper()
+	for _, id := range ids {
+		it := *x.items[id]
+		if err := x.s.DB.QueryRow(x.ctx, `SELECT read_reason FROM analysis.content_items WHERE content_id = $1`, id).Scan(&it.ReadReason); err != nil {
+			x.Fatal(err)
+		}
+		if st, err := x.s.WriteResults(x.ctx, []ItemResult{{Item: it, Route: core.RouteComment, InputHash: it.InputHash(),
+			Result: core.Result{Lang: "ar", Sentiment: "negative"}, Prov: core.Provenance{Model: "m", AnalyzedAt: x.now}}}, RequestOutcome{}); err != nil || st.Written != 1 {
+			x.Fatalf("write %+v %v", st, err)
+		}
+	}
+}
+
+// look is the job's look through the page.
+func (x *drawnTest) look() FullSource {
+	x.Helper()
+	sources, _, err := x.s.FullSources(x.ctx)
+	if err != nil || len(sources) != 1 {
+		x.Fatalf("%+v %v", sources, err)
+	}
+	if _, err := x.s.SearchFull(x.ctx, sources[0], x.now.AddDate(0, 0, -30), true); err != nil {
+		x.Fatal(err)
+	}
+	return sources[0]
+}
+
+// want: so many drawn ones, and so many of them stand alone.
+func (x *drawnTest) want(what string, all, alone int) {
+	x.Helper()
+	if n, m, err := x.s.CountDrawn(x.ctx, x.look()); err != nil || n != all || m != alone {
+		x.Fatalf("%s: %d drawn, %d of them alone (%v); want %d and %d", what, n, m, err, all, alone)
+	}
+}
+
+func (x *drawnTest) reasons(ids ...string) string {
+	x.Helper()
+	var out string
+	if err := x.s.DB.QueryRow(x.ctx, `SELECT string_agg(c.read_reason, ' ' ORDER BY v.n) FROM unnest($1::text[]) WITH ORDINALITY v(id, n)
+		JOIN analysis.content_items c ON c.content_id = v.id`, ids).Scan(&out); err != nil {
+		x.Fatal(err)
+	}
+	return out
+}
+
+func newDrawn(t *testing.T) *drawnTest {
+	x := &drawnTest{T: t, s: testStore(t), ctx: context.Background(), now: time.Now().UTC().Truncate(time.Second), items: map[string]*core.Item{}}
+	x.s.CommentShare, x.s.CommentTop, x.s.ShortHolds = 0.10, 3, true
+	return x
+}
+
+func (x *drawnTest) add() {
+	x.Helper()
+	if _, err := x.s.SetFull(x.ctx, []FullKey{{FullAccount, "fb:account:1"}}, false); err != nil {
+		x.Fatal(err)
+	}
+}
+
+// TestResendDrawn: a drawn comment of the set goes out once more as hot when no
+// other comment of its post waits any more, and not before; one from before the
+// set's days stays with the sample, as the others of its time aren't read.
+func TestResendDrawn(t *testing.T) {
+	x := newDrawn(t)
+	in, out := sampleIDs("fb", true, 5), sampleIDs("fb", false, 5)
+	x.came(in[0], "fb:post:1", 9)
+	x.came(out[0], "fb:post:1", 8)
+	x.came(in[1], "fb:post:2", 9) // alone under its post
+	x.came(in[2], "fb:post:1", 40)
+	x.came(in[3], "fb:post:3", 9)
+	x.came(in[4], "fb:post:3", 9)
+	x.analysed(in[:4]...) // the last one still waits far back in the queue
+	x.add()
+	x.want("one set aside, one far back", 4-1, 1)
+	sent, err := x.s.ResendDrawn(x.ctx, x.look())
+	if got := x.reasons(in[0], in[1], in[2], in[3]); err != nil || sent != 1 || got != "sample hot sample sample" {
+		t.Fatalf("%d sent (%v): %s", sent, err, got)
+	}
+
+	if n, _, err := x.s.ReadFull(x.ctx, 10, x.plan); err != nil || n != 1 {
+		t.Fatalf("%d read (%v)", n, err)
+	}
+	x.want("queued, not read", 2, 0)
+	x.analysed(out[0], in[4])
+	x.want("all read", 3, 3)
+	if _, err := x.s.DB.Exec(x.ctx, `DELETE FROM analysis.outbox`); err != nil {
+		t.Fatal(err)
+	}
+	if sent, err = x.s.ResendDrawn(x.ctx, x.look()); err != nil || sent != 3 {
+		t.Fatalf("%d sent (%v)", sent, err)
+	}
+	if got := x.reasons(append(in, out[0])...); got != "hot hot sample hot hot hot" {
+		t.Fatal(got)
+	}
+	msgs := outboxOf(t, x.s, topics.AnalysisResult, func() *analysisv1.ItemAnalysis { return &analysisv1.ItemAnalysis{} })
+	for _, m := range msgs {
+		if m.GetReadReason() != "hot" || m.GetSentiment() == nil {
+			t.Errorf("sent again: %v", m)
+		}
+	}
+	if len(msgs) != 3 || count(t, x.s, `SELECT count(*) FROM analysis.analysis_queue`) != 0 ||
+		count(t, x.s, `SELECT count(*) FROM analysis.content_index i JOIN analysis.analyses a ON a.content_id = i.content_id AND a.is_current AND a.version = i.analysis_version`) != 6 {
+		t.Fatalf("%d records, or something is read again", len(msgs))
+	}
+	x.want("once", 0, 0)
+	// It left the set and came back: looked through anew.
+	if _, err := x.s.SetFull(x.ctx, nil, true); err != nil || count(t, x.s, `SELECT count(*) FROM analysis.full_read_from`) != 0 {
+		t.Fatalf("what left is still noted (%v)", err)
+	}
+}
+
+// TestDrawnGap: comments that got too old before the set's money reached them
+// stay unread, so the drawn ones of their time still stand for them; a later one
+// of the same post doesn't.
+func TestDrawnGap(t *testing.T) {
+	x := newDrawn(t)
+	in, out := sampleIDs("fb", true, 4), sampleIDs("fb", false, 3)
+	x.came(in[0], "fb:post:1", 25)
+	x.came(out[0], "fb:post:1", 20)
+	x.came(in[1], "fb:post:1", 9)
+	x.came(in[2], "fb:post:2", 33) // older than the set's days go back now, not when it was added
+	x.came(out[1], "fb:post:2", 34)
+	x.came(in[3], "fb:post:3", 33)
+	x.came(out[2], "fb:post:3", 32)
+	x.analysed(in...)
+	x.add()
+	if _, err := x.s.DB.Exec(x.ctx, `UPDATE analysis.full_read_set SET added_at = $1`, x.now.AddDate(0, 0, -5)); err != nil {
+		t.Fatal(err)
+	}
+	// Under post 1 one waits. Of those never read, post 2's is older than its
+	// drawn one, post 3's newer.
+	x.want("before", 4, 1)
+	if n, err := x.s.AgeFull(x.ctx, x.now.AddDate(0, 0, -15)); err != nil || n != 1 {
+		t.Fatalf("%d too old (%v)", n, err)
+	}
+	// Looked through again later, from a later day on: nothing of it is held
+	// any more.
+	if _, err := x.s.DB.Exec(x.ctx, `DELETE FROM analysis.comment_holds`); err != nil {
+		t.Fatal(err)
+	}
+	x.want("too old", 4, 2)
+	if sent, err := x.s.ResendDrawn(x.ctx, x.look()); err != nil || sent != 2 || x.reasons(in...) != "sample hot hot sample" {
+		t.Fatalf("%d sent (%v): %s", sent, err, x.reasons(in...))
+	}
+}
+
+// TestFullFromAfterDrop: of a page added after set-aside comments have left for
+// ClickHouse, all are known only since then.
+func TestFullFromAfterDrop(t *testing.T) {
+	x := newDrawn(t)
+	in := sampleIDs("fb", true, 2)
+	x.came(in[0], "fb:post:1", 2)
+	x.came(in[1], "fb:post:2", 0)
+	x.analysed(in...)
+	piece := x.now.Add(-24 * time.Hour).Truncate(holdPiece)
+	if _, err := x.s.DB.Exec(x.ctx, `INSERT INTO analysis.comment_hold_pieces (piece, checked_at, dropped_at, comments, same, newer, other, missing, moved)
+		VALUES ('0001-01-01 00:00:00+00', now(), now(), 0, 0, 0, 0, 0, 0), ($1, now(), now(), 0, 0, 0, 0, 0, 0), ($2, now(), NULL, 0, 0, 0, 0, 0, 0)`,
+		piece, piece.Add(holdPiece)); err != nil {
+		t.Fatal(err)
+	}
+	x.add()
+	x.want("after a drop", 1, 1)
+	if n := count(t, x.s, `SELECT count(*) FROM analysis.full_read_from WHERE since = $1`, piece.Add(holdPiece)); n != 1 {
+		t.Fatal("not known since the last dropped piece's end")
 	}
 }

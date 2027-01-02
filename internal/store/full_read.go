@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -26,6 +27,11 @@ import (
 //     queue get that place too.
 //   - Once that money is spent or off, those still in the queue go back to
 //     where an old one waits (LeaveFull).
+//   - Those on the list stay here until they are read or too old (AgeFull),
+//     also when what was set aside leaves for ClickHouse (keepWaiting).
+//   - Once nothing of a post waits any more, its comments that were drawn for
+//     the sample stand for no others: with analysis.comments.full.resend they go
+//     out once more as hot (ResendDrawn).
 //   - The set's own posts are read anyway; its old ones that still wait far back
 //     in the queue are taken along.
 //
@@ -99,9 +105,13 @@ func (s *Store) SetFull(ctx context.Context, keys []FullKey, replace bool) (Full
 }
 
 // leaveWaiting takes the comments off the list that no key of the set is for.
+// A key that left and comes back is looked through anew.
 func (s *Store) leaveWaiting(ctx context.Context, db interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
 }) (int, error) {
+	if _, err := db.Exec(ctx, `DELETE FROM analysis.full_read_from WHERE key NOT IN (SELECT key FROM `+s.fullKeys()+` f)`); err != nil {
+		return 0, err
+	}
 	tag, err := db.Exec(ctx, `WITH k AS MATERIALIZED (SELECT DISTINCT key FROM `+s.fullKeys()+` f)
 		DELETE FROM analysis.full_read_waiting w WHERE w.source_id NOT IN (SELECT key FROM k) AND w.post_id NOT IN (SELECT key FROM k)`)
 	return int(tag.RowsAffected()), err
@@ -142,6 +152,14 @@ type FullSource struct {
 	Posts []string
 	// At is when the last of its keys was added.
 	At time.Time
+}
+
+// keys are its keys in the set.
+func (f FullSource) keys() []string {
+	if f.Whole {
+		return append([]string{f.ID}, f.Posts...)
+	}
+	return f.Posts
 }
 
 // FullSources gives the accounts to look for the set's comments under. A post
@@ -204,6 +222,9 @@ func (s *Store) SearchFull(ctx context.Context, f FullSource, since time.Time, p
 			return err
 		}
 		r.Aside = int(tag.RowsAffected())
+		if err := s.fullFrom(ctx, tx, f, since); err != nil {
+			return err
+		}
 		return tx.QueryRow(ctx, `WITH c AS MATERIALIZED (
 				SELECT c.content_id FROM analysis.content_items c
 				JOIN analysis.content_index i ON i.content_id = c.content_id AND i.state = 'queued'
@@ -226,6 +247,112 @@ func (s *Store) SearchFull(ctx context.Context, f FullSource, since time.Time, p
 	return r, fullErr("look for comments", err)
 }
 
+// fullFrom notes at the first look for a source's comments since when all of them
+// are here or were read: from as far back as the set is read when its key was
+// added, but none that were set aside in a piece that has gone to ClickHouse
+// since. Those held that are older than since are never read: their posts have a
+// gap until then.
+func (s *Store) fullFrom(ctx context.Context, tx pgx.Tx, f FullSource, since time.Time) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO analysis.full_read_from (key, since)
+		SELECT key, greatest(min(added_at) - (now() - $2::timestamptz),
+			(SELECT max(piece) + make_interval(secs => $3) FROM analysis.comment_hold_pieces WHERE detached_at IS NOT NULL OR dropped_at IS NOT NULL))
+		FROM `+s.fullKeys()+` k WHERE key = ANY($1) GROUP BY key ON CONFLICT (key) DO NOTHING`, f.keys(), since, holdPiece.Seconds()); err != nil {
+		return err
+	}
+	var from *time.Time
+	if err := tx.QueryRow(ctx, `SELECT min(since) FROM analysis.full_read_from WHERE key = ANY($1)`, f.keys()).Scan(&from); err != nil || from == nil || !from.Before(since) {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO analysis.full_read_gaps AS g (post_id, until)
+		SELECT h.post_id, max(h.created_at) FROM `+fullHeld+` AND h.created_at < $5 AND h.post_id IS NOT NULL GROUP BY 1
+		ON CONFLICT (post_id) DO UPDATE SET until = greatest(g.until, EXCLUDED.until)`, f.ID, *from, f.Whole, f.Posts, since)
+	return err
+}
+
+// AgeFull takes the comments published before since off the list, unread, and
+// says how many. Their posts have a gap until then.
+func (s *Store) AgeFull(ctx context.Context, since time.Time) (int, error) {
+	var n int
+	err := s.DB.QueryRow(ctx, `WITH d AS (DELETE FROM analysis.full_read_waiting WHERE created_at < $1 RETURNING post_id, created_at),
+		i AS (INSERT INTO analysis.full_read_gaps AS g (post_id, until) SELECT post_id, max(created_at) FROM d GROUP BY 1
+			ON CONFLICT (post_id) DO UPDATE SET until = greatest(g.until, EXCLUDED.until))
+		SELECT count(*) FROM d`, since).Scan(&n)
+	return n, fullErr("take the too old ones off the list", err)
+}
+
+// fullDrawn are the comments of a source ($1 its ID, $2 its keys) that were read
+// as part of the sample while all of their post's were known here, and whether
+// they stand for no others any more (alone): nothing of the post waits, neither
+// set aside nor far back in the queue, and none as old stayed unread.
+const fullDrawn = `WITH w AS MATERIALIZED (SELECT key, since FROM analysis.full_read_from WHERE key = ANY($2)),
+	d AS MATERIALIZED (
+		SELECT c.created_at, c.content_id, c.thread_id, s.since FROM analysis.content_items c
+		CROSS JOIN LATERAL (SELECT min(w.since) AS since FROM w WHERE w.key IN (c.source_id, c.thread_id)) s
+		WHERE c.source_id = $1 AND c.created_at >= (SELECT min(since) FROM w) AND c.created_at >= s.since
+		  AND c.kind <> 'post' AND c.thread_id IS NOT NULL AND c.read_reason = 'sample'
+		  AND (SELECT i.state FROM analysis.content_index i WHERE i.content_id = c.content_id) = 'analyzed'),
+	p AS MATERIALIZED (
+		SELECT p.ids, p.ats, coalesce((SELECT g.until FROM analysis.full_read_gaps g WHERE g.post_id = p.thread_id), '-infinity') AS gap,
+			coalesce((SELECT true FROM analysis.full_read_waiting a WHERE a.post_id = p.thread_id AND a.created_at >= p.since LIMIT 1),
+				(SELECT true FROM analysis.analysis_queue q WHERE q.thread_id = p.thread_id AND q.priority = 3 AND q.content_id <> q.thread_id
+					AND q.created_at >= p.since LIMIT 1), false) AS waits
+		FROM (SELECT thread_id, since, array_agg(content_id) AS ids, array_agg(created_at) AS ats FROM d GROUP BY 1, 2) p)
+	SELECT u.id, NOT p.waits AND u.at > p.gap AS alone FROM p CROSS JOIN LATERAL unnest(p.ids, p.ats) u(id, at)`
+
+// drawnAlone gives the comments of fullDrawn that stand for no others, and how
+// many there are in all.
+func (s *Store) drawnAlone(ctx context.Context, f FullSource) (ids []string, all int, err error) {
+	rows, err := s.DB.Query(ctx, fullDrawn, f.ID, f.keys())
+	if err != nil {
+		return nil, 0, err
+	}
+	var id string
+	var alone bool
+	_, err = pgx.ForEachRow(rows, []any{&id, &alone}, func() error {
+		if all++; alone {
+			ids = append(ids, id)
+		}
+		return nil
+	})
+	return ids, all, err
+}
+
+// CountDrawn counts a source's comments that were read as part of the sample,
+// and those of them that ResendDrawn would send again. Read-only.
+func (s *Store) CountDrawn(ctx context.Context, f FullSource) (all, alone int, err error) {
+	ids, all, err := s.drawnAlone(ctx, f)
+	return all, len(ids), fullErr("count the drawn ones", err)
+}
+
+// ResendDrawn gives the comments of a source that were drawn for the sample, and
+// whose post has been read in full since, the reason hot and publishes their
+// results once more with it, under a higher version and without an AI call: who
+// scales the sample to all comments would count each of them for ten, beside the
+// others that were read.
+func (s *Store) ResendDrawn(ctx context.Context, f FullSource) (sent int, err error) {
+	ids, _, err := s.drawnAlone(ctx, f)
+	if err != nil {
+		return 0, fullErr("the drawn ones", err)
+	}
+	for some := range slices.Chunk(ids, resendAtOnce) {
+		start := time.Now()
+		var n int
+		if err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+			n, err = resendAs(ctx, tx, some, core.ReadHot)
+			return err
+		}); err != nil {
+			return sent, fullErr("send the drawn ones again", err)
+		}
+		sent += n
+		select {
+		case <-ctx.Done():
+			return sent, nil
+		case <-time.After(time.Since(start)): // half of the time belongs to the others
+		}
+	}
+	return sent, nil
+}
+
 // fullQueueMost is how many of the set's old comments wait in the queue at
 // once: more than a round sends, and few enough to change one's mind about.
 const fullQueueMost = 10000
@@ -236,10 +363,9 @@ const fullPosts = 200
 
 // ReadFull puts up to most comments of the list in the queue (through Ingest,
 // with plan), while fewer than fullQueueMost wait there: the posts with the
-// newest comment first, each with all of its comments. Those published before
-// since leave the list unread. more is false when there is nothing more to do
-// now.
-func (s *Store) ReadFull(ctx context.Context, since time.Time, most int, plan Planner) (read int, more bool, err error) {
+// newest comment first, each with all of its comments. more is false when there
+// is nothing more to do now.
+func (s *Store) ReadFull(ctx context.Context, most int, plan Planner) (read int, more bool, err error) {
 	full := func(it *core.Item) Plan {
 		pl := plan(it)
 		if pl.Read == "" {
@@ -254,9 +380,6 @@ func (s *Store) ReadFull(ctx context.Context, since time.Time, most int, plan Pl
 			return err
 		}
 		if err := holdsByIndex(ctx, tx); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM analysis.full_read_waiting WHERE created_at < $1`, since); err != nil {
 			return err
 		}
 		var room int
@@ -334,11 +457,14 @@ func (s *Store) LeaveFull(ctx context.Context, limit int) (int, error) {
 	return len(ids), fullErr("give back their place", err)
 }
 
-// ForgetFull empties the list (not the set) and gives those in the queue their
-// place back: for a start with the reading off.
+// ForgetFull empties the list (not the set), with what was noted of the accounts
+// looked through, and gives those in the queue their place back: for a start with
+// the reading off.
 func (s *Store) ForgetFull(ctx context.Context) error {
-	if _, err := s.DB.Exec(ctx, `DELETE FROM analysis.full_read_waiting`); err != nil {
-		return fullErr("empty the list", err)
+	for _, table := range []string{"full_read_waiting", "full_read_from", "full_read_gaps"} {
+		if _, err := s.DB.Exec(ctx, `DELETE FROM analysis.`+table); err != nil {
+			return fullErr("empty the list", err)
+		}
 	}
 	for {
 		if n, err := s.LeaveFull(ctx, fullQueueMost); err != nil || n < fullQueueMost {

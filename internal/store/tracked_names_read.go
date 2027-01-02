@@ -22,7 +22,9 @@ import (
 //     person can release a name or hold it back (NameChoice).
 //   - At most NamesLimit comments a day are read only because of a name:
 //     those that arrive first, then those held unread (the last
-//     NamesHeldDays days), at background priority.
+//     NamesHeldDays days; 0: none of them), at background priority.
+//   - One that came when the day's limit was used up waits for a later day,
+//     up to nameWaitDays, and stays here for as long (keepWaiting).
 //   - Past half of the day's limit a name waits while others do.
 
 // Whether comments are read for a name, and why (analysis.tracked_names.state).
@@ -359,6 +361,21 @@ func queueNameWaiting(b *pgx.Batch, it *core.Item, ids []int64) {
 		ON CONFLICT DO NOTHING`, it.ContentID, ids, it.CreatedAt)
 }
 
+// nameWaitDays: a comment that holds a name waits no longer than this for its
+// turn, or NamesHeldDays if that is more.
+const nameWaitDays = 30
+
+// nameWaits reports whether a held comment that holds a name waits for its
+// turn. One that came before, maybe before its name was read, only does as far
+// back as held comments are read at all.
+func (s *Store) nameWaits(it *core.Item, first bool, now time.Time) bool {
+	days := s.NamesHeldDays
+	if first {
+		days = max(days, nameWaitDays)
+	}
+	return it.CreatedAt.After(now.AddDate(0, 0, -days))
+}
+
 // nameSettle: how long after a name's state changed the held comments are
 // searched for it. By then every ingest pod knows, and puts the ones that
 // arrive on the work list itself.
@@ -374,9 +391,12 @@ type NameSearch struct {
 // over the last NamesHeldDays days, newest first, for the names that are
 // read and weren't searched for yet: after the first switch all of them,
 // later each new one. Those found go on the work list (ReadHeldNames). One
-// pod at a time.
+// pod at a time. With NamesHeldDays 0 nothing is searched.
 func (s *Store) SearchHeldNames(ctx context.Context, now time.Time, f *NameFinder, slice int) (NameSearch, error) {
 	var r NameSearch
+	if s.NamesHeldDays <= 0 {
+		return r, nil
+	}
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		r = NameSearch{}
 		var ok bool
@@ -468,12 +488,14 @@ func (s *Store) SearchHeldNames(ctx context.Context, now time.Time, f *NameFinde
 }
 
 // ForgetNameSearch has the held comments searched again for every name,
-// once reading by the names is on: while it is off, arriving comments don't
-// go on the work list.
+// once reading by the names is on, and empties the work list: while it is
+// off, arriving comments don't go on it, and those on it would stay here
+// without end.
 func (s *Store) ForgetNameSearch(ctx context.Context) error {
 	for _, q := range []string{
 		`UPDATE analysis.tracked_names SET searched_at = NULL, searching = false WHERE searched_at IS NOT NULL OR searching`,
 		`UPDATE analysis.tracked_name_set SET search_at = NULL, search_id = '' WHERE search_at IS NOT NULL`,
+		`DELETE FROM analysis.tracked_name_waiting`,
 	} {
 		if _, err := s.DB.Exec(ctx, q); err != nil {
 			return fmt.Errorf("tracked names: %w", err)
@@ -481,11 +503,6 @@ func (s *Store) ForgetNameSearch(ctx context.Context) error {
 	}
 	return nil
 }
-
-// nameQueueMost: held comments wait on the work list while this many items
-// wait at background priority, so they can't fill the queue ahead of
-// arriving comments, nor pile up while the day's budget is spent.
-const nameQueueMost = 2000
 
 // HeldNames is what a pass over the work list did.
 type HeldNames struct {
@@ -498,7 +515,7 @@ type HeldNames struct {
 // leaves the day's room for the comments still to come: as many as came on
 // the busiest of the last 7 days, for the part of the day that is left. A
 // name past half of the day's limit goes last, once no other one waits.
-// One pod at a time.
+// Those that waited too long leave the list unread. One pod at a time.
 func (s *Store) ReadHeldNames(ctx context.Context, now time.Time, f *NameFinder, most int, plan Planner) (HeldNames, error) {
 	run := HeldNames{Read: map[string]map[string]int{}}
 	if s.NamesLimit <= 0 || s.CommentTop <= 0 {
@@ -509,12 +526,15 @@ func (s *Store) ReadHeldNames(ctx context.Context, now time.Time, f *NameFinder,
 		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtext('analysis.tracked_names.read'))`).Scan(&ok); err != nil || !ok {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `DELETE FROM analysis.tracked_name_waiting WHERE created_at < $1`,
+			now.AddDate(0, 0, -max(s.NamesHeldDays, nameWaitDays))); err != nil {
+			return err
+		}
 		// Only with the names as they are now: a comment is read by them
-		// or leaves the list.
+		// or leaves the list. How many wait in the queue doesn't count: the
+		// day's limit is what keeps these from filling it.
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.tracked_name_set WHERE event_id = $1 AND states_at = $2)
-			AND EXISTS (SELECT 1 FROM analysis.tracked_name_waiting)
-			AND (SELECT count(*) FROM (SELECT 1 FROM analysis.analysis_queue WHERE priority = $3 LIMIT $4) q) < $4`,
-			f.EventID, f.StatesAt, core.PriorityBackground, nameQueueMost).Scan(&ok); err != nil || !ok {
+			AND EXISTS (SELECT 1 FROM analysis.tracked_name_waiting)`, f.EventID, f.StatesAt).Scan(&ok); err != nil || !ok {
 			return err
 		}
 		start := s.DayStart(now)
@@ -631,7 +651,8 @@ type NameReading struct {
 	// day is); one holding two names counts twice.
 	Extra int64
 	// OneOff: about how many comments held unread over the last 30 days
-	// hold a name that isn't held back: what the first switch adds, once.
+	// hold a name that isn't held back: what the first switch adds, once. None
+	// when no held comments are read for a name (NamesHeldDays 0).
 	OneOff int64
 }
 
@@ -643,9 +664,9 @@ func (s *Store) nameReading(ctx context.Context, now time.Time, r NamesReport) (
 	if err := s.DB.QueryRow(ctx, `SELECT coalesce((SELECT read_new FROM analysis.tracked_name_totals WHERE day = $1::date), 0),
 			coalesce((SELECT read_held FROM analysis.tracked_name_totals WHERE day = $1::date), 0),
 			(SELECT count(DISTINCT content_id) FROM analysis.tracked_name_waiting),
-			coalesce((SELECT search_at IS NOT NULL FROM analysis.tracked_name_set), false)
-				OR EXISTS (SELECT 1 FROM analysis.tracked_names WHERE text IS NOT NULL AND searched_at IS NULL AND state IN `+nameReadableSQL+`)`,
-		s.DayStart(now).Format(time.DateOnly)).Scan(&n.New, &n.Held, &n.Waiting, &n.Searching); err != nil {
+			$2 > 0 AND (coalesce((SELECT search_at IS NOT NULL FROM analysis.tracked_name_set), false)
+				OR EXISTS (SELECT 1 FROM analysis.tracked_names WHERE text IS NOT NULL AND searched_at IS NULL AND state IN `+nameReadableSQL+`))`,
+		s.DayStart(now).Format(time.DateOnly), s.NamesHeldDays).Scan(&n.New, &n.Held, &n.Waiting, &n.Searching); err != nil {
 		return n, err
 	}
 	var checked int64
@@ -658,7 +679,7 @@ func (s *Store) nameReading(ctx context.Context, now time.Time, r NamesReport) (
 	if r.Days == 0 {
 		n.Extra = checked
 	}
-	if r.Set.CheckedHeld > 0 && checked > 0 {
+	if s.NamesHeldDays > 0 && r.Set.CheckedHeld > 0 && checked > 0 {
 		var held int64
 		if err := s.DB.QueryRow(ctx, `SELECT count(*) FROM analysis.comment_holds
 			WHERE created_at >= $1 AND read_at IS NULL AND status = 'visible'`, now.AddDate(0, 0, -nameOneOffDays)).Scan(&held); err != nil {

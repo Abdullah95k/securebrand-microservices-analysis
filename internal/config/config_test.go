@@ -915,6 +915,13 @@ func TestTrackedNamesDefaults(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Fatalf("on with the defaults: %v", err)
 	}
+	for days, ok := range map[int]bool{0: true, -1: false} { // 0: no look back
+		c.Analysis.Names.HeldDays = days
+		if err := c.Validate(); (err == nil) != ok {
+			t.Fatalf("held_days %d: %v", days, err)
+		}
+	}
+	c.Analysis.Names.HeldDays = 30
 	c.Analysis.Names.Release, c.Analysis.Names.HoldBack = []string{"01-ab/0"}, []string{"01-ab/12"}
 	if err := c.Validate(); err != nil {
 		t.Fatalf("a person's choices: %v", err)
@@ -1052,6 +1059,8 @@ func TestCommentsFull(t *testing.T) {
 		"no days":                 {CommentsFull{Enabled: true}, true, false},
 		"a negative amount":       {CommentsFull{Days: 30, Line: HistoryLine{TotalUSD: -1}}, true, false},
 		"own pages unheard of":    {own, true, false},
+		"drawn ones sent again":   {CommentsFull{Enabled: true, Resend: true, Days: 30}, false, true},
+		"sent again without it":   {CommentsFull{Resend: true, Days: 30}, false, false},
 	} {
 		c.Analysis.Comments.Full, c.Analysis.History.NewestFirst = x.full, x.newest
 		if err := c.Analysis.Validate(); (err == nil) != x.ok {

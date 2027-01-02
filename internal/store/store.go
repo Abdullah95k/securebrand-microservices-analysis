@@ -90,7 +90,8 @@ type Store struct {
 	// NamesLimit is analysis.tracked_names.daily_limit while its apply is
 	// on: how many comments a day may be read only because they hold a name
 	// the portal's organisations follow (D-112; 0: none). NamesHeldDays
-	// (held_days): how far back the comments held unread are read for one.
+	// (held_days): how far back the comments held unread are read for one; 0:
+	// only what comes in from now on.
 	NamesLimit    int64
 	NamesHeldDays int
 	// HistoryAfter is analysis.history.after: how old an item was when it

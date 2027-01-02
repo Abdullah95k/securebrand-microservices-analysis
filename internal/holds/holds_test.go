@@ -298,6 +298,48 @@ func TestDrop(t *testing.T) {
 	b.want("held at the end", b.ids(heldIDs), "[]")
 }
 
+// TestWaitingStay: what waits for its turn to be read stays when its piece, or
+// the old list, goes: a comment over the day's limit of the followed names, and
+// one that waits for the money of the set read in full. Once it was read or has
+// left its list it goes with the piece it is in by then.
+func TestWaitingStay(t *testing.T) {
+	b := newBench(t, oldHeld(3))
+	b.job.Drop, b.job.DropOld, b.s.HoldsGo = true, true, true
+	for i := 3; i < 7; i++ {
+		it := b.item(fmt.Sprintf("fb:comment:%d", i), "نص")
+		b.ingest(it)
+		b.ch.texts[it.ContentID] = archive.NewStoredTexts(it.Version, it.Text)
+	}
+	b.exec(`INSERT INTO analysis.tracked_names (id, text, place) OVERRIDING SYSTEM VALUE VALUES (1, 'x', 0), (2, 'y', 1)`)
+	b.exec(`INSERT INTO analysis.tracked_name_waiting (content_id, name_id, created_at)
+		SELECT 'fb:comment:' || c, n, now() FROM unnest('{0,3,6}'::int[]) c, generate_series(1, 2) n`)
+	b.exec(`INSERT INTO analysis.full_read_waiting (content_id, source_id, post_id, created_at)
+		SELECT 'fb:comment:' || c, 'fb:page:1', 'fb:post:1', now() FROM unnest('{1,3,4,99}'::int[]) c`)
+	b.exec(`UPDATE analysis.comment_holds SET read_at = now(), left_out = true WHERE content_id = 'fb:comment:6'`)
+	b.exec(`UPDATE analysis.comment_holds SET left_out = true WHERE content_id = 'fb:comment:4'`)
+
+	b.run(b.job.Check)
+	b.want("the piece", b.ids(checks), "[4/4/0/0/0/2/2]")
+	b.want("held", b.ids(heldIDs), "[fb:comment:0 fb:comment:1 fb:comment:2 fb:comment:3 fb:comment:4]")
+	b.run(b.job.Old)
+	b.want("the old list", b.ids(checks), "[3/3/0/0/0/2/1 4/4/0/0/0/2/2]")
+	b.want("its table", b.ids(oldList), "[0]")
+	b.want("held then", b.ids(heldIDs), "[fb:comment:0 fb:comment:1 fb:comment:3 fb:comment:4]")
+	if n, err := b.s.CommentsLeftOut(context.Background()); err != nil || n["facebook"] != 1 {
+		t.Fatalf("left out: %v, %v", n, err) // the one still held, once
+	}
+
+	b.exec(`DELETE FROM analysis.tracked_name_waiting`)
+	b.exec(`DELETE FROM analysis.full_read_waiting WHERE content_id <> 'fb:comment:4'`)
+	b.now = b.now.Add(12 * time.Hour)
+	b.run(b.job.Check)
+	b.want("later", b.ids(heldIDs), "[fb:comment:4]")
+	b.exec(`DELETE FROM analysis.full_read_waiting`)
+	b.now = b.now.Add(12 * time.Hour)
+	b.run(b.job.Check)
+	b.want("at the end", b.ids(heldIDs), "[]")
+}
+
 // TestStays: with too many of a piece's comments missing in ClickHouse nothing
 // moves and nothing goes; it is looked up again hours later.
 func TestStays(t *testing.T) {

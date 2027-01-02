@@ -142,12 +142,23 @@ func fullReadCountCmd(args []string) error {
 	since := time.Now().AddDate(0, 0, -*days)
 	g := cfg.Analysis.Grouping
 	by := map[string]*store.FullCount{}
+	drawn, alone := 0, 0
 	for _, f := range sources {
+		all, n, err := st.CountDrawn(ctx, f)
+		if err != nil {
+			return err
+		}
+		drawn, alone = drawn+all, alone+n
 		if err := st.CountFull(ctx, f, since, cfg.Analysis.History.After, store.FullPacking{Items: g.MaxItems, Chars: g.MaxChars}, by); err != nil {
 			return err
 		}
 	}
-	return printFullCount(os.Stdout, by, *days, len(sources), unknown, price)
+	if err := printFullCount(os.Stdout, by, *days, len(sources), unknown, price); err != nil {
+		return err
+	}
+	_, err = fmt.Printf("\nread as part of the sample: %d; %d of them under posts of which nothing waits any more: comments.full.resend sends these once more as hot\n"+
+		"(only under accounts that the service has looked through; it costs no AI call)\n", drawn, alone)
+	return err
 }
 
 // printFullCount prints the count by platform and in all.

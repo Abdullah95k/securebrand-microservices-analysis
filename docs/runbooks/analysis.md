@@ -302,7 +302,7 @@ For a project that must stand on all of its data: every comment under the posts 
 - **Older ones** nobody has read, back to `days` (30), are paid from money of their own (`line.daily_usd`, `line.total_usd`; needs `history.newest_first`). They go at batch prices, behind everything new, the posts with the newest comments first. Comments set aside unread are taken, and comments and posts of the set that wait far back in the queue.
 - **The line comes on top of `budget.daily_usd`** and stops by itself at its total. What still waits in the queue then goes back to where an old item waits.
 - **What is read stays read.** An entry taken out of the set ends the reading of its comments from then on; the sample applies to them again.
-- **Not covered:** comments that only ClickHouse has, and comments without text. With `comments.pieces.drop` on, only what is still held here is found.
+- **Not covered:** comments that only ClickHouse has, and comments without text. With `comments.pieces.drop` on, only what is still held here is found when an account or a post is added. What was found then stays here until it is read, whatever leaves for ClickHouse, or until it is older than `days`.
 
 Steps:
 
@@ -333,6 +333,15 @@ Steps:
 - A page that is no longer listed, or whose organisation is closed, leaves the set; what waited on its list is taken off. What was read stays read.
 - `full-read add --replace` and `clear` change only the set filled by hand.
 
+**Drawn comments stand for no others any more:** `config.analysis.comments.full.resend: "true"` (off by default; needs `full.enabled`). A comment that was drawn for the 1 in 10 before its page joined the set carries the reason `sample`, and whoever scales the sample counts it for ten. Once the others of its post have been read too, that counts them twice. With `resend` it goes out once more with reason `hot` and a higher version, without an AI call.
+
+- **Which ones:** reason `sample`, under an account or a post of the set, when no other comment of the post waits any more: none on the set's list, none far back in the queue. Nothing is sent while one waits.
+- **Which ones stay `sample`:** those from before all comments of the page were known here: more than `days` before the page was added, or set aside in a piece that had gone to ClickHouse by then (`analysis.full_read_from`). Also those as old as a comment of their post that got too old to be read (`analysis.full_read_gaps`).
+- **When:** as the accounts are looked through: after a start, for a new entry at once, and every 24 hours. The log line `analysis: set read in full: looked for comments nobody has read` says how many (`drawn_sent_again`).
+- **How many:** `sb-analysis full-read count` ends with them, once the service has looked through the accounts.
+- **Before the old list goes:** have this version run for some minutes before `pieces.old_list.drop` goes on. At its first look it notes which comments stayed unread, and it can only see those still here. `resend` itself can follow later.
+- **Turned off,** what went out as `hot` stays `hot`. With `full.enabled` off, what was noted is forgotten and starts anew.
+
 `sb-analysis full-read clear` empties the set. An erased account leaves it; its posts stay in it under the replacement (D-098).
 
 **No field says "read for the set".** Reason `hot` marks only the comments that nothing else would have read. A report on the set counts each read comment under its posts once and never multiplies as it does with the sample.
@@ -361,7 +370,8 @@ Steps:
   - **`drop`** needs its own `check` and `pieces.drop`. It begins once a piece after the old list has gone, looks the whole list up again and drops it whole, by the same rule as a piece: what ClickHouse lacks moves to the newest piece, and with more than 5% or more than 500,000 of them nothing goes. Then it is looked up again a day later. After a `check` whose counts are within that rule it doesn't wait: the lookup right before the drop begins as soon as the two switches are on and a piece has gone. While somebody reads the table it waits and tries again each minute, without another lookup.
   - Its disk is free at once. Turn it on last, and only after the platform's daily copy has been read back.
   - After it has gone, leave both on or off: there is nothing left to do.
-- **Tracked names:** their search among the held comments (30 days back) finds only those still here. Before `tracked_names.apply` goes on with `drop`, that search has to read ClickHouse.
+- **What waits to be read stays:** comments over the day's limit of the tracked names, and those of the set read in full that wait for its money. They move to the newest piece when their own goes, and are in `moved`.
+- **Tracked names:** `tracked_names.apply` and `drop` can be on together. A new comment is read as it comes. Only the look back (`tracked_names.held_days`) finds no more than what is still here, about a day; `held_days: 0` turns it off.
 - **Alert `AnalysisHeldPieceStays`:** a piece is still here a day and a half after its time (its end and `keep`; up to about 19 hours are normal, as the nightly count comes first). Look at the rollup role's log: `it stays` gives the counts, `loop=comment-pieces-check` the error (login, network, a query over its limits). If there is neither, the keyword discovery hasn't counted that day (`analysis.keyword_discovery_days`). Nothing is lost; the database grows until it is solved.
 
 ## Read comments leave for ClickHouse
@@ -2247,11 +2257,11 @@ The names the portal's organisations follow, their brands and competitors, as on
 | `enabled` | false | The list is stored, comments are counted by it and each name is judged. Nothing is read, so it costs nothing. Turn it on once the topic is there; the platform makes the topic, we never create topics. |
 | `apply` | false | Comments that hold a name are read (reason `brand`). **The owner turns it on**, with the report's figures. |
 | `daily_limit` | 20000 | At most this many comments a day are read only for a name |
-| `held_days` | 30 | How far back comments held unread are read |
+| `held_days` | 30 | How far back comments held unread are read. 0: none of them, only what comes in from now on |
 | `release`, `hold_back` | none | A person's choice about one name, as `<event_id>/<place>` |
 | `consumer_group` | `analysis-tracked-names` | |
 
-To stop the reading, turn `apply` off and leave `enabled` on: the counts go on, and the held comments are searched again once it is back on. Its budget is the comments' own: the daily cap and the comment route's cap hold as before.
+To stop the reading, turn `apply` off and leave `enabled` on: the counts go on, what waited for its turn goes off the list at the next start, and the held comments are searched again once it is back on (not with `held_days: 0`). Its budget is the comments' own: the daily cap and the comment route's cap hold as before.
 
 **The set**
 - **Each record is the whole list** and replaces the one before. One that isn't newer, fails the contract or has no value is passed over, and the last good set stays.
@@ -2276,9 +2286,10 @@ To stop the reading, turn `apply` off and leave `enabled` on: the counts go on, 
 
 **In what order comments are read, with `apply` on**
 1. **New ones, as they come,** at normal priority. One in our sample is read as `brand` too and takes no part of the limit.
-2. **Those held unread** over the last 30 days, newest first, at background priority like the sample: once after the switch, later for each new name and for what the limit left over.
+2. **Those held unread** over the last `held_days`, newest first, at background priority like the sample: once after the switch and later for each new name. What the day's limit left over waits here too, up to 30 days, also with `held_days: 0`.
    - They leave room for the day's new ones: as many as came on the busiest of the last 7 days, for the part of the day that is left.
-   - They wait while 2,000 items wait at background priority, for example when the day's budget is spent.
+   - How many others wait in the queue doesn't hold them back: the day's limit does. (Until 2 January 2027 they waited while 2,000 items waited at their priority. As the sample waits there up to `batch.comments_wait`, their turn would hardly have come.)
+   - They stay here until then, also with `comments.pieces.drop` on.
 - **No name takes more than half of the limit while others wait.** What it has beyond that goes last.
 - The limit can be passed by less than one batch of comments per ingest pod.
 - Held comments need `analysis.comments.always_top` above 0. With 0, unread comments aren't stored, so only new ones can be read.
@@ -2297,7 +2308,7 @@ kubectl -n analysis exec -i deploy/<release>-analysis -- sb-analysis tracked-nam
 
 - **Without cluster access:** the ingest role logs the totals at start and then every 24 hours (`analysis: tracked names report`), and sets the metrics below.
 
-- **The switch's cost:** the report also says what is left without the names held back, about how many held comments the switch would read once, and, with `apply` on, what was read today and what waits.
+- **The switch's cost:** the report also says what is left without the names held back, about how many held comments the switch would read once (none with `held_days: 0`), and, with `apply` on, what was read today and what waits.
 
 **Alerts**
 - `AnalysisTrackedNameHeldBack`: a new name is in too many comments and isn't read. If it is a real brand, release it; if it is an everyday word, put it in `hold_back`, and the alert ends. The log line `a tracked name is held back` has its place.

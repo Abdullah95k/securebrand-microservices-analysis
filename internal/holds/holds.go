@@ -391,7 +391,7 @@ func (j *Job) drop(ctx context.Context, pr *progress) (done bool, err error) {
 			return false, ctx.Err()
 		case <-time.After(pause):
 		}
-		dropped, busy, err := j.Store.DropPiece(ctx, pr.piece)
+		dropped, busy, err := j.Store.DropPiece(ctx, pr.piece, j.Now())
 		if err != nil {
 			return false, err
 		}

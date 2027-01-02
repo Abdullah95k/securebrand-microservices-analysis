@@ -95,3 +95,57 @@ func TestFullReadJob(t *testing.T) {
 		t.Fatalf("the log:\n%s", out)
 	}
 }
+
+// TestFullResendJob: with resend on the job sends a drawn comment of the set,
+// whose post has nothing waiting, once more as hot; without, it leaves it.
+func TestFullResendJob(t *testing.T) {
+	ctx := context.Background()
+	db := testenv.Postgres(t)
+	if err := store.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Analysis.Comments.Full.Enabled = true
+	st := store.New(db, time.UTC)
+	st.CommentShare, st.CommentTop, st.ShortHolds = 0.10, 3, true
+	tax, err := taxonomy.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &App{Cfg: cfg, Store: st, Pipeline: pipeline.New(st, nil, tax, cfg.Analysis, nil)}
+	id := ""
+	for i := 0; id == "" || !core.InSample(id, 0.10); i++ {
+		id = fmt.Sprintf("fb:comment:%d", i)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	it := &core.Item{ContentID: id, Platform: "facebook", Kind: core.KindComment, SourceID: "fb:account:1", ThreadID: "fb:post:1", ParentID: "fb:post:1",
+		AuthorKey: []byte{1}, CreatedAt: now.AddDate(0, 0, -6), ObservedAt: now, Text: "نص", Status: core.StatusVisible, Version: 1}
+	if _, err := st.Ingest(ctx, []*core.Item{it}, a.Pipeline.Plan); err != nil {
+		t.Fatal(err)
+	}
+	read := *it
+	read.ReadReason = core.ReadSample
+	if _, err := st.WriteResults(ctx, []store.ItemResult{{Item: read, Route: core.RouteComment, InputHash: it.InputHash(), Result: core.Result{Lang: "ar", Sentiment: "neutral"},
+		Prov: core.Provenance{Model: "m", AnalyzedAt: now}}}, store.RequestOutcome{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetFull(ctx, []store.FullKey{{Kind: store.FullAccount, Key: "fb:account:1"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct {
+		resend bool
+		want   string
+	}{{false, core.ReadSample}, {true, core.ReadHot}} {
+		cfg.Analysis.Comments.Full.Resend = x.resend
+		if err := a.fullRead()(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := db.QueryRow(ctx, `SELECT read_reason FROM analysis.content_items WHERE content_id = $1`, id).Scan(&got); err != nil || got != x.want {
+			t.Fatalf("resend %v: read as %s, want %s (%v)", x.resend, got, x.want, err)
+		}
+	}
+}
