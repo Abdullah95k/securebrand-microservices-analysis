@@ -114,6 +114,9 @@ type Store struct {
 	// CompanyWait is analysis.batch.comments_wait: how long a new comment of
 	// the top or the sample waits for others of its post (0: none does).
 	CompanyWait time.Duration
+	// TitleWait is analysis.batch.title_wait: how long a new YouTube post with a
+	// title alone waits for its description (0: it doesn't).
+	TitleWait time.Duration
 	// PostWait is analysis.media_context's rule for posts whose pictures and
 	// videos weren't read yet.
 	PostWait PostWait

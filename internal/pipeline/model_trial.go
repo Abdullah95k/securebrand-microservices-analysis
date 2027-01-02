@@ -264,6 +264,10 @@ type TrialSample struct {
 	// them of posts with little text of their own (LittleText). Comments and
 	// Posts are then how many in all, as evenly as the platforms have them.
 	WithMedia bool
+	// Speech: only texts of posts with a video in which at least so many
+	// letters are said, and none of a post that a run had before. They are drawn
+	// as they come, so each platform has its own share of them (0: any text).
+	Speech int
 }
 
 // LittleText: a post with fewer letters of its own says little without its
@@ -437,9 +441,15 @@ func (t *ModelTrial) draw(ctx context.Context, c TrialSample) ([]store.TrialText
 		}
 		var items []core.Item
 		var err error
-		if c.WithMedia {
+		switch {
+		case c.Speech > 0:
+			// The first n of all: no platform can have more than n of them.
+			if items, err = t.P.Store.SampleTextsWithSpeech(ctx, r.route, c.Since, r.n, c.PerPost, c.Seed, c.Speech); len(items) > r.n {
+				items = items[:r.n]
+			}
+		case c.WithMedia:
 			items, err = t.withMedia(ctx, r.route, r.n, c)
-		} else {
+		default:
 			items, err = t.P.Store.SampleTextsEvenly(ctx, r.route, c.Since, r.n, c.PerPost, c.Seed)
 		}
 		if err != nil {

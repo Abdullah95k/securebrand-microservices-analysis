@@ -77,6 +77,9 @@ analysis:
   # (comments) and when the post itself is (posts). max_chars: so many letters
   # for a post, the speech cut first. Compare first: sb-analysis models ask
   # --with-media --models today+media.
+  # comments_speech: with comments on, only those under a video in which at least
+  # so many letters are said; every other request stays exactly as it is (0 =
+  # the comments under every post).
   # A post whose files aren't read yet, with posts on (all off; a hot or
   # client's account's post, one that names a client's brand, and an old one
   # never wait):
@@ -90,6 +93,7 @@ analysis:
   #     read once one of its files was.
   media_context:
     comments: false
+    comments_speech: 60
     posts: false
     max_chars: 900
     wait: 0s
@@ -140,6 +144,11 @@ analysis:
     # or naming a brand, nor those of a post with enough for a full request.
     # 0: none waits. At most 12h.
     comments_wait: 0s
+    # A new YouTube video comes with its title first and with its description
+    # some minutes later, and was often read twice. It waits this long for the
+    # description, then it is read with the title alone. Not a hot account's, one
+    # that names a client's brand, or an old one. 0: none waits. Planned: 20m.
+    title_wait: 0s
     submit_lease: 15m      # claimed items are leased this long until their batch is sent...
     lease: 26h             # ...then this long: > the providers' 24h batch window
     fallback_after: 12h

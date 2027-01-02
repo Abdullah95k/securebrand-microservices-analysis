@@ -24,6 +24,9 @@ func TestMediaContext(t *testing.T) {
 		{"again without a limit in time", func(m *MediaContext) { m.AgainWithin = 0 }, false},
 		{"fewer than none a day", func(m *MediaContext) { m.AgainDaily = -1 }, false},
 		{"too few letters", func(m *MediaContext) { m.MaxChars = 100 }, false},
+		{"comments under speech", func(m *MediaContext) { m.Comments, m.CommentsSpeech = true, 60 }, true},
+		{"more speech than goes along", func(m *MediaContext) { m.Comments, m.CommentsSpeech = true, 451 }, false},
+		{"less than no speech", func(m *MediaContext) { m.CommentsSpeech = -1 }, false},
 	} {
 		m := good
 		c.change(&m)

@@ -130,6 +130,10 @@ type Item struct {
 	// provenance.mode CRAWL_MODE_BACKFILL), not as live work, so it is
 	// history, analysed behind everything else (Pipeline.Plan). Not stored.
 	Backfill bool
+	// TitleOnly: a YouTube post that came with a title and no description.
+	// Its collector says the same of one not read yet and of one that isn't
+	// there. Not stored (analysis.batch.title_wait).
+	TitleOnly bool
 	// Accounts the record names, with their handles and display names: its
 	// account, its author, and the accounts it mentions, tags or has as
 	// co-authors (the owner, 20 Dec 2026: names, not only IDs). Kept in

@@ -94,6 +94,7 @@ func FromContractPost(m *contentv1.Post) *core.Item {
 		return partial(it)
 	}
 	it.Text, it.RemoveSpans = joinTexts(m.GetTitle(), m.GetText(), m.GetDescription())
+	it.TitleOnly = env.GetPlatform() == "yt" && it.Text != "" && m.GetText().GetText() == "" && m.GetDescription().GetText() == ""
 	it.LangHint = firstNonEmpty(m.GetText().GetPlatformLanguage(), m.GetTitle().GetPlatformLanguage(), m.GetDescription().GetPlatformLanguage())
 	if c := bestCaptions(m.GetCaptions(), it.LangHint); c != nil {
 		it.Captions, it.CaptionsLang = strings.TrimSpace(c.GetText()), c.GetLanguage()

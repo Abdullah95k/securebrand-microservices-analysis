@@ -725,6 +725,11 @@ type MediaContext struct {
 	// Posts: a post is read together with what it shows.
 	Comments bool `koanf:"comments"`
 	Posts    bool `koanf:"posts"`
+	// CommentsSpeech: with Comments, only the comments under a video in which
+	// at least so many letters are said (written down by us, or the platform's
+	// captions) are read with what the post shows; all other requests stay as
+	// they are without it (0: the comments under every post).
+	CommentsSpeech int `koanf:"comments_speech"`
 	// MaxChars is how many letters of it go along, of a post's pictures and
 	// videos together: the speech is cut first (prompt.CapShown).
 	MaxChars int `koanf:"max_chars"`
@@ -749,6 +754,9 @@ type MediaContext struct {
 func (m MediaContext) validate() (errs []error) {
 	if (m.Comments || m.Posts) && (m.MaxChars < 200 || m.MaxChars > 4000) {
 		errs = append(errs, fmt.Errorf("analysis.media_context.max_chars %d must be from 200 to 4000", m.MaxChars))
+	}
+	if m.CommentsSpeech < 0 || m.Comments && m.CommentsSpeech > m.MaxChars/2 {
+		errs = append(errs, fmt.Errorf("analysis.media_context.comments_speech %d must be from 0 to half of max_chars", m.CommentsSpeech))
 	}
 	if m.Wait < 0 || m.Wait > 24*time.Hour || m.AgainDaily < 0 {
 		errs = append(errs, errors.New("analysis.media_context: wait must be from 0 to 24h and again_daily at least 0"))
@@ -805,6 +813,11 @@ type BatchLane struct {
 	// accounts and those naming a brand go at once, and so does a post's
 	// whole lot once it fills a request (grouping.max_items).
 	CommentsWait time.Duration `koanf:"comments_wait"`
+	// TitleWait: a new YouTube post that came with its title alone waits this
+	// long for its description (0: it doesn't). Most get one some minutes
+	// later, as an edit, and would be read and paid for twice. Posts of hot
+	// accounts, those naming a client's brand, and old ones don't wait.
+	TitleWait time.Duration `koanf:"title_wait"`
 	// SubmitLease is how long claimed items stay leased while their
 	// batch is built and sent: a process that dies or fails before sending
 	// gives them back within it.
@@ -1996,6 +2009,9 @@ func (a *Analysis) Validate() error {
 	}
 	if w := a.Batch.CommentsWait; w < 0 || w > 12*time.Hour {
 		errs = append(errs, fmt.Errorf("analysis.batch.comments_wait %s: want 0 to 12h", w))
+	}
+	if w := a.Batch.TitleWait; w < 0 || w > 6*time.Hour {
+		errs = append(errs, fmt.Errorf("analysis.batch.title_wait %s: want 0 to 6h", w))
 	}
 	if a.Media.RecentFirst < 0 || a.Media.DeadlineWithin < 0 || a.Media.DeadlineShare < 0 || a.Media.DeadlineShare > 1 {
 		errs = append(errs, errors.New("analysis.media.recent_first and deadline_within must be >= 0, deadline_share from 0 to 1"))

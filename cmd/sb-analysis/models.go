@@ -31,9 +31,10 @@ import (
 
 const modelsUsage = `usage: sb-analysis models ask --run r --models "MODEL[@EFFORT][+single][+media][+WIDTH][:TEXTS],..." [--comments 600] [--posts 400 | --pictures 300 [--platforms instagram] [--writing URL]] [--max-usd 15]
        sb-analysis models ask --run r --models today+media --with-media [--comments 600] [--posts 300]
+       sb-analysis models ask --run r --models today+media --with-speech 60 [--comments 400] [--posts 0]
        sb-analysis models ask --run r --models today+about,today+seen [--posts 200]
        sb-analysis models report --run r | --run r,r2
-       sb-analysis models sheet --run r[,r2] --models "MODEL,MODEL" [--texts 200] [--only little,speech] > models-sheet.html
+       sb-analysis models sheet --run r[,r2] --models "MODEL,MODEL" [--texts 200] [--only little,speech] [--hide-shown] > models-sheet.html
        sb-analysis models score --run r[,r2] --models "MODEL,MODEL" [--texts 200] [--only little,speech] "CODE 1A 2= 3B 4x"
        sb-analysis models sheet --run r --pictures 50 [--models "MODEL,MODEL"] > writing.html
        sb-analysis models score --run r [--models "MODEL,MODEL"] "CODE 3ab 7c"
@@ -68,6 +69,7 @@ func modelsCmd(args []string) error {
 		fs.IntVar(&c.pictures, "pictures", 0, "pictures a new run reads instead of texts, the same number from each platform")
 		fs.StringVar(&c.platforms, "platforms", "", "a new run's pictures come from these platforms only, comma-separated, such as instagram (empty: from all)")
 		fs.BoolVar(&c.withMedia, "with-media", false, "a new run draws texts of posts whose picture or video was read, half of them of posts with little text of their own; --comments and --posts are then how many in all")
+		fs.IntVar(&c.speech, "with-speech", 0, "a new run draws texts of posts with a video in which at least so many letters are said, such as 60, each platform in its own share, and none of a post that a run had before; --comments and --posts are then how many in all")
 		writer := fs.String("writing", "", "our own reader of the writing in pictures (deploy/ocr/server.py), which reads the same pictures, for nothing")
 		fs.IntVar(&c.perPost, "per-post", 20, "at most this many comments of one post")
 		fs.IntVar(&c.days, "days", 3, "texts published, or pictures announced, in the last days")
@@ -137,8 +139,9 @@ func modelsCmd(args []string) error {
 	names := fs.String("models", "", "the models beside today's, comma-separated, as the report names them")
 	texts := fs.Int("texts", 200, "texts on the page")
 	only := fs.String("only", "", "only texts of posts with one of these, comma-separated: little, some or much text of their own (under 60 letters, up to 200, more); speech (a video in which something is said), silent (a video without), picture, cover (only a video's cover was read)")
-	pictures := 0
+	pictures, hideShown := 0, false
 	if args[0] == "sheet" {
+		fs.BoolVar(&hideShown, "hide-shown", false, "leave out what a program found in the post's pictures and videos: who marks has to open the post, and can't take that for the truth")
 		fs.IntVar(&pictures, "pictures", 0, "at most so many pictures on the page, with the writing that each model read in them, instead of texts; 30 minutes' worth")
 	}
 	open := openStore(fs, args[1:])
@@ -201,6 +204,7 @@ func modelsCmd(args []string) error {
 	if err != nil {
 		return err
 	}
+	p.hideShown = hideShown
 	n, err := p.sheet(ctx, os.Stdout, st, tax)
 	if err != nil {
 		return err
@@ -215,6 +219,7 @@ type modelsAsk struct {
 	pictures              int
 	platforms             string
 	withMedia             bool
+	speech                int
 	perPost, days         int
 	seed                  uint64
 	maxUSD, temperature   float64
@@ -279,8 +284,11 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 	if err != nil {
 		return err
 	}
-	if c.withMedia && t.Pictures {
-		return errors.New("--with-media is for texts, not for --pictures")
+	if (c.withMedia || c.speech > 0) && t.Pictures {
+		return errors.New("--with-media and --with-speech are for texts, not for --pictures")
+	}
+	if c.withMedia && c.speech > 0 || c.speech < 0 {
+		return errors.New("--with-speech is above 0 and goes without --with-media: a video with speech was read")
 	}
 	if t.Pictures && len(texts) > 0 || !t.Pictures && len(pictures) > 0 {
 		return fmt.Errorf("run %q is one of the other kind: texts and pictures each need a --run of their own", c.run)
@@ -289,8 +297,8 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 	gone := 0
 	seen := slices.ContainsFunc(ways, func(w pipeline.ModelWay) bool { return w.Seen })
 	if seen {
-		if c.withMedia {
-			return errors.New("--with-media draws posts whose files were read, and are deleted: today+seen needs a --run of its own without it")
+		if c.withMedia || c.speech > 0 {
+			return errors.New("--with-media and --with-speech draw posts whose files were read, and are deleted: today+seen needs a --run of its own without them")
 		}
 		if gone, err = (&media.Worker{P: p, Objects: files, Cfg: p.Cfg.Media}).TrialSeen(ctx, t, media.TrialSample{All: c.posts, Since: since, Seed: c.seed}); err != nil {
 			return err
@@ -315,6 +323,9 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 		sample := pipeline.TrialSample{Comments: trialEach(c.comments), Posts: trialEach(c.posts), PerPost: c.perPost, Since: since, Seed: c.seed}
 		if c.withMedia {
 			sample.Comments, sample.Posts, sample.WithMedia = c.comments, c.posts, true
+		}
+		if c.speech > 0 {
+			sample.Comments, sample.Posts, sample.Speech = c.comments, c.posts, c.speech
 		}
 		plan, err = t.Plan(ctx, sample)
 	}
@@ -401,6 +412,8 @@ type modelPairs struct {
 	pairs []modelPair
 	// seen is what the run itself read in its posts' pictures.
 	seen map[string]store.SeenPicture
+	// hideShown leaves what the posts show off the page.
+	hideShown bool
 }
 
 // modelPairsOf picks the page's texts: the first ones, in the order of their
@@ -624,6 +637,9 @@ func (p *modelPairs) sheet(ctx context.Context, w io.Writer, st *store.Store, ta
 		}
 		s := modelsSheetText{Place: x.text.Place, Kind: "منشور", Text: it.Text, Page: it.SourceName, Link: core.PostLink(it.ContentID),
 			Shows: shows[postOf(it)], A: readingOf(&x.today, tax), B: readingOf(&x.other, tax)}
+		if p.hideShown {
+			s.Shows = nil
+		}
 		if it.Kind != core.KindPost {
 			s.Kind = "تعليق"
 			post := around[it.ThreadID]
@@ -646,7 +662,7 @@ func (p *modelPairs) sheet(ctx context.Context, w io.Writer, st *store.Store, ta
 	if len(out) == 0 {
 		return 0, errors.New("the models read no text differently: no page made")
 	}
-	return len(out), writeSheet(w, modelsSheet, map[string]any{"Texts": out, "Key": p.code})
+	return len(out), writeSheet(w, modelsSheet, map[string]any{"Texts": out, "Key": p.code, "Hidden": p.hideShown})
 }
 
 func firstOf(s string, n int) string {

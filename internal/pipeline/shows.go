@@ -73,6 +73,16 @@ type postShows struct {
 	files int16
 }
 
+// spoken is how many letters are said in the one of them that says most, of
+// what goes along.
+func (s postShows) spoken() int {
+	n := 0
+	for _, x := range s.list {
+		n = max(n, utf8.RuneCountInString(x.Speech))
+	}
+	return n
+}
+
 // shows is what the pictures and videos of these posts show, as it may leave
 // the service: under the same rules as the posts' texts (Outbound).
 func (p *Pipeline) shows(ctx context.Context, posts []core.Item) (map[string]postShows, error) {

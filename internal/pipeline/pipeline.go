@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -126,12 +127,43 @@ type textAsk struct {
 	schema, post map[string]any // post: with keywords
 	// The schemas' sizes in JSON, for the cost estimate.
 	schemaLen, postLen int
+	// plain asks for everything but the comments under a video in which at least
+	// spoken letters are said, without a word about what a post shows
+	// (analysis.media_context.comments_speech). nil: this asks for all.
+	plain  *textAsk
+	spoken int
 }
 
 func newTextAsk(t *taxonomy.Taxonomy, f prompt.Form) *textAsk {
 	a := &textAsk{form: f, system: prompt.TextSystem(t, f), schema: prompt.TextSchema(t, false, f), post: prompt.TextSchema(t, true, f)}
 	a.schemaLen, a.postLen = schemaLen(a.schema), schemaLen(a.post)
 	return a
+}
+
+// liveAsk is how the text routes ask now (Form), for a topic list.
+func (p *Pipeline) liveAsk(t *taxonomy.Taxonomy) *textAsk {
+	f, least := p.Form(), p.Cfg.MediaContext.CommentsSpeech
+	a := newTextAsk(t, f)
+	if f.CommentMedia && least > 0 {
+		f.CommentMedia = false
+		a.plain, a.spoken = newTextAsk(t, f), least
+	}
+	return a
+}
+
+// askedAs is the form in which an item was asked about. Under Form alone it
+// isn't known: with comments_speech each request has its own, and one in a batch
+// can be older than the settings. What a request was given of its posts' files is
+// kept with it, also when that was none of them (sent.seen).
+func (p *Pipeline) askedAs(s sent, it *core.Item) prompt.Form {
+	f, told := p.Form(), len(s.seen) > 0
+	if it.Kind == core.KindPost {
+		f.PostMedia = told
+		f.CommentMedia = f.CommentMedia && p.Cfg.MediaContext.CommentsSpeech == 0
+		return f
+	}
+	f.CommentMedia = told
+	return f
 }
 
 // FormOf is how the text routes ask, as configured.
@@ -160,7 +192,7 @@ func (p *Pipeline) SetTaxonomy(t *taxonomy.Taxonomy) {
 	if cur := p.tax.Load(); cur != nil && cur.tax.Version == t.Version {
 		return
 	}
-	p.tax.Store(&taxState{tax: t, text: newTextAsk(t, p.Form()),
+	p.tax.Store(&taxState{tax: t, text: p.liveAsk(t),
 		mediaSystem: prompt.MediaSystem(t, p.MediaParts()), mediaSchema: prompt.MediaSchema(t, p.MediaParts())})
 }
 
@@ -247,7 +279,7 @@ func (p *Pipeline) Plan(it *core.Item) store.Plan {
 		pl.Looked, pl.Names = true, f.Find(it.Text)
 		pl.ReadNames = f.Readable(pl.Names)
 	}
-	if m := p.Cfg.MediaContext; !comment && m.Posts && m.Wait > 0 {
+	if m := p.Cfg.MediaContext; !comment && (m.Posts && m.Wait > 0 || it.TitleOnly && p.Cfg.Batch.TitleWait > 0) {
 		pl.NoWait = p.namesClient(it.Text)
 	}
 	return pl
@@ -256,7 +288,7 @@ func (p *Pipeline) Plan(it *core.Item) store.Plan {
 // namesClient reports whether text names what a client follows: a tracked
 // entity, a keyword tied to one, or a name of a portal's organisation that
 // comments may be read for. Alerts look at a post's reading, so such a post
-// doesn't wait for its pictures and videos.
+// doesn't wait for its pictures and videos, or for its description.
 func (p *Pipeline) namesClient(text string) bool {
 	if p.trackedHit(text) || p.brand.Load().hit(text) {
 		return true
@@ -649,6 +681,9 @@ func (p *Pipeline) buildAs(ctx context.Context, g group, model string, ask *text
 		var parts []prompt.Thread
 		part := map[string]int{}
 		posts := allPosts(g.items)
+		if posts && ask.plain != nil {
+			ask = ask.plain
+		}
 		var shows map[string]postShows
 		switch {
 		case posts && ask.form.PostMedia:
@@ -661,6 +696,12 @@ func (p *Pipeline) buildAs(ctx context.Context, g group, model string, ask *text
 				}
 			}
 			shows, err = p.shows(ctx, of)
+			if ask.plain != nil {
+				maps.DeleteFunc(shows, func(_ string, s postShows) bool { return s.spoken() < ask.spoken })
+				if len(shows) == 0 {
+					shows, ask = nil, ask.plain
+				}
+			}
 		}
 		if err != nil {
 			return b, err
@@ -724,6 +765,9 @@ func (p *Pipeline) buildAs(ctx context.Context, g group, model string, ask *text
 			b.req.Schema, b.schemaChars = ask.post, ask.postLen
 		}
 	} else {
+		if ask.plain != nil {
+			ask = ask.plain
+		}
 		var inputs []prompt.ItemInput
 		var shows map[string]postShows
 		if ask.form.PostMedia {
@@ -824,7 +868,7 @@ func (p *Pipeline) handle(ctx context.Context, s sent, items []core.Item, hashes
 		ametrics.Refusals.WithLabelValues(s.route, s.model).Inc()
 		if fb, ok := p.fallbackFor(s); ok {
 			// One refused input: the fallback provider gets one chance.
-			resp2, err := p.Providers.Complete(ctx, fb.provider, p.rebuildFor(ctx, s, items, fb.model))
+			resp2, err := p.Providers.Complete(ctx, fb.provider, p.rebuildFor(ctx, &fb, items))
 			if err == nil && !resp2.Refused {
 				fb.id = s.id
 				return p.handle(ctx, fb, items, hashes, resp2)
@@ -905,7 +949,7 @@ func (p *Pipeline) result(s sent, i int, it core.Item, hash []byte, r core.Resul
 	} else {
 		r.CalibratedConfidence = r.Confidence
 	}
-	form := p.Form()
+	form := p.askedAs(s, &it)
 	ir := store.ItemResult{Item: it, Route: s.route, InputHash: hash, Result: r, CostUSD: cost, Audit: s.route == core.RouteAudit,
 		Prov: core.Provenance{Provider: s.provider, Model: s.model, PromptVersion: form.PromptVersion(), TaxonomyVersion: p.Taxonomy().Version,
 			SchemaVersion: form.SchemaVersion(), Route: s.route, Lane: s.lane, Fallback: s.fallback, AnalyzedAt: p.now().UTC(),
@@ -913,6 +957,8 @@ func (p *Pipeline) result(s sent, i int, it core.Item, hash []byte, r core.Resul
 	if i < len(s.seen) {
 		ir.MediaSeen = &s.seen[i]
 		countMedia(&it, s.seen[i])
+	} else if p.Cfg.MediaContext.Comments && it.Kind != core.KindPost {
+		countMedia(&it, 0) // its post says too little (comments_speech)
 	}
 	ir.Prov.Routing, ir.Prov.MatchedEntityIDs, ir.Prov.KeywordEntityIDs = p.routing(&it)
 	if s.route == core.RouteComment || s.route == core.RoutePost {
@@ -965,13 +1011,14 @@ func (p *Pipeline) fallbackFor(s sent) (sent, bool) {
 		fallback: true, urgent: s.urgent, seen: s.seen}, true
 }
 
-// rebuildFor rebuilds a request for another model (fallback).
-func (p *Pipeline) rebuildFor(ctx context.Context, s sent, items []core.Item, model string) provider.Request {
-	b, err := p.build(ctx, group{route: s.route, items: items}, model)
+// rebuildFor rebuilds a request for another model (fallback). More of its posts'
+// files may be read by now, so s learns what this one is given.
+func (p *Pipeline) rebuildFor(ctx context.Context, s *sent, items []core.Item) provider.Request {
+	b, err := p.build(ctx, group{route: s.route, items: items}, s.model)
 	if err != nil {
 		slog.Warn("analysis: rebuild for fallback", "err", err)
 	}
-	b.req.ID = s.id.String()
+	b.req.ID, s.seen = s.id.String(), b.seen
 	return b.req
 }
 
@@ -1150,7 +1197,7 @@ func (p *Pipeline) RunGroup(ctx context.Context, g group, lane string) error {
 		if fb, ok := p.fallbackFor(s); ok && p.affords(ctx, g, b, s, fb) {
 			ametrics.Requests.WithLabelValues(s.provider, s.model, lane, "error").Inc()
 			s = fb
-			resp, err = p.Providers.Complete(ctx, s.provider, p.rebuildFor(ctx, s, b.items, s.model))
+			resp, err = p.Providers.Complete(ctx, s.provider, p.rebuildFor(ctx, &s, b.items))
 		}
 	}
 	if err != nil {
@@ -1209,7 +1256,11 @@ func (p *Pipeline) RecordModels(ctx context.Context) error {
 		if !r.On() {
 			continue
 		}
-		version := p.Form().PromptVersion()
+		form := p.Form()
+		if n == core.RoutePost && p.Cfg.MediaContext.CommentsSpeech > 0 {
+			form.CommentMedia = false // only the comments are asked about otherwise
+		}
+		version := form.PromptVersion()
 		if n == core.RouteImage || n == core.RouteVideo {
 			version = p.MediaParts().PromptVersion()
 		}

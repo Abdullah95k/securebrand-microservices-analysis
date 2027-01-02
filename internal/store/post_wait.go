@@ -43,11 +43,17 @@ const (
 const ReasonMedia = "media"
 
 // waitsForMedia reports whether a new post waits for its files before it is
+// read.
+func (s *Store) waitsForMedia(it *core.Item, p Plan) bool {
+	return s.PostWait.For > 0 && waitsInBatch(it, p)
+}
+
+// waitsInBatch reports whether a post may wait for the rest of it before it is
 // read: on the batch lane alone, and not as history, whose files mostly go
 // unread. The posts of hot and clients' accounts don't wait, nor do those that
 // name a client's brand (Plan.NoWait).
-func (s *Store) waitsForMedia(it *core.Item, p Plan) bool {
-	return s.PostWait.For > 0 && it.Kind == core.KindPost && p.Lane == core.LaneBatch && p.Priority == core.PriorityNormal && !p.NoWait
+func waitsInBatch(it *core.Item, p Plan) bool {
+	return it.Kind == core.KindPost && p.Lane == core.LaneBatch && p.Priority == core.PriorityNormal && !p.NoWait
 }
 
 // queueMediaWait notes that a post waits for its pictures and videos, before
