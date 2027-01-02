@@ -32,9 +32,9 @@ import (
 const modelsUsage = `usage: sb-analysis models ask --run r --models "MODEL[@EFFORT][+single][+media][+WIDTH][:TEXTS],..." [--comments 600] [--posts 400 | --pictures 300 [--platforms instagram] [--writing URL]] [--max-usd 15]
        sb-analysis models ask --run r --models today+media --with-media [--comments 600] [--posts 300]
        sb-analysis models ask --run r --models today+about,today+seen [--posts 200]
-       sb-analysis models report --run r
-       sb-analysis models sheet --run r --models "MODEL,MODEL" [--texts 200] > models-sheet.html
-       sb-analysis models score --run r --models "MODEL,MODEL" [--texts 200] "CODE 1A 2= 3B 4x"
+       sb-analysis models report --run r | --run r,r2
+       sb-analysis models sheet --run r[,r2] --models "MODEL,MODEL" [--texts 200] [--only little,speech] > models-sheet.html
+       sb-analysis models score --run r[,r2] --models "MODEL,MODEL" [--texts 200] [--only little,speech] "CODE 1A 2= 3B 4x"
        sb-analysis models sheet --run r --pictures 50 [--models "MODEL,MODEL"] > writing.html
        sb-analysis models score --run r [--models "MODEL,MODEL"] "CODE 3ab 7c"
        sb-analysis models clear --run r`
@@ -49,9 +49,12 @@ func modelsCmd(args []string) error {
 	}
 	fs := flag.NewFlagSet("models "+args[0], flag.ExitOnError)
 	run := fs.String("run", "", "the trial's name: the same name goes on with the same texts, a new one draws new ones")
-	needRun := func() error {
+	needRun := func(several bool) error {
 		if *run == "" {
 			return errors.New("--run names the trial\n" + modelsUsage)
+		}
+		if !several && strings.Contains(*run, ",") {
+			return errors.New("--run names one run here: several go with report, and with sheet and score of texts")
 		}
 		return nil
 	}
@@ -72,7 +75,7 @@ func modelsCmd(args []string) error {
 		fs.Float64Var(&c.maxUSD, "max-usd", 15, "what all runs together may cost")
 		fs.Float64Var(&c.temperature, "temperature", 0.2, "the other models' temperature")
 		return withApp("models", args[1:], fs, func(ctx context.Context, a *app.App) error {
-			if err := needRun(); err != nil {
+			if err := needRun(false); err != nil {
 				return err
 			}
 			c.run = *run
@@ -102,7 +105,7 @@ func modelsCmd(args []string) error {
 		})
 	case "report":
 		open := openStore(fs, args[1:])
-		if err := needRun(); err != nil {
+		if err := needRun(true); err != nil {
 			return err
 		}
 		st, closeDB, err := open()
@@ -110,10 +113,13 @@ func modelsCmd(args []string) error {
 			return err
 		}
 		defer closeDB()
+		if runs := strings.Split(*run, ","); len(runs) > 1 {
+			return writeWhere(context.Background(), &ew{w: os.Stdout}, st, runs)
+		}
 		return writeModelReport(context.Background(), os.Stdout, st, *run)
 	case "clear":
 		open := openStore(fs, args[1:])
-		if err := needRun(); err != nil {
+		if err := needRun(false); err != nil {
 			return err
 		}
 		st, closeDB, err := open()
@@ -130,16 +136,22 @@ func modelsCmd(args []string) error {
 	}
 	names := fs.String("models", "", "the models beside today's, comma-separated, as the report names them")
 	texts := fs.Int("texts", 200, "texts on the page")
+	only := fs.String("only", "", "only texts of posts with one of these, comma-separated: little, some or much text of their own (under 60 letters, up to 200, more); speech (a video in which something is said), silent (a video without), picture, cover (only a video's cover was read)")
 	pictures := 0
 	if args[0] == "sheet" {
 		fs.IntVar(&pictures, "pictures", 0, "at most so many pictures on the page, with the writing that each model read in them, instead of texts; 30 minutes' worth")
 	}
 	open := openStore(fs, args[1:])
-	if err := needRun(); err != nil {
+	line := strings.Join(fs.Args(), " ")
+	ofPictures := pictures > 0 || args[0] == "score" && strings.HasPrefix(line, "W")
+	if err := needRun(!ofPictures); err != nil {
 		return err
 	}
-	line := strings.Join(fs.Args(), " ")
-	if pictures > 0 || args[0] == "score" && strings.HasPrefix(line, "W") {
+	tags, err := parseTags(*only)
+	if err != nil {
+		return err
+	}
+	if ofPictures {
 		st, closeDB, err := open()
 		if err != nil {
 			return err
@@ -178,7 +190,7 @@ func modelsCmd(args []string) error {
 	}
 	defer closeDB()
 	ctx := context.Background()
-	p, err := modelPairsOf(ctx, st, *run, strings.Split(*names, ","), *texts)
+	p, err := modelPairsOf(ctx, st, *run, strings.Split(*names, ","), *texts, tags...)
 	if err != nil {
 		return err
 	}
@@ -393,56 +405,81 @@ type modelPairs struct {
 
 // modelPairsOf picks the page's texts: the first ones, in the order of their
 // numbers (drawn at random), that one of the models read differently, and
-// that model. The same call picks the same ones again; an erased text only
-// makes room for one more at the end.
-func modelPairsOf(ctx context.Context, st *store.Store, run string, names []string, n int) (*modelPairs, error) {
+// that model. Of several runs, comma-separated, each gives one in turn. only:
+// those of posts with one of these tags (postTags). The same call picks the same
+// ones again; an erased text only makes room for one more at the end.
+func modelPairsOf(ctx context.Context, st *store.Store, run string, names []string, n int, only ...string) (*modelPairs, error) {
 	p := &modelPairs{}
 	for _, name := range names {
 		p.names = append(p.names, strings.TrimSpace(name))
 	}
-	texts, err := st.TrialTexts(ctx, run)
+	runs, err := loadRuns(ctx, st, strings.Split(run, ","))
 	if err != nil {
 		return nil, err
 	}
-	readings, err := st.TrialReadings(ctx, run)
-	if err != nil {
-		return nil, err
-	}
-	by := byWay(readings)
-	p.seen = pipeline.SeenFirst(readings)
+	p.seen, p.last = runs.seen, runs.last
 	for _, name := range p.names {
-		if len(by[trialPass{name, 1}]) == 0 {
+		if !slices.ContainsFunc(runs.by, func(by map[trialPass]map[string]core.Result) bool { return len(by[trialPass{name, 1}]) > 0 }) {
 			return nil, fmt.Errorf("%q read nothing in run %q: the names are the report's", name, run)
 		}
 	}
-	p.code = fmt.Sprintf("m%06x", hashOf(run, strings.Join(p.names, ","), fmt.Sprint(n))&0xffffff)
-	slices.SortFunc(texts, func(a, b store.TrialText) int { return a.Place - b.Place })
-	for _, x := range texts {
-		p.last = max(p.last, x.Place)
-		today, ok := by[trialPass{pipeline.TrialToday, 1}][x.ContentID]
-		if !ok || len(p.pairs) == n {
-			continue
+	key := []string{run, strings.Join(p.names, ","), fmt.Sprint(n)}
+	if len(only) > 0 {
+		key = append(key, strings.Join(only, ","))
+		if err := runs.tag(ctx, st); err != nil {
+			return nil, err
 		}
-		h := hashOf(run, fmt.Sprint(x.Place))
-		for i := range p.names {
-			m := (int(h%1024) + i) % len(p.names)
-			other, ok := by[trialPass{p.names[m], 1}][x.ContentID]
-			if _, media := pipeline.MediaWay(p.names[m]); media {
-				// Only where the model says the same twice without the
-				// picture: what differs then comes from the picture.
-				again, twice := by[trialPass{pipeline.TrialToday, 2}][x.ContentID]
-				if pipeline.WholeWay(p.names[m]) { // the names are the first's in both
-					again = pipeline.WholePost(today, again)
-				}
-				ok = ok && (!twice || !pipeline.WorthReading(&today, &again))
-			}
-			if ok && pipeline.WorthReading(&today, &other) {
-				p.pairs = append(p.pairs, modelPair{text: x, model: m, otherFirst: h>>20&1 == 1, today: today, other: other})
+	}
+	p.code = fmt.Sprintf("m%06x", hashOf(key...)&0xffffff)
+	found := make([][]modelPair, len(runs.texts))
+	for i, texts := range runs.texts {
+		for _, x := range texts {
+			if len(found[i]) == n {
 				break
+			}
+			if len(only) > 0 && !runs.has(x.ContentID, only...) {
+				continue
+			}
+			if pair, ok := p.pair(x, runs.by[i]); ok {
+				found[i] = append(found[i], pair)
+			}
+		}
+	}
+	for k := 0; k < n && len(p.pairs) < n; k++ {
+		for _, pairs := range found {
+			if k < len(pairs) && len(p.pairs) < n {
+				p.pairs = append(p.pairs, pairs[k])
 			}
 		}
 	}
 	return p, nil
+}
+
+// pair is a text with today's reading and one of the models' that differs from
+// it, if one does. by is what its run read.
+func (p *modelPairs) pair(x runText, by map[trialPass]map[string]core.Result) (modelPair, bool) {
+	today, ok := by[trialPass{pipeline.TrialToday, 1}][x.ContentID]
+	if !ok {
+		return modelPair{}, false
+	}
+	h := hashOf(x.run, fmt.Sprint(x.place))
+	for i := range p.names {
+		m := (int(h%1024) + i) % len(p.names)
+		other, ok := by[trialPass{p.names[m], 1}][x.ContentID]
+		if _, media := pipeline.MediaWay(p.names[m]); media {
+			// Only where the model says the same twice without the
+			// picture: what differs then comes from the picture.
+			again, twice := by[trialPass{pipeline.TrialToday, 2}][x.ContentID]
+			if pipeline.WholeWay(p.names[m]) { // the names are the first's in both
+				again = pipeline.WholePost(today, again)
+			}
+			ok = ok && (!twice || !pipeline.WorthReading(&today, &again))
+		}
+		if ok && pipeline.WorthReading(&today, &other) {
+			return modelPair{text: x.TrialText, model: m, otherFirst: h>>20&1 == 1, today: today, other: other}, true
+		}
+	}
+	return modelPair{}, false
 }
 
 func hashOf(parts ...string) uint64 {
@@ -484,12 +521,23 @@ func (p *modelPairs) groups(ctx context.Context, st *store.Store) (map[string][]
 	if err != nil {
 		return nil, err
 	}
+	shows, err := postsShow(ctx, st, posts, p.seen, shownLetters)
+	if err != nil {
+		return nil, err
+	}
 	for id, it := range items {
+		text := pipeline.PostTextOf(it, posts)
 		of := ", more text"
-		if textnorm.OwnLetters(pipeline.PostTextOf(it, posts)) < pipeline.LittleText {
+		if textnorm.OwnLetters(text) < pipeline.LittleText {
 			of = ", little text"
 		}
-		out[id] = append(out[id], out[id][0]+of)
+		kind := out[id][0]
+		out[id] = append(out[id], kind+of)
+		for _, t := range postTags[1] {
+			if t.tag == tagsOf(text, shows[postOf(it)])[1] {
+				out[id] = append(out[id], kind+", "+t.name)
+			}
+		}
 	}
 	return out, nil
 }
@@ -498,7 +546,7 @@ func (p *modelPairs) groups(ctx context.Context, st *store.Store) (map[string][]
 func (p *modelPairs) score(ctx context.Context, w io.Writer, st *store.Store, line string) error {
 	code, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
 	if code != p.code {
-		return fmt.Errorf("the line begins with %q, but this page's with %s: the run, the models (in the same order) and --texts are those the page was made with", code, p.code)
+		return fmt.Errorf("the line begins with %q, but this page's with %s: the runs, the models (in the same order), --texts and --only are those the page was made with", code, p.code)
 	}
 	marks, err := eval.ParseMarks(rest)
 	if err != nil {

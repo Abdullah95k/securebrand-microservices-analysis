@@ -660,6 +660,15 @@ archiveReport.args: ["--run", "seen-1", "--models", "today+about,today+seen", "-
 
   The report puts today's first names on both sides, so a change is one of the answers about the whole post. Its last table sets the pictures' own fields side by side: read once more, and read with the whole post asked about. **The bars, set before the run:** `what a client sees first` changes at least 15 of 100 more than by repetition; the mood is the opposite of that toward all the post's names in at most 3 of 100 posts more; and for `today+seen` the picture's words, mood and topics are found again at most 3 of 100 less often than when it is simply read once more. If both pass, `today+seen` for posts with one picture, since it is cheaper, and `today+about` for the rest. Whether the changed answers are better, a person says on the page below, made with the way that passes.
 
+  **Both have run (2 January 2027, $0.55 together).** `today+seen` is out: with the whole post asked about, the picture's own words are found 3.4 of 100 less often and its logos 11, and a post gets 2.4 topics instead of 1.6. `today+about` changes what a client sees first in 15 of 100 posts more than repetition does on `context-1` (32 → 47), and in 8 more on `seen-1` (26 → 34), so not enough for every post. A mood against all the names of the post's text comes no more often than before. Where it helps, the table below says.
+- **For which posts a second answer is worth it:** several runs put together, from the readings that are there. Free, and it prints counts only:
+
+```bash
+sb-analysis models report --run context-1,seen-1
+```
+
+  It shows `today+about` by how much a post says itself (under 60 letters of its own, 60 to 200, more) and by what its files show (pictures, a video with speech, a video without, only a video's cover), then both together. `32 → 47` and `+15 ± 7`: 32 of 100 posts change when today's reading is simply repeated, 47 with the second answer, and the 15 more are between 8 and 22. The new answer is measured by both of today's readings, not only by the first, so its figure differs a little from the run's own report; the names are the same on both sides. A post that two runs drew counts once. The report of a single run ends with the same table. **What a group must show, set before the table was printed:** at least 15 more, and still more than 5 with the margin taken off. Two groups were named beforehand: posts with little text, and videos with speech (`little text, or a video with speech` is both together). Another row that stands out is a hint only: among twenty rows one looks good by luck.
+
   **Posts without a second answer** keep the text's, as today: those without a file, and those whose file isn't read (no money left for it, lost, or not collected yet).
 - **When the posts may go on:** the change of the clear names is within its margin, and names that only the picture shows still come in. The line `followed by a client` shows the same for the names that matter most: how many there are, and how many of 100 each reading gives.
 - **Change isn't quality.** A person says which reading is right, on a page of the texts where today's model said the same twice and something else with the picture. It shows the post, its picture's description, the writing, the speech and a link, and doesn't say which reading is whose:
@@ -672,7 +681,13 @@ sb-analysis models sheet --run context-1 --models "today+media" --texts 120 > co
 sb-analysis models score --run context-1 --models "today+media" --texts 120 "m1a2b3c 1A 2= 3B 4x"
 ```
 
-- **The score counts posts and comments apart,** each also by whether the post has little or more text of its own, for `media_context.posts` and `.comments` are two switches. `decided` says whether a group is enough by itself: of 20 texts where one reading was better it takes 15, of 30 it takes 21.
+- **A page from several runs:** `--run context-1,seen-1` takes a text of each in turn. The second run's numbers begin above 1,000, so each stands on the page once. `today+about` was asked about posts only, so these pages have no comments. `--only little,speech` keeps to posts with one of these (`little`, `some`, `much`, `speech`, `silent`, `picture`, `cover`). The score needs the same runs, models, `--texts` and `--only` as the page:
+
+```bash
+sb-analysis models sheet --run context-1,seen-1 --models "today+about" --texts 60 > posts.html
+```
+
+- **The score counts posts and comments apart,** each also by whether the post has little or more text of its own and by what its files show, for `media_context.posts` and `.comments` are two switches. `decided` says whether a group is enough by itself: of 20 texts where one reading was better it takes 15, of 30 it takes 21.
 
 - **The page holds what people wrote.** Keep it on that computer, out of chats and git, never print it in a Job, and delete it when the marks are sent.
 - **Other models** can be told the same: `MODEL@none+media`. And [a person's marks](#a-persons-marks) can judge it: `--run measure-1 --models "today+media"` reads the marked comments that way, and `marks report` sets it beside the person.
