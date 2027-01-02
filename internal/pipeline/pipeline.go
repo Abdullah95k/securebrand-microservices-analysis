@@ -861,6 +861,9 @@ func (p *Pipeline) handle(ctx context.Context, s sent, items []core.Item, hashes
 	if err := p.finishTopics(ctx, results); err != nil {
 		return err
 	}
+	if err := p.nameOrigins(ctx, results); err != nil {
+		return err
+	}
 	st, err := p.Store.WriteResults(ctx, results, out)
 	if err != nil {
 		return err

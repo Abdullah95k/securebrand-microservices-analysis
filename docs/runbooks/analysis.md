@@ -571,6 +571,7 @@ Most posts say the main thing in their picture or video, not in their text (the 
 - **What goes along** is what the AI read in each file before: the description, the writing in it and what is said, in the post's order. When it doesn't fit, the speech is cut first, then the writing; descriptions take at most half. A video's cover counts only while the video itself isn't read. The platform's own captions stand in where no speech was written down.
 - **Only what was read before.** A post or comment that comes before its picture was read is read as until now, unless posts wait (below).
 - **Privacy:** the same rules as for the post's text (`privacy.mask_pii`, `privacy.mask_tagged_users`); a person tagged in the text is hidden in the picture's text, too.
+- **Where a name stands:** each name of a post's reading has an origin. `text`: the post's own text holds it. `image` or `video`: only a picture or video shows, writes or says it, and the first that does counts. A name that nothing holds word for word stays `text`, unless the post has no word of its own. The same name is in that picture's own reading, too: whoever adds up mentions counts the post once.
 - **In the readings:** the stored version ends in `+media` (both), `+cmedia` (comments only) or `+pmedia` (posts only). To go back: `false`. The first requests after a change write the prompt's cache once more (a few cents).
 
 **Compare first** (paid; about $0.50 for these numbers). The Job reads the same texts three times with today's model: twice as today, once with what the posts show.

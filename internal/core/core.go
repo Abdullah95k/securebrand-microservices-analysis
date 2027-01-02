@@ -357,7 +357,8 @@ type Entity struct {
 	Score      float64 `json:"score"`
 	Confidence float64 `json:"confidence"`
 	Aspect     string  `json:"aspect"`
-	// Origin: text | image | video.
+	// Origin: text | image | video: where the name stands. A post read with its
+	// pictures and videos can have names that only they show.
 	Origin string `json:"origin,omitempty"`
 }
 
