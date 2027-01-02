@@ -27,6 +27,8 @@ type Names struct {
 	// other things too, Around not in the text but in its post, its page's
 	// name or the comment it answers, and Nowhere not at all.
 	Both, Clear, Unsure, Around, Nowhere int
+	// Given are the names of the list in today's first reading.
+	Given int
 	// Beyond are those Around and Nowhere by their type: a text speaks of them
 	// without the name.
 	Beyond []Beyond
@@ -70,13 +72,22 @@ const noLonger = "no longer on the list"
 // sorts are what a clear find can be, besides its type.
 var sorts = []string{"one word of up to 3 letters", "one word of 4 or 5", "one word of 6 or more", "several words",
 	"only in hashtags", "also in the page's own name", fmt.Sprintf("only after the first %d letters", TextMost), "found in over 5% of the texts",
-	sortPlain, sortFollowed, sortFull}
+	"only inside a longer name of the list", sortPlain, sortLong, sortFollowed, sortFull}
 
 // sortPlain is a find that nothing excuses: it has more than 3 letters, stands
-// in the text itself and near its beginning, isn't the page's own name, and
-// isn't found everywhere. What neither reading gave of these is the most that
-// can really be missing.
-const sortPlain = "none of these: more than 3 letters, in the text itself, not the page's, not frequent"
+// in the text itself and near its beginning, isn't the page's own name, isn't
+// found everywhere, and isn't only a part of a longer name. What neither
+// reading gave of these is the most that can really be missing.
+//
+// sortLong is a find that code could take for a mention without any reading
+// (proposed on 2 January 2027): several words are hardly chance, and these
+// types are what clients ask about.
+const (
+	sortPlain = "none of these: more than 3 letters, in the text itself, not the page's, not frequent"
+	sortLong  = "several words, a person, organization, media outlet or brand, not the page's nor inside a longer name"
+)
+
+var longTypes = []string{"person_public", "organization", "media_outlet", "brand"}
 
 // A find can also be a name that a client follows, and stand in a text of which
 // a reading holds as many names as are kept: there it may have been cut.
@@ -86,7 +97,7 @@ var (
 )
 
 // sortsOf says which of them one is.
-func (x Text) sortsOf(id string, often bool) []string {
+func (x Text) sortsOf(id, typ string, often bool) []string {
 	longest, words := 0, false
 	for _, s := range x.spelt[id] {
 		words = words || strings.Contains(s, " ")
@@ -101,13 +112,16 @@ func (x Text) sortsOf(id string, often bool) []string {
 	case longest > 3:
 		out[0] = sorts[1]
 	}
-	for i, is := range []bool{!x.untagd[id], x.page[id], !x.begin[id], often} {
+	for i, is := range []bool{!x.untagd[id], x.page[id], !x.begin[id], often, x.inside[id]} {
 		if is {
 			out = append(out, sorts[4+i])
 		}
 	}
 	if len(out) == 1 && out[0] != sorts[0] {
 		out = append(out, sortPlain)
+	}
+	if words && slices.Contains(longTypes, typ) && !x.page[id] && !x.inside[id] {
+		out = append(out, sortLong)
 	}
 	return out
 }
@@ -125,12 +139,10 @@ func (n *Names) left(reg *entities.Registry, of []Text, given []map[string]bool)
 			if m.Ambiguous {
 				continue
 			}
-			what := x.sortsOf(m.EntityID, 20*in[m.EntityID] > len(of))
-			if e, ok := reg.Get(m.EntityID); ok {
-				what = append(what, e.Type)
-				if e.Tracked {
-					what = append(what, sortFollowed)
-				}
+			e, _ := reg.Get(m.EntityID)
+			what := append(x.sortsOf(m.EntityID, e.Type, 20*in[m.EntityID] > len(of)), e.Type)
+			if x.follow[m.EntityID] {
+				what = append(what, sortFollowed)
 			}
 			if max(len(x.First.Entities), len(x.Second.Entities)) >= prompt.MaxEntities {
 				what = append(what, sortFull)
@@ -196,6 +208,7 @@ func (t *Trial) names(kind string, of []Text) Names {
 	beyond := map[string]*Beyond{}
 	for i, x := range of {
 		first, now1 := known(x.First)
+		n.Given += len(first)
 		second, now2 := known(x.Second)
 		given[i] = map[string]bool{}
 		for _, r := range []map[string]string{first, second} {

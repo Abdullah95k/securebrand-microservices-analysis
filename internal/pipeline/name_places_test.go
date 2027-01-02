@@ -19,7 +19,7 @@ func TestPlacesOfNames(t *testing.T) {
 		}
 		return r
 	}
-	got := PlacesOfNames(reg, []NameReadings{
+	got := PlacesOfNames(reg, nil, []NameReadings{
 		// Beta stands in the text and is lost with the pictures, which bring
 		// gamma. The merged name is beta, and one off the list isn't counted.
 		{Request: 1, Text: "alpha and beta", Shown: "gamma", First: names("a", "old", ""), Again: names("a", "b"), Media: names("a", "c")},
@@ -44,7 +44,7 @@ func TestPlacesOfNames(t *testing.T) {
 	if got != want {
 		t.Errorf("got  %+v\nwant %+v", got, want)
 	}
-	if none := PlacesOfNames(reg, nil); none != (NamePlaces{}) {
+	if none := PlacesOfNames(reg, nil, nil); none != (NamePlaces{}) {
 		t.Errorf("of nothing: %+v", none)
 	}
 }
@@ -76,6 +76,17 @@ func TestPostHints(t *testing.T) {
 		}
 		if own, shown := postHints(reg, c.text, shows); ids(own) != c.own || ids(shown) != c.shown {
 			t.Errorf("%s: %s and %s, want %s and %s", name, ids(own), ids(shown), c.own, c.shown)
+		}
+	}
+}
+
+// A name counts as followed when the list marks it, or when the portal's
+// names have it as a whole. Without the portal's names only the mark counts.
+func TestFollowedWithoutPortal(t *testing.T) {
+	reg := entities.New([]entities.Entity{{ID: "a", Name: "Alpha"}, {ID: "b", Name: "Beta", Tracked: true}}, nil, nil)
+	for id, want := range map[string]bool{"a": false, "b": true, "gone": false} {
+		if Followed(reg, nil, id, []string{"alpha"}) != want {
+			t.Errorf("%s: %v", id, !want)
 		}
 	}
 }

@@ -93,6 +93,10 @@ func writeMediaReport(ctx context.Context, o *ew, st *store.Store, texts []store
 	if err != nil {
 		return err
 	}
+	followed, err := st.LoadNames(ctx)
+	if err != nil {
+		return err
+	}
 	letters, spoken := 0, 0
 	for _, s := range shows {
 		letters += prompt.Letters(s)
@@ -200,7 +204,7 @@ func writeMediaReport(ctx context.Context, o *ew, st *store.Store, texts []store
 		t.end()
 
 		for _, p := range pairs {
-			p.places = pipeline.PlacesOfNames(reg, p.names)
+			p.places = pipeline.PlacesOfNames(reg, followed, p.names)
 		}
 		o.printf("\nnames on our list: where they stand, by the readings with the same request twice (first / again) and with what the post shows.\n" +
 			"Only a change well above the one from first to again isn't chance.\n")

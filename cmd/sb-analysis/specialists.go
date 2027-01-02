@@ -244,6 +244,7 @@ func writeSpecialists(o *numbered, r *specialists.Report, texts []specialists.Te
 			o.line("names | %s | clear finds that neither reading gave | %s: %d of %d", n.Kind, l.What, l.None, l.All)
 		}
 		o.line("names | %s | clear finds that neither reading gave | %d different names, the ten most frequent are %d of the %d", n.Kind, n.Different, n.Ten, n.ClearNone)
+		o.line("names | %s | names of our list in today's first reading: %d", n.Kind, n.Given)
 		o.line("names | %s | names that both readings gave and our list doesn't have: %d", n.Kind, n.OffList)
 		o.line("names | %s | all the same as today's first reading: today's again %s | code, clear names %s | code, all it finds %s", n.Kind, share(n.Again), share(n.ListClear), share(n.ListAll))
 		o.line("names | %s | mood toward the names both gave: the same as the whole text's %s, the same in both readings %s", n.Kind, of(n.MoodAsText, n.Both), of(n.MoodAgain, n.Both))

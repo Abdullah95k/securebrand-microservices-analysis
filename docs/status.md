@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 2 January 2027, 11:15 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 2 January 2027, 11:23 (Iraq time).*
 
 ## Where it stands
 
@@ -1873,3 +1873,4 @@
 - **2 Jan, 10:54 Iraq time: `21f1872` is live.** The first comparison of everyday words took 49 seconds: 5,880 accounts tied to Iraq beside 124 from abroad. It finds 70 of the 101 terms the platform had blocked by hand. Only 4 found terms and 11 spellings that are in use would change. So `everyday.apply` goes on in the evening, and new terms are checked again (agreed at 11:02).
 - **2 Jan, 11:04 Iraq time: posts read with their pictures lose names of their own text** (found by the platform with the third table of `context-1`). Of 100 names of our list that stand clearly in a post's text, 42 and 45 are given by today's two readings and 32 when the picture goes along (11.1 fewer, margin 3.1). Comments lose nothing (2.5, margin 4.4). So comments may go first once a person's marks say that the reading is better; posts only with the fix below.
 - **2 Jan, 11:15 Iraq time: the names of a post's text and those only its picture shows go along apart** (built, **off** as before; [runbook](runbooks/analysis.md#posts-and-comments-with-what-the-post-shows)). The instructions ask for every name of the text first, then for those only shown. Whether that is enough, a second comparison on the same texts says (`today+media2`), before anything is switched on. New lines count the names that a client follows, and the names left out that nothing excuses. No migration, no setting; a request without pictures is what it was.
+- **2 Jan, 11:23 Iraq time: no name counts as followed by a client yet** (found by the platform). Our list marks a name as followed only through `analysis.client_entities`, which nobody fills for the portal's organisations. The portal hasn't sent its names yet (`portal.tracked_names.v1`; the platform has asked for it, for counting only), and the consumer of its brands (`analysis.tracked_brands.enabled`) is off in production. Of 2,799 clear names in 446 posts today's two readings both leave out 1,920 (`names-1-b`), because they say what a text is about, not who is named in it. Whether names that code finds are published too, as a field of their own, is proposed to the platform and the portal; nothing is built before they agree. New in the free count: names followed by the portal's list, names that stand only inside a longer name, and how many such finds there would be.
