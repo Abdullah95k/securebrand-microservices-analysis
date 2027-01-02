@@ -616,6 +616,12 @@ archiveReport.args: ["--run", "context-1", "--models", "today+media", "--with-me
 archiveReport.args: ["--run", "context-1", "--models", "today+media2", "--with-media", "--comments", "600", "--posts", "300", "--per-post", "5"]
 ```
 
+- **Asked about each name (`today+media3`):** with what the pictures show, a post's reading leaves out about 10 of 100 clear names of its text, and wording alone didn't cure it. This way asks today's model about each clear name of our list in a post's text on a line of its own: whether the post is about it, and the mood toward it only then. What it says yes to counts as an entity; comments are asked as with `today+media2`. On trial only: no setting switches it on. The third table then has three lines more: how many clear names weren't given because the answer says the post isn't about them, and how many have no answer; and of the names that both readings without the pictures give, how many of 100 got a no and how many nothing. **The bar, set before the run:** of 100 of these names at most 5 get a no and at most 2 no answer. Look at `names the first hasn't`, `in the text itself`, too: asked about each, the model may say yes to more names than it gives by itself today. About $0.20 on `context-1`:
+
+```yaml
+archiveReport.args: ["--run", "context-1", "--models", "today+media3", "--with-media", "--comments", "600", "--posts", "300", "--per-post", "5"]
+```
+
 - **When the posts may go on:** the change of the clear names is within its margin, and names that only the picture shows still come in. The line `followed by a client` shows the same for the names that matter most: how many there are, and how many of 100 each reading gives.
 - **Change isn't quality.** A person says which reading is right, on a page of the texts where today's model said the same twice and something else with the picture. It shows the post, its picture's description, the writing, the speech and a link, and doesn't say which reading is whose:
 

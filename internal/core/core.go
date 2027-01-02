@@ -338,6 +338,9 @@ type Result struct {
 	// NewTopics are the model's proposals for topics missing from the
 	// taxonomy; the pipeline resolves them into Topics before storage.
 	NewTopics []TopicProposal `json:"-"`
+	// NotAbout are names of our list that stand in a post's text and that it
+	// isn't about, by the model's own answer (prompt.Form.Named: on trial only).
+	NotAbout []string `json:"not_about,omitempty"`
 }
 
 // TopicProposal is a topic the model found missing from the taxonomy.

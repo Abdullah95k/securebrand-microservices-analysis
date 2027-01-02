@@ -48,6 +48,7 @@ type itemOut struct {
 	Sent    string      `json:"sent"`
 	Score   float64     `json:"score"`
 	Conf    float64     `json:"conf"`
+	Named   []namedOut  `json:"named"`
 	Ents    []entityOut `json:"ents"`
 	Topics  []string    `json:"topics"`
 	New     []newTopic  `json:"new_topics"`
@@ -57,6 +58,16 @@ type itemOut struct {
 	Tox     string      `json:"tox"`
 	Flags   []string    `json:"flags"`
 	PPL     int         `json:"ppl"`
+}
+
+// namedOut is the answer about one name of our list in a post's text
+// (Form.Named).
+type namedOut struct {
+	ID     string  `json:"id"`
+	About  bool    `json:"about"`
+	Sent   string  `json:"sent"`
+	Score  float64 `json:"score"`
+	Aspect string  `json:"aspect"`
 }
 
 type newTopic struct {
@@ -194,7 +205,19 @@ func toResult(o itemOut, tax *taxonomy.Taxonomy, reg *entities.Registry, p *Prob
 		}
 		r.Keywords = append(r.Keywords, cut(k, maxKwRunes))
 	}
-	r.Entities, r.PrivatePersonMentions = Entities(o.Ents, reg, r.PrivatePersonMentions, p)
+	var named []entityOut
+	for _, n := range o.Named {
+		e, ok := reg.Get(n.ID)
+		switch {
+		case !ok:
+			p.FixedValues++
+		case n.About:
+			named = append(named, entityOut{Name: e.Name, Type: e.Type, ID: e.ID, Sent: n.Sent, Score: n.Score, Aspect: n.Aspect})
+		case !slices.Contains(r.NotAbout, e.ID):
+			r.NotAbout = append(r.NotAbout, e.ID)
+		}
+	}
+	r.Entities, r.PrivatePersonMentions = Entities(append(named, o.Ents...), reg, r.PrivatePersonMentions, p)
 	return r
 }
 

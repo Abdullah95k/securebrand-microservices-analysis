@@ -44,6 +44,12 @@ type NamePlaces struct {
 	// Change is the share of Clear that the reading with the pictures gives, less
 	// the mean share of the other two; Margin is twice its standard error.
 	Change, Margin float64
+	// Of Clear, those the reading with the pictures answered that the post isn't
+	// about, and those it says nothing about; and the same of Sure, those that
+	// both other readings give. Only a way asked about each name (NamedWay)
+	// answers.
+	No, Silent             int
+	Sure, SureNo, SureGone int
 	// Beside the first reading: what the second leaves out and has besides, and
 	// what the one with the pictures does.
 	AgainLost, AgainNew, MediaLost, MediaNew NamesBeside
@@ -57,9 +63,9 @@ type NamesBeside struct{ All, Own, Shown int }
 // organisations.
 func PlacesOfNames(reg *entities.Registry, names *store.NameFinder, of []NameReadings) NamePlaces {
 	n := NamePlaces{Texts: len(of)}
-	given := func(r *core.Result) map[string]bool {
+	current := func(ids []string) map[string]bool {
 		out := map[string]bool{}
-		for _, id := range knownNames(r) {
+		for _, id := range ids {
 			if e, ok := reg.Get(id); ok { // two may have become one since
 				id = e.ID
 			}
@@ -67,6 +73,7 @@ func PlacesOfNames(reg *entities.Registry, names *store.NameFinder, of []NameRea
 		}
 		return out
 	}
+	given := func(r *core.Result) map[string]bool { return current(knownNames(r)) }
 	found := func(text string) map[string]bool { // whether by a clear name
 		out := map[string]bool{}
 		for _, m := range reg.Find(text) {
@@ -83,6 +90,7 @@ func PlacesOfNames(reg *entities.Registry, names *store.NameFinder, of []NameRea
 	changes := map[int][]float64{}
 	for _, x := range of {
 		first, again, media := given(x.First), given(x.Again), given(x.Media)
+		not := current(x.Media.NotAbout)
 		n.First, n.Again, n.Media = n.First+len(first), n.Again+len(again), n.Media+len(media)
 		full := func(r *core.Result) int { return one(len(r.Entities) >= prompt.MaxEntities) }
 		n.FirstFull, n.AgainFull, n.MediaFull = n.FirstFull+full(x.First), n.AgainFull+full(x.Again), n.MediaFull+full(x.Media)
@@ -94,6 +102,12 @@ func PlacesOfNames(reg *entities.Registry, names *store.NameFinder, of []NameRea
 			a, b, c := one(first[id]), one(again[id]), one(media[id])
 			n.Clear++
 			n.FirstClear, n.AgainClear, n.MediaClear = n.FirstClear+a, n.AgainClear+b, n.MediaClear+c
+			no := one(c == 0 && not[id])
+			silent := 1 - c - no
+			n.No, n.Silent = n.No+no, n.Silent+silent
+			if a+b == 2 {
+				n.Sure, n.SureNo, n.SureGone = n.Sure+1, n.SureNo+no, n.SureGone+silent
+			}
 			if Followed(reg, names, id, spelt[id]) {
 				n.Followed++
 				n.FirstFollowed, n.AgainFollowed, n.MediaFollowed = n.FirstFollowed+a, n.AgainFollowed+b, n.MediaFollowed+c

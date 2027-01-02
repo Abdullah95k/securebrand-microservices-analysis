@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 2 January 2027, 12:20 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 2 January 2027, 12:35 (Iraq time).*
 
 ## Where it stands
 
@@ -1884,3 +1884,5 @@
 - **2 Jan, 12:20 Iraq time: two gaps before the old comments leave** (built, both switches **off**; asked for by the platform at 11:58).
   - **Followed names beside `comments.pieces.drop`** ([runbook](runbooks/analysis.md#tracked-names)): `tracked_names.held_days` can be 0: no look back at held comments, only what comes in from then on is read. A comment over the day's limit still waits for a later day, up to 30 days, and now stays here for it when its piece goes to ClickHouse. It also no longer waits while 2,000 others of the sample are in the queue: as these wait up to 6 hours there, its turn would hardly have come.
   - **The set read in full** ([runbook](runbooks/analysis.md#every-comment-of-a-chosen-set)): comments that wait for its money stay here as well when their piece goes. `comments.full.resend` (off) sends a comment that was drawn for the 1 in 10 once more as `hot`, without an AI call, when no other comment of its post waits any more. Otherwise the portal counts it for ten beside the others that were read: its estimates on such pages came out 1.25 times the comments there are on the largest ones, and up to 3.8 times on small ones, where other causes add to it. Migration 00097, two small tables: since when all comments of a page are known here, and which posts have comments that nobody will read.
+- **2 Jan, 12:34 Iraq time: [pull request 276](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/276) is merged** (`c4bc32b`: comments that wait to be read stay when their piece goes, `held_days: "0"`, drawn comments of the set sent again as `hot`; migration 00097). It goes live with tonight's release, together with `pieces.drop`.
+- **2 Jan, 12:35 Iraq time: a trial where a post's reading answers for each name of its text** (`today+media3` on `context-1`, [runbook](runbooks/analysis.md#posts-and-comments-with-what-the-post-shows); about $0.20, production unchanged). Wording alone didn't stop a reading with pictures from leaving out names of the text. So the clear names our list finds there get a line each: whether the post is about it, and the mood only then. The bar, set before the run: of 100 names that both readings without pictures give, at most 5 get a no and at most 2 no answer. If it passes, posts can be read with their pictures on that question; if not, the names found by code need their own field first, as agreed.

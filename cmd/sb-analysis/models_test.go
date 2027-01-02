@@ -567,6 +567,7 @@ func TestParseModelWay(t *testing.T) {
 		"today+media": "today+media 0", "today+media:40": "today+media 40", "a/B@none+single+media": "a/B@none+single+media 0",
 		"today+media2": "today+media2 0", "today+media9:40": "today+media9 40", "a/B@none+media2": "a/B@none+media2 0", "today+media1": "", "today+media22": "", "today+media2+640": "",
 		"today+single+media": "", "today@low+media": "", "+media": "",
+		"today+media3": "today+media3 0", "a/B@none+media3": "",
 		"today+640": "today+640 0", "today+640:100": "today+640 100", "a/B@none+640": "a/B@none+640 0", "today+media+640": "", "today@low+640": "", "today+50": "", "today+9000": "",
 		"": "", "today": "", "a/B:x": "", "a/B:0": "",
 	} {

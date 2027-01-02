@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -75,11 +76,15 @@ func TestModelsWithMedia(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var with, without []string
+	named := map[bool]int{} // requests that ask about each name, by whether of posts
 	today.Fail = func(req provider.Request) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if strings.Contains(req.System, "PICTURES AND VIDEOS") {
 			with = append(with, req.User)
+			if schema, _ := json.Marshal(req.Schema); strings.Contains(string(schema), `"named"`) {
+				named[strings.Contains(string(schema), `"kw"`)]++
+			}
 		} else {
 			without = append(without, req.User)
 		}
@@ -136,6 +141,37 @@ func TestModelsWithMedia(t *testing.T) {
 	if pairs, err := modelPairsOf(ctx, st, "context-1", []string{"today+media2"}, 120); err != nil || len(pairs.pairs) != 6 {
 		t.Error(err, len(pairs.pairs))
 	}
+	if len(named) != 0 {
+		t.Errorf("asked about each name: %v", named)
+	}
+	// +media3 asks about each name in a post's text on its own line. Here every
+	// post names one: of the first the answer says it isn't about it, of the
+	// second nothing.
+	if _, err := db.Exec(ctx, `UPDATE analysis.content_items SET text = text || ' Zain Iraq' WHERE kind = 'post'`); err != nil {
+		t.Fatal(err)
+	}
+	lines := 0
+	today.Named = func(string) (about, ok bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		lines++
+		return lines > 2, lines != 2
+	}
+	c.models = "today+media3"
+	b.Reset()
+	if err := c.ask(ctx, p, nil, &b); err != nil {
+		t.Fatal(err, b.String())
+	}
+	out = strings.Join(strings.Fields(b.String()), " ")
+	if named[true] == 0 || named[false] != 0 || lines != 6 || strings.Count(out, "answered that the post isn't about it") != 1 {
+		t.Errorf("asked about each name: %v, %d lines:\n%s", named, lines, b.String())
+	}
+	for _, want := range []string{"not given: answered that the post isn't about it / no answer 0 / 0 0 / 0 0 / 0 0 / 0 0 / 0 1 / 1", "given by both without the pictures 0 0 0 0 0 0"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, b.String())
+		}
+	}
+	today.Named = nil
 	// A picture has no picture beside it, and nobody asks for today's twice.
 	for _, bad := range []modelsAsk{{run: "x", models: "today+media", pictures: 4}, {run: "x", models: "today"}, {run: "x", models: "today+single+media"}} {
 		bad.provider, bad.perPost, bad.days, bad.maxUSD = "deepinfra", 1, 1, 15

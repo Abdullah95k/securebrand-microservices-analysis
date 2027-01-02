@@ -101,7 +101,12 @@ PICTURES AND VIDEOS
 	shownComments = `- post_shows in the context belongs to the post that the comments answer. A comment can answer the picture, the writing in it or what is said, and not the post's text: "كذاب" under a speech is about the one who speaks, "شكد سعره" under a picture is about the product shown. Read every comment in the light of all of it. Still list only what the comment itself is about, not everything the post shows.
 `
 	shownPosts = `- shows on a post is part of it: read its text and what is shown and said together, as one message. Sentiment, topics, intent, flags and kw are those of the whole post, not of its text alone. lng is the language of its text, or, when the text has no words of its own, of what is said or written in the picture.
-- Entities of a post with shows: first list every one that its text names, exactly as you would without the pictures; then add those that are only seen, written or said there and that the post is about. One that is only shown never takes the place of one that the text names. hints are the registry entities found in its text, shows_hints those found only in what is shown; copy the id of either exactly.
+`
+	shownNames = `- Entities of a post with shows: first list every one that its text names, exactly as you would without the pictures; then add those that are only seen, written or said there and that the post is about. One that is only shown never takes the place of one that the text names. hints are the registry entities found in its text, shows_hints those found only in what is shown; copy the id of either exactly.
+`
+	// In place of shownNames with Form.Named.
+	shownNamed = `- named: exactly one line for every entry of a post's hints that isn't marked ambiguous, in their order, none left out; [] when it has none. They are names found in its text. id: copied exactly. about: true when the post tells something about it, or it acts, speaks, is responsible, is praised, blamed, advertised or thanked, or is where or at which the thing told happens, however briefly; false only when the name merely stands there, as in a list of hashtags, a signature or a set phrase, or when the word means something else here. That the picture shows something else is no reason for false. sent, score and aspect: toward it, as for ents; neutral, 0 and other when about is false.
+- ents of a post: everything that isn't in named already. First the other entities that its text names, exactly as you would without the pictures; then those that are only seen, written or said there and that the post is about. shows_hints are the registry entities found only in what is shown; copy the id of a hint exactly.
 `
 )
 
@@ -113,6 +118,11 @@ func (f Form) shownChange() [2]string {
 	}
 	if f.PostMedia {
 		s += shownPosts
+		if f.Named {
+			s += shownNamed
+		} else {
+			s += shownNames
+		}
 	}
 	return [2]string{"\nLANGUAGE\n", s + "\nLANGUAGE\n"}
 }

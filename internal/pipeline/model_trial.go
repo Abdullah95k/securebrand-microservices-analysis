@@ -66,7 +66,8 @@ type ModelWay struct {
 	Media bool
 	// Again names a later version of that request ("+media2"), so that a run
 	// that has one already asks anew. Whichever is named, the request is
-	// today's.
+	// today's, but with trialNamed posts are asked about each name in their
+	// text, too (prompt.Form.Named).
 	Again string
 	// Width: it reads the pictures at most so many pixels wide, and only
 	// those that are wider otherwise and in which today's model found writing
@@ -88,6 +89,16 @@ const TrialMedia = "+media"
 func MediaWay(name string) (base string, ok bool) {
 	base, _, ok = cutMedia(name)
 	return base, ok
+}
+
+// trialNamed is the version of TrialMedia that asks about each name.
+const trialNamed = "3"
+
+// NamedWay says whether the name of a way is that of one asked about each name
+// of our list in a post's text.
+func NamedWay(name string) bool {
+	_, again, ok := cutMedia(name)
+	return ok && again == trialNamed
 }
 
 func cutMedia(name string) (base, again string, ok bool) {
@@ -133,6 +144,9 @@ func ParseModelWay(s string) (ModelWay, error) {
 	name, w.Again, w.Media = cutMedia(name)
 	name, w.Single = strings.CutSuffix(name, "+single")
 	w.Model, w.Effort, _ = strings.Cut(name, "@")
+	if w.Again == trialNamed && w.Model != TrialToday {
+		return w, fmt.Errorf("model %q: only today's model is asked about each name (+media%s)", s, trialNamed)
+	}
 	if w.Effort == "nothink" {
 		w.Effort, w.NoThink = "", true
 	}
@@ -220,6 +234,9 @@ type TrialQuestion struct {
 	// Media makes the same request with what the post's pictures and videos
 	// show (ModelWay.Media; nil for a picture).
 	Media func(ctx context.Context, model string) (provider.Request, error)
+	// Named is Media that asks about each name in a post's text, too
+	// (trialNamed).
+	Named func(ctx context.Context, model string) (provider.Request, error)
 	// Narrow makes the same request with the picture at most so many pixels
 	// wide (ModelWay.Width). A width is there only when the picture is wider
 	// otherwise.
@@ -280,6 +297,8 @@ func (t *ModelTrial) Plan(ctx context.Context, c TrialSample) ([]TrialQuestion, 
 	withMedia := form
 	withMedia.CommentMedia, withMedia.PostMedia = true, true
 	shown := newTextAsk(t.P.Taxonomy(), withMedia)
+	withMedia.Named = true
+	named := newTextAsk(t.P.Taxonomy(), withMedia)
 	var out []TrialQuestion
 	for i := 0; i < len(texts); {
 		g, request := group{route: texts[i].Route}, texts[i].Request
@@ -289,15 +308,18 @@ func (t *ModelTrial) Plan(ctx context.Context, c TrialSample) ([]TrialQuestion, 
 			}
 		}
 		if len(g.items) > 0 {
-			out = append(out, t.question(g, request, ask, shown, form))
+			out = append(out, t.question(g, request, ask, shown, named, form))
 		}
 	}
 	return out, nil
 }
 
 // question asks about a request's texts, the way ask (of form) does, or the way
-// shown does, with what the posts show.
-func (t *ModelTrial) question(g group, request int, ask, shown *textAsk, form prompt.Form) TrialQuestion {
+// shown does, with what the posts show, or named, about each name in a post too.
+func (t *ModelTrial) question(g group, request int, ask, shown, named *textAsk, form prompt.Form) TrialQuestion {
+	if g.route != core.RoutePost {
+		named = shown
+	}
 	hashes := make([][]byte, len(g.items))
 	for i := range g.items {
 		hashes[i] = g.items[i].InputHash()
@@ -316,7 +338,7 @@ func (t *ModelTrial) question(g group, request int, ask, shown *textAsk, form pr
 		}
 	}
 	return TrialQuestion{Request: request, Route: g.route, Size: len(want), Out: trialOut * len(want),
-		Build: as(ask), Media: as(shown),
+		Build: as(ask), Media: as(shown), Named: as(named),
 		Loose: prompt.TextSchema(t.P.Taxonomy(), g.route == core.RoutePost, form),
 		Check: func(answer string) (map[string]any, int) {
 			got, _, probs, err := prompt.ParseText(answer, want, t.P.Taxonomy(), t.P.Entities())
@@ -695,7 +717,10 @@ func (t *ModelTrial) request(ctx context.Context, w ModelWay, q TrialQuestion) (
 	}
 	build := q.Build
 	if w.Media {
-		if build = q.Media; build == nil {
+		if build = q.Media; w.Again == trialNamed {
+			build = q.Named
+		}
+		if build == nil {
 			return provider.Request{}, fmt.Errorf("%s: a picture has no picture beside it", w.Name())
 		}
 	}

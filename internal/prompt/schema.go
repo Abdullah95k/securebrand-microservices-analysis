@@ -103,8 +103,9 @@ var TopicIDsWays = []TopicIDs{TopicIDsAll, TopicIDsTopics, TopicIDsNone}
 var optionalFields = []string{"new_topics", "emotion", "tox", "flags", "ppl"}
 
 // TextSchema is the output schema of the text routes: {"items": [...]}.
-// keywords adds "kw" after "topics" (the post route); the form says which
-// fields list the topic IDs and whether empty ones may be missing.
+// keywords adds "kw" after "topics" (the post route), and with Form.Named
+// "named" before "ents"; the form says which fields list the topic IDs and
+// whether empty ones may be missing.
 func TextSchema(tax *taxonomy.Taxonomy, keywords bool, f Form) map[string]any {
 	listed := f.IDs
 	topic, parent := str(), str()
@@ -140,6 +141,11 @@ func TextSchema(tax *taxonomy.Taxonomy, keywords bool, f Form) map[string]any {
 				order = append(order, "kw")
 			}
 		}
+	}
+	if keywords && f.Named {
+		props["named"] = array(object(map[string]any{"id": str(), "about": map[string]any{"type": "boolean"}, "sent": enum(Sentiments),
+			"score": integer(), "aspect": enum(Aspects)}, []string{"id", "about", "sent", "score", "aspect"}))
+		order = slices.Insert(slices.Clone(order), slices.Index(order, "ents"), "named")
 	}
 	item := object(props, order)
 	if f.SkipEmpty {
