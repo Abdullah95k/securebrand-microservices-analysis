@@ -66,9 +66,10 @@ func (m MinioCrops) Delete(ctx context.Context, key string) error {
 var errFacesUnavailable = errors.New("media: faces not looked for")
 
 // facesOn reports whether this job's faces are looked for: faces set up
-// (images and videos alike).
-func (w *Worker) facesOn(core.MediaJob) bool {
-	return w.Faces != nil && w.Crops != nil
+// (images and videos alike), and the file not the small copy of a picture whose
+// large one follows (media.list_pictures).
+func (w *Worker) facesOn(j core.MediaJob) bool {
+	return w.Faces != nil && w.Crops != nil && !w.smallCopy(j)
 }
 
 // facesMissing reports whether faces are on in the settings but couldn't be

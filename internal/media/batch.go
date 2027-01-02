@@ -126,7 +126,11 @@ func (w *Worker) batchWaits(ctx context.Context, j core.MediaJob) (*batchWait, e
 	if w.batches.open.Load() >= int64(w.Cfg.Batch.MaxOpen) {
 		return &batchWait{For: fullRetry, Outcome: "batches_full"}, nil
 	}
-	twin, err := w.P.Store.MediaTwinInBatch(ctx, j.Sha256, j.MediaID)
+	same, err := w.samePicture(ctx, j)
+	if err != nil {
+		return nil, err
+	}
+	twin, err := w.P.Store.MediaTwinInBatch(ctx, j.Sha256, j.MediaID, same)
 	if err != nil {
 		return nil, err
 	}

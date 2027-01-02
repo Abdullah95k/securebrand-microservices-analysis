@@ -703,9 +703,29 @@ func (s *Store) MediaBySHA(ctx context.Context, sha256, mediaID string) (from st
 	if sha256 == "" {
 		return "", res, prov, false, nil
 	}
+	return s.mediaResult(ctx, `sha256 = $1 AND media_id <> $2`, sha256, mediaID)
+}
+
+// MediaByID returns the stored analysis of a media item.
+func (s *Store) MediaByID(ctx context.Context, mediaID string) (from string, res core.MediaResult, prov core.Provenance, ok bool, err error) {
+	return s.mediaResult(ctx, `media_id = $1`, mediaID)
+}
+
+// MediaIsFile reports whether the media item was announced with this file
+// (SHA-256).
+func (s *Store) MediaIsFile(ctx context.Context, mediaID, sha256 string) (ok bool, err error) {
+	if sha256 == "" {
+		return false, nil
+	}
+	err = s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM analysis.media_jobs WHERE media_id = $1 AND sha256 = $2)`, mediaID, sha256).Scan(&ok)
+	return ok, err
+}
+
+// mediaResult is the latest stored analysis of those that where finds.
+func (s *Store) mediaResult(ctx context.Context, where string, args ...any) (from string, res core.MediaResult, prov core.Provenance, ok bool, err error) {
 	var raw []byte
 	err = s.DB.QueryRow(ctx, `SELECT media_id, result, provider, model, prompt_version, taxonomy_version, analyzed_at
-		FROM analysis.media_analyses WHERE sha256 = $1 AND media_id <> $2 ORDER BY analyzed_at DESC LIMIT 1`, sha256, mediaID).
+		FROM analysis.media_analyses WHERE `+where+` ORDER BY analyzed_at DESC LIMIT 1`, args...).
 		Scan(&from, &raw, &prov.Provider, &prov.Model, &prov.PromptVersion, &prov.TaxonomyVersion, &prov.AnalyzedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", res, prov, false, nil

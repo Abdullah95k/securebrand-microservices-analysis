@@ -147,7 +147,7 @@ type Worker struct {
 	batches batches
 	// storage: whether the object storage answers (storage.go).
 	storage storageState
-	// inHand holds the SHA-256 of each file this process reads now.
+	// inHand holds the SHA-256 of each file this process reads now (take).
 	inHand sync.Map
 }
 
@@ -706,21 +706,30 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 	// unless its faces are still to be looked for).
 	var asked provider.Request
 	var sound heard
-	res, reused, err := w.reuse(ctx, j)
-	if err == nil && !reused && j.Sha256 != "" {
-		if _, busy := w.inHand.LoadOrStore(j.Sha256, true); busy {
+	same, err := w.samePicture(ctx, j)
+	if err != nil {
+		slog.Warn("analysis: a post's other picture not looked up; it is read on its own", "media", j.MediaID, "err", err)
+	}
+	res, reused, err := w.reuse(ctx, j, same)
+	if err == nil && !reused {
+		free, mine := w.take(j, same)
+		defer free()
+		if !mine {
 			// A carousel's own picture and the first one in it are one file,
 			// and come together: the second takes over the first's result.
 			err = &batchWait{For: twinSoon, Outcome: "waiting_for_twin"}
 		} else {
-			defer w.inHand.Delete(j.Sha256)
 			// The other may have been stored since it was looked for.
-			res, reused, err = w.reuse(ctx, j)
+			res, reused, err = w.reuse(ctx, j, same)
 		}
 	}
 	if err == nil && reused {
 		if err = w.facesOnly(ctx, j); err == nil {
-			w.finish(ctx, *res, "reused")
+			outcome := "reused"
+			if res.ReusedFrom == same {
+				outcome = "reused_list"
+			}
+			w.finish(ctx, *res, outcome)
 			return
 		}
 	} else if err == nil {
@@ -865,11 +874,14 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 	}
 }
 
-// reuse returns the stored analysis of an identical file, for this job; an
-// ownerWait error while its post isn't stored, so the reused result is
-// dated by its own post.
-func (w *Worker) reuse(ctx context.Context, j core.MediaJob) (*store.MediaResult, bool, error) {
+// reuse returns the stored analysis of an identical file, or of same, the same
+// picture in another size (samePicture), for this job; an ownerWait error while
+// its post isn't stored, so the reused result is dated by its own post.
+func (w *Worker) reuse(ctx context.Context, j core.MediaJob, same string) (*store.MediaResult, bool, error) {
 	from, res, prov, ok, err := w.P.Store.MediaBySHA(ctx, j.Sha256, j.MediaID)
+	if err == nil && !ok && same != "" {
+		from, res, prov, ok, err = w.P.Store.MediaByID(ctx, same)
+	}
 	if err != nil {
 		slog.Warn("analysis: identical media not looked up; analysing", "media", j.MediaID, "err", err)
 		return nil, false, nil
