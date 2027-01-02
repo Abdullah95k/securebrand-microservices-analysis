@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 2 January 2027, 12:55 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 2 January 2027, 13:08 (Iraq time).*
 
 ## Where it stands
 
@@ -1888,3 +1888,5 @@
 - **2 Jan, 12:35 Iraq time: a trial where a post's reading answers for each name of its text** (`today+media3` on `context-1`, [runbook](runbooks/analysis.md#posts-and-comments-with-what-the-post-shows); about $0.20, production unchanged). Wording alone didn't stop a reading with pictures from leaving out names of the text. So the clear names our list finds there get a line each: whether the post is about it, and the mood only then. The bar, set before the run: of 100 names that both readings without pictures give, at most 5 get a no and at most 2 no answer. If it passes, posts can be read with their pictures on that question; if not, the names found by code need their own field first, as agreed.
 - **2 Jan, 12:52 Iraq time: [pull request 277](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/277) is merged** (`7123267`: the trial `today+media3`). No migration, no setting; its Job's values went to the master.
 - **2 Jan, 12:55 Iraq time: dropping a piece of the comments set aside holds the intake up for less time.** From the master's review of #276, before tonight's first drop: with 163,822 comments waiting to be read, the list of those that stay was looked up twice, the second time while the intake waits for the table. Now the second look covers only those that came onto the lists since the first, and both use the index instead of leaving the choice to PostgreSQL. What stays is the same. No migration, no setting.
+- **2 Jan, 13:07 Iraq time: [pull request 278](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/278) is merged** (`613bc31`: a dropped piece holds the intake up for less time). The master releases it this afternoon together with #276 and the trial of #277.
+- **2 Jan, 13:08 Iraq time: older comments that only ClickHouse has are read too when a page joins the set read in full** (`analysis.comments.full.fetch`, off; migration 00098, additions only; [runbook](runbooks/analysis.md#every-comment-of-a-chosen-set)). Asked for by the master before the second client: from tonight on set-aside comments leave for ClickHouse, so a page added later would find only those of the last day or so here. They are looked for there once for each page, those never read are paid by the set's own money alone, and half of the hour's rows stays for the pieces. `full-read count --gone` says beforehand how many there are and what they cost at most. Without money in the line it does nothing.

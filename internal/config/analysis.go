@@ -989,6 +989,12 @@ type CommentsFull struct {
 	// once more, with reason hot, when no other comment of their post waits to
 	// be read any more: they stand for no others then. No AI call.
 	Resend bool `koanf:"resend"`
+	// Fetch looks in ClickHouse, once for each account and post of the set, for
+	// the older comments that aren't here: set aside and gone there before the
+	// key was added (pieces.drop), or from before this database. Line pays them,
+	// after those that are here. Needs pieces.check, whose login, rows an hour
+	// and turn it uses.
+	Fetch bool `koanf:"fetch"`
 	// Days: its older ones that nobody has read are read back to this many
 	// days, the newest first, paid from Line alone.
 	Days int `koanf:"days"`
@@ -1732,6 +1738,8 @@ func (a *Analysis) Validate() error {
 		errs = append(errs, errors.New("analysis.comments.full.own_pages needs comments.full.enabled and client_sources.enabled"))
 	} else if f.Resend && !f.Enabled {
 		errs = append(errs, errors.New("analysis.comments.full.resend needs comments.full.enabled"))
+	} else if f.Fetch && (!f.Enabled || !a.Comments.Pieces.Check) {
+		errs = append(errs, errors.New("analysis.comments.full.fetch needs comments.full.enabled and comments.pieces.check"))
 	}
 	if p := a.Past; p.Apply && !p.Enabled || p.Enabled && p.SweepEvery <= 0 {
 		errs = append(errs, errors.New("analysis.past_readings needs enabled for apply, and a sweep_every above 0 when enabled"))

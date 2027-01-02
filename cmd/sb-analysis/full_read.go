@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/adapter"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/archive"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
@@ -22,7 +23,7 @@ import (
 
 const fullReadUsage = `usage: sb-analysis full-read add [--replace] < list      one "account <id>" or "post <id>" a line; the IDs as on the topics
        sb-analysis full-read clear                         takes everything out of the set; what was read stays read
-       sb-analysis full-read count [--own-pages] [--days 30] [--request-usd 0.000185] [--comment-usd 0.000042] [--post-usd 0.000165]`
+       sb-analysis full-read count [--own-pages] [--gone] [--days 30] [--request-usd 0.000185] [--comment-usd 0.000042] [--post-usd 0.000165]`
 
 // fullReadCmd keeps the set of accounts and posts whose comments are all read
 // (analysis.comments.full), and counts what reading them costs. It prints
@@ -124,6 +125,7 @@ func fullReadCountCmd(args []string) error {
 	fs.Float64Var(&price.Comment, "comment-usd", 0.000042, "what each comment in a batch request adds (measured 29 Dec 2026)")
 	fs.Float64Var(&price.Post, "post-usd", 0.000165, "what a post costs in a batch (estimated 29 Dec 2026)")
 	own := fs.Bool("own-pages", false, "with the pages the portal's organisations list as their own, as analysis.comments.full.own_pages would")
+	gone := fs.Bool("gone", false, "with those that only the platform's ClickHouse has, as analysis.comments.full.fetch would fetch them (reads the days' comments there once)")
 	cfg := config.MustLoadFromFlags(fs, args)
 	st, closeDB, err := storeOf(cfg)
 	if err != nil {
@@ -156,9 +158,69 @@ func fullReadCountCmd(args []string) error {
 	if err := printFullCount(os.Stdout, by, *days, len(sources), unknown, price); err != nil {
 		return err
 	}
-	_, err = fmt.Printf("\nread as part of the sample: %d; %d of them under posts of which nothing waits any more: comments.full.resend sends these once more as hot\n"+
-		"(only under accounts that the service has looked through; it costs no AI call)\n", drawn, alone)
-	return err
+	if _, err = fmt.Printf("\nread as part of the sample: %d; %d of them under posts of which nothing waits any more: comments.full.resend sends these once more as hot\n"+
+		"(only under accounts that the service has looked through; it costs no AI call)\n", drawn, alone); err != nil || !*gone {
+		return err
+	}
+	there, err := countGone(ctx, sources, since)
+	if err != nil {
+		return err
+	}
+	return printGone(os.Stdout, there, by, g.MaxItems, price)
+}
+
+// countGone counts the comments of the set that ClickHouse has, by platform.
+func countGone(ctx context.Context, sources []store.FullSource, since time.Time) (map[string]archive.SetCount, error) {
+	c, err := archive.ConfigFromEnv(os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	c.Limits = archive.LiveLimits
+	db, err := archive.Open(ctx, c, "sb-analysis-report")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = db.Close() }()
+	if err := db.CheckSet(ctx); err != nil {
+		return nil, err
+	}
+	keys := map[string][]string{}
+	for _, f := range sources {
+		for _, k := range f.Keys() {
+			code := core.PlatformCode(k)
+			keys[code] = append(keys[code], core.AccountForms(k)...)
+		}
+	}
+	out := map[string]archive.SetCount{}
+	w := archive.Window{From: since, Until: time.Now().AddDate(0, 0, 1)}
+	for code, ks := range keys {
+		n, err := db.CountSet(ctx, w, code, ks, nil)
+		if err != nil {
+			return nil, err
+		}
+		out[adapter.PlatformName(code)] = n
+	}
+	return out, nil
+}
+
+// printGone prints how many comments only ClickHouse has, and what reading them
+// costs at most: each of their posts can need a request of its own.
+func printGone(w io.Writer, there map[string]archive.SetCount, here map[string]*store.FullCount, perRequest int, price fullPrice) error {
+	o := &ew{w: w}
+	o.printf("\nonly in ClickHouse, which comments.full.fetch fetches once from comments.full.line:\n")
+	var n, requests int64
+	for _, p := range slices.Sorted(maps.Keys(there)) {
+		c, k := there[p], int64(0)
+		if h := here[p]; h != nil {
+			k = h.Read + h.Queued + h.Aside + h.Behind
+		}
+		left := max(c.Comments-k, 0)
+		r := min(left, max(c.Posts, (left+int64(perRequest)-1)/int64(max(perRequest, 1))))
+		o.printf("%s: %d there, %d here: %d to fetch, $%.2f at most\n", p, c.Comments, k, left, price.of(r, left, 0))
+		n, requests = n+left, requests+r
+	}
+	o.printf("all: %d to fetch, $%.2f at most\n(those that were read and have left the database since are among them; they aren't read again)\n", n, price.of(requests, n, 0))
+	return o.err
 }
 
 // printFullCount prints the count by platform and in all.

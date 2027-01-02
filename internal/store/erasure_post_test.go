@@ -123,7 +123,7 @@ func TestErasePersonalAccountPost(t *testing.T) {
 			false, now(), '{}')`, []any{filed}},
 		{`INSERT INTO analysis.full_read_set (key, kind, source_id) VALUES ($1, 'post', $2), ($2, 'account', $2)`, []any{filed, subject}},
 		{`INSERT INTO analysis.full_read_waiting (content_id, source_id, post_id, created_at) VALUES ($1, $2, $3, now())`, []any{held.ContentID, subject, filed}},
-		{`INSERT INTO analysis.full_read_from (key, since) VALUES ($1, now()), ($2, now())`, []any{filed, subject}},
+		{`INSERT INTO analysis.full_read_from (key, since, search_id, searched_at) VALUES ($1, now(), 7, now()), ($2, now(), NULL, NULL)`, []any{filed, subject}},
 		{`INSERT INTO analysis.full_read_gaps (post_id, until) VALUES ($1, now())`, []any{filed}},
 		{`INSERT INTO analysis.model_trial_texts (run, content_id, created_at, place, route, request) VALUES ('t', $1, now(), 1, 'post', 1)`, []any{filed}},
 		{`INSERT INTO analysis.model_trial_readings (run, way, pass, content_id, result) VALUES ('t', 'today', 1, $1, '{}')`, []any{filed}},
@@ -148,7 +148,7 @@ func TestErasePersonalAccountPost(t *testing.T) {
 	}
 	if n := count(t, s, `SELECT count(*) FROM analysis.full_read_set WHERE key = $1 AND source_id = $2`, moved, rep); n != 1 ||
 		count(t, s, `SELECT count(*) FROM analysis.full_read_set`) != 1 || count(t, s, `SELECT count(*) FROM analysis.full_read_waiting WHERE source_id = $1 AND post_id = $2`, rep, moved) != 1 ||
-		count(t, s, `SELECT count(*) FROM analysis.full_read_from WHERE key = $1`, moved) != 1 || count(t, s, `SELECT count(*) FROM analysis.full_read_from`) != 1 ||
+		count(t, s, `SELECT count(*) FROM analysis.full_read_from WHERE key = $1 AND search_id = 7 AND searched_at IS NOT NULL`, moved) != 1 || count(t, s, `SELECT count(*) FROM analysis.full_read_from`) != 1 ||
 		count(t, s, `SELECT count(*) FROM analysis.full_read_gaps WHERE post_id = $1`, moved) != 1 {
 		t.Fatal("the set read in full: want its post and comment under the replacement, and the account gone")
 	}

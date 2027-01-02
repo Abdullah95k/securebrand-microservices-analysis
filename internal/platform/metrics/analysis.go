@@ -64,7 +64,7 @@ var (
 	AnalysisFullLineToday = analysisGauge("full_line_today_usd", "Spend today of the line for the old comments of the set read in full (analysis.comments.full.line), which isn't in spent_today_usd.")
 	AnalysisFullLineLeft  = analysisGauge("full_line_left_usd", "What is left of the total of that line (0: spent, or off).")
 	AnalysisFullWaiting   = analysisGaugeVec("full_read_waiting", "Old comments of the set read in full that wait: aside (set aside, not in the queue yet) and queued (for the set's own money).", "where")
-	AnalysisFullQueued    = analysisCounter("full_read_queued_total", "Old comments of the set read in full put in the queue for the set's own money, by where they were (aside: set aside unread; queue: far back in the queue).", "from")
+	AnalysisFullQueued    = analysisCounter("full_read_queued_total", "Old comments of the set read in full put in the queue for the set's own money, by where they were (aside: set aside unread; queue: far back in the queue; clickhouse: not here any more).", "from")
 	AnalysisBudgetPaused  = analysisGauge("budget_paused", "1 while the daily budget holds paid work back (urgent items too unless analysis.budget.urgent_exempt).")
 	AnalysisBudgetHeld    = analysisCounter("budget_held_items_total", "Batch items a round claimed and gave back because the route's or the day's cap was reached.", "route")
 	AnalysisOpenBatches   = analysisGauge("open_batches", "Provider batches in progress.")

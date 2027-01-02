@@ -69,42 +69,16 @@ func (j *Job) backBatch(ctx context.Context, b *store.ReadBack) (ok bool, err er
 	}
 	now := j.Now()
 	w := archive.Window{From: b.Since, Until: now.AddDate(0, 0, 1)}
-	var ids, unread []string
+	var ids []string
 	if ok, err := j.ask(func(_ uint64, n *atomic.Uint64) (err error) {
 		ids, err = db.SampledComments(ctx, b.Month, w, b.Platform, b.After, b.Share, backBatch, n)
 		return err
 	}); err != nil || !ok {
 		return false, err
 	}
-	if len(ids) > 0 {
-		if unread, err = j.Store.NotRead(ctx, ids); err != nil {
-			return false, err
-		}
-	}
-	if len(unread) > 0 { // read once, and forgotten here since
-		var readings map[string]archive.StoredReadings
-		if ok, err := j.ask(func(rows uint64, n *atomic.Uint64) (err error) {
-			readings, err = db.ReadingsByID(ctx, unread, archive.Window{From: w.From.AddDate(0, 0, -fetchDays), Until: w.Until}, rows, n)
-			return err
-		}); err != nil || !ok {
-			return false, err
-		}
-		unread = slices.DeleteFunc(unread, func(id string) bool { _, read := readings[id]; return read })
-	}
-	var items []*core.Item
-	if len(unread) > 0 {
-		var found map[string]archive.StoredComment
-		if ok, err := j.ask(func(rows uint64, n *atomic.Uint64) (err error) {
-			found, err = db.CommentsByID(ctx, unread, w, rows, n)
-			return err
-		}); err != nil || !ok {
-			return false, err
-		}
-		for _, id := range unread {
-			if c := found[id]; c.Item != nil {
-				items = append(items, c.Item)
-			}
-		}
+	items, unread, ok, err := j.neverRead(ctx, db, ids, w)
+	if err != nil || !ok {
+		return false, err
 	}
 	if len(items) > 0 {
 		counts, err := j.Store.ReadFetched(ctx, items, core.ReadSample, j.Plan)
@@ -113,30 +87,67 @@ func (j *Job) backBatch(ctx context.Context, b *store.ReadBack) (ok bool, err er
 		}
 		countReads(counts)
 	}
-	for outcome, n := range map[string]int{"known": len(ids) - len(unread), "missing": len(unread) - len(items), "read": len(items)} {
+	for outcome, n := range map[string]int{"known": len(ids) - unread, "missing": unread - len(items), "read": len(items)} {
 		ametrics.ReadBack.WithLabelValues(outcome).Add(float64(n))
 	}
-	b.Looked, b.Known = b.Looked+int64(len(ids)), b.Known+int64(len(ids)-len(unread))
-	b.Missing, b.Read = b.Missing+int64(len(unread)-len(items)), b.Read+int64(len(items))
+	b.Looked, b.Known = b.Looked+int64(len(ids)), b.Known+int64(len(ids)-unread)
+	b.Missing, b.Read = b.Missing+int64(unread-len(items)), b.Read+int64(len(items))
 	if len(ids) == backBatch {
 		b.After = ids[len(ids)-1]
 		return true, nil
 	}
-	further(b)
+	b.After = ""
+	b.Month, b.Platform, b.Done = further(b.Month, b.Platform, b.Since)
 	return true, nil
 }
 
-// further takes a search that has seen all of a platform's month to the next
-// platform, or to the month before; it is done with the month of its day.
-func further(b *store.ReadBack) {
-	b.After = ""
-	if i := slices.Index(platforms, b.Platform) + 1; i < len(platforms) {
-		b.Platform = platforms[i]
-		return
+// neverRead fetches those of the comments with these IDs from ClickHouse that
+// were never read, neither here nor, forgotten here since, by a reading there,
+// out of records observed in the window. unread counts them with those that
+// ClickHouse no longer has. ok is false when the hour's rows don't suffice.
+func (j *Job) neverRead(ctx context.Context, db Archive, ids []string, w archive.Window) (items []*core.Item, unread int, ok bool, err error) {
+	if len(ids) == 0 {
+		return nil, 0, true, nil
 	}
-	if !b.Month.After(b.Since) {
-		b.Done = true
-		return
+	left, err := j.Store.NotRead(ctx, ids)
+	if err != nil {
+		return nil, 0, false, err
 	}
-	b.Month, b.Platform = b.Month.AddDate(0, -1, 0), platforms[0]
+	if len(left) > 0 {
+		var readings map[string]archive.StoredReadings
+		if ok, err := j.ask(func(rows uint64, n *atomic.Uint64) (err error) {
+			readings, err = db.ReadingsByID(ctx, left, archive.Window{From: w.From.AddDate(0, 0, -fetchDays), Until: w.Until}, rows, n)
+			return err
+		}); err != nil || !ok {
+			return nil, 0, false, err
+		}
+		left = slices.DeleteFunc(left, func(id string) bool { _, read := readings[id]; return read })
+	}
+	if len(left) > 0 {
+		var found map[string]archive.StoredComment
+		if ok, err := j.ask(func(rows uint64, n *atomic.Uint64) (err error) {
+			found, err = db.CommentsByID(ctx, left, w, rows, n)
+			return err
+		}); err != nil || !ok {
+			return nil, 0, false, err
+		}
+		for _, id := range left {
+			if c := found[id]; c.Item != nil {
+				items = append(items, c.Item)
+			}
+		}
+	}
+	return items, len(left), true, nil
+}
+
+// further gives where a search goes on that has seen all of a platform's month:
+// the next platform, or the month before. It is done with the month of since.
+func further(month time.Time, platform string, since time.Time) (time.Time, string, bool) {
+	if i := slices.Index(platforms, platform) + 1; i < len(platforms) {
+		return month, platforms[i], false
+	}
+	if !month.After(since) {
+		return month, platform, true
+	}
+	return month.AddDate(0, -1, 0), platforms[0], false
 }
