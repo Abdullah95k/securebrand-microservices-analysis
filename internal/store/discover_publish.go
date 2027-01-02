@@ -62,7 +62,7 @@ func contractSource(stored string, pinned bool, spelling, entity string) analysi
 // the records for active terms and the tombstones it wrote.
 func publishDiscovered(ctx context.Context, tx pgx.Tx, now time.Time) (records, tombstones int, err error) {
 	rows, err := tx.Query(ctx, `SELECT d.grp, d.term, coalesce(d.keyword_id, ''), d.spelling, coalesce(d.script, ''), d.entity_id,
-			d.source, d.score, d.ambiguous, d.state, d.live, d.version, d.items, d.authors, d.sources, d.trend,
+			d.source, d.score, d.ambiguous OR d.everyday_out, d.state, d.live, d.version, d.items, d.authors, d.sources, d.trend,
 			d.first_seen_at, d.last_matched_at, d.expires_at, d.decided_at, p.created_at,
 			coalesce(k.model, ''), coalesce(k.prompt_version, ''), coalesce(r.provider, '')
 		FROM analysis.discovered_keywords d

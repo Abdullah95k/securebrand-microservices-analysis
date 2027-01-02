@@ -26,11 +26,12 @@ type GroupKeyword struct {
 }
 
 // DiscoveryKeywords returns the listed keywords and their current
-// variants, with their groups.
+// variants, with their groups. A variant the collectors were told is an
+// everyday word is ambiguous here too.
 func (s *Store) DiscoveryKeywords(ctx context.Context) ([]GroupKeyword, error) {
 	rows, err := s.DB.Query(ctx, `SELECT keyword_id, grp, keyword, false, false FROM analysis.keywords WHERE listed
 		UNION ALL
-		SELECT v.keyword_id, k.grp, v.spelling, true, v.ambiguous FROM analysis.keyword_variants v
+		SELECT v.keyword_id, k.grp, v.spelling, true, v.ambiguous OR v.everyday_out FROM analysis.keyword_variants v
 		JOIN analysis.keywords k ON k.keyword_id = v.keyword_id WHERE k.listed AND v.last_version = k.version
 		ORDER BY 1, 4, 3`)
 	if err != nil {

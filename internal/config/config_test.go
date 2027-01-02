@@ -638,6 +638,44 @@ func TestDiscoverDefaults(t *testing.T) {
 	}
 }
 
+// analysis.keywords.discover.everyday: off by default; to apply it has to
+// compare, and to compare the discovery has to run.
+func TestEverydayDefaults(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &c.Analysis.Keywords.Discover
+	if d.Everyday != (AnalysisEveryday{Days: 28, Times: 3, MinPosts: 5, MinAccounts: 2}) {
+		t.Fatalf("defaults %+v", d.Everyday)
+	}
+	c.Analysis.Keywords.File = "/etc/sb-analysis-keywords/keywords.tsv"
+	on := d.Everyday
+	on.Enabled, on.Apply = true, true
+	d.Everyday = on
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "discover.everyday needs") {
+		t.Fatalf("on without the discovery: %v", err)
+	}
+	d.Enabled = true
+	if err := c.Validate(); err != nil {
+		t.Fatalf("on with the discovery: %v", err)
+	}
+	for name, change := range map[string]func(*AnalysisEveryday){
+		"apply without enabled": func(e *AnalysisEveryday) { e.Enabled = false },
+		"days 6":                func(e *AnalysisEveryday) { e.Days = 6 },
+		"days 61":               func(e *AnalysisEveryday) { e.Days = 61 },
+		"times 1":               func(e *AnalysisEveryday) { e.Times = 1 },
+		"min_posts 0":           func(e *AnalysisEveryday) { e.MinPosts = 0 },
+		"min_accounts 0":        func(e *AnalysisEveryday) { e.MinAccounts = 0 },
+	} {
+		d.Everyday = on
+		change(&d.Everyday)
+		if c.Validate() == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
 // analysis.faces (REQ-028 F1): off by default with the design note's
 // settings; on, it needs the server's url and sane numbers. The portal's
 // face actions (F5) are off, and need their consumer group when on.

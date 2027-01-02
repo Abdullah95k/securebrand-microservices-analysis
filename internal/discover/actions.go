@@ -129,7 +129,7 @@ func (a *Actions) ApplyKeywordActions(ctx context.Context, ms []*portalv1.Keywor
 		return nil
 	}
 	st, err := a.Store.SettleDiscovered(ctx, a.now(), store.Lifecycle{ExpireAfter: a.Cfg.ExpireAfter, MaxPerGroup: a.Cfg.MaxPerGroup,
-		MaxActive: a.Cfg.MaxActive, Publish: a.Cfg.Publish})
+		MaxActive: a.Cfg.MaxActive, Publish: a.Cfg.Publish, Everyday: a.Cfg.Everyday.Apply})
 	if err != nil {
 		return err
 	}

@@ -237,7 +237,8 @@ func (a *App) KeywordJob() *keywords.Job {
 
 // CandidateJob returns the candidate scores job.
 func (a *App) CandidateJob() *candidates.Job {
-	return &candidates.Job{Store: a.Store, Entities: a.Pipeline.Entities, Cfg: a.Cfg.Analysis.Candidates}
+	return &candidates.Job{Store: a.Store, Entities: a.Pipeline.Entities, Cfg: a.Cfg.Analysis.Candidates,
+		Everyday: a.Cfg.Analysis.Keywords.Discover.Everyday.Apply}
 }
 
 // ScoreBots scores the authors active in the window.
@@ -877,14 +878,15 @@ func (a *App) Components(ctx context.Context, roles []string) ([]func(context.Co
 						run, err := dj.Run(ctx)
 						// Counts only: neither the groups nor the terms are logged.
 						if run.Days > 0 || run.Requests > 0 || run.Settled.Changed > 0 || run.Settled.Published > 0 || run.Settled.Withdrawn > 0 ||
-							run.Settled.Overrides > 0 {
+							run.Settled.Overrides > 0 || run.Settled.Everyday > 0 || run.Variants > 0 {
 							slog.Info("analysis: keyword discovery", "days", run.Days, "items", run.Items, "matched", run.Matched,
 								"candidates_added", run.Added, "candidates_refreshed", run.Refreshed, "requests", run.Requests,
 								"accepted", run.Accepted, "rejected", run.Rejected, "skipped", run.Skipped, "failed", run.Failed,
 								"deferred", run.Deferred, "activated", run.Settled.Activated, "deactivated", run.Settled.Deactivated,
 								"expired", run.Settled.Expired, "blocked", run.Settled.Blocked, "published", run.Settled.Published,
 								"withdrawn", run.Settled.Withdrawn, "overrides", run.Settled.Overrides,
-								"overrides_waiting", run.Settled.OverridesWaiting)
+								"overrides_waiting", run.Settled.OverridesWaiting, "everyday_changed", run.Settled.Everyday,
+								"everyday_variants_changed", run.Variants, "waiting_comparison", run.Settled.Waiting)
 						}
 						return err
 					})

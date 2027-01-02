@@ -329,6 +329,31 @@ type AnalysisKeywords struct {
 	Discover AnalysisDiscover `koanf:"discover"`
 }
 
+// AnalysisEveryday finds everyday words among the discovered terms and the
+// variants (the platform, 2 January 2027): once a day, after the count, how
+// often each stands in the posts of accounts tied to Iraq against those of
+// accounts from abroad. The lift can't tell, as nearly all our items are
+// Iraqi. Counts only.
+type AnalysisEveryday struct {
+	// Enabled compares and keeps the counts; nothing changes for the
+	// collectors. Apply: an everyday word goes out as ambiguous (counted only
+	// beside another term, never searched), a new term waits until it has been
+	// compared, and an account found by an everyday word isn't found by a
+	// keyword (candidate scores). Turned off, all goes back to what the model
+	// said. A term a person pinned stays as it is.
+	Enabled bool `koanf:"enabled"`
+	Apply   bool `koanf:"apply"`
+	// Days: the posts compared.
+	Days int `koanf:"days"`
+	// Times: an everyday word is less than this many times as frequent at
+	// accounts tied to Iraq, and stands in at least MinPosts posts of at least
+	// MinAccounts accounts from abroad (with fewer it brings next to nothing
+	// from there, and stays as the model said).
+	Times       float64 `koanf:"times"`
+	MinPosts    int     `koanf:"min_posts"`
+	MinAccounts int     `koanf:"min_accounts"`
+}
+
 // AnalysisDiscover configures the keyword list that grows (REQ-027, the
 // owner's D-094; the master's answers of 20 Dec 2026). Once a day the
 // hashtags and short phrases of items matched to a keyword group (the
@@ -413,6 +438,8 @@ type AnalysisDiscover struct {
 	// (a record each; a tombstone when one stops being active). Off, the
 	// changes wait and go out once it is on (REQ-027 PR 3).
 	Publish bool `koanf:"publish"`
+	// Everyday: words of ordinary news kept from counting alone.
+	Everyday AnalysisEveryday `koanf:"everyday"`
 	// Actions: the portal's keyword actions (portal.keyword_actions.v1,
 	// contracts v1.10.0).
 	Actions AnalysisKeywordActions `koanf:"actions"`
@@ -1859,6 +1886,10 @@ func (a *Analysis) Validate() error {
 		d.SnippetRunes < 50 || d.SnippetRunes > 500 || d.SnippetDays < 1 || d.SnippetDays > 7 || d.MinRelevance <= 0 || d.MinRelevance > 1 ||
 		d.AskAgainAfter <= 0 || d.RecheckAfter <= 0 || d.EvidenceFactor <= 1 || d.ExpireAfter <= 0 || d.MaxPerGroup < 0 || d.MaxActive < 0) {
 		errs = append(errs, errors.New("analysis.keywords.discover needs per_request 1 to 50, max_requests >= 1, snippets 0 to 5, snippet_runes 50 to 500, snippet_days 1 to 7, 0 < min_relevance <= 1, ask_again_after, recheck_after and expire_after > 0, evidence_factor > 1, max_per_group and max_active >= 0 (0: no cap) when enabled"))
+	}
+	if d := a.Keywords.Discover; (d.Everyday.Enabled && (!d.Enabled || d.Everyday.Days < 7 || d.Everyday.Days > 60 || d.Everyday.Times <= 1 ||
+		d.Everyday.MinPosts < 1 || d.Everyday.MinAccounts < 1)) || (d.Everyday.Apply && !d.Everyday.Enabled) {
+		errs = append(errs, errors.New("analysis.keywords.discover.everyday needs discover.enabled, days 7 to 60, times > 1, min_posts and min_accounts >= 1 when enabled, and enabled when apply is on"))
 	}
 	if d := a.Keywords.Discover; d.Actions.Enabled && (d.Actions.ConsumerGroup == "" || d.ExpireAfter <= 0 || d.AskAgainAfter <= 0 ||
 		d.MaxPerGroup < 0 || d.MaxActive < 0) {

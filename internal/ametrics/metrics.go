@@ -101,6 +101,7 @@ var (
 	Discovered        = metrics.AnalysisDiscovered
 	DiscoveryChecks   = metrics.AnalysisDiscoveryChecks
 	DiscoveryChanges  = metrics.AnalysisDiscoveryChanges
+	ComparedWords     = metrics.AnalysisComparedWords
 	KeywordActions    = metrics.AnalysisKeywordActions
 	FaceActions       = metrics.AnalysisFaceActions
 	CandidatesRecv    = metrics.AnalysisCandidatesReceived

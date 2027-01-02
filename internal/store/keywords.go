@@ -163,7 +163,7 @@ func publishKeywordVariants(ctx context.Context, tx pgx.Tx, id string) error {
 		&provider, &model, &pv, &at); err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `SELECT v.variant_id, v.spelling, v.language, v.script, v.kind, v.confidence, v.ambiguous
+	rows, err := tx.Query(ctx, `SELECT v.variant_id, v.spelling, v.language, v.script, v.kind, v.confidence, v.ambiguous OR v.everyday_out
 		FROM analysis.keyword_variants v
 		WHERE v.keyword_id = $1 AND v.last_version = $2
 		ORDER BY v.confidence DESC, v.variant_id`, id, version)

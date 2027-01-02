@@ -681,6 +681,18 @@ analysis:
       # Active terms go out on analysis.discovered_keywords.v1 (contracts
       # v1.7.0); false holds them back, and they go out once it is true.
       publish: true
+      # Everyday words kept from counting alone: once a day, after the count,
+      # each term and each variant is compared between the posts of accounts
+      # tied to Iraq and of accounts from abroad. enabled only compares and
+      # keeps the counts; apply lets an everyday word go out as ambiguous. No
+      # cost. Look first: sb-analysis keywords everyday.
+      everyday:
+        enabled: false
+        apply: false
+        days: 28
+        times: 3             # less than this many times as frequent at accounts tied to Iraq
+        min_posts: 5         # from abroad; with fewer it stays as the model said
+        min_accounts: 2
       # The portal's keyword actions (portal.keyword_actions.v1, contracts
       # v1.10.0): add, pin, unpin, block, unblock, remove; read by the
       # ingest role in its own consumer group. Our admin and team only for

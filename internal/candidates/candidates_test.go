@@ -117,6 +117,38 @@ func TestAmbiguousNeverCountsAlone(t *testing.T) {
 	}
 }
 
+// TestEverydayWordsSayNothing: an account found by a search for an everyday
+// word isn't found by a keyword; the same evidence under any other ID is. An
+// everyday variant counts only beside another, as an ambiguous one.
+func TestEverydayWordsSayNothing(t *testing.T) {
+	found := contracts.KeywordID("fakecell", "ar", "كلمة عادية")
+	m := candidate(&contentv1.AccountRef{Handle: "some.person"}, &discoveryv1.Evidence{KeywordId: found, Keyword: "كلمة عادية", Sightings: 1})
+	m.Relevance = &contentv1.Relevance{MatchedKeywordIds: []string{found}}
+	in := store.CandidateInput{Candidate: m, Handle: "some.person"}
+	s := testScorer()
+	with, _ := s.Score(in)
+	s.Nothing = map[string]bool{found: true}
+	without, _ := s.Score(in)
+	finish(t, without)
+	if a, b := with.GetRelevance().GetScore(), without.GetRelevance().GetScore(); a < 0.25 || b >= 0.25 {
+		t.Errorf("score %v with the word, %v without", a, b)
+	}
+	if n := len(without.GetRelevance().GetMatchedKeywordIds()); n != 0 {
+		t.Errorf("%d keywords of an everyday word", n)
+	}
+
+	term := store.KeywordTerm{KeywordID: kwBrand, Spelling: "فيككل", VariantID: kwVariant}
+	for _, everyday := range []bool{false, true} {
+		term.Everyday = everyday
+		s := testScorer()
+		s.Keywords = NewKeywords([]store.KeywordTerm{{KeywordID: kwBrand, Spelling: "Fakecell"}, term})
+		sc, _ := s.Score(store.CandidateInput{Candidate: candidate(&contentv1.AccountRef{DisplayName: "فيككل"}), Name: "فيككل"})
+		if got := len(sc.GetRelevance().GetMatchedKeywordIds()) > 0; got == everyday {
+			t.Errorf("everyday %v: counted alone %v", everyday, got)
+		}
+	}
+}
+
 func TestHandleRunTogether(t *testing.T) {
 	s := testScorer()
 	m := candidate(&contentv1.AccountRef{Handle: "FakeNetIraq"})
