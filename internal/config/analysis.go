@@ -705,7 +705,8 @@ type MediaContext struct {
 	// needs Posts. Wait: a new one waits up to so long for them (0: it doesn't).
 	// FirstWait: one that names no file waits only this long for a first one to
 	// be announced, and as long after the last for those that never are. Old
-	// posts, and those of hot or clients' accounts, don't wait.
+	// posts, those of hot or clients' accounts, and those whose text names a
+	// client's brand don't wait.
 	Wait      time.Duration `koanf:"wait"`
 	FirstWait time.Duration `koanf:"first_wait"`
 	// AgainDaily: one that was read without them is read once more when they

@@ -40,14 +40,15 @@ const ReasonMedia = "media"
 
 // waitsForMedia reports whether a new post waits for its files before it is
 // read: on the batch lane alone, and not as history, whose files mostly go
-// unread. The posts of hot and clients' accounts don't wait.
+// unread. The posts of hot and clients' accounts don't wait, nor do those that
+// name a client's brand (Plan.NoWait).
 func (s *Store) waitsForMedia(it *core.Item, p Plan) bool {
-	return s.PostWait.For > 0 && it.Kind == core.KindPost && p.Lane == core.LaneBatch && p.Priority == core.PriorityNormal
+	return s.PostWait.For > 0 && it.Kind == core.KindPost && p.Lane == core.LaneBatch && p.Priority == core.PriorityNormal && !p.NoWait
 }
 
 // queueMediaWait notes that a post waits for its pictures and videos, before
 // its queue entry is written (mediaUntilSQL reads it). An edit keeps the wait
-// it is in.
+// it is in, unless it names a client's brand now.
 func (s *Store) queueMediaWait(b *pgx.Batch, it *core.Item, p Plan, analyzable, seen bool) {
 	if it.Kind != core.KindPost || p.Priority == core.PriorityHistory {
 		return
@@ -63,6 +64,8 @@ func (s *Store) queueMediaWait(b *pgx.Batch, it *core.Item, p Plan, analyzable, 
 	case !analyzable && w.NoText:
 		add(waitNoText, w.Late)
 	case !analyzable:
+	case seen && p.NoWait:
+		b.Queue(`DELETE FROM analysis.media_waits WHERE content_id = $1 AND kind IN ($2, $3)`, it.ContentID, waitFirst, waitNoText)
 	case seen && (w.For > 0 || w.NoText):
 		// It got its text: from now on it waits as one with text does, from
 		// when it first came.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ func postPlan(it *core.Item) Plan {
 	case "fb:page:old":
 		p.Priority = core.PriorityHistory
 	}
+	p.NoWait = strings.Contains(it.Text, "زين العراق")
 	return p
 }
 
@@ -86,11 +88,11 @@ func TestPostsWaitForTheirFiles(t *testing.T) {
 	hot, old := waitPost(at, "hot", "عاجل", "h1"), waitPost(at, "old", "قديم", "o1")
 	hot.SourceID, old.SourceID = "fb:page:hot", "fb:page:old"
 	posts := []*core.Item{waitPost(at, "read", "خبر", "a1"), waitPost(at, "half", "خبر", "b1", "b2"), waitPost(at, "none", "خبر"), waitPost(at, "later", "خبر"),
-		waitPost(at, "missing", "خبر", "e1"), waitPost(at, "unread", "خبر", "f1"), hot, old}
+		waitPost(at, "missing", "خبر", "e1"), waitPost(at, "unread", "خبر", "f1"), hot, old, waitPost(at, "brand", "خبر عن زين العراق", "g1")}
 	if _, err := s.Ingest(ctx, posts, postPlan); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]int{"read": 240, "half": 240, "none": 30, "later": 30, "missing": 240, "unread": 240, "hot": 0, "old": 0}
+	want := map[string]int{"read": 240, "half": 240, "none": 30, "later": 30, "missing": 240, "unread": 240, "hot": 0, "old": 0, "brand": 0}
 	got := map[string]int{}
 	for name := range want {
 		got[name] = due(t, s, name)
@@ -116,8 +118,8 @@ func TestPostsWaitForTheirFiles(t *testing.T) {
 	if due(t, s, "read") != 0 || due(t, s, "unread") != 0 || due(t, s, "half") != 240 || due(t, s, "later") != 240 {
 		t.Errorf("after the first round: read %d, unread %d, half %d, later %d", due(t, s, "read"), due(t, s, "unread"), due(t, s, "half"), due(t, s, "later"))
 	}
-	if cs, err := s.Claim(ctx, core.LaneBatch, core.RoutePost, 10, time.Minute, 0); err != nil || len(cs) != 3 {
-		t.Errorf("claimed %d (%v), want the two and the old one", len(cs), err)
+	if cs, err := s.Claim(ctx, core.LaneBatch, core.RoutePost, 10, time.Minute, 0); err != nil || len(cs) != 4 {
+		t.Errorf("claimed %d (%v), want the two, the old one and the brand's", len(cs), err)
 	}
 	end(map[string]int64{})
 	// Half an hour later: the one without a file goes, and the one whose
@@ -142,7 +144,8 @@ func TestPostsWaitForTheirFiles(t *testing.T) {
 }
 
 // An edit neither ends the wait nor begins it again, and a post that gets its
-// text only then waits as long as one that had it from the start.
+// text only then waits as long as one that had it from the start. One that
+// names a client's brand now is read at once.
 func TestPostWaitAndEdits(t *testing.T) {
 	s, at := postWaitStore(t)
 	ctx := context.Background()
@@ -173,6 +176,14 @@ func TestPostWaitAndEdits(t *testing.T) {
 	kinds("a:first b:first c:no_text")
 	if a, b := due(t, s, "a"), due(t, s, "b"); a != 180 || b != 180 {
 		t.Errorf("after the edit they wait %d and %d minutes, want 180", a, b)
+	}
+	ingest(3, waitPost(at, "a", "عنوان ووصف عن زين العراق", "a1"), waitPost(at, "c", "زين العراق", "c1"))
+	kinds("b:first")
+	if _, err := s.EndMediaWaits(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if a, b, c := due(t, s, "a"), due(t, s, "b"), due(t, s, "c"); a != 0 || b != 180 || c != 0 {
+		t.Errorf("after an edit that names a brand they wait %d, %d and %d minutes, want 0, 180 and 0", a, b, c)
 	}
 }
 

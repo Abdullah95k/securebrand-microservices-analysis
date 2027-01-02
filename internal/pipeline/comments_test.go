@@ -89,6 +89,45 @@ func TestPlanReadReasons(t *testing.T) {
 	}
 }
 
+// A post that names what a client follows doesn't wait for its pictures and
+// videos, while others do.
+func TestBrandPostsDontWait(t *testing.T) {
+	ctx := context.Background()
+	for _, wait := range []time.Duration{0, 4 * time.Hour} {
+		e := setup(t, func(c *config.Analysis) {
+			c.Urgent.TrackedEntities, c.Comments.AlwaysBrand = false, true
+			c.MediaContext.Posts, c.MediaContext.Wait = true, wait
+		})
+		e.p.SetEntities(brandRegistry())
+		e.p.SetBrandKeywords(brandTerms)
+		if _, err := e.s.StoreNameSet(ctx, store.NameSet{EventID: "e1", SentAt: time.Now(), Names: []string{"asiacell", "held"}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.s.JudgeNames(ctx, time.Now(), []store.NameChoice{{EventID: "e1", Place: 0}}, nil); err != nil {
+			t.Fatal(err)
+		}
+		f, err := e.s.LoadNames(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.p.SetNames(f)
+		for text, brand := range map[string]bool{"شبكة زين العراق ممتازة": true, "اكو zaiin هنا": true, "Asiacell offers": true,
+			"منشور عادي": false, "korekk": false, "held back": false, "": false} {
+			it := post()
+			it.Text = text
+			p := e.p.Plan(it)
+			if p.NoWait != (brand && wait > 0) || p.Looked || p.Names != nil || p.Read != core.ReadPost {
+				t.Errorf("waiting %v, %q: %+v", wait, text, p)
+			}
+		}
+		it := post()
+		it.Kind, it.Text = core.KindComment, "zaiin"
+		if p := e.p.Plan(it); p.NoWait {
+			t.Error("a comment was asked about, though comments never wait")
+		}
+	}
+}
+
 // TestPlanTrackedNames (owner D-112): once a set is held, a comment is
 // looked through for its names and counted by them; it is read as before.
 // A post isn't looked through, nor anything without a set.
