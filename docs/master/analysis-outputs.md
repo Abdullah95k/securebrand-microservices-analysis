@@ -131,7 +131,7 @@ When a topic is **merged**, sb-analysis rewrites the topic arrays in its own Pos
 | `type` | brand, product, organization, person_public, position, place, event, media_outlet or other (never person_private) | text | `brand` | always |
 | `sentiment` | Toward this entity: **label and score only** | `Sentiment` | `negative`, `-0.7` | always |
 | `aspect` | What the sentiment is about | text: price, quality, network, internet, customer_service, delivery, billing, app, staff, availability, offers, reliability, safety, management, general, other | `network` | always |
-| `origin` | text, image or video | text | `text` | always |
+| `origin` | Where it stands: text, image or video. In a post's own result, image and video mean that only its pictures and videos show it (with `media_context.posts`, off on 2 January 2027) | text | `text` | always |
 
 **`Toxicity`**
 

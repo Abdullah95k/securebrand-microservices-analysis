@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 2 January 2027, 08:39 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 2 January 2027, 09:00 (Iraq time).*
 
 ## Where it stands
 
@@ -1857,3 +1857,7 @@
   - **The fault:** `pictures-1` was to read 100 pictures once more at 640 pixels wide, those with writing in them as read *before* the run. But a picture that was read has lost its file, so none was left, and the report didn't say so. Now the run's own first reading says which have writing, and the log says how many each model had to read.
   - **A run can be drawn from one platform** (`--platforms instagram`), since the question is whether Instagram's list picture can stand in for the one that comes a day later. `pictures-2`: about 32 cents.
   - **The free count of names** would have stopped at a name that left our list after its text was read. Such names now have a line of their own.
+- **2 Jan, 08:53 Iraq time: [#271](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/271) is merged** (`4a59200`): the smaller pictures, and the names count no longer stops at a name that has left the list. No migration. Offered to the platform for the evening's release, in place of `36e648d`; `pictures-2` and the second `names-1` need it.
+- **2 Jan, 08:54 Iraq time: the old list is complete in ClickHouse** (the platform; its check closed at 08:49): 67,011,252 comments looked up, all the same there, none missing. So it can go on the evening of 2 January, as planned.
+- **2 Jan, 08:56 Iraq time: pages from abroad, a plan sent to the platform; nothing is built.** The platform counted that 43 of 100 posts of a week come from pages that hardly mention Iraq, and asked for a rule that reads less of them. Our answer: its count takes comments of emojis alone for a foreign language and has to be repeated; the owner already drew the line at 10 of 100 (D-055, D-077); first the collectors, then a person's look at the clear cases, and a rule only if it is still worth it. The owner decides.
+- **2 Jan, 09:00 Iraq time: each name says where it stands** (built and tested; asked for by the client portal through the platform; [runbook](runbooks/analysis.md#posts-and-comments-with-what-the-post-shows)). A post read with its pictures and videos can have names that its text doesn't hold. Those now have the origin `image` or `video` in the post's reading, not `text`. The contract has these values already. Only with `media_context.posts`, which stays off. No migration, no setting.

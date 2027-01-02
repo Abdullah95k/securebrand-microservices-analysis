@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/prompt"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
@@ -99,6 +100,83 @@ func (p *Pipeline) shows(ctx context.Context, posts []core.Item) (map[string]pos
 		out[post.ContentID] = s
 	}
 	return out, nil
+}
+
+// nameOrigins says of each name in the readings of posts that were read with
+// their pictures and videos where it stands (core.Entity.Origin): in the post's
+// own text, else in the first of them that shows, writes or says it. What names
+// it in neither is the text's, as without them, unless the post has no word.
+func (p *Pipeline) nameOrigins(ctx context.Context, results []store.ItemResult) error {
+	reg := p.Entities()
+	open := map[string][]*core.Entity{} // by post: the names its text doesn't hold
+	var posts []core.Item
+	for i := range results {
+		r := &results[i]
+		if r.MediaSeen == nil || r.Item.Kind != core.KindPost {
+			continue
+		}
+		id, in := r.Item.ContentID, namesIn(reg, r.Item.Text)
+		for k := range r.Result.Entities {
+			if e := &r.Result.Entities[k]; !in(e) {
+				open[id] = append(open[id], e)
+			}
+		}
+		if open[id] != nil {
+			posts = append(posts, r.Item)
+		}
+	}
+	if len(posts) == 0 {
+		return nil
+	}
+	shows, err := p.shows(ctx, posts)
+	if err != nil {
+		return err
+	}
+	for _, post := range posts {
+		for i, s := range shows[post.ContentID].list {
+			origin := "image"
+			if s.Kind == prompt.ShownVideo {
+				origin = "video"
+			}
+			in := namesIn(reg, prompt.ShownText([]prompt.Shown{s}))
+			wordless := i == 0 && textnorm.Normalize(post.Text) == ""
+			open[post.ContentID] = slices.DeleteFunc(open[post.ContentID], func(e *core.Entity) bool {
+				found := in(e)
+				if found || wordless {
+					e.Origin = origin
+				}
+				return found
+			})
+		}
+	}
+	return nil
+}
+
+// namesIn says whether a text holds a name: by one of the registry's spellings
+// for it, or as the reading gives it.
+func namesIn(reg *entities.Registry, text string) func(*core.Entity) bool {
+	ids := map[string]bool{}
+	for _, m := range reg.Find(text) {
+		ids[m.EntityID] = true
+	}
+	words := textnorm.Tokens(textnorm.Normalize(text))
+	return func(e *core.Entity) bool {
+		if ent, ok := reg.Get(e.ID); ok && ids[ent.ID] {
+			return true
+		}
+		return slices.ContainsFunc(entities.NameKeys(e.Name), func(key string) bool {
+			name := strings.Fields(key)
+			if len(name) == 0 {
+				return false
+			}
+			for i := 0; i+len(name) <= len(words); i++ {
+				if (words[i] == name[0] || textnorm.StripClitic(words[i]) == name[0]) && slices.Equal(words[i+1:i+len(name)], name[1:]) {
+					return true
+				}
+			}
+			return false
+		})
+	}
 }
 
 // hidden replaces the names of the people tagged in a post, where they come

@@ -8,6 +8,7 @@ import (
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/config"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/prompt"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
@@ -110,6 +111,61 @@ func TestMediaContext(t *testing.T) {
 					t.Errorf("%d readings recorded as %s", n, c.version)
 				}
 			})
+		}
+	}
+}
+
+// A name that only a post's pictures and videos show doesn't count as one of its
+// text, here and on the topic.
+func TestNamesSayWhereTheyStand(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		for _, short := range []bool{false, true} { // on the posts' route, or beside comments
+			e := setup(t, func(cfg *config.Analysis) {
+				cfg.MediaContext.Posts, cfg.MediaContext.Comments, cfg.MediaContext.WithoutText = on, on, on
+				if cfg.Grouping.PostShortChars = 0; short {
+					cfg.Grouping.PostShortChars = 200
+				}
+			})
+			ctx := context.Background()
+			e.p.SetEntities(entities.New([]entities.Entity{{ID: "zain", Name: "Zain", Type: "brand"}, {ID: "korek", Name: "Korek", Type: "brand"}, {ID: "asia", Name: "Asiacell", Type: "brand"}},
+				[]entities.Alias{{EntityID: "zain", Alias: "زين"}, {EntityID: "korek", Alias: "كورك"}, {EntityID: "asia", Alias: "اسياسيل"}}, nil))
+			p, other := post(), post()
+			p.SourceName, p.Text, p.MediaIDs = "", "عرض من زين", []string{"m1", "m2"}
+			other.ContentID, other.SourceName, other.Text = "fb:post:2", "", "خبر عن كورك"
+			c := comment(1, "اسياسيل احسن من زين")
+			e.ingest(t, p, other, c)
+			for _, m := range [][3]string{{"m1", "image", "زين و اسياسيل"}, {"m2", "video", "اسياسيل وكورك"}} {
+				if _, err := e.s.DB.Exec(ctx, `INSERT INTO analysis.media_analyses (media_id, owner_content_id, platform, kind, analyzed_at, provider, model, prompt_version,
+					taxonomy_version, text_in_image, result) VALUES ($1, $2, 'facebook', $3, now(), 'fake', 'm', 'p5', 't1', $4, '{}')`, m[0], p.ContentID, m[1], m[2]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 2 {
+				if err := e.p.SubmitBatches(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if err := e.p.PollBatches(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var got string
+			if err := e.s.DB.QueryRow(ctx, `SELECT string_agg(content_id || ' ' || entity_id || ' ' || origin, ', ' ORDER BY content_id, entity_id)
+				FROM analysis.entity_mentions WHERE content_id LIKE 'fb:post:%'`).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			want := "fb:post:1 zain text, fb:post:2 korek text"
+			if on {
+				want = "fb:post:1 asia image, fb:post:1 korek video, fb:post:1 zain text, fb:post:2 korek text"
+			}
+			if got != want {
+				t.Errorf("on %v, short %v: %s", on, short, got)
+			}
+			if n := e.count(t, `SELECT count(*) FROM analysis.entity_mentions WHERE content_id = $1 AND origin <> 'text'`, c.ContentID); n != 0 {
+				t.Errorf("on %v, short %v: %d of a comment's own names aren't its text's", on, short, n)
+			}
+			if n := e.count(t, `SELECT count(*) FROM analysis.analyses WHERE content_id = $1 AND result::text LIKE '%"origin": "video"%'`, p.ContentID); n != map[bool]int{true: 1}[on] {
+				t.Errorf("on %v, short %v: %d stored readings say it", on, short, n)
+			}
 		}
 	}
 }
