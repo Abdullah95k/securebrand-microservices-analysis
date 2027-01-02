@@ -58,6 +58,9 @@ type Pipeline struct {
 	// full are the accounts and posts whose comments are all read
 	// (analysis.comments.full); nil when off.
 	full *HotAccounts
+	// followed are the pages and posts whose old comments stay on the list
+	// (analysis.comments.old_waiting); nil when off.
+	followed *HotAccounts
 	// brand finds the owner's keywords tied to a tracked entity, and their
 	// variants (SetBrandKeywords), for the comments always read.
 	brand atomic.Pointer[brandKeywords]
@@ -79,6 +82,10 @@ func New(st *store.Store, providers *registry.Registry, tax *taxonomy.Taxonomy, 
 	if cfg.Comments.Full.Enabled && st != nil {
 		p.full = NewHotAccounts(nil, st.FullSet, time.Minute)
 		p.full.what = "the set read in full"
+	}
+	if cfg.Comments.OldWaiting.SetAside && st != nil {
+		p.followed = NewHotAccounts(nil, p.FollowedPages, time.Minute)
+		p.followed.what = "the pages clients follow"
 	}
 	routeCaps := map[string]float64{}
 	for name, r := range cfg.Routes {
@@ -256,6 +263,40 @@ func (p *Pipeline) namesClient(text string) bool {
 	}
 	f := p.names.Load()
 	return len(f.Readable(f.Find(text))) > 0
+}
+
+// FollowedPages lists the pages and posts whose comments are never taken off the
+// list: the store's, and the hot ones of the settings.
+func (p *Pipeline) FollowedPages(ctx context.Context) ([]string, error) {
+	ids, err := p.Store.FollowedPages(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range append(append([]string{}, p.Cfg.Urgent.HotAccounts...), p.Cfg.Urgent.Sources...) {
+		ids = append(ids, core.AccountForms(id)...)
+	}
+	return ids, nil
+}
+
+// NamesFollowed says whether a text names what a client follows: a tracked
+// brand, a keyword tied to one, or any name of the portal's list, also one that
+// no comment is read for.
+func (p *Pipeline) NamesFollowed(text string) bool {
+	return p.trackedHit(text) || p.brand.Load().hit(text) || len(p.names.Load().Find(text)) > 0
+}
+
+// OldStays says whether an old comment is read as ever
+// (analysis.comments.old_waiting.set_aside): one on a page clients follow, or
+// that names what they follow.
+func (p *Pipeline) OldStays(it *core.Item) bool {
+	return p.followed.Hot(it.SourceID) || p.followed.Hot(it.ThreadID) || p.NamesFollowed(it.Text)
+}
+
+// HoldsOld says whether an old comment that comes is held unread, though the
+// sample would take it: any but those that stay, and none before the lists that
+// say so are here.
+func (p *Pipeline) HoldsOld(it *core.Item) bool {
+	return !p.OldStays(it) && p.followed.Loaded() && p.names.Load() != nil
 }
 
 // SetNames swaps in the names the portal's organisations follow (D-112):

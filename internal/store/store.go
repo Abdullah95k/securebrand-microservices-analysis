@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	analysismigrations "github.com/abdullah95k/securebrand-microservices-analysis/migrations"
 )
 
@@ -73,6 +74,10 @@ type Store struct {
 	// whether the queue is too full for old comments that only their place
 	// among their post's top ones would have read (setTopsAside).
 	OldTopsWait func(context.Context) bool
+	// OldTopStays, when set (analysis.comments.old_waiting.set_aside), reports
+	// whether such a comment is read all the same, for the page it is on or for
+	// what it names.
+	OldTopStays func(*core.Item) bool
 
 	// ReadGoes is analysis.comments.read_leaves: comments that were read
 	// leave, or have left, once ClickHouse is proven to have them and their

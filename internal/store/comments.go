@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -73,7 +74,7 @@ func holdNews(n, o string) string {
 // (shortHold), and one sent again with nothing new but the time it was seen
 // and its score (kept in comment_ranks) leaves its row as it is. at: the piece
 // of the table it goes to; one held in an earlier piece moves there with its
-// news, and stays where it is without any.
+// news, and stays where it is without any (at.unranked: no post is listed).
 func queueHold(b *pgx.Batch, it *core.Item, leftOut, short bool, at holdPlace) error {
 	rec, err := json.Marshal(it)
 	if short {
@@ -101,6 +102,10 @@ func queueHold(b *pgx.Batch, it *core.Item, leftOut, short bool, at holdPlace) e
 		into = `INSERT INTO ` + at.table + ` AS o (` + columns + `, piece) SELECT n.*, $13 FROM (` + sent + `) n
 			WHERE NOT EXISTS (SELECT 1 FROM ` + holdsTable + ` h WHERE h.content_id = $1 AND h.piece < $13)`
 	}
+	rank := `INSERT INTO analysis.comment_rank_todo (post_id) SELECT post_id FROM h ON CONFLICT (post_id) DO NOTHING`
+	if at.unranked {
+		rank = `SELECT count(*) FROM h`
+	}
 	b.Queue(`WITH h AS (
 			`+into+`
 			ON CONFLICT (content_id) DO UPDATE SET created_at = EXCLUDED.created_at, post_id = EXCLUDED.post_id,
@@ -109,7 +114,7 @@ func queueHold(b *pgx.Batch, it *core.Item, leftOut, short bool, at holdPlace) e
 				left_out = o.left_out OR EXCLUDED.left_out
 			WHERE `+holdNews("EXCLUDED", "o")+`
 			RETURNING post_id)
-		INSERT INTO analysis.comment_rank_todo (post_id) SELECT post_id FROM h ON CONFLICT (post_id) DO NOTHING`, args...)
+		`+rank, args...)
 	return nil
 }
 
@@ -219,9 +224,13 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 	var held []*core.Item
 	var raise, away []string
 	postOf := map[string]string{}
+	oldWait := s.OldTopsWait != nil && s.OldTopsWait(ctx)
+	waits := map[string]int{} // old ones that aren't here and aren't fetched
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		ids, held, raise, away = nil, nil, nil, nil
 		clear(postOf)
+		clear(waits)
+		later := map[string]bool{}
 		if err := holdsByIndex(ctx, tx); err != nil {
 			return err
 		}
@@ -235,11 +244,11 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 		if err != nil || len(ids) == 0 {
 			return err
 		}
-		rows, err = tx.Query(ctx, `SELECT p.post_id, r.content_id, `+heldItem+`, i.content_id IS NOT NULL, h.content_id IS NOT NULL
+		rows, err = tx.Query(ctx, `SELECT p.post_id, r.content_id, `+heldItem+`, i.content_id IS NOT NULL, h.content_id IS NOT NULL, r.is_old, r.platform
 			FROM unnest($1::text[]) AS p(post_id)
 			CROSS JOIN LATERAL (
 				-- A deleted comment, held or stored, takes no place.
-				SELECT x.content_id, x.was_read FROM analysis.comment_ranks x
+				SELECT x.content_id, x.was_read, x.is_old, x.platform FROM analysis.comment_ranks x
 				WHERE x.post_id = p.post_id AND x.score >= $3
 				  AND NOT EXISTS (SELECT 1 FROM analysis.comment_holds d WHERE d.content_id = x.content_id AND d.status = 'deleted')
 				  AND NOT EXISTS (SELECT 1 FROM analysis.content_index d WHERE d.content_id = x.content_id AND NOT d.visible)
@@ -252,14 +261,19 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var post, id string
+			var post, id, platform string
 			var rec []byte
-			var stored, here bool
-			if err := rows.Scan(&post, &id, &rec, &stored, &here); err != nil {
+			var stored, here, old bool
+			if err := rows.Scan(&post, &id, &rec, &stored, &here, &old, &platform); err != nil {
 				return err
 			}
 			if stored {
 				raise = append(raise, id)
+				continue
+			}
+			if !here && old && oldWait {
+				later[post] = true
+				waits[platform]++
 				continue
 			}
 			if !here {
@@ -278,6 +292,12 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 			return err
 		}
 		rows.Close()
+		if len(later) > 0 {
+			if _, err := tx.Exec(ctx, `INSERT INTO analysis.comment_rank_later (post_id) SELECT unnest($1::text[]) ON CONFLICT (post_id) DO NOTHING`,
+				slices.Sorted(maps.Keys(later))); err != nil {
+				return err
+			}
+		}
 		if s.ReadGoes {
 			if away, err = notRead(ctx, tx, away); err != nil {
 				return err
@@ -335,6 +355,13 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 	if held, run.Waits, err = s.setTopsAside(ctx, held, func(it *core.Item) string { return postOf[it.ContentID] }, plan); err != nil {
 		return run, again(err)
 	}
+	if run.Waits == nil {
+		run.Waits = waits
+	} else {
+		for platform, n := range waits {
+			run.Waits[platform] += n
+		}
+	}
 	for _, group := range groupByPlatform(held) {
 		st, err := s.Ingest(ctx, group, plan)
 		if err != nil {
@@ -363,20 +390,22 @@ func (s *Store) setTopsAside(ctx context.Context, items []*core.Item, post func(
 		return items, nil, nil
 	}
 	waits = map[string]int{}
-	var posts []string
+	var ids, posts []string
 	for _, it := range items {
-		if pl := plan(it); pl.Priority != core.PriorityHistory || pl.Read != "" {
+		if pl := plan(it); pl.Priority != core.PriorityHistory || pl.Read != "" || s.OldTopStays != nil && s.OldTopStays(it) {
 			rest = append(rest, it)
 			continue
 		}
 		waits[it.Platform]++
-		posts = append(posts, post(it))
+		ids, posts = append(ids, it.ContentID), append(posts, post(it))
 	}
 	if len(posts) == 0 {
 		return rest, waits, nil
 	}
-	if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.comment_rank_later (post_id)
-		SELECT DISTINCT p FROM unnest($1::text[]) p ORDER BY p ON CONFLICT (post_id) DO NOTHING`, posts); err != nil {
+	slices.Sort(posts)
+	b := &pgx.Batch{}
+	queueTopsLater(b, ids, slices.Compact(posts))
+	if err := s.DB.SendBatch(ctx, b).Close(); err != nil {
 		return nil, nil, fmt.Errorf("posts whose top comments wait: %w", err)
 	}
 	return rest, waits, nil

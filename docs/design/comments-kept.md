@@ -46,6 +46,17 @@ Measured on 27 Dec, 13:00 to 14:23: the database grows by about 37 GB a day. Row
 - **Other readers of `comment_holds`:** a new tracked name reads ClickHouse (names are matched here and never sent in a query); keyword discovery reads the pieces. The commenter counts come from `audience_comments`, "left out" from the daily counts, and a picture's time is stored with its job.
 - **A post that gets another ID** takes along its comments in `comment_ranks`. The others need nothing: they come under the new ID with their next counts.
 
+## Old comments that wait
+
+On 2 January 5,954,112 old comments waited for a reading, 76 % of the list. Reading them would cost about $397, more than the $600 a month for the AI leaves. They were never read and nobody is going to read them soon, but they are kept here in full, and they hold the list above its limit, which keeps `hold_old_top` and `read_back` from ever working.
+
+They go back to the comments held unread, with the same record as if they had been held when they came (`analysis.comments.old_waiting`). From there they leave with their piece like all others, proven in ClickHouse once more.
+
+- **Proven before they go:** each is looked up in ClickHouse with its text right before, though it only moves. So a comment ClickHouse lacks keeps its place on the list and isn't lost later with a piece.
+- **What stays:** comments on pages clients have or watch, of the set read in full, and those that name a brand or a name of the portal's list. New comments (`history.after`) and all posts.
+- **Top ones keep their claim:** their post goes on the list of posts to be ranked again, so they come back by themselves once there is room and the setting is off. The sample comes back through `read_back`.
+- Counted only at first, in small steps, not between 03:15 and 06:30. Built and off ([runbook](../runbooks/analysis.md#old-comments-off-the-waiting-list)).
+
 ## Proof before each deletion
 
 **Held unread:** the IDs of a piece are asked in ClickHouse and the texts compared here. One missing or different moves to the newest piece and is asked again with it; more than 5 % of them, or no answer: the piece stays, with an alert.

@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 2 January 2027, 06:12 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 2 January 2027, 06:58 (Iraq time).*
 
 ## Where it stands
 
@@ -1841,3 +1841,5 @@
 - **2 Jan, 05:44 Iraq time: a post that names a client's brand doesn't wait for its pictures and videos** (built, the master's question; [runbook](runbooks/analysis.md#posts-wait-for-their-pictures-and-videos)). Alerts look at a post's reading, so with `media_context.wait` on they would have come up to 4 hours later for such a post of an ordinary account. It is read at once, and once more when its files bring something new. Needed before `media_context.wait` is switched on. No migration.
 - **2 Jan, 05:56 Iraq time: [#267](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/267) is merged** (`294c7bf`): a post that names a client's brand doesn't wait. No migration. It goes live on the evening of 2 January with the sample read first; posts' waiting stays off until a person has looked at `context-1`'s page.
 - **2 Jan, 06:12 Iraq time: second readings where they matter most** (built; [runbook](runbooks/analysis.md#posts-wait-for-their-pictures-and-videos)), migration 00094 (one column). Of 12,472 new Instagram posts a day with a file that was read, 12,229 get it too late to wait for, more than the 5,000 a day read once more. So those with little text go first, then the newest. It changes nothing while `media_context.again_daily` is 0. And the waiting list, 7.8 million long, is counted once for all that ask, not three times.
+- **2 Jan, 06:26 Iraq time: [#268](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/268) is merged** (`6e0ba90`): second readings with little text first, one count of the waiting list. Migration 00094. It goes live on the evening of 2 January in place of `294c7bf`.
+- **2 Jan, 06:58 Iraq time: old comments off the waiting list** (built with the master's four conditions; [runbook](runbooks/analysis.md#old-comments-off-the-waiting-list)), migration 00095 (one column, one table), **off** (`comments.old_waiting`). 5,954,112 old comments, 76 % of the list, wait for a reading there is no money for. They can go back to the comments held unread, each only once ClickHouse is proven to have it. Comments on clients' and watched pages, of the set read in full, and those naming a brand or a name from the portal's list stay, and so do all posts. `check` only counts. Both ways back were tried on made-up rows. `set_aside` is switched on only after the owner has been told.

@@ -999,6 +999,8 @@ type AnalysisComments struct {
 	ReadLeaves ReadLeaves `koanf:"read_leaves"`
 	// ReadBack: older comments that a higher share takes in are read.
 	ReadBack ReadBack `koanf:"read_back"`
+	// OldWaiting: old comments leave the list of those that wait.
+	OldWaiting OldWaiting `koanf:"old_waiting"`
 	// AlwaysBrand: a comment that names a tracked registry entity (own
 	// brand, competitor or watch list), or a keyword of the owner's list
 	// tied to one (its group or spelling resolves to it) or one of its
@@ -1038,6 +1040,44 @@ type ReadBack struct {
 
 // Day is Since as a time.
 func (r ReadBack) Day() (time.Time, error) { return time.Parse(time.DateOnly, r.Since) }
+
+// OldWaiting takes old comments (analysis.history.after) off the list of those
+// that wait for a reading, where nothing pays for them and they only keep it
+// full: they are held unread again, as most comments are. Comments on the pages
+// clients have and watch, those of the set read in full, and those that name a
+// brand or a name of the portal's list stay.
+type OldWaiting struct {
+	// Check looks them up in the platform's ClickHouse, once a week, and only
+	// counts them.
+	Check bool `koanf:"check"`
+	// SetAside: those that ClickHouse is proven to have go, in a pass a day.
+	// While it is on, old comments that come are held at once, and old posts'
+	// top comments wait, as with a full list.
+	SetAside bool `koanf:"set_aside"`
+	// Pause is between two steps of at most 5,000 comments.
+	Pause time.Duration `koanf:"pause"`
+	// RestFrom and RestUntil are the hours without it, each as the time since
+	// the day's start (Iraq time).
+	RestFrom  time.Duration `koanf:"rest_from"`
+	RestUntil time.Duration `koanf:"rest_until"`
+}
+
+func (o OldWaiting) validate(a *Analysis) error {
+	if !o.Check && !o.SetAside {
+		return nil
+	}
+	if !o.Check || !a.Comments.Pieces.Check || !a.Comments.AlwaysBrand || !a.Names.Enabled {
+		return errors.New("analysis.comments.old_waiting: check needs pieces.check (for ClickHouse), always_brand and analysis.tracked_names.enabled " +
+			"(a comment that names what a client follows stays); set_aside needs check")
+	}
+	if o.Pause < 0 || o.Pause > time.Minute || o.RestFrom < 0 || o.RestUntil < o.RestFrom || o.RestUntil > 24*time.Hour {
+		return fmt.Errorf("analysis.comments.old_waiting: pause %v must be from 0 to 1m, and rest_from %v to rest_until %v hours of one day", o.Pause, o.RestFrom, o.RestUntil)
+	}
+	if o.SetAside && (!a.Backpressure.HoldComments || a.Comments.ReadBack.Since != "") {
+		return errors.New("analysis.comments.old_waiting.set_aside needs backpressure.hold_comments, and read_back.since empty (that puts such comments on the list)")
+	}
+	return nil
+}
 
 // ReadLeaves lets comments leave that were read, with their readings, once every
 // AI route is done with them. pieces.keep and pieces.rows_per_hour count here
@@ -1694,6 +1734,9 @@ func (a *Analysis) Validate() error {
 			errs = append(errs, fmt.Errorf("analysis.comments.read_back: since must be a day such as 2027-01-31 (it is %q), below above 0 and below backpressure.max_queue, and it needs pieces.check",
 				r.Since))
 		}
+	}
+	if err := a.Comments.OldWaiting.validate(a); err != nil {
+		errs = append(errs, err)
 	}
 	if a.Grouping.MaxItems <= 0 || a.Grouping.MaxChars <= 0 {
 		errs = append(errs, errors.New("analysis.grouping.max_items and max_chars must be > 0"))

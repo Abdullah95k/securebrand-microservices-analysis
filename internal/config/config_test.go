@@ -1187,6 +1187,49 @@ func TestReadBack(t *testing.T) {
 	}
 }
 
+// TestOldWaiting: off by default, and refused without what keeps the comments
+// that must stay, or together with what puts such comments on the list.
+func TestOldWaiting(t *testing.T) {
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := OldWaiting{Pause: 10 * time.Second, RestFrom: 3*time.Hour + 15*time.Minute, RestUntil: 6*time.Hour + 30*time.Minute}
+	if c.Analysis.Comments.OldWaiting != def {
+		t.Fatalf("not off by default: %+v", c.Analysis.Comments.OldWaiting)
+	}
+	for name, x := range map[string]struct {
+		change func(a *Analysis)
+		fine   bool
+	}{
+		"off":                    {func(a *Analysis) { a.Comments.OldWaiting.Check, a.Comments.OldWaiting.SetAside = false, false }, true},
+		"only counted":           {func(a *Analysis) { a.Comments.OldWaiting.SetAside = false }, true},
+		"set aside":              {func(*Analysis) {}, true},
+		"set aside, not counted": {func(a *Analysis) { a.Comments.OldWaiting.Check = false }, false},
+		"no ClickHouse":          {func(a *Analysis) { a.Comments.Pieces.Check = false }, false},
+		"brands not known":       {func(a *Analysis) { a.Comments.AlwaysBrand = false }, false},
+		"names not known":        {func(a *Analysis) { a.Names.Enabled = false }, false},
+		"comments aren't held":   {func(a *Analysis) { a.Backpressure.HoldComments = false }, false},
+		"read back":              {func(a *Analysis) { a.Comments.ReadBack.Since = "2027-01-01" }, false},
+		"counted, while read back": {func(a *Analysis) {
+			a.Comments.OldWaiting.SetAside, a.Comments.ReadBack.Since = false, "2027-01-01"
+		}, true},
+		"a long pause":     {func(a *Analysis) { a.Comments.OldWaiting.Pause = time.Hour }, false},
+		"no hours of rest": {func(a *Analysis) { a.Comments.OldWaiting.RestFrom, a.Comments.OldWaiting.RestUntil = 0, 0 }, true},
+		"over midnight":    {func(a *Analysis) { a.Comments.OldWaiting.RestFrom = 22 * time.Hour }, false},
+	} {
+		cc := *c
+		an := &cc.Analysis
+		an.Comments.AlwaysTop, an.Comments.ShortHolds, an.Comments.Pieces.Enabled, an.Comments.Pieces.Check = 50, true, true, true
+		an.Comments.AlwaysBrand, an.Names.Enabled, an.Backpressure.HoldComments = true, true, true
+		an.Comments.OldWaiting.Check, an.Comments.OldWaiting.SetAside = true, true
+		x.change(an)
+		if err := cc.Validate(); (err == nil) != x.fine {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestCommentPieces(t *testing.T) {
 	c, err := Load("")
 	if err != nil {

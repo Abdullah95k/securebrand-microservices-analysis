@@ -73,6 +73,9 @@ type Consumer struct {
 	hold       bool
 	sampleGate *Gate
 	sampleHeld bool
+	// holdOld says of an old comment that the sample may not read it, however
+	// short the queue is; nil: only while paused.
+	holdOld func(*core.Item) bool
 	// location, when set (analysis.location.enabled), reads every item's
 	// author's display name for where they are from (D-101).
 	location *location.Lists
@@ -116,6 +119,9 @@ type Config struct {
 	// only (max_waiting_posts).
 	HoldComments bool
 	SampleGate   *Gate
+	// HoldOld, when set with HoldComments, says which old comments of the sample
+	// are held unread whatever Gate says (analysis.comments.old_waiting).
+	HoldOld func(*core.Item) bool
 	// Location, when set, reads every item's author's display name for
 	// where they are from (analysis.location, D-101), before the sample.
 	Location *location.Lists
@@ -206,7 +212,7 @@ func New(cfg Config) (*Consumer, error) {
 	}
 	return &Consumer{opts: opts, after: after, joined: make(chan struct{}), part: cfg.Part, workers: cfg.Workers, prefix: cfg.Kafka.TopicPrefix, dec: cfg.Decoder, store: cfg.Store, plan: cfg.Plan,
 		consumer: cfg.Consumer, media: cfg.Media, maxBatch: cfg.MaxBatch * cfg.Workers, linger: cfg.Linger,
-		gate: cfg.Gate, content: content, postGate: cfg.PostGate, posts: posts, hold: cfg.HoldComments, sampleGate: cfg.SampleGate, location: cfg.Location, past: cfg.Past}, nil
+		gate: cfg.Gate, content: content, postGate: cfg.PostGate, posts: posts, hold: cfg.HoldComments, sampleGate: cfg.SampleGate, holdOld: cfg.HoldOld, location: cfg.Location, past: cfg.Past}, nil
 }
 
 // join starts the client, which joins the group by itself, once the reader
@@ -396,7 +402,8 @@ func (c *Consumer) backpressure(ctx context.Context) {
 // wait behind everything anyway, at the post cap nothing of the sample fits.
 func (c *Consumer) planned(it *core.Item) store.Plan {
 	pl := c.plan(it)
-	pl.NoRoom = c.hold && it.Kind != core.KindPost && (c.sampleHeld || c.paused && pl.Priority == core.PriorityHistory)
+	old := pl.Priority == core.PriorityHistory
+	pl.NoRoom = c.hold && it.Kind != core.KindPost && (c.sampleHeld || old && (c.paused || c.holdOld != nil && c.holdOld(it)))
 	return pl
 }
 

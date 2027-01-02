@@ -337,9 +337,10 @@ keywords:
   secret: keyword-list
   key: keywords.tsv
 # The running service's own read-only login to the platform's ClickHouse, for
-# config.analysis.comments.pieces.check and .read_leaves.check
-# (docs/runbooks/analysis.md "Held comments leave for ClickHouse" and "Read
-# comments leave for ClickHouse"), and for config.analysis.location.reread,
+# config.analysis.comments.pieces.check, .read_leaves.check and
+# .old_waiting.check (docs/runbooks/analysis.md "Held comments leave for
+# ClickHouse", "Read comments leave for ClickHouse" and "Old comments off the
+# waiting list"), and for config.analysis.location.reread,
 # which needs SELECT on accounts ("Account location"): a Secret with CLICKHOUSE_HOST, _PORT, _SECURE,
 # _DATABASE, _USER and _PASSWORD, not the reports' clickhouse-ro. Its profile
 # must allow 2 threads, 2 GB and 60 seconds a query. "" = none.

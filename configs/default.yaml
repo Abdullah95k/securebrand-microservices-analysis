@@ -357,6 +357,24 @@ analysis:
     read_back:
       since: ""
       below: 100000
+    # Old comments (history.after) waiting for a reading that no money is left
+    # for keep the list full. They go back to those held unread, in steps of at
+    # most 5,000, pause apart, and not from rest_from to rest_until (time since
+    # the day's start, Iraq time). Comments on the pages clients have and watch,
+    # of the set read in full, and those that name a brand or a name of the
+    # portal's list stay (docs/design/comments-kept.md).
+    # check: they are only looked up in ClickHouse and counted, once a week. It
+    # needs pieces.check, always_brand and tracked_names.enabled.
+    # set_aside: those that ClickHouse is proven to have go. While it is on, old
+    # comments that come are held at once and old posts' top comments wait, as
+    # with a full list. It needs check, backpressure.hold_comments and an empty
+    # read_back.since.
+    old_waiting:
+      check: false
+      set_aside: false
+      pause: 10s
+      rest_from: 3h15m
+      rest_until: 6h30m
     # The ranking behind always_top: how many comments of a post keep their
     # counts, its best (0 = every comment; at least always_top, 100 leaves room
     # for deleted ones). The others' go, and one without a like or reply gets no

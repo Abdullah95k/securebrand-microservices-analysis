@@ -131,6 +131,8 @@ var (
 	HeldFetched       = metrics.AnalysisHeldFetched
 	ReadBack          = metrics.AnalysisReadBack
 	ReadChecked       = metrics.AnalysisReadChecked
+	OldChecked        = metrics.AnalysisOldChecked
+	OldSetAside       = metrics.AnalysisOldSetAside
 	ReadLeft          = metrics.AnalysisReadLeft
 	ReadPassAge       = metrics.AnalysisReadPassAge
 	ReadOpenShare     = metrics.AnalysisReadOpenShare

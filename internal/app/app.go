@@ -112,6 +112,10 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	if cfg.Analysis.Backpressure.HoldOldTop {
 		st.OldTopsWait = oldTopsWait(depth, cfg.Analysis.Backpressure)
 	}
+	if cfg.Analysis.Comments.OldWaiting.SetAside {
+		// What leaves the list would come back to it otherwise.
+		st.OldTopsWait = func(context.Context) bool { return true }
+	}
 	st.RankKeep, st.RankMin = cfg.Analysis.Comments.Ranks.Keep, cfg.Analysis.Comments.RankMin()
 	st.ReadGoes = cfg.Analysis.Comments.ReadLeaves.Check
 	if n := cfg.Analysis.Names; n.Apply {
@@ -152,6 +156,9 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 		return nil, err
 	}
 	p := pipeline.New(st, providers, tax, a, calib)
+	if a.Comments.OldWaiting.SetAside {
+		st.OldTopStays = p.OldStays
+	}
 	return &App{Cfg: cfg, DB: db, Store: st, Pipeline: p, Kafka: kc, File: tax, depth: depth}, nil
 }
 
@@ -464,6 +471,9 @@ func (a *App) Components(ctx context.Context, roles []string) ([]func(context.Co
 				Store: a.Store, Plan: a.Pipeline.Plan, Media: cfg.Media.Enabled, Consumer: cfg.Media.Consumer, Gate: gate, PostGate: postGate,
 				HoldComments: bp.HoldComments, SampleGate: sampleGate,
 				Location: lists, Past: past}
+			if cfg.Comments.OldWaiting.SetAside {
+				in.HoldOld = a.Pipeline.HoldsOld
+			}
 			readers := []ingest.Config{in}
 			if cfg.Ingest.CommentsApart && len(dec.CommentTopics()) > 0 {
 				// Each reader has gates of its own: they aren't shared
@@ -779,6 +789,12 @@ func (a *App) Components(ctx context.Context, roles []string) ([]func(context.Co
 					job.BackSince, job.BackBelow = since, rb.Below
 					fns = append(fns, func(ctx context.Context) error {
 						return Every(ctx, "comments-read-back", time.Minute, job.Back)
+					})
+				}
+				if o := cfg.Comments.OldWaiting; o.Check {
+					job.SetAside, job.Pause, job.RestFrom, job.RestUntil, job.Kept = o.SetAside, o.Pause, o.RestFrom, o.RestUntil, a.keptWaiting
+					fns = append(fns, func(ctx context.Context) error {
+						return Every(ctx, "comments-old-waiting", time.Minute, job.Waiting)
 					})
 				}
 				if p.OldList.Check {

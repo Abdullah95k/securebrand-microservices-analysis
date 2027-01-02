@@ -378,6 +378,27 @@ Steps:
 - **How far it is:** one row for each share and day in `analysis.comment_read_back`: the month and platform it is at, how many comments it looked at, and how many of them were `known`, `missing` or `read`. It goes from this month back to the one of `since`, 2,000 comments at a time, and goes on after a restart. With `done_at` set it is finished and doesn't run again. Another share or another day is a new search; what was read by then is left out.
 - **Turning it off:** `since: ""`. What was handed over is still read.
 
+## Old comments off the waiting list
+
+`analysis.comments.old_waiting.check` and `.set_aside`, both off by default (since 2 Jan; [design](../design/comments-kept.md#old-comments-that-wait)). Old comments (`history.after`) for whose reading no money is left keep the list full: on 2 January they were 5,954,112 of 7.8 million. They go back to the comments held unread, where the other nine in ten are. Posts stay.
+
+- **`check`** needs `pieces.check` (the ClickHouse login and its `rows_per_hour`), `comments.always_brand` and `tracked_names.enabled`. Once a week it goes over all old comments waiting, looks them up in ClickHouse and **only counts**. Each run writes one line, `analysis: old comments waiting looked up in ClickHouse`, with the pass's counts so far; `ended=true` is the whole pass:
+  - `there`: would go back. ClickHouse has the comment with this text, or a later record of it;
+  - `missing`, `other`: ClickHouse lacks it, or has another text. It stays;
+  - `pages`: on a page that a client has or watches, or of the set read in full. It stays;
+  - `named`: names a client's brand, or any name of the portal's list. It stays;
+  - `busy`: on its way to the AI, read before, failed before, or its picture still waits. It stays for now.
+- **`set_aside`** needs `check`, `backpressure.hold_comments` and an empty `read_back.since`. The same pass, once a day, and what is `there` goes back at once: 5,000 in a transaction, then a `pause` (10s). `moved` in the line counts them. A comment that changed or was claimed since the lookup stays.
+- **Which pages:** those of `client_sources` and of the portal's own list, though `client_sources.apply` may be off, `urgent.hot_accounts`, and the set read in full; a Facebook page in both forms of its ID. Until the portal's names have come nothing is looked at, and the log says so. A brand's word that is also a common word doesn't count, as with `always_brand`; a name of the portal's list always does.
+- **While it is on,** an old comment of the sample that comes is held at once, and an old post's top comments wait as with a full list (`hold_old_top`). Otherwise the list would fill again behind it. On the pages above, and with a name, both are read as ever.
+- **When it doesn't run:** from `rest_from` to `rest_until` (03:15 to 06:30 Iraq time).
+- **How long:** in a test with 400,000 rows, 50,000 were looked up in the database in 1.1 seconds and 5,000 went in 3. With the pause that is about 1.4 million an hour, so 4 to 5 hours for 6 million. ClickHouse's part isn't in it: `rows_per_hour` can make it longer.
+- **The ways back:** nothing is deleted without a copy, and both were tried on made-up rows, with the held comment still here and after its piece had gone.
+  - Old posts' top comments: `set_aside: false`. Their posts are on the list of `analysis.comment_rank_later` and are ranked again, 2,000 at a time, while the list has room. One that isn't here any more is fetched from ClickHouse.
+  - The sample: `set_aside: false` and `comments.read_back.since` with the day to begin from ([above](#reading-older-comments-after-the-share-went-up)).
+- **Turning it on:** first `check` alone, until a line with `ended=true`. Then `set_aside`, only after the platform's daily copy of ClickHouse has been read back and after `pieces.drop` has run well.
+- **How far it is:** `analysis.old_comment_passes` has a row for each pass.
+
 ## A shorter ranking
 
 `analysis.comments.ranks.keep` (0, off by default; since 27 Dec; [design](../design/comments-kept.md)): `analysis.comment_ranks` keeps the counts of each post's best comments only, planned are 100. It must be at least `always_top`. It needs no ClickHouse login and none of the switches above. **The owner said yes to it on 1 January 2027**, for each post's best 100, once the copies are made and checked. Nothing is looked up in ClickHouse before a row goes.
@@ -2695,6 +2716,7 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 | `sb_analysis_ingest_delay_seconds{part}`, `sb_analysis_ingest_store_seconds_total{part}`, `sb_analysis_ingest_records_total{part}`, `sb_analysis_ingest_retries_total{part}` | each reader of the input topics: the age of its oldest record, its time spent storing, its records, the shares it had to store again ([Comments that arrive faster than they are stored](#comments-that-arrive-faster-than-they-are-stored)) |
 | `sb_analysis_posts_waiting`, `sb_analysis_comment_tops_waiting_total{platform}` | posts waiting for analysis (with `max_waiting_posts`); old comments among their post's top ones that stay held for want of room, each time the post is ranked (with `hold_old_top`; [Queue backlog](#queue-backlog)) |
 | `sb_analysis_comments_read_back_total{outcome}` | older comments the sample takes in since its share went up, looked for in ClickHouse: `known` (read before), `missing`, `read` ([Reading older comments](#reading-older-comments-after-the-share-went-up)) |
+| `sb_analysis_old_comments_checked_total{outcome}`, `sb_analysis_old_comments_set_aside_total` | old comments waiting for a reading that were looked at: `there`, `missing`, `other`, `page`, `named`, `busy`; and those put back among the ones held unread ([Old comments off the waiting list](#old-comments-off-the-waiting-list)) |
 | `sb_analysis_comment_ranks_trimmed_total` | rows below their post's best, or of posts nobody counted for long, taken out of the ranking ([A shorter ranking](#a-shorter-ranking)) |
 | `sb_analysis_comment_counts_total` | comment counts received without their text (partial comment records, `content.metrics.v1`) |
 | `sb_analysis_items_analyzed_total{route,model,outcome}` | written, stale (edited meanwhile), duplicate |
