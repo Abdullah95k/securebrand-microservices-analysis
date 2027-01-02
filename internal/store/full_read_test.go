@@ -519,4 +519,27 @@ func TestFullFromAfterDrop(t *testing.T) {
 	if n := count(t, x.s, `SELECT count(*) FROM analysis.full_read_from WHERE since = $1`, piece.Add(holdPiece)); n != 1 {
 		t.Fatal("not known since the last dropped piece's end")
 	}
+	// Once the others were fetched from ClickHouse, from the set's days on.
+	since := x.now.AddDate(0, 0, -30)
+	f, err := x.s.OpenFullFetch(x.ctx, since, x.now)
+	if err != nil || f == nil || !slices.Equal(f.Keys, []string{"fb:account:1"}) {
+		t.Fatalf("the search: %+v, %v", f, err)
+	}
+	f.Platform, f.After = "fb", "fb:comment:5"
+	if err := x.s.SaveFullFetch(x.ctx, f); err != nil {
+		t.Fatal(err)
+	}
+	x.want("while it runs", 1, 1)
+	again, err := x.s.OpenFullFetch(x.ctx, x.now, x.now)
+	if err != nil || again == nil || again.ID != f.ID || again.After != f.After || !again.Since.Equal(since) {
+		t.Fatalf("it doesn't go on: %+v, %v", again, err)
+	}
+	again.Done = true
+	if err := x.s.SaveFullFetch(x.ctx, again); err != nil {
+		t.Fatal(err)
+	}
+	x.want("fetched", 2, 2)
+	if f, err := x.s.OpenFullFetch(x.ctx, since, x.now); err != nil || f != nil {
+		t.Fatalf("searched for again: %+v, %v", f, err)
+	}
 }

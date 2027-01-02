@@ -559,8 +559,8 @@ func (a *App) Components(ctx context.Context, roles []string) ([]func(context.Co
 				})
 			}
 			if cfg.Comments.Full.Enabled {
-				if cfg.Comments.Pieces.Drop {
-					slog.Warn("analysis: the set read in full finds only the held comments still here (comments.pieces.drop is on)")
+				if cfg.Comments.Pieces.Drop && !cfg.Comments.Full.Fetch {
+					slog.Warn("analysis: the set read in full finds only the held comments still here (comments.pieces.drop is on, comments.full.fetch off)")
 				}
 				job := a.fullRead()
 				fns = append(fns, func(ctx context.Context) error {
@@ -792,6 +792,13 @@ func (a *App) Components(ctx context.Context, roles []string) ([]func(context.Co
 					job.BackSince, job.BackBelow = since, rb.Below
 					fns = append(fns, func(ctx context.Context) error {
 						return Every(ctx, "comments-read-back", time.Minute, job.Back)
+					})
+				}
+				if f := cfg.Comments.Full; f.Fetch {
+					job.SetDays = f.Days
+					job.SetPays = func(ctx context.Context) (bool, error) { return a.Pipeline.Budget.LinePays(ctx, store.LineFull) }
+					fns = append(fns, func(ctx context.Context) error {
+						return Every(ctx, "full-read-fetch", time.Minute, job.Set)
 					})
 				}
 				if o := cfg.Comments.OldWaiting; o.Check {

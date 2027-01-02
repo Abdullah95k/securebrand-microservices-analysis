@@ -84,6 +84,30 @@ func (c *clickHouse) SampledComments(_ context.Context, month time.Time, w archi
 	return ids[:min(n, len(ids))], nil
 }
 
+// SetComments gives the IDs of the records under the accounts and posts, all in
+// one month; it reads as many rows as there are records after that ID.
+func (c *clickHouse) SetComments(_ context.Context, month time.Time, w archive.Window, platform, after string, keys []string, n int, rows uint64, read *atomic.Uint64) ([]string, error) {
+	var ids []string
+	cost := uint64(0)
+	for id, it := range c.items {
+		at := it.ObservedAt
+		if core.PlatformCode(id) != platform || id <= after || at.Year() != month.Year() || at.Month() != month.Month() {
+			continue
+		}
+		cost += c.rows
+		if (slices.Contains(keys, it.SourceID) || slices.Contains(keys, it.ThreadID)) && !at.Before(w.From) && at.Before(w.Until) && !it.CreatedAt.Before(w.From) {
+			ids = append(ids, id)
+		}
+	}
+	read.Add(min(cost, rows))
+	if cost > rows {
+		return nil, archive.ErrTooManyRows
+	}
+	slices.Sort(ids)
+	c.pages++
+	return ids[:min(n, len(ids))], nil
+}
+
 // bench is a store with its comments held in pieces, and a job whose clock the
 // test sets. What is held before is in the first piece, the old list.
 type bench struct {

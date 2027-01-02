@@ -58,6 +58,7 @@ type Archive interface {
 	CommentTexts(ctx context.Context, ids []string, w archive.Window, rows uint64, read *atomic.Uint64) (map[string]archive.StoredTexts, error)
 	CommentsByID(ctx context.Context, ids []string, w archive.Window, rows uint64, read *atomic.Uint64) (map[string]archive.StoredComment, error)
 	SampledComments(ctx context.Context, month time.Time, w archive.Window, platform, after string, share float64, n int, read *atomic.Uint64) ([]string, error)
+	SetComments(ctx context.Context, month time.Time, w archive.Window, platform, after string, keys []string, n int, rows uint64, read *atomic.Uint64) ([]string, error)
 	ReadingsByID(ctx context.Context, ids []string, w archive.Window, rows uint64, read *atomic.Uint64) (map[string]archive.StoredReadings, error)
 }
 
@@ -88,6 +89,10 @@ type Job struct {
 	// their reading.
 	BackSince time.Time
 	BackBelow int
+	// SetDays is how many days back the comments of the set read in full are
+	// fetched that aren't here (Set); SetPays says whether its own money pays.
+	SetDays int
+	SetPays func(context.Context) (bool, error)
 	// SetAside: an old comment that waits for a reading goes back to those held
 	// unread once ClickHouse has it (Waiting). Off, they are only counted.
 	// Pause is between two transactions of it, and from RestFrom to RestUntil

@@ -1061,6 +1061,7 @@ func TestCommentsFull(t *testing.T) {
 		"own pages unheard of":    {own, true, false},
 		"drawn ones sent again":   {CommentsFull{Enabled: true, Resend: true, Days: 30}, false, true},
 		"sent again without it":   {CommentsFull{Resend: true, Days: 30}, false, false},
+		"fetched without a look":  {CommentsFull{Enabled: true, Fetch: true, Days: 30}, false, false},
 	} {
 		c.Analysis.Comments.Full, c.Analysis.History.NewestFirst = x.full, x.newest
 		if err := c.Analysis.Validate(); (err == nil) != x.ok {
@@ -1074,6 +1075,15 @@ func TestCommentsFull(t *testing.T) {
 	c.Analysis.Comments.Full.Enabled = false
 	if c.Analysis.Validate() == nil {
 		t.Error("own pages pass without the set")
+	}
+	cm := &c.Analysis.Comments
+	cm.AlwaysTop, cm.ShortHolds, cm.Pieces.Enabled, cm.Pieces.Check = 50, true, true, true
+	cm.Full = CommentsFull{Enabled: true, Fetch: true, Days: 30}
+	if err := c.Analysis.Validate(); err != nil {
+		t.Errorf("fetched with the pieces' look: %v", err)
+	}
+	if cm.Full.Enabled = false; c.Analysis.Validate() == nil {
+		t.Error("fetched without the set")
 	}
 }
 

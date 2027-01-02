@@ -302,7 +302,7 @@ For a project that must stand on all of its data: every comment under the posts 
 - **Older ones** nobody has read, back to `days` (30), are paid from money of their own (`line.daily_usd`, `line.total_usd`; needs `history.newest_first`). They go at batch prices, behind everything new, the posts with the newest comments first. Comments set aside unread are taken, and comments and posts of the set that wait far back in the queue.
 - **The line comes on top of `budget.daily_usd`** and stops by itself at its total. What still waits in the queue then goes back to where an old item waits.
 - **What is read stays read.** An entry taken out of the set ends the reading of its comments from then on; the sample applies to them again.
-- **Not covered:** comments that only ClickHouse has, and comments without text. With `comments.pieces.drop` on, only what is still held here is found when an account or a post is added. What was found then stays here until it is read, whatever leaves for ClickHouse, or until it is older than `days`.
+- **Not covered:** comments without text, and, unless `fetch` is on (below), comments that only ClickHouse has. With `comments.pieces.drop` on, only what is still held here is found when an account or a post is added. What was found then stays here until it is read, whatever leaves for ClickHouse, or until it is older than `days`.
 
 Steps:
 
@@ -333,10 +333,25 @@ Steps:
 - A page that is no longer listed, or whose organisation is closed, leaves the set; what waited on its list is taken off. What was read stays read.
 - `full-read add --replace` and `clear` change only the set filled by hand.
 
+**Older comments that only ClickHouse has:** `config.analysis.comments.full.fetch: "true"` (off by default; needs `full.enabled` and `comments.pieces.check`, whose login, hour's rows and lock it uses). For a page that joins the set after its comments have left for ClickHouse, and for comments from before this database.
+
+- **What it does:** once for each account and post of the set, comments with a text are looked for in ClickHouse, published in the last `days`, month by month from the newest. Those that were never read, neither here nor there, go into the queue with reason `hot`. What was read or deleted doesn't come back.
+- **Money:** only `full.line` pays them. Without money in the line nothing is looked for. The set's comments that are still here come first: it starts once `sb_analysis_full_read_waiting{where}` is 0, and at most 10,000 wait in the queue at a time.
+- **Count first.** It reads the days' comments of the set's platforms in ClickHouse once, and prints for each platform how many are there, how many of them here, and what the rest costs at most. Comments that were read and have left since are among the rest, so the real cost is lower. Run it in the analysis pod, which has the login.
+
+  ```
+  sb-analysis full-read count --gone
+  ```
+
+- **Speed:** it uses at most about half of `pieces.rows_per_hour`, so that the pieces get their look too. No index there leads to a page's comments, so a platform's month is read once for all new pages together. Add pages in one go rather than one by one.
+- **Watch:** `analysis: set read in full: comments that aren't here looked for in ClickHouse` in the log (counts only), until `done=true`; `sb_analysis_full_read_queued_total{from="clickhouse"}`. `analysis.full_read_searches` keeps how far each search has come; after a restart it goes on there.
+- **Afterwards** all comments of the page are known here from `days` before the search on, so `resend` (next) covers the drawn ones of that time as well.
+- **Way back:** `"false"`. What is in the queue is still read from the line. On again, it goes on where it stopped. A page that leaves the set and joins again is looked for anew, and nothing is read twice.
+
 **Drawn comments stand for no others any more:** `config.analysis.comments.full.resend: "true"` (off by default; needs `full.enabled`). A comment that was drawn for the 1 in 10 before its page joined the set carries the reason `sample`, and whoever scales the sample counts it for ten. Once the others of its post have been read too, that counts them twice. With `resend` it goes out once more with reason `hot` and a higher version, without an AI call.
 
 - **Which ones:** reason `sample`, under an account or a post of the set, when no other comment of the post waits any more: none on the set's list, none far back in the queue. Nothing is sent while one waits.
-- **Which ones stay `sample`:** those from before all comments of the page were known here: more than `days` before the page was added, or set aside in a piece that had gone to ClickHouse by then (`analysis.full_read_from`). Also those as old as a comment of their post that got too old to be read (`analysis.full_read_gaps`).
+- **Which ones stay `sample`:** those from before all comments of the page were known here: more than `days` before the page was added, or set aside in a piece that had gone to ClickHouse by then (`analysis.full_read_from`), unless `fetch` has looked for the others there. Also those as old as a comment of their post that got too old to be read (`analysis.full_read_gaps`).
 - **When:** as the accounts are looked through: after a start, for a new entry at once, and every 24 hours. The log line `analysis: set read in full: looked for comments nobody has read` says how many (`drawn_sent_again`).
 - **How many:** `sb-analysis full-read count` ends with them, once the service has looked through the accounts.
 - **Before the old list goes:** have this version run for some minutes before `pieces.old_list.drop` goes on. At its first look it notes which comments stayed unread, and it can only see those still here. `resend` itself can follow later.

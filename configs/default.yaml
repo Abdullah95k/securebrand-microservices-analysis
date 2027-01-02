@@ -397,10 +397,15 @@ analysis:
     # resend: a comment of the set that was read as one of the sample goes out
     # once more with reason hot when no other comment of its post waits any more,
     # so that nobody counts it for ten. No AI call.
+    # fetch: the set's older comments that aren't here, because they had left for
+    # ClickHouse when their page joined or came before this database, are looked
+    # for there, once for each account and post, back to days. line pays them,
+    # after those that are here. Needs pieces.check.
     full:
       enabled: false
       own_pages: false
       resend: false
+      fetch: false
       days: 30
       line:
         daily_usd: 0

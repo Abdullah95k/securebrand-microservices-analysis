@@ -247,8 +247,8 @@ func movePost(ctx context.Context, tx pgx.Tx, old, to string) (movedPost, error)
 		{nil, `UPDATE analysis.full_read_waiting SET post_id = $2 WHERE post_id = $1`},
 		{nil, `WITH d AS (DELETE FROM analysis.full_read_set WHERE key = $1 RETURNING kind, source_id, added_at)
 			INSERT INTO analysis.full_read_set (key, kind, source_id, added_at) SELECT $2, kind, source_id, added_at FROM d ON CONFLICT (key) DO NOTHING`},
-		{nil, `WITH d AS (DELETE FROM analysis.full_read_from WHERE key = $1 RETURNING since)
-			INSERT INTO analysis.full_read_from AS f (key, since) SELECT $2, since FROM d
+		{nil, `WITH d AS (DELETE FROM analysis.full_read_from WHERE key = $1 RETURNING since, search_id, searched_at)
+			INSERT INTO analysis.full_read_from AS f (key, since, search_id, searched_at) SELECT $2, since, search_id, searched_at FROM d
 			ON CONFLICT (key) DO UPDATE SET since = greatest(f.since, EXCLUDED.since)`},
 		{nil, `WITH d AS (DELETE FROM analysis.full_read_gaps WHERE post_id = $1 RETURNING until)
 			INSERT INTO analysis.full_read_gaps AS g (post_id, until) SELECT $2, until FROM d

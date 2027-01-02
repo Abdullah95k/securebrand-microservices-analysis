@@ -32,6 +32,9 @@ import (
 //   - Once nothing of a post waits any more, its comments that were drawn for
 //     the sample stand for no others: with analysis.comments.full.resend they go
 //     out once more as hot (ResendDrawn).
+//   - Those that aren't here, because they had left for ClickHouse when their page
+//     joined or came before this database did, are fetched from there with
+//     analysis.comments.full.fetch (full_fetch.go).
 //   - The set's own posts are read anyway; its old ones that still wait far back
 //     in the queue are taken along.
 //
@@ -154,8 +157,8 @@ type FullSource struct {
 	At time.Time
 }
 
-// keys are its keys in the set.
-func (f FullSource) keys() []string {
+// Keys are its keys in the set.
+func (f FullSource) Keys() []string {
 	if f.Whole {
 		return append([]string{f.ID}, f.Posts...)
 	}
@@ -256,11 +259,11 @@ func (s *Store) fullFrom(ctx context.Context, tx pgx.Tx, f FullSource, since tim
 	if _, err := tx.Exec(ctx, `INSERT INTO analysis.full_read_from (key, since)
 		SELECT key, greatest(min(added_at) - (now() - $2::timestamptz),
 			(SELECT max(piece) + make_interval(secs => $3) FROM analysis.comment_hold_pieces WHERE detached_at IS NOT NULL OR dropped_at IS NOT NULL))
-		FROM `+s.fullKeys()+` k WHERE key = ANY($1) GROUP BY key ON CONFLICT (key) DO NOTHING`, f.keys(), since, holdPiece.Seconds()); err != nil {
+		FROM `+s.fullKeys()+` k WHERE key = ANY($1) GROUP BY key ON CONFLICT (key) DO NOTHING`, f.Keys(), since, holdPiece.Seconds()); err != nil {
 		return err
 	}
 	var from *time.Time
-	if err := tx.QueryRow(ctx, `SELECT min(since) FROM analysis.full_read_from WHERE key = ANY($1)`, f.keys()).Scan(&from); err != nil || from == nil || !from.Before(since) {
+	if err := tx.QueryRow(ctx, `SELECT min(since) FROM analysis.full_read_from WHERE key = ANY($1)`, f.Keys()).Scan(&from); err != nil || from == nil || !from.Before(since) {
 		return err
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO analysis.full_read_gaps AS g (post_id, until)
@@ -302,7 +305,7 @@ const fullDrawn = `WITH w AS MATERIALIZED (SELECT key, since FROM analysis.full_
 // drawnAlone gives the comments of fullDrawn that stand for no others, and how
 // many there are in all.
 func (s *Store) drawnAlone(ctx context.Context, f FullSource) (ids []string, all int, err error) {
-	rows, err := s.DB.Query(ctx, fullDrawn, f.ID, f.keys())
+	rows, err := s.DB.Query(ctx, fullDrawn, f.ID, f.Keys())
 	if err != nil {
 		return nil, 0, err
 	}
@@ -366,14 +369,7 @@ const fullPosts = 200
 // newest comment first, each with all of its comments. more is false when there
 // is nothing more to do now.
 func (s *Store) ReadFull(ctx context.Context, most int, plan Planner) (read int, more bool, err error) {
-	full := func(it *core.Item) Plan {
-		pl := plan(it)
-		if pl.Read == "" {
-			pl.Read = core.ReadHot
-		}
-		pl.Lane, pl.Priority, pl.Place = core.LaneBatch, core.PriorityHistory, core.OldFull
-		return pl
-	}
+	full := fullPlan(plan)
 	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		var ok bool
 		if err := tx.QueryRow(ctx, fullLock).Scan(&ok); err != nil || !ok {
@@ -382,10 +378,8 @@ func (s *Store) ReadFull(ctx context.Context, most int, plan Planner) (read int,
 		if err := holdsByIndex(ctx, tx); err != nil {
 			return err
 		}
-		var room int
-		if err := tx.QueryRow(ctx, `SELECT $1 - count(*) FROM (SELECT 1 FROM analysis.analysis_queue
-			WHERE lane = 'batch' AND priority = 3 AND route = $2 AND old_order = $3 AND request_id IS NULL LIMIT $1) q`,
-			fullQueueMost, core.RouteComment, core.OldFull).Scan(&room); err != nil || room <= 0 {
+		room, err := fullRoom(ctx, tx)
+		if err != nil || room <= 0 {
 			return err
 		}
 		most = min(most, room)

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/archive"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
 
@@ -51,6 +52,22 @@ func TestPrintFullCount(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in\n%s", want, out)
 		}
+	}
+}
+
+// TestPrintGone: what ClickHouse has more than this database, never less than
+// none, and its cost with a request for each post.
+func TestPrintGone(t *testing.T) {
+	var b strings.Builder
+	there := map[string]archive.SetCount{"tiktok": {Comments: 1500, Posts: 20}, "facebook": {Comments: 900, Posts: 9}, "youtube": {Comments: 3, Posts: 7}}
+	here := map[string]*store.FullCount{"tiktok": {Read: 300, Queued: 50, Aside: 100, Behind: 50, OldPosts: 9}, "facebook": {Aside: 1000}}
+	if err := printGone(&b, there, here, 40, fullPrice{Request: 0.001, Comment: 0.0001, Post: 9}); err != nil {
+		t.Fatal(err)
+	}
+	want := "facebook: 900 there, 1000 here: 0 to fetch, $0.00 at most\ntiktok: 1500 there, 500 here: 1000 to fetch, $0.12 at most\n" +
+		"youtube: 3 there, 0 here: 3 to fetch, $0.00 at most\nall: 1003 to fetch, $0.13 at most\n"
+	if !strings.Contains(b.String(), want) {
+		t.Fatalf("no %q in\n%s", want, b.String())
 	}
 }
 
