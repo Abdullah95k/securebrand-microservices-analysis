@@ -588,8 +588,10 @@ Most posts are read before their files: 92 of 100 on TikTok, whose videos are re
 | `media_context.again_within: 72h` | How long after the reading that is possible, and how long a post without text waits. |
 | `media_context.without_text: true` | A post without a word of its own, which is never read otherwise, is read once one of its files was. |
 
-- **Who doesn't wait:** posts of hot and clients' accounts, everything in real time, and old posts (`history.after`).
-- **An edit** neither ends the wait nor begins it again.
+- **Who doesn't wait:**
+  - posts of hot and clients' accounts, everything in real time, and old posts (`history.after`);
+  - posts whose text names a client's brand: a tracked entity, a keyword tied to one (while `comments.always_brand` is on), or a followed name that isn't held back (`tracked_names`, also with `apply` off). Alerts look at a post's reading, and would come up to `wait` later. Such a post is read at once, and once more when its files bring something new. A brand that only the picture shows is known when the picture is read, as before.
+- **An edit** neither ends the wait nor begins it again, unless the post names a client's brand now: then it is read at once.
 - **Read once more only where it can matter:** the post has under 60 letters of its own, or its files bring a name, a topic or a mood its reading lacks. Once a post, at the priority of the comment sample, so new posts come first. The reading before it stays, as with every new version. What the day's number leaves over is looked at the next day, while `again_within` lasts.
 - **Comments don't wait for it.** Nearly all are read later anyway (89 of 100 on TikTok come after their post's video was read).
 - **Each reading says how many of the post's files it saw** (`analyses.media_seen`; empty: the settings give none).

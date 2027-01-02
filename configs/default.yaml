@@ -78,7 +78,8 @@ analysis:
   # for a post, the speech cut first. Compare first: sb-analysis models ask
   # --with-media --models today+media.
   # A post whose files aren't read yet, with posts on (all off; a hot or
-  # client's account's post, and an old one, never waits):
+  # client's account's post, one that names a client's brand, and an old one
+  # never wait):
   #   wait: a new post waits this long for them, then it is read without (0 =
   #     it doesn't; planned 4h). One that names no file waits first_wait for a
   #     first one to be announced.

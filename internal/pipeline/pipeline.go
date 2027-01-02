@@ -240,7 +240,22 @@ func (p *Pipeline) Plan(it *core.Item) store.Plan {
 		pl.Looked, pl.Names = true, f.Find(it.Text)
 		pl.ReadNames = f.Readable(pl.Names)
 	}
+	if m := p.Cfg.MediaContext; !comment && m.Posts && m.Wait > 0 {
+		pl.NoWait = p.namesClient(it.Text)
+	}
 	return pl
+}
+
+// namesClient reports whether text names what a client follows: a tracked
+// entity, a keyword tied to one, or a name of a portal's organisation that
+// comments may be read for. Alerts look at a post's reading, so such a post
+// doesn't wait for its pictures and videos.
+func (p *Pipeline) namesClient(text string) bool {
+	if p.trackedHit(text) || p.brand.Load().hit(text) {
+		return true
+	}
+	f := p.names.Load()
+	return len(f.Readable(f.Find(text))) > 0
 }
 
 // SetNames swaps in the names the portal's organisations follow (D-112):

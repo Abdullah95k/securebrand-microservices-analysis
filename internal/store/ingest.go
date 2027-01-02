@@ -44,6 +44,9 @@ type Plan struct {
 	// Place is an old item's place in line (analysis_queue.old_order) when it
 	// isn't core.OldOrder's.
 	Place int
+	// NoWait: a post whose text names a client's brand. It is read at once,
+	// not when its pictures and videos are (Store.PostWait).
+	NoWait bool
 }
 
 // Planner decides an item's route, lane and priority.
