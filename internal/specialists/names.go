@@ -64,6 +64,9 @@ type Beyond struct {
 	Around, Nowhere int
 }
 
+// noLonger is the type of a name that was on the list when the text was read.
+const noLonger = "no longer on the list"
+
 // sorts are what a clear find can be, besides its type.
 var sorts = []string{"one word of up to 3 letters", "one word of 4 or 5", "one word of 6 or more", "several words",
 	"only in hashtags", "also in the page's own name", fmt.Sprintf("only after the first %d letters", TextMost), "found in over 5% of the texts",
@@ -234,16 +237,19 @@ func (t *Trial) names(kind string, of []Text) Names {
 				n.Unsure++
 				continue
 			}
-			e, _ := reg.Get(id)
-			if beyond[e.Type] == nil {
-				beyond[e.Type] = &Beyond{Type: e.Type}
+			what := noLonger
+			if e, ok := reg.Get(id); ok {
+				what = e.Type
+			}
+			if beyond[what] == nil {
+				beyond[what] = &Beyond{Type: what}
 			}
 			if x.around[id] {
 				n.Around++
-				beyond[e.Type].Around++
+				beyond[what].Around++
 			} else {
 				n.Nowhere++
-				beyond[e.Type].Nowhere++
+				beyond[what].Nowhere++
 			}
 		}
 		off := offList(x.Second)

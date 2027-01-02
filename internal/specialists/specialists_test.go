@@ -8,6 +8,7 @@ import (
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/prompt"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/taxonomy"
 )
@@ -103,6 +104,29 @@ func TestRead(t *testing.T) {
 	r := read(Posts, "w", of, func(i int) []string { return picks[i] })
 	if r.Texts != 4 || r.InCommon.Same != 0.5 || r.Same.Same != 0.5 || r.Area.Same != 0.75 || r.Given.Today != 5 || r.Given.Both != 2 || r.Given.Only != 3 {
 		t.Errorf("%+v", r)
+	}
+}
+
+// TestBeyond: the names that both readings gave and the text doesn't have, by
+// type. One may have left the list since.
+func TestBeyond(t *testing.T) {
+	reg := entities.New([]entities.Entity{{ID: "iraq", Name: "Iraq", Type: "place"}, {ID: "korek", Name: "Korek", Type: "brand"}}, []entities.Alias{{Alias: "كورك", EntityID: "korek"}}, nil)
+	p := &pipeline.Pipeline{}
+	p.SetEntities(reg)
+	gave := func(ids ...string) *core.Result {
+		r := &core.Result{}
+		for _, id := range ids {
+			r.Entities = append(r.Entities, core.Entity{ID: id, Name: id})
+		}
+		return r
+	}
+	of := []Text{
+		{Request: 1, First: gave("iraq", "korek", "gone"), Second: gave("iraq", "korek", "gone"), own: reg.Find("كورك"), around: map[string]bool{"iraq": true}},
+		{Request: 2, First: gave("korek", "iraq"), Second: gave("korek"), around: map[string]bool{}},
+	}
+	n := (&Trial{P: p}).names(Posts, of)
+	if want := []Beyond{{"brand", 0, 1}, {noLonger, 0, 1}, {"place", 1, 0}}; !slices.Equal(n.Beyond, want) || n.Both != 4 || n.Clear != 1 || n.Around != 1 || n.Nowhere != 2 {
+		t.Errorf("%+v", n)
 	}
 }
 

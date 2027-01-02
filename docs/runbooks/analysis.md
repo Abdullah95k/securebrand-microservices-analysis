@@ -768,6 +768,23 @@ sb-analysis models sheet --run full --models "google/gemma-4-26B-A4B-it@none,Qwe
 sb-analysis models score --run full --models "google/gemma-4-26B-A4B-it@none,Qwen/Qwen4-35B-A3B@none" --texts 200 "m1a2b3c 1A 2= 3B 4x"
 ```
 
+### What a smaller picture costs
+
+Instagram can give a post's picture at once, 640 pixels wide, in place of the larger one a day later. Is it good enough to read? Today's model reads pictures twice as it gets them now, then up to 100 of them once more at most 640 wide.
+
+```yaml
+archiveReport.run: "pictures-2"
+archiveReport.report: models
+archiveReport.activeDeadlineSeconds: 7200
+archiveReport.args: ["--run", "pictures-2", "--pictures", "250", "--platforms", "instagram", "--models", "today+640:100"]
+```
+
+- **Which 100:** those in which the run's own first reading found at least 20 letters, and that are wider otherwise. So the smaller ones are read after all others were read once. A usual picture of 1080 x 1350 is sent 640 x 800 in place of 819 x 1024; a story of 1080 x 1920 is sent 576 wide anyway and isn't among them.
+- **The log says how many that were:** `today+640: 180 of the 250 pictures are wider otherwise, and in 120 of these today's model found writing the first time; it was asked about 100`. Until 2 January 2027 they were drawn from pictures read before the run, whose files are gone by then, so `pictures-1` had none. A model that had nothing to read has a line that says so.
+- **The table to look at is the last one:** how much of what today's model found the first time it finds when asked again, and how much in the smaller picture. Only what the second column has less than the first is lost by the size.
+- **We make the picture smaller ourselves,** so Instagram's own small file can be a little worse.
+- **It costs** about 32 cents (up to 600 readings of about $0.00054) and holds the pictures in memory, so their files may go meanwhile. `--platforms` matters to a new run only.
+
 ### Text in pictures: a small reader of our own
 
 Could small open models on our own processors read the writing in pictures (the master, 1 January 2027)? [PP-OCRv5](https://huggingface.co/PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx) by PaddlePaddle (Apache 2.0) finds the lines with one model and reads them with two, one for Arabic and one for Latin letters and digits: 21 MB together. Off by default, nothing live uses it, it costs nothing and no picture leaves the pod for it.
@@ -783,16 +800,15 @@ classifyTrial.image.repository: <the platform's registry>/sb-analysis-ocr-trial
 classifyTrial.activeDeadlineSeconds: "10800"
 classifyTrial.resources.requests.memory: 2Gi
 classifyTrial.resources.limits.memory: 3Gi
-classifyTrial.args: ["--run", "pictures-1", "--pictures", "300", "--models", "today+640:100,Qwen/Qwen3.5-9B@none,google/gemma-4-26B-A4B-it@none,google/gemma-3-12b-it"]
+classifyTrial.args: ["--run", "pictures-1", "--pictures", "300", "--models", "Qwen/Qwen3.5-9B@none,google/gemma-4-26B-A4B-it@none,google/gemma-3-12b-it"]
 ```
 
-- **`today+640:100`: what a smaller picture costs.** Instagram can give a post's picture at once, 640 pixels wide, in place of the larger one a day later. Today's model reads 100 of the 300 once more at that width: those in which at least 20 letters were read before and that are wider otherwise (a story of 1080 x 1920 isn't: it is sent 576 wide). A usual picture of 1080 x 1350 is sent 640 x 800 in place of 819 x 1024. We make it smaller ourselves, so Instagram's own small file can be a little worse. About 6 cents.
 - **Not later in a run of its own:** a collector deletes a picture's file soon after the paid reading. The same `--run` can be started again, but by then most files are gone.
 - **What it takes:** the reader 0.4 GB of memory and, for 300 pictures, about 10 minutes of one processor in all; the command holds the pictures in memory, well under 1 GB.
 - **The paid models cost** what they cost without it. It gets each picture with its longer side up to 2,400 pixels; the paid models get `analysis.media.image_max_side`.
 - **The run keeps small copies** of its first 80 pictures in the database for the page below: whole pictures without cut-outs, about as large as a square of 800 pixels, 5 to 10 MB in all. They go again in step 5.
 
-**3. The report** (the Job's log, or `sb-analysis models report --run pictures-1`) has two tables more: every reader beside every other, and how much each has of the words that two *other* models both read. That is the nearest thing to the truth without a person. It stands under `writing:pp-ocrv5`, and isn't in the tables on moods and topics, since it gives neither. One more table is about the smaller pictures: on the same 100, how much of what today's model found the first time it finds when asked again, and how much in the smaller picture. Only what the second column has less than the first is lost by the size.
+**3. The report** (the Job's log, or `sb-analysis models report --run pictures-1`) has two tables more: every reader beside every other, and how much each has of the words that two *other* models both read. That is the nearest thing to the truth without a person. It stands under `writing:pp-ocrv5`, and isn't in the tables on moods and topics, since it gives neither.
 
 **4. A person says what is right,** in one sitting of at most 30 minutes, on a computer or a phone, for somebody who reads Arabic:
 

@@ -29,7 +29,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/writing"
 )
 
-const modelsUsage = `usage: sb-analysis models ask --run r --models "MODEL[@EFFORT][+single][+media][:TEXTS],..." [--comments 600] [--posts 400 | --pictures 300 [--writing URL]] [--max-usd 15]
+const modelsUsage = `usage: sb-analysis models ask --run r --models "MODEL[@EFFORT][+single][+media][+WIDTH][:TEXTS],..." [--comments 600] [--posts 400 | --pictures 300 [--platforms instagram] [--writing URL]] [--max-usd 15]
        sb-analysis models ask --run r --models today+media --with-media [--comments 600] [--posts 300]
        sb-analysis models report --run r
        sb-analysis models sheet --run r --models "MODEL,MODEL" [--texts 200] > models-sheet.html
@@ -62,6 +62,7 @@ func modelsCmd(args []string) error {
 		fs.IntVar(&c.comments, "comments", 600, "comments a new run reads, the same number from each platform")
 		fs.IntVar(&c.posts, "posts", 400, "posts a new run reads, the same number from each platform")
 		fs.IntVar(&c.pictures, "pictures", 0, "pictures a new run reads instead of texts, the same number from each platform")
+		fs.StringVar(&c.platforms, "platforms", "", "a new run's pictures come from these platforms only, comma-separated, such as instagram (empty: from all)")
 		fs.BoolVar(&c.withMedia, "with-media", false, "a new run draws texts of posts whose picture or video was read, half of them of posts with little text of their own; --comments and --posts are then how many in all")
 		writer := fs.String("writing", "", "our own reader of the writing in pictures (deploy/ocr/server.py), which reads the same pictures, for nothing")
 		fs.IntVar(&c.perPost, "per-post", 20, "at most this many comments of one post")
@@ -199,6 +200,7 @@ type modelsAsk struct {
 	run, models, provider string
 	comments, posts       int
 	pictures              int
+	platforms             string
 	withMedia             bool
 	perPost, days         int
 	seed                  uint64
@@ -234,6 +236,19 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 		}
 		ways = append(ways, way)
 	}
+	var platforms []string
+	for s := range strings.SplitSeq(c.platforms, ",") {
+		if s = strings.TrimSpace(s); s == "" {
+			continue
+		}
+		if c.pictures == 0 {
+			return errors.New("--platforms goes with --pictures")
+		}
+		if !slices.ContainsFunc(trialPlatforms, func(p trialPlatform) bool { return p.name == s }) {
+			return fmt.Errorf("--platforms: there is no %q", s)
+		}
+		platforms = append(platforms, s)
+	}
 	timeout := 5 * time.Minute
 	if pc.Own() && pc.Timeout > 0 {
 		timeout = pc.Timeout
@@ -260,7 +275,10 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 	var plan []pipeline.TrialQuestion
 	gone := 0
 	if t.Pictures {
-		sample := media.TrialSample{Each: trialEach(c.pictures), Since: since, Seed: c.seed}
+		sample := media.TrialSample{Each: trialEach(c.pictures), Platforms: platforms, Since: since, Seed: c.seed}
+		if n := len(platforms); n > 0 {
+			sample.Each = (c.pictures + n - 1) / n
+		}
 		for _, way := range ways {
 			if way.Width > 0 && !slices.Contains(sample.Widths, way.Width) {
 				sample.Widths = append(sample.Widths, way.Width)
@@ -307,7 +325,20 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 	}()
 	// What was answered is shown, however it ended.
 	asked := errors.Join(t.Ask(ctx, ways, plan), <-read)
-	if o.printf("%s", own.String()); o.err != nil {
+	o.printf("%s", own.String())
+	for _, way := range ways {
+		r, err := t.Reads(ctx, way, plan)
+		if err != nil {
+			return errors.Join(asked, err)
+		}
+		if way.Width > 0 {
+			o.printf("%s: %d of the %d pictures are wider otherwise, and in %d of these today's model found writing the first time; it was asked about %d\n", way.Name(), r.Wider, len(plan), r.Written, r.Asked)
+		}
+		if r.Asked == 0 {
+			o.printf("%s was asked for and had nothing to read\n", way.Name())
+		}
+	}
+	if o.err != nil {
 		return o.err
 	}
 	return errors.Join(asked, writeModelReport(ctx, w, p.Store, c.run))
@@ -316,8 +347,10 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 // trialEach is how many of each platform make n in all, or a few more.
 func trialEach(n int) int { return (n + len(trialPlatforms) - 1) / len(trialPlatforms) }
 
+type trialPlatform struct{ code, name, ar, site string }
+
 // trialPlatforms are the platforms by the code that begins a content ID.
-var trialPlatforms = []struct{ code, name, ar, site string }{
+var trialPlatforms = []trialPlatform{
 	{"fb", "facebook", "فيسبوك", "Facebook"}, {"ig", "instagram", "إنستغرام", "Instagram"}, {"tt", "tiktok", "تيك توك", "TikTok"}, {"yt", "youtube", "يوتيوب", "YouTube"},
 }
 
