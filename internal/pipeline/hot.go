@@ -38,6 +38,16 @@ func NewHotAccounts(fixed []string, load func(context.Context) ([]string, error)
 	return h
 }
 
+// Loaded says whether the watchlists were read, since Hot was first asked.
+func (h *HotAccounts) Loaded() bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.set != nil
+}
+
 // Hot reports whether source is in the hot tier. A failed read of the
 // watchlists keeps the last set.
 func (h *HotAccounts) Hot(source string) bool {

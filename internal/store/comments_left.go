@@ -48,15 +48,8 @@ type ReadComment struct {
 	version  int32
 }
 
-// Observed is when its record was seen by the collector, at the latest: a
-// record's version is that time in microseconds, and a comment held first was
-// stored here long after.
-func (c ReadComment) Observed() time.Time {
-	if at := time.UnixMicro(c.Version); at.Year() >= 2020 && at.Before(c.FirstSeen) {
-		return at
-	}
-	return c.FirstSeen
-}
+// Observed is when its record was seen by the collector, at the latest.
+func (c ReadComment) Observed() time.Time { return observedBy(c.Version, c.FirstSeen) }
 
 // done is that nothing is left to do for the comment of the index row i: it
 // was read, or had nothing to read, it waits on no route, none gave up on it,

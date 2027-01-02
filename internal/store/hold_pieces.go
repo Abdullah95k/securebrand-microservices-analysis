@@ -56,6 +56,8 @@ type holdPlace struct {
 	piece time.Time // when the piece starts; zero when the table isn't in pieces
 	// earlier are the batch's comments held in an earlier piece.
 	earlier map[string]bool
+	// unranked: their posts don't go on the ranking's list.
+	unranked bool
 }
 
 // holdPieceOf is when the piece of a time starts.

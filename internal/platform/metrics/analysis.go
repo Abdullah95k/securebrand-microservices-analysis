@@ -214,6 +214,8 @@ var (
 
 	// Comments that were read leaving for ClickHouse (analysis.comments.read_leaves).
 	AnalysisReadChecked   = analysisCounter("read_comments_checked_total", "Comments that were read, looked up in the platform's ClickHouse, by outcome: there (it has the comment and its reading), no_comment, no_reading (it lacks one: the comment stays, and is looked up again).", "outcome")
+	AnalysisOldChecked    = analysisCounter("old_comments_checked_total", "Old comments that wait for a reading, looked at by analysis.comments.old_waiting, by outcome: page, named (they stay for the page they are on, or for what they name), busy (they stay for now), there (ClickHouse has them), other, missing (it has another text, or doesn't have them: they stay).", "outcome")
+	AnalysisOldSetAside   = analysisCounter("old_comments_set_aside_total", "Old comments taken off the list and held unread again, ClickHouse having them (analysis.comments.old_waiting.set_aside).")
 	AnalysisReadLeft      = analysisCounter("read_comments_left_total", "Comments that were read and have left with their readings, ClickHouse having them (analysis.comments.read_leaves.drop).")
 	AnalysisReadPassAge   = analysisGauge("read_comments_pass_age_seconds", "How long ago the last whole pass over the comments that were read began (0: none yet, or read_leaves is off). Up to about a day is normal.")
 	AnalysisReadOpenShare = analysisGauge("read_comments_open_share", "Of the comments of the last three days looked up in the last whole pass, the share ClickHouse lacked, or their reading.")

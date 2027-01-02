@@ -88,6 +88,16 @@ type Job struct {
 	// their reading.
 	BackSince time.Time
 	BackBelow int
+	// SetAside: an old comment that waits for a reading goes back to those held
+	// unread once ClickHouse has it (Waiting). Off, they are only counted.
+	// Pause is between two transactions of it, and from RestFrom to RestUntil
+	// of each day (since its start) it doesn't run.
+	SetAside            bool
+	Pause               time.Duration
+	RestFrom, RestUntil time.Duration
+	// Kept gives what says which of them stay, as the lists are now; nil while
+	// these aren't known.
+	Kept func(context.Context) (Kept, error)
 	// Rows is how many rows may be read in ClickHouse in an hour.
 	Rows uint64
 	// Plan is the pipeline's, for the comments fetched.
