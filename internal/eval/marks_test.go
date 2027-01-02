@@ -149,3 +149,44 @@ func TestWriteMarksByAccount(t *testing.T) {
 		}
 	}
 }
+
+// The marks are also counted by the texts' groups, and each group says whether
+// it decides by itself.
+func TestWriteReadingMarksGroups(t *testing.T) {
+	var pairs []TextPair
+	marks := map[int]Mark{}
+	add := func(n int, m Mark, groups ...string) {
+		for range n {
+			p := TextPair{Place: len(pairs) + 1, SecondFirst: len(pairs)%2 == 0, Groups: groups}
+			if (m == MarkA || m == MarkB) && p.SecondFirst { // A speaks for the new model here
+				m2 := map[Mark]Mark{MarkA: MarkB, MarkB: MarkA}[m]
+				marks[p.Place] = m2
+			} else {
+				marks[p.Place] = m
+			}
+			pairs = append(pairs, p)
+		}
+	}
+	add(15, MarkB, "posts", "posts, little text") // B: the new one's, unless it stands first
+	add(5, MarkA, "posts", "posts, little text")
+	add(8, MarkA, "posts", "posts, more text")
+	add(2, MarkSame, "posts", "posts, more text")
+	add(1, MarkBad, "comments")
+	pairs = append(pairs, TextPair{Place: 40, Groups: []string{"comments"}}) // not marked
+	var b strings.Builder
+	if err := WriteReadingMarks(&b, "new", pairs, 40, marks); err != nil {
+		t.Fatal(err)
+	}
+	out := strings.Join(strings.Fields(b.String()), " ")
+	for _, want := range []string{"31 of 32 texts marked 15 better, 13 today's better, 2 as good as each other, 1 both wrong", "comments 1 0 0 0 1 no",
+		"posts 30 15 13 2 0 no", "posts, little text 20 15 5 0 0 new", "posts, more text 10 0 8 2 0 today's"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, b.String())
+		}
+	}
+	// Without groups there is no table.
+	b.Reset()
+	if err := WriteReadingMarks(&b, "new", []TextPair{{Place: 1}}, 40, map[int]Mark{1: MarkSame}); err != nil || strings.Contains(b.String(), "decided") {
+		t.Errorf("%v: %s", err, b.String())
+	}
+}

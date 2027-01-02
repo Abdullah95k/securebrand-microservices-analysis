@@ -297,13 +297,13 @@ func TestModels(t *testing.T) {
 		t.Errorf("the other model came first %d times of 10", firsts)
 	}
 	b.Reset()
-	if err := pairs.score(&b, line); err != nil {
+	if err := pairs.score(ctx, &b, st, line); err != nil {
 		t.Fatal(err)
 	}
 	if got := regexp.MustCompile(`(\d+) better, 0 today's better, 0 as good`).FindAllString(b.String(), -1); len(got) != 2 {
 		t.Errorf("score:\n%s", b.String())
 	}
-	if err := pairs.score(io.Discard, "m000000 1A"); err == nil {
+	if err := pairs.score(ctx, io.Discard, st, "m000000 1A"); err == nil {
 		t.Error("another page's line was taken")
 	}
 

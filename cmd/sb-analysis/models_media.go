@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -88,6 +89,10 @@ func writeMediaReport(ctx context.Context, o *ew, st *store.Store, texts []store
 	if err != nil {
 		return err
 	}
+	reg, err := st.LoadRegistry(ctx)
+	if err != nil {
+		return err
+	}
 	letters, spoken := 0, 0
 	for _, s := range shows {
 		letters += prompt.Letters(s)
@@ -103,7 +108,11 @@ func writeMediaReport(ctx context.Context, o *ew, st *store.Store, texts []store
 		if !ok || len(by[k]) == 0 || len(first) == 0 {
 			continue
 		}
-		type both struct{ again, media []pipeline.TrialPair }
+		type both struct {
+			again, media []pipeline.TrialPair
+			names        []pipeline.NameReadings
+			places       pipeline.NamePlaces
+		}
 		var groups []string
 		pairs := map[string]*both{}
 		add := func(group string, x store.TrialText) {
@@ -120,6 +129,8 @@ func writeMediaReport(ctx context.Context, o *ew, st *store.Store, texts []store
 			p.media = append(p.media, pipeline.TrialPair{Request: x.Request, Today: &a, Other: &b})
 			if c, ok := again[x.ContentID]; ok {
 				p.again = append(p.again, pipeline.TrialPair{Request: x.Request, Today: &a, Other: &c})
+				p.names = append(p.names, pipeline.NameReadings{Request: x.Request, First: &a, Again: &c, Media: &b,
+					Text: items[x.ContentID].Text, Shown: prompt.ShownText(shows[postOf(items[x.ContentID])])})
 			}
 		}
 		for _, x := range texts {
@@ -186,6 +197,52 @@ func writeMediaReport(ctx context.Context, o *ew, st *store.Store, texts []store
 				return fmt.Sprintf("%.2f → %.2f", float64(x.Today)/n, float64(x.Both+x.Only)/n)
 			})
 		}
+		t.end()
+
+		for _, p := range pairs {
+			p.places = pipeline.PlacesOfNames(reg, p.names)
+		}
+		o.printf("\nnames on our list: where they stand, by the readings with the same request twice (first / again) and with what the post shows.\n" +
+			"Only a change well above the one from first to again isn't chance.\n")
+		t = table(o)
+		t.printf("\t%s\t\n", strings.Join(groups, "\t"))
+		per := func(n, all int) float64 { return 100 * float64(n) / float64(max(1, all)) }
+		row("a text: first / again → shown", func(p *both) string {
+			n, all := p.places, float64(max(1, p.places.Texts))
+			return fmt.Sprintf("%.2f / %.2f → %.2f", float64(n.First)/all, float64(n.Again)/all, float64(n.Media)/all)
+		})
+		row(fmt.Sprintf("readings with %d names, the most kept: first / again → shown", prompt.MaxEntities), func(p *both) string {
+			return fmt.Sprintf("%d / %d → %d", p.places.FirstFull, p.places.AgainFull, p.places.MediaFull)
+		})
+		row("names that stand clearly in the text", func(p *both) string { return fmt.Sprint(p.places.Clear) })
+		row("  of 100 of them given: first / again → shown", func(p *both) string {
+			n := p.places
+			return fmt.Sprintf("%.0f / %.0f → %.0f", per(n.FirstClear, n.Clear), per(n.AgainClear, n.Clear), per(n.MediaClear, n.Clear))
+		})
+		row("  the change and its margin", func(p *both) string {
+			if n := p.places; n.Clear > 0 && !math.IsInf(n.Margin, 0) {
+				return fmt.Sprintf("%+.1f ± %.1f", 100*n.Change, 100*n.Margin)
+			}
+			return "-"
+		})
+		beside := func(name string, of func(pipeline.NamePlaces) (again, media pipeline.NamesBeside)) {
+			for _, r := range []struct {
+				name string
+				of   func(pipeline.NamesBeside) int
+			}{
+				{name, func(b pipeline.NamesBeside) int { return b.All }},
+				{"  in the text itself", func(b pipeline.NamesBeside) int { return b.Own }},
+				{"  only in what is shown or said", func(b pipeline.NamesBeside) int { return b.Shown }},
+				{"  in neither", func(b pipeline.NamesBeside) int { return b.All - b.Own - b.Shown }},
+			} {
+				row(r.name, func(p *both) string {
+					again, media := of(p.places)
+					return fmt.Sprintf("%d → %d", r.of(again), r.of(media))
+				})
+			}
+		}
+		beside("names only the first has: beside again → shown", func(n pipeline.NamePlaces) (a, b pipeline.NamesBeside) { return n.AgainLost, n.MediaLost })
+		beside("names the first hasn't: again → shown", func(n pipeline.NamePlaces) (a, b pipeline.NamesBeside) { return n.AgainNew, n.MediaNew })
 		t.end()
 	}
 	return o.err

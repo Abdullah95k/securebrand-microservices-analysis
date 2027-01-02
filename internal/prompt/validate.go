@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
@@ -72,6 +73,9 @@ type Problems struct {
 	FixedValues     int
 	DuplicateItems  int
 	UnexpectedItems int
+	// CutNames are names beyond MaxEntities, CutListed those of them that our
+	// list has.
+	CutNames, CutListed int
 	// Dropped names the values of a screenshot or a news card that failed a
 	// check, such as a number that isn't in the image's text.
 	Dropped []string
@@ -279,9 +283,12 @@ func Topics(in []string, tax *taxonomy.Taxonomy, p *Problems) []string {
 }
 
 // Entities validates entity mentions: private persons are dropped (only
-// counted), ids are linked through the registry, duplicates merged.
+// counted), ids are linked through the registry, duplicates merged. Of more
+// than MaxEntities, those that a client follows stay first, then the others of
+// our list, then the rest, and all in the answer's order.
 func Entities(in []entityOut, reg *entities.Registry, ppl int, p *Problems) ([]core.Entity, int) {
 	var out []core.Entity
+	var rank []int // 0 followed by a client, 1 on our list, 2 neither
 	seen := map[string]bool{}
 	for _, e := range in {
 		name := strings.TrimSpace(e.Name)
@@ -298,10 +305,14 @@ func Entities(in []entityOut, reg *entities.Registry, ppl int, p *Problems) ([]c
 		if name == "" && e.ID == "" {
 			continue
 		}
-		id := reg.Link(e.ID, name)
+		id, r := reg.Link(e.ID, name), 2
 		if id != "" {
+			r = 1
 			if ent, ok := reg.Get(id); ok {
 				name = ent.Name
+				if ent.Tracked {
+					r = 0
+				}
 				if ent.Type == "person_private" {
 					ppl++
 					continue
@@ -312,7 +323,7 @@ func Entities(in []entityOut, reg *entities.Registry, ppl int, p *Problems) ([]c
 		if key == "" {
 			key = typ + ":" + textnorm.Normalize(name)
 		}
-		if seen[key] || len(out) >= MaxEntities {
+		if seen[key] {
 			continue
 		}
 		seen[key] = true
@@ -327,6 +338,19 @@ func Entities(in []entityOut, reg *entities.Registry, ppl int, p *Problems) ([]c
 		}
 		out = append(out, core.Entity{ID: id, Name: cut(name, maxNameRunes), Type: typ, Sentiment: sent,
 			Score: clamp(percent(e.Score), -1, 1, p), Aspect: aspect, Origin: "text"})
+		rank = append(rank, r)
+	}
+	for r := 2; r >= 0; r-- {
+		for i := len(out) - 1; i >= 0 && len(out) > MaxEntities; i-- {
+			if rank[i] != r {
+				continue
+			}
+			out, rank = slices.Delete(out, i, i+1), slices.Delete(rank, i, i+1)
+			p.CutNames++
+			if r < 2 {
+				p.CutListed++
+			}
+		}
 	}
 	return out, ppl
 }

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -109,6 +110,9 @@ func TestModelsWithMedia(t *testing.T) {
 		"comments comments, facebook comments, little text comments, more text comments, tiktok posts posts, facebook posts, little text posts, more text posts, tiktok",
 		"texts 12 6 6 6 6 6 4 3 3 2", "names on our list, any 0 → 0 0 → 0 0 → 0 0 → 0 0 → 0 0 → 100 0 → 100 0 → 100 0 → 100 0 → 100",
 		"posts of these texts show something that was read",
+		"a text: first / again → shown 0.00 / 0.00 → 0.00",
+		"names the first hasn't: again → shown 0 → 0 0 → 0 0 → 0 0 → 0 0 → 0 0 → 6 0 → 4 0 → 3 0 → 3 0 → 2",
+		"only in what is shown or said 0 → 0 0 → 0 0 → 0 0 → 0 0 → 0 0 → 6",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, b.String())
@@ -144,6 +148,30 @@ func TestModelsWithMedia(t *testing.T) {
 	for _, no := range []string{"today", "+media", "context-1"} {
 		if strings.Contains(page, no) {
 			t.Errorf("the page holds %q", no)
+		}
+	}
+	// The marks are counted apart for posts and comments with little and with
+	// more text: here the posts with little text gain, the others lose.
+	line := pairs.code
+	for _, x := range pairs.pairs {
+		it := items[slices.IndexFunc(items, func(it *core.Item) bool { return it.ContentID == x.text.ContentID })]
+		better, other := "B", "A"
+		if x.otherFirst {
+			better, other = other, better
+		}
+		if strings.HasPrefix(it.Text, "خبر") {
+			better = other
+		}
+		line += fmt.Sprint(" ", x.text.Place, better)
+	}
+	b.Reset()
+	if err := pairs.score(ctx, &b, st, line); err != nil {
+		t.Fatal(err)
+	}
+	out = strings.Join(strings.Fields(b.String()), " ")
+	for _, want := range []string{"6 of 6 texts marked 3 better, 3 today's better", "posts 6 3 3 0 0 no", "posts, little text 3 3 0 0 0 no", "posts, more text 3 0 3 0 0 no"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the score has no %q:\n%s", want, b.String())
 		}
 	}
 	if path := os.Getenv("MODELS_SHEET_MEDIA"); path != "" {

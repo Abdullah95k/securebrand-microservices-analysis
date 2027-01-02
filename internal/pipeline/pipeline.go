@@ -963,7 +963,8 @@ func (p *Pipeline) account(s sent, resp *provider.Response, cost float64) {
 
 func (p *Pipeline) repairs(route string, pr prompt.Problems) {
 	for k, v := range map[string]int{"invalid_topic": pr.InvalidTopics, "invalid_parent": pr.InvalidParents, "private_person": pr.PrivatePersons,
-		"fixed_value": pr.FixedValues, "duplicate_item": pr.DuplicateItems, "unexpected_item": pr.UnexpectedItems} {
+		"fixed_value": pr.FixedValues, "duplicate_item": pr.DuplicateItems, "unexpected_item": pr.UnexpectedItems,
+		"cut_name": pr.CutNames, "cut_listed_name": pr.CutListed} {
 		if v > 0 {
 			ametrics.Repairs.WithLabelValues(route, k).Add(float64(v))
 		}

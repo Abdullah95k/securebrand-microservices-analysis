@@ -163,6 +163,7 @@ func TestSpecialists(t *testing.T) {
 		`gave up \| own/gone: embed: status 404 \(model_not_found\)`,
 		`names \| posts \| 6 texts \| of 6 names on our list that both readings gave, code finds in the text 100\.0% by a clear name and 0\.0% by an ambiguous one; only around it 0\.0%; nowhere 0\.0%`,
 		`names \| comments \| 6 texts \| of 12 names on our list that both readings gave, code finds in the text 50\.0% by a clear name and 0\.0% by an ambiguous one; only around it 50\.0%; nowhere 0\.0%`,
+		`names \| comments \| both readings gave it, the text hasn't the name \| brand: 6 only around the text, 0 nowhere`,
 		`names \| comments \| code finds 6 by a clear name: 0 of them one reading gave, 0 neither \| 6 by an ambiguous one: 0 one reading, 6 neither`,
 		`names \| comments \| clear finds that neither reading gave \| brand: 0 of 6`,
 		`names \| comments \| clear finds that neither reading gave \| one word of 6 or more: 0 of 6`,

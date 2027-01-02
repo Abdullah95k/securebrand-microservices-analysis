@@ -12,6 +12,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/embed"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/prompt"
 )
 
 // Names is what our own list of names finds in texts without any model, beside
@@ -26,6 +27,9 @@ type Names struct {
 	// other things too, Around not in the text but in its post, its page's
 	// name or the comment it answers, and Nowhere not at all.
 	Both, Clear, Unsure, Around, Nowhere int
+	// Beyond are those Around and Nowhere by their type: a text speaks of them
+	// without the name.
+	Beyond []Beyond
 	// What the list finds in the texts themselves: in all, those that only one
 	// of the readings gave, and those that neither did.
 	ClearAll, ClearOne, ClearNone    int
@@ -53,9 +57,24 @@ type Left struct {
 	None, All int
 }
 
+// Beyond counts the names of one type that both readings gave and the text
+// itself doesn't have.
+type Beyond struct {
+	Type            string
+	Around, Nowhere int
+}
+
 // sorts are what a clear find can be, besides its type.
 var sorts = []string{"one word of up to 3 letters", "one word of 4 or 5", "one word of 6 or more", "several words",
-	"only in hashtags", "also in the page's own name", fmt.Sprintf("only after the first %d letters", TextMost), "found in over 5% of the texts"}
+	"only in hashtags", "also in the page's own name", fmt.Sprintf("only after the first %d letters", TextMost), "found in over 5% of the texts",
+	sortFollowed, sortFull}
+
+// A find can also be a name that a client follows, and stand in a text of which
+// a reading holds as many names as are kept: there it may have been cut.
+var (
+	sortFollowed = "followed by a client"
+	sortFull     = fmt.Sprintf("in a text with a reading of %d names, the most kept", prompt.MaxEntities)
+)
 
 // sortsOf says which of them one is.
 func (x Text) sortsOf(id string, often bool) []string {
@@ -97,6 +116,12 @@ func (n *Names) left(reg *entities.Registry, of []Text, given []map[string]bool)
 			what := x.sortsOf(m.EntityID, 20*in[m.EntityID] > len(of))
 			if e, ok := reg.Get(m.EntityID); ok {
 				what = append(what, e.Type)
+				if e.Tracked {
+					what = append(what, sortFollowed)
+				}
+			}
+			if max(len(x.First.Entities), len(x.Second.Entities)) >= prompt.MaxEntities {
+				what = append(what, sortFull)
 			}
 			for _, w := range what {
 				if count[w] == nil {
@@ -156,6 +181,7 @@ func (t *Trial) names(kind string, of []Text) Names {
 	}
 	var again, clear, all []pipeline.TrialPair
 	given := make([]map[string]bool, len(of)) // by either reading
+	beyond := map[string]*Beyond{}
 	for i, x := range of {
 		first, now1 := known(x.First)
 		second, now2 := known(x.Second)
@@ -199,15 +225,25 @@ func (t *Trial) names(kind string, of []Text) Names {
 			if mood == other {
 				n.MoodAgain++
 			}
-			switch isClear, found := own[id]; {
-			case isClear:
+			isClear, found := own[id]
+			if isClear {
 				n.Clear++
-			case found:
+				continue
+			}
+			if found {
 				n.Unsure++
-			case x.around[id]:
+				continue
+			}
+			e, _ := reg.Get(id)
+			if beyond[e.Type] == nil {
+				beyond[e.Type] = &Beyond{Type: e.Type}
+			}
+			if x.around[id] {
 				n.Around++
-			default:
+				beyond[e.Type].Around++
+			} else {
 				n.Nowhere++
+				beyond[e.Type].Nowhere++
 			}
 		}
 		off := offList(x.Second)
@@ -219,6 +255,9 @@ func (t *Trial) names(kind string, of []Text) Names {
 		again = append(again, pipeline.TrialPair{Request: x.Request, Today: now1, Other: now2})
 		clear = append(clear, pipeline.TrialPair{Request: x.Request, Today: now1, Other: sure})
 		all = append(all, pipeline.TrialPair{Request: x.Request, Today: now1, Other: every})
+	}
+	for _, t := range slices.Sorted(maps.Keys(beyond)) {
+		n.Beyond = append(n.Beyond, *beyond[t])
 	}
 	n.left(reg, of, given)
 	n.Again, n.ListClear, n.ListAll = sameNames(again), sameNames(clear), sameNames(all)

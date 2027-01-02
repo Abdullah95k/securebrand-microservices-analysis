@@ -43,7 +43,7 @@ var (
 	AnalysisTokens         = analysisCounter("tokens_total", "Tokens by model, route and kind (input, output, cache_read, cache_write).", "model", "route", "kind")
 	AnalysisCostUSD        = analysisCounter("cost_usd_total", "Spend in USD at list prices, by model and route.", "model", "route")
 	AnalysisFallbacks      = analysisCounter("fallback_total", "Requests served by a route's fallback provider.", "route")
-	AnalysisRepairs        = analysisCounter("output_repairs_total", "Values validation had to fix or drop (invalid_topic, private_person, fixed_value, duplicate_item, unexpected_item; for images and videos dropped_*: a screenshot's or news card's value that failed a check).", "route", "kind")
+	AnalysisRepairs        = analysisCounter("output_repairs_total", "Values validation had to fix or drop (invalid_topic, private_person, fixed_value, duplicate_item, unexpected_item, cut_name: a name beyond the most kept, cut_listed_name: one of them on our list; for images and videos dropped_*: a screenshot's or news card's value that failed a check).", "route", "kind")
 	AnalysisRefusals       = analysisCounter("refusals_total", "Requests the model refused.", "route", "model")
 	AnalysisRateFallback   = analysisCounter("rate_limit_fallback_total", "Requests limited per process because Valkey, which shares the limit, was unreachable.", "provider")
 	AnalysisFollowUps      = analysisCounter("follow_ups_total", "Items queued for escalation or audit.", "route")
