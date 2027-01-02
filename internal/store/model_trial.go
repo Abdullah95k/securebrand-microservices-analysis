@@ -67,6 +67,17 @@ type TrialReading struct {
 // for the same seed, as long as no more are read. A post brings at most
 // perThread of its comments. Read-only.
 func (s *Store) SampleTextsEvenly(ctx context.Context, route string, since time.Time, n, perThread int, seed uint64) ([]core.Item, error) {
+	return s.sampleTexts(ctx, "", route, since, n, perThread, seed)
+}
+
+// SampleTextsWithMedia draws as SampleTextsEvenly does, among the texts of
+// posts with a picture or video that was read.
+func (s *Store) SampleTextsWithMedia(ctx context.Context, route string, since time.Time, n, perThread int, seed uint64) ([]core.Item, error) {
+	return s.sampleTexts(ctx, `AND EXISTS (SELECT 1 FROM analysis.media_analyses m WHERE m.owner_content_id = coalesce(c.thread_id, a.content_id)
+		AND (m.description <> '' OR m.text_in_image <> '' OR m.transcript <> ''))`, route, since, n, perThread, seed)
+}
+
+func (s *Store) sampleTexts(ctx context.Context, also, route string, since time.Time, n, perThread int, seed uint64) ([]core.Item, error) {
 	rows, err := s.DB.Query(ctx, `
 		SELECT created_at, content_id FROM (
 			SELECT created_at, content_id, thread, nth, row_number() OVER (PARTITION BY platform ORDER BY md5(thread || $4), thread, nth) AS place
@@ -75,7 +86,7 @@ func (s *Store) SampleTextsEvenly(ctx context.Context, route string, since time.
 					row_number() OVER (PARTITION BY coalesce(c.thread_id, a.content_id) ORDER BY md5(a.content_id || $4), a.content_id) AS nth
 				FROM analysis.analyses a
 				JOIN analysis.content_items c ON c.created_at = a.created_at AND c.content_id = a.content_id
-				WHERE a.is_current AND NOT a.refused AND a.route = $1 AND a.created_at >= $2 AND c.status = 'visible' AND c.text <> ''
+				WHERE a.is_current AND NOT a.refused AND a.route = $1 AND a.created_at >= $2 AND c.status = 'visible' AND c.text <> '' `+also+`
 			) t WHERE nth <= $5
 		) u WHERE place <= $3
 		ORDER BY md5(thread || $4), thread, nth`, route, since, n, strconv.FormatUint(seed, 10), perThread)

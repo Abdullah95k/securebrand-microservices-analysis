@@ -114,6 +114,7 @@ type taxState struct {
 // textAsk is what every request of a text route carries, for a topic list and a
 // form of asking.
 type textAsk struct {
+	form         prompt.Form
 	system       string
 	schema, post map[string]any // post: with keywords
 	// The schemas' sizes in JSON, for the cost estimate.
@@ -121,7 +122,7 @@ type textAsk struct {
 }
 
 func newTextAsk(t *taxonomy.Taxonomy, f prompt.Form) *textAsk {
-	a := &textAsk{system: prompt.TextSystem(t, f), schema: prompt.TextSchema(t, false, f), post: prompt.TextSchema(t, true, f)}
+	a := &textAsk{form: f, system: prompt.TextSystem(t, f), schema: prompt.TextSchema(t, false, f), post: prompt.TextSchema(t, true, f)}
 	a.schemaLen, a.postLen = schemaLen(a.schema), schemaLen(a.post)
 	return a
 }
@@ -129,7 +130,8 @@ func newTextAsk(t *taxonomy.Taxonomy, f prompt.Form) *textAsk {
 // FormOf is how the text routes ask, as configured.
 func FormOf(c *config.Analysis) prompt.Form {
 	return prompt.Form{IDs: prompt.TopicIDs(c.Topics.SchemaIDs), ShortNames: c.Topics.ShortNames,
-		SkipEmpty: c.Answers.SkipEmpty, Threads: c.Grouping.PackItems > 0}
+		SkipEmpty: c.Answers.SkipEmpty, Threads: c.Grouping.PackItems > 0,
+		CommentMedia: c.MediaContext.Comments, PostMedia: c.MediaContext.Posts}
 }
 
 // Form is FormOf the pipeline's settings.
@@ -297,6 +299,9 @@ type group struct {
 	// other (packed).
 	prompted, chars int
 	alone           bool
+	// shows is what the posts' pictures and videos show, by post, once Groups
+	// has asked for it (nil: it hasn't).
+	shows map[string][]prompt.Shown
 }
 
 // Groups packs claimed items into requests: a thread's items together (up
@@ -324,6 +329,18 @@ func (p *Pipeline) groups(ctx context.Context, route string, cs []store.Claimed,
 	byThread := map[string][]store.Claimed{}
 	var order []string
 	var out []group
+	// What a post shows fills a request as its text does.
+	var shows map[string][]prompt.Shown
+	if route == core.RoutePost && p.Form().PostMedia {
+		posts := make([]core.Item, len(cs))
+		for i, c := range cs {
+			posts[i] = c.Item
+		}
+		var err error
+		if shows, err = p.shows(ctx, posts); err != nil {
+			slog.Warn("analysis: what the posts show isn't known yet, asked again with each request", "err", err)
+		}
+	}
 	for _, c := range cs {
 		if soloRetry(c) {
 			out = append(out, group{route: route, items: []core.Item{c.Item}, urgent: c.Priority == core.PriorityUrgent, priority: c.Priority, old: c.Old, alone: true})
@@ -353,6 +370,7 @@ func (p *Pipeline) groups(ctx context.Context, route string, cs []store.Claimed,
 		flush := func() {
 			g.prompted, g.chars = len(open), chars
 			g.alone = route != core.RouteComment || g.items[0].Kind == core.KindPost
+			g.shows = shows
 			out = append(out, g)
 			for _, k := range open {
 				leader[k] = len(out) - 1
@@ -375,7 +393,7 @@ func (p *Pipeline) groups(ctx context.Context, route string, cs []store.Claimed,
 					continue
 				}
 			}
-			n := len([]rune(c.Item.Text))
+			n := len([]rune(c.Item.Text)) + prompt.Letters(shows[c.Item.ContentID])
 			if len(g.items) > 0 && (len(open) >= maxItems || chars+n > maxChars) {
 				flush()
 			}
@@ -548,11 +566,31 @@ func (p *Pipeline) buildAs(ctx context.Context, g group, model string, ask *text
 		var parts []prompt.Thread
 		part := map[string]int{}
 		posts := allPosts(g.items)
+		var shows map[string][]prompt.Shown
+		switch {
+		case posts && ask.form.PostMedia:
+			shows, err = p.shows(ctx, g.items)
+		case !posts && ask.form.CommentMedia:
+			var of []core.Item
+			for id := range threads {
+				if post, ok := ctxItems[id]; ok {
+					of = append(of, post)
+				}
+			}
+			shows, err = p.shows(ctx, of)
+		}
+		if err != nil {
+			return b, err
+		}
 		for i, it := range g.items {
 			if lead[i] != i {
 				continue // a follower: gets its leader's answer
 			}
 			in := prompt.ItemInput{I: i, Kind: it.Kind, Text: p.Outbound(it.Text, it.RemoveSpans, 0), ReplyTo: -1, Hints: hints(reg.Find(it.Text))}
+			if posts && len(shows[it.ContentID]) > 0 {
+				in.Shows = shows[it.ContentID]
+				in.Hints = hints(reg.Find(it.Text + "\n" + prompt.ShownText(in.Shows)))
+			}
 			if it.Kind == core.KindReply {
 				if j, ok := inGroup[it.ParentID]; ok {
 					in.ReplyTo = j
@@ -570,6 +608,9 @@ func (p *Pipeline) buildAs(ctx context.Context, g group, model string, ask *text
 				if post, ok := ctxItems[it.ThreadID]; ok {
 					c.Post = p.Outbound(post.Text, post.RemoveSpans, p.Cfg.Grouping.ContextChars)
 					c.Page = post.SourceName
+					if !posts {
+						c.Shows = shows[post.ContentID]
+					}
 				}
 				if c.Page == "" && it.Kind == core.KindPost {
 					c.Page = it.SourceName
@@ -592,11 +633,24 @@ func (p *Pipeline) buildAs(ctx context.Context, g group, model string, ask *text
 		}
 	} else {
 		var inputs []prompt.ItemInput
+		var shows map[string][]prompt.Shown
+		if ask.form.PostMedia {
+			if shows = g.shows; shows == nil {
+				var err error
+				if shows, err = p.shows(ctx, g.items); err != nil {
+					return b, err
+				}
+			}
+		}
 		for i, it := range g.items {
 			if lead[i] == i {
+				text := it.Text
+				if len(shows[it.ContentID]) > 0 {
+					text += "\n" + prompt.ShownText(shows[it.ContentID])
+				}
 				// A request holds several pages' posts: each names its own.
 				inputs = append(inputs, prompt.ItemInput{I: i, Kind: it.Kind, Text: p.Outbound(it.Text, it.RemoveSpans, 0), ReplyTo: -1,
-					Hints: hints(reg.Find(it.Text)), Page: it.SourceName, PageHints: hints(reg.Find(it.SourceName))})
+					Hints: hints(reg.Find(text)), Page: it.SourceName, PageHints: hints(reg.Find(it.SourceName)), Shows: shows[it.ContentID]})
 			}
 		}
 		b.req.User = prompt.TextUser(prompt.Context{}, inputs)

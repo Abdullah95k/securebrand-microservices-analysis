@@ -9,6 +9,7 @@ import (
 	"hash/fnv"
 	"html/template"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -20,13 +21,15 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/eval"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/media"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/pipeline"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/prompt"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider/openaicompat"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/taxonomy"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/writing"
 )
 
-const modelsUsage = `usage: sb-analysis models ask --run r --models "MODEL[@EFFORT][+single][:TEXTS],..." [--comments 600] [--posts 400 | --pictures 300 [--writing URL]] [--max-usd 15]
+const modelsUsage = `usage: sb-analysis models ask --run r --models "MODEL[@EFFORT][+single][+media][:TEXTS],..." [--comments 600] [--posts 400 | --pictures 300 [--writing URL]] [--max-usd 15]
+       sb-analysis models ask --run r --models today+media --with-media [--comments 600] [--posts 300]
        sb-analysis models report --run r
        sb-analysis models sheet --run r --models "MODEL,MODEL" [--texts 200] > models-sheet.html
        sb-analysis models score --run r --models "MODEL,MODEL" [--texts 200] "CODE 1A 2= 3B 4x"
@@ -53,11 +56,12 @@ func modelsCmd(args []string) error {
 	switch args[0] {
 	case "ask":
 		var c modelsAsk
-		fs.StringVar(&c.models, "models", "", `the other models, comma-separated: MODEL[@EFFORT][+single][:TEXTS]; the effort goes along as reasoning_effort, "nothink" says it in the chat template; +single asks for each label on its own; TEXTS: only so many`)
+		fs.StringVar(&c.models, "models", "", `the other models, comma-separated: MODEL[@EFFORT][+single][+media][:TEXTS]; the effort goes along as reasoning_effort, "nothink" says it in the chat template; +single asks for each label on its own; +media tells it what the post's pictures and videos show, and today+media is today's model told so; TEXTS: only so many`)
 		fs.StringVar(&c.provider, "provider", "deepinfra", "where the other models are (analysis.providers, an openai_compat one); on a server of our own (server: vllm) they cost nothing")
 		fs.IntVar(&c.comments, "comments", 600, "comments a new run reads, the same number from each platform")
 		fs.IntVar(&c.posts, "posts", 400, "posts a new run reads, the same number from each platform")
 		fs.IntVar(&c.pictures, "pictures", 0, "pictures a new run reads instead of texts, the same number from each platform")
+		fs.BoolVar(&c.withMedia, "with-media", false, "a new run draws texts of posts whose picture or video was read, half of them of posts with little text of their own; --comments and --posts are then how many in all")
 		writer := fs.String("writing", "", "our own reader of the writing in pictures (deploy/ocr/server.py), which reads the same pictures, for nothing")
 		fs.IntVar(&c.perPost, "per-post", 20, "at most this many comments of one post")
 		fs.IntVar(&c.days, "days", 3, "texts published, or pictures announced, in the last days")
@@ -194,6 +198,7 @@ type modelsAsk struct {
 	run, models, provider string
 	comments, posts       int
 	pictures              int
+	withMedia             bool
 	perPost, days         int
 	seed                  uint64
 	maxUSD, temperature   float64
@@ -214,10 +219,10 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 		if err != nil {
 			return err
 		}
-		if way.Single && c.pictures > 0 {
-			return fmt.Errorf("%s: +single is for texts", way.Name())
+		if (way.Single || way.Media) && c.pictures > 0 {
+			return fmt.Errorf("%s: +single and +media are for texts", way.Name())
 		}
-		if !pc.Own() && !p.Pricing.Known(way.Model) {
+		if way.Model != pipeline.TrialToday && !pc.Own() && !p.Pricing.Known(way.Model) {
 			return fmt.Errorf("no price for %q in analysis.pricing", way.Model)
 		}
 		if slices.ContainsFunc(ways, func(o pipeline.ModelWay) bool { return o.Name() == way.Name() }) {
@@ -242,6 +247,9 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 	if err != nil {
 		return err
 	}
+	if c.withMedia && t.Pictures {
+		return errors.New("--with-media is for texts, not for --pictures")
+	}
 	if t.Pictures && len(texts) > 0 || !t.Pictures && len(pictures) > 0 {
 		return fmt.Errorf("run %q is one of the other kind: texts and pictures each need a --run of their own", c.run)
 	}
@@ -254,7 +262,11 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 		}
 		plan, gone, err = (&media.Worker{P: p, Objects: files, Cfg: p.Cfg.Media}).TrialPictures(ctx, c.run, sample)
 	} else {
-		plan, err = t.Plan(ctx, pipeline.TrialSample{Comments: trialEach(c.comments), Posts: trialEach(c.posts), PerPost: c.perPost, Since: since, Seed: c.seed})
+		sample := pipeline.TrialSample{Comments: trialEach(c.comments), Posts: trialEach(c.posts), PerPost: c.perPost, Since: since, Seed: c.seed}
+		if c.withMedia {
+			sample.Comments, sample.Posts, sample.WithMedia = c.comments, c.posts, true
+		}
+		plan, err = t.Plan(ctx, sample)
 	}
 	if err != nil {
 		return err
@@ -356,6 +368,12 @@ func modelPairsOf(ctx context.Context, st *store.Store, run string, names []stri
 		for i := range p.names {
 			m := (int(h%1024) + i) % len(p.names)
 			other, ok := by[trialPass{p.names[m], 1}][x.ContentID]
+			if strings.HasSuffix(p.names[m], pipeline.TrialMedia) {
+				// Only where the model says the same twice without the
+				// picture: what differs then comes from the picture.
+				again, twice := by[trialPass{pipeline.TrialToday, 2}][x.ContentID]
+				ok = ok && (!twice || !pipeline.WorthReading(&today, &again))
+			}
 			if ok && pipeline.WorthReading(&today, &other) {
 				p.pairs = append(p.pairs, modelPair{text: x, model: m, otherFirst: h>>20&1 == 1, today: today, other: other})
 				break
@@ -403,6 +421,7 @@ type modelsSheetText struct {
 	Place            int
 	Kind, Link, Site string
 	Page, Post, Text string
+	Shows            []prompt.Shown // what the post's pictures and videos show
 	A, B             modelsSheetReading
 }
 
@@ -440,6 +459,12 @@ func (p *modelPairs) sheet(ctx context.Context, w io.Writer, st *store.Store, ta
 	if err != nil {
 		return 0, err
 	}
+	posts := maps.Clone(around)
+	maps.Copy(posts, items)
+	shows, err := postsShow(ctx, st, posts, pageShown)
+	if err != nil {
+		return 0, err
+	}
 	var out []modelsSheetText
 	for _, x := range p.pairs {
 		it, ok := items[x.text.ContentID]
@@ -447,7 +472,7 @@ func (p *modelPairs) sheet(ctx context.Context, w io.Writer, st *store.Store, ta
 			continue
 		}
 		s := modelsSheetText{Place: x.text.Place, Kind: "منشور", Text: it.Text, Page: it.SourceName, Link: core.PostLink(it.ContentID),
-			A: readingOf(&x.today, tax), B: readingOf(&x.other, tax)}
+			Shows: shows[postOf(it)], A: readingOf(&x.today, tax), B: readingOf(&x.other, tax)}
 		if it.Kind != core.KindPost {
 			s.Kind = "تعليق"
 			post := around[it.ThreadID]
@@ -506,7 +531,8 @@ func readingOf(r *core.Result, tax *taxonomy.Taxonomy) modelsSheetReading {
 	for _, f := range []struct {
 		on bool
 		ar string
-	}{{r.Sarcasm, "سخرية"}, {r.Spam, "إعلان مزعج"}, {r.Hate, "خطاب كراهية"}, {r.Threat, "تهديد"}} {
+	}{{r.Sarcasm, "سخرية"}, {r.Spam, "إعلان مزعج"}, {r.AdType != "", "ترويج"}, {r.Toxicity == "mild" || r.Toxicity == "severe", "إساءة"},
+		{r.Hate, "خطاب كراهية"}, {r.Harassment, "مضايقة"}, {r.Threat, "تهديد"}, {r.Urgent, "أمر عاجل"}} {
 		if f.on {
 			out.Flags = append(out.Flags, f.ar)
 		}

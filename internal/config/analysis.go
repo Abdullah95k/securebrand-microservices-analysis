@@ -36,15 +36,18 @@ type Analysis struct {
 	// CalibrationDir holds <model>.yaml calibration maps written by sb-eval.
 	CalibrationDir string `koanf:"calibration_dir"`
 
-	Grouping  Grouping              `koanf:"grouping"`
-	Batch     BatchLane             `koanf:"batch"`
-	Realtime  RealtimeLane          `koanf:"realtime"`
-	Routes    map[string]Route      `koanf:"routes"`
-	Urgent    Urgent                `koanf:"urgent"`
-	Providers map[string]Provider   `koanf:"providers"`
-	Pricing   map[string]ModelPrice `koanf:"pricing"`
-	Budget    AnalysisBudget        `koanf:"budget"`
-	RateLimit AnalysisRateLimit     `koanf:"rate_limit"`
+	Grouping Grouping `koanf:"grouping"`
+	// MediaContext: what a post's pictures and videos show goes along when
+	// the post and its comments are read.
+	MediaContext MediaContext          `koanf:"media_context"`
+	Batch        BatchLane             `koanf:"batch"`
+	Realtime     RealtimeLane          `koanf:"realtime"`
+	Routes       map[string]Route      `koanf:"routes"`
+	Urgent       Urgent                `koanf:"urgent"`
+	Providers    map[string]Provider   `koanf:"providers"`
+	Pricing      map[string]ModelPrice `koanf:"pricing"`
+	Budget       AnalysisBudget        `koanf:"budget"`
+	RateLimit    AnalysisRateLimit     `koanf:"rate_limit"`
 	// Ingest is how the input topics are read.
 	Ingest AnalysisIngest `koanf:"ingest"`
 	// Backpressure caps the analysis queue: at MaxQueue items ingest stops
@@ -685,6 +688,19 @@ type Grouping struct {
 	// one post's). Most posts have fewer than five comments waiting, and every
 	// request pays for the instructions once more.
 	PackItems int `koanf:"pack_items"`
+}
+
+// MediaContext tells the text routes what the pictures and videos of a post
+// show, as far as they were read before (owner, 2 January 2027: most posts
+// rely on them for what they are about).
+type MediaContext struct {
+	// Comments: comments are read under their post's text and what it shows.
+	// Posts: a post is read together with what it shows.
+	Comments bool `koanf:"comments"`
+	Posts    bool `koanf:"posts"`
+	// MaxChars is how many letters of it go along, of a post's pictures and
+	// videos together: the speech is cut first (prompt.CapShown).
+	MaxChars int `koanf:"max_chars"`
 }
 
 // AnalysisAnswers is the form of the text routes' answers.
@@ -1627,6 +1643,9 @@ func (a *Analysis) Validate() error {
 	}
 	if n := a.Grouping.PackItems; n != 0 && (n < 2 || n > a.Grouping.MaxItems) {
 		errs = append(errs, fmt.Errorf("analysis.grouping.pack_items %d must be 0, or from 2 to max_items (%d)", n, a.Grouping.MaxItems))
+	}
+	if m := a.MediaContext; (m.Comments || m.Posts) && (m.MaxChars < 200 || m.MaxChars > 4000) {
+		errs = append(errs, fmt.Errorf("analysis.media_context.max_chars %d must be from 200 to 4000", m.MaxChars))
 	}
 	if a.Answers.SkipEmpty {
 		// Their strict schemas want every field answered; a vLLM server's don't.

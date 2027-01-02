@@ -26,8 +26,15 @@ type Agreement struct {
 	Margin float64
 }
 
-// Fields that are compared on their own, too (internal/specialists).
+// Fields that are compared on their own, too (internal/specialists, and what
+// pictures and videos change).
 const (
+	FieldAll           = "all a client sees first"
+	FieldMood          = "mood"
+	FieldNotOpposite   = "mood: not the opposite"
+	FieldToward        = "mood toward the names both found"
+	FieldIntent        = "intent"
+	FieldSignals       = "signals and advertising: all the same"
 	FieldTopicInCommon = "topics: one in common"
 	FieldTopicsSame    = "topics: all the same"
 	FieldAreaInCommon  = "topics: an area in common"
@@ -40,23 +47,24 @@ var modelFields = []struct {
 	name string
 	same func(a, b *core.Result) (same, applies bool)
 }{
-	{"all a client sees first", func(a, b *core.Result) (bool, bool) { return !WorthReading(a, b), true }},
-	{"mood", equal(func(r *core.Result) string { return r.Sentiment })},
+	{FieldAll, func(a, b *core.Result) (bool, bool) { return !WorthReading(a, b), true }},
+	{FieldMood, equal(func(r *core.Result) string { return r.Sentiment })},
 	{"mood, where neither says mixed", func(a, b *core.Result) (bool, bool) {
 		return a.Sentiment == b.Sentiment, a.Sentiment != core.SentimentMixed && b.Sentiment != core.SentimentMixed
 	}},
-	{"mood: not the opposite", func(a, b *core.Result) (bool, bool) { return !opposite(a.Sentiment, b.Sentiment), true }},
+	{FieldNotOpposite, func(a, b *core.Result) (bool, bool) { return !opposite(a.Sentiment, b.Sentiment), true }},
 	{FieldTopicInCommon, func(a, b *core.Result) (bool, bool) { return !apart(topics(a), topics(b)), true }},
 	{FieldTopicsSame, equal(topics)},
 	{FieldAreaInCommon, func(a, b *core.Result) (bool, bool) { return !apart(areas(a), areas(b)), true }},
 	{"names: all the same", equal(func(r *core.Result) string { return joined(nameKeys(r)) })},
 	{FieldNamesSame, equal(func(r *core.Result) string { return joined(knownNames(r)) })},
-	{"mood toward the names both found", sameToward},
-	{"intent", equal(func(r *core.Result) string { return r.Intent })},
+	{FieldToward, sameToward},
+	{FieldIntent, equal(func(r *core.Result) string { return r.Intent })},
 	{"emotion", equal(func(r *core.Result) string { return r.Emotion })},
 	{"toxicity", equal(func(r *core.Result) string { return r.Toxicity })},
 	{"spam", equal(func(r *core.Result) string { return yes(r.Spam) })},
 	{"sarcasm", equal(func(r *core.Result) string { return yes(r.Sarcasm) })},
+	{FieldSignals, equal(signalsOf)},
 	{"language", equal(func(r *core.Result) string { return r.Lang })},
 	{"dialect, both in Arabic", func(a, b *core.Result) (bool, bool) {
 		return a.Dialect == b.Dialect, a.Lang == "ar" && b.Lang == "ar"
@@ -65,6 +73,18 @@ var modelFields = []struct {
 
 func equal(of func(*core.Result) string) func(a, b *core.Result) (bool, bool) {
 	return func(a, b *core.Result) (bool, bool) { return of(a) == of(b), true }
+}
+
+// signalsOf are the signals, the kind of advertising and the possible breaches
+// that a reading reports.
+func signalsOf(r *core.Result) string {
+	on := append([]string{r.AdType}, slices.Sorted(slices.Values(r.Legal))...)
+	for _, s := range rareSignals {
+		if s.of(r) {
+			on = append(on, s.name)
+		}
+	}
+	return joined(on)
 }
 
 func opposite(a, b string) bool {
@@ -199,19 +219,19 @@ func Given(pairs []TrialPair) []Finding {
 	return out
 }
 
-// Findings counts the rare signals in the pairs.
-func Findings(pairs []TrialPair) []Finding {
-	return findings(pairs, []signal{
-		{"spam", func(r *core.Result) bool { return r.Spam }},
-		{"sarcasm", func(r *core.Result) bool { return r.Sarcasm }},
-		{"toxic", func(r *core.Result) bool { return r.Toxicity == "mild" || r.Toxicity == "severe" }},
-		{"hate", func(r *core.Result) bool { return r.Hate }},
-		{"threat", func(r *core.Result) bool { return r.Threat }},
-		{"harassment", func(r *core.Result) bool { return r.Harassment }},
-		{"urgent", func(r *core.Result) bool { return r.Urgent }},
-		{"advertising", func(r *core.Result) bool { return r.AdType != "" }},
-	})
+var rareSignals = []signal{
+	{"spam", func(r *core.Result) bool { return r.Spam }},
+	{"sarcasm", func(r *core.Result) bool { return r.Sarcasm }},
+	{"toxic", func(r *core.Result) bool { return r.Toxicity == "mild" || r.Toxicity == "severe" }},
+	{"hate", func(r *core.Result) bool { return r.Hate }},
+	{"threat", func(r *core.Result) bool { return r.Threat }},
+	{"harassment", func(r *core.Result) bool { return r.Harassment }},
+	{"urgent", func(r *core.Result) bool { return r.Urgent }},
+	{"advertising", func(r *core.Result) bool { return r.AdType != "" }},
 }
+
+// Findings counts the rare signals in the pairs.
+func Findings(pairs []TrialPair) []Finding { return findings(pairs, rareSignals) }
 
 func findings(pairs []TrialPair, signals []signal) []Finding {
 	out := make([]Finding, len(signals))
@@ -230,6 +250,21 @@ func findings(pairs []TrialPair, signals []signal) []Finding {
 		}
 	}
 	return out
+}
+
+// SaysNothing counts the first and the second readings of the pairs that name no
+// topic, or only "other".
+func SaysNothing(pairs []TrialPair) (first, second int) {
+	nothing := func(r *core.Result) int {
+		if topics(r) == "" || topics(r) == "other" {
+			return 1
+		}
+		return 0
+	}
+	for _, p := range pairs {
+		first, second = first+nothing(p.Today), second+nothing(p.Other)
+	}
+	return first, second
 }
 
 // WorthReading reports whether two readings differ in what a client sees:

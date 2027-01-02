@@ -168,6 +168,20 @@ func Analyzable(text string, remove []Span) bool {
 	return false
 }
 
+var tagRe = regexp.MustCompile(`[#@]\S+`)
+
+// OwnLetters is how many letters a text has of its own: without its links,
+// hashtags, tagged accounts, digits, signs and emoji.
+func OwnLetters(text string) int {
+	n := 0
+	for _, r := range tagRe.ReplaceAllString(StripLinks(text), " ") {
+		if unicode.IsLetter(r) {
+			n++
+		}
+	}
+	return n
+}
+
 // InputHash is the idempotency key of an analysis input: kind, normalised
 // whitespace of the text, and the media ids. Unchanged re-scrapes give the
 // same hash; an edit or a new attachment changes it.

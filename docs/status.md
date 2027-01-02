@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 2 January 2027, 01:28 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 2 January 2027, 04:40 (Iraq time).*
 
 ## Where it stands
 
@@ -1817,3 +1817,9 @@
 - **2 Jan, 01:06 Iraq time: one small model of our own with four answers** (built and tried here, off; [runbook](runbooks/analysis.md#a-small-model-of-our-own)). In one reading it says a comment's mood, whether it insults, whether it is hate and whether it is sarcastic. It learnt from public comments that people marked. Of those it left out it gets 90 of 100 moods right (the earlier model for moods alone: 89) and 84 of 100 insults (82). Of hate and sarcasm it finds only a part. In the trial it also reads each comment together with its post, and a second base model can be tried. It decides nothing before a person's marks say how well it reads our own comments.
 - **2 Jan, 01:24 Iraq time: [#261](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/261) is merged** (`9cbfbe2`), off: the small model with four answers. The platform can run it after the picture trial.
 - **2 Jan, 01:28 Iraq time: ready-made topic classifiers can be measured** (built and tried here, off; [runbook](runbooks/analysis.md#a-method-for-each-task)). Three open models that were never shown one of our texts choose topics for the 947 texts that today's model has read twice, beside the reranker and the vectors, on our own processors. Comments without a name now have figures of their own in every such report: they are 61 of 100 comments, and small models could take them over first. On nine clear made-up texts with 40 of our topics each, GLiClass and the zero-shot model both had a right topic among their best three every time. Real comments are harder; that is what the run is for.
+- **2 Jan, 01:45 Iraq time: [#262](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/262) is merged** (`494e2fa`), off: the ready-made topic classifiers. It is the version for the morning release.
+- **2 Jan, 04:02 Iraq time: the owner: most posts say the main thing in their picture or video, so reading a post or its comments by the post's text alone isn't accurate** (through the platform, which measured it). Of a day's new posts the picture or video was read for 99 of 100 on TikTok, 16 on Instagram, 9 on Facebook and none on YouTube; two collector faults behind that are being mended by the platform. This comes before the topic classifiers and the small models.
+- **2 Jan, 04:40 Iraq time: posts and comments can be read with what the post shows** (built and tested, off: `analysis.media_context`; [runbook](runbooks/analysis.md#posts-and-comments-with-what-the-post-shows)). The description, the writing and the speech of each picture or video go along, 900 letters for a post at most.
+  - **First a comparison:** the same 900 texts twice as today and once with what the post shows, then a page of about 120 that changed, on which a person says which reading is right.
+  - **The page for the marked comments** shows the picture's description, writing and speech as well.
+  - **Next:** a new post waits up to four hours for its picture or video, a second reading when it comes later, posts without any text, and counts by platform.

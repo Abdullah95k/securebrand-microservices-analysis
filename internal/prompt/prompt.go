@@ -180,6 +180,9 @@ func TextSystem(tax *taxonomy.Taxonomy, f Form) string {
 			s = change(s, c)
 		}
 	}
+	if f.CommentMedia || f.PostMedia {
+		s = change(s, f.shownChange())
+	}
 	return topicList(s, tax, f.ShortNames)
 }
 
@@ -214,6 +217,8 @@ type Context struct {
 	PageHints []Hint
 	// Post is the thread's post text (truncated), "" for the post route.
 	Post string
+	// Shows is what the post's pictures and videos show (Form.CommentMedia).
+	Shows []Shown
 }
 
 // ItemInput is one item of a request.
@@ -231,17 +236,20 @@ type ItemInput struct {
 	// one page's, it stands once, in the context.
 	Page      string `json:"-"`
 	PageHints []Hint `json:"-"`
+	// Shows is what a post's own pictures and videos show (Form.PostMedia).
+	Shows []Shown `json:"-"`
 }
 
 type itemJSON struct {
-	I          int    `json:"i"`
-	Kind       string `json:"kind"`
-	Page       string `json:"page,omitempty"`
-	PageHints  []Hint `json:"page_hints,omitempty"`
-	Text       string `json:"text"`
-	ReplyTo    *int   `json:"reply_to,omitempty"`
-	ParentText string `json:"parent_text,omitempty"`
-	Hints      []Hint `json:"hints,omitempty"`
+	I          int     `json:"i"`
+	Kind       string  `json:"kind"`
+	Page       string  `json:"page,omitempty"`
+	PageHints  []Hint  `json:"page_hints,omitempty"`
+	Text       string  `json:"text"`
+	Shows      []Shown `json:"shows,omitempty"`
+	ReplyTo    *int    `json:"reply_to,omitempty"`
+	ParentText string  `json:"parent_text,omitempty"`
+	Hints      []Hint  `json:"hints,omitempty"`
 }
 
 // onePage reports whether every item is of the first one's page.
@@ -261,7 +269,7 @@ func TextUser(c Context, items []ItemInput) string {
 	if c.Page == "" && !own && len(items) > 0 {
 		c.Page, c.PageHints = items[0].Page, items[0].PageHints
 	}
-	if c.Page != "" || c.Post != "" {
+	if c.Page != "" || c.Post != "" || len(c.Shows) > 0 {
 		b.WriteString("<context>\n")
 		if c.Page != "" {
 			b.WriteString("page: ")
@@ -279,11 +287,17 @@ func TextUser(c Context, items []ItemInput) string {
 			b.WriteString(c.Post)
 			b.WriteByte('\n')
 		}
+		if len(c.Shows) > 0 {
+			h, _ := json.Marshal(c.Shows)
+			b.WriteString("post_shows: ")
+			b.Write(h)
+			b.WriteByte('\n')
+		}
 		b.WriteString("</context>\n")
 	}
 	out := make([]itemJSON, len(items))
 	for k, it := range items {
-		j := itemJSON{I: it.I, Kind: it.Kind, Text: it.Text, ParentText: it.ParentText, Hints: it.Hints}
+		j := itemJSON{I: it.I, Kind: it.Kind, Text: it.Text, Shows: it.Shows, ParentText: it.ParentText, Hints: it.Hints}
 		if own {
 			j.Page, j.PageHints = it.Page, it.PageHints
 		}

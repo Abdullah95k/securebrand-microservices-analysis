@@ -526,6 +526,46 @@ Steps:
   - `sb_analysis_screenshots_total{kind}` and `sb_analysis_news_cards_total{kind}`: what was found;
   - `sb_analysis_output_repairs_total{kind=~"dropped_.*"}`: values that failed a check, by field. Many `dropped_speed` or `dropped_amount` mean the model guesses.
 
+## Posts and comments with what the post shows
+
+Most posts say the main thing in their picture or video, not in their text (the owner, 2 January 2027). Until then a post was read by its text alone, and a comment under its post's text. Built 2 January 2027, **off by default**:
+
+| Setting | What changes |
+|---|---|
+| `analysis.media_context.comments: true` | A request about comments also says what the post's pictures and videos show. |
+| `analysis.media_context.posts: true` | A post is read together with what its pictures and videos show: mood, topics, names and signals are those of the whole post. |
+| `analysis.media_context.max_chars: 900` | So many letters of it go along for one post. |
+
+- **What goes along** is what the AI read in each file before: the description, the writing in it and what is said, in the post's order. When it doesn't fit, the speech is cut first, then the writing; descriptions take at most half. A video's cover counts only while the video itself isn't read. The platform's own captions stand in where no speech was written down.
+- **Only what was read before.** A post or comment that comes before its picture was read is read as until now. Nothing waits and nothing is read again for it.
+- **Privacy:** the same rules as for the post's text (`privacy.mask_pii`, `privacy.mask_tagged_users`); a person tagged in the text is hidden in the picture's text, too.
+- **In the readings:** the stored version ends in `+media` (both), `+cmedia` (comments only) or `+pmedia` (posts only). To go back: `false`. The first requests after a change write the prompt's cache once more (a few cents).
+
+**Compare first** (paid; about $0.50 for these numbers). The Job reads the same texts three times with today's model: twice as today, once with what the posts show.
+
+```yaml
+archiveReport.enabled: "true"
+archiveReport.run: "context-1"
+archiveReport.report: models
+archiveReport.activeDeadlineSeconds: 7200
+archiveReport.args: ["--run", "context-1", "--models", "today+media", "--with-media", "--comments", "600", "--posts", "300", "--per-post", "5"]
+```
+
+- **`--with-media`** draws only texts of posts with a picture or video that was read, half of them of posts with little text of their own (under 60 letters without links, hashtags, signs and emoji), as evenly as the platforms have them.
+- **The last two tables** of the report say what changes: `12 → 31` means that 12 of 100 readings change when the same request is sent once more, and 31 with what the post shows. Only what is above the first number comes from the picture or video.
+- **Change isn't quality.** A person says which reading is right, on a page of the texts where today's model said the same twice and something else with the picture. It shows the post, its picture's description, the writing, the speech and a link, and doesn't say which reading is whose:
+
+```bash
+sb-analysis models sheet --run context-1 --models "today+media" --texts 120 > context.html
+```
+
+```bash
+sb-analysis models score --run context-1 --models "today+media" --texts 120 "m1a2b3c 1A 2= 3B 4x"
+```
+
+- **The page holds what people wrote.** Keep it on that computer, out of chats and git, never print it in a Job, and delete it when the marks are sent.
+- **Other models** can be told the same: `MODEL@none+media`. And [a person's marks](#a-persons-marks) can judge it: `--run measure-1 --models "today+media"` reads the marked comments that way, and `marks report` sets it beside the person.
+
 ## Speech-to-text
 
 Videos are transcribed by a speech-to-text server inside the cluster: **Speaches** with Whisper large-v3-turbo, CPU only. The chart's `whisper` component runs it, and production turns it on (the owner, 7 November 2026). The audio never leaves the cluster.
@@ -634,7 +674,7 @@ archiveReport.args: ["--run", "try", "--comments", "12", "--posts", "8", "--mode
 
 - **`--run` names the test.** The same name goes on with the same texts: what is answered isn't asked or paid again, a model added later reads the same texts, and a run that broke off goes on (with a new `archiveReport.run`, as always). A new name draws new texts.
 - **A model that hangs** holds nobody up: 10 minutes for one answer, and after 5 failed requests or 75 minutes it is left out for now, with a line in the log. The next Job of the same `--run` asks it for what is missing.
-- **`--models`:** each as `MODEL[@EFFORT][+single][:TEXTS]`, with commas between them. The effort goes along as `reasoning_effort`: `none` turns thinking off at DeepInfra where the model allows it, `low` is the least gpt-oss has. `nothink` says it in the chat template instead (`enable_thinking: false`). `+single` (texts only) asks for each label on its own instead of a list of what applies: true or false for spam, sarcasm, hate, threat, harassment and urgent, and the kind of advertising or none. Two sentences are added: to look for a second topic, and not to list a name only because a hint does. An answer is then limited to 2,000 tokens and 600 for each text. `:300` lets a dear model read only so many texts. Each model needs a price in `analysis.pricing`.
+- **`--models`:** each as `MODEL[@EFFORT][+single][+media][:TEXTS]`, with commas between them. `+media` tells it what the post's pictures and videos show ([more](#posts-and-comments-with-what-the-post-shows)). The effort goes along as `reasoning_effort`: `none` turns thinking off at DeepInfra where the model allows it, `low` is the least gpt-oss has. `nothink` says it in the chat template instead (`enable_thinking: false`). `+single` (texts only) asks for each label on its own instead of a list of what applies: true or false for spam, sarcasm, hate, threat, harassment and urgent, and the kind of advertising or none. Two sentences are added: to look for a second topic, and not to list a name only because a hint does. An answer is then limited to 2,000 tokens and 600 for each text. `:300` lets a dear model read only so many texts. Each model needs a price in `analysis.pricing`.
 - **`--comments`, `--posts`, `--days`:** how many texts a new run draws, the same number from each platform, among those the AI read and that were published in the last days.
 - **The money:** `--max-usd` (15) is for **all runs together** and stops the test by itself. It isn't part of the day's budget. What a request cost is DeepInfra's own figure.
 - **A model that can't keep to the schema:** when none of its first three requests gives an answer in it, they stay in the report as its result, and it is asked again as `MODEL (free)`: any JSON, with the schema in the instructions.
@@ -726,7 +766,7 @@ How often does each model read a comment's mood as a person does? That decides w
 ssh root@SERVER "k3s kubectl -n analysis exec deploy/<release>-analysis -- sb-analysis marks sheet" > marks.html
 ```
 
-- **What is on it:** 500 comments of the last 3 days that the AI has read, 125 from each platform, each under its post, at most 3 of one post. 50 of them come twice, to see how often the person agrees with themself.
+- **What is on it:** 500 comments of the last 3 days that the AI has read, 125 from each platform, each under its post and what a program found in the post's pictures and videos, at most 3 of one post. 50 of them come twice, to see how often the person agrees with themself.
 - **Half are drawn by chance** from the 1-in-10 sample, so they stand for all comments. The other half are picked by their wording as ones that models may read differently: laughing (often sarcasm), "but" (often two moods), a question or a prayer for the dead (often neutral), at most three words. No model's answer plays a part, or that model would be measured on its own mistakes. The report keeps the halves apart.
 - **Nothing on the page says what any model answered,** nowhere in its source either.
 - **The same command makes the same page again.** `--run measure-2` draws new comments. The set and what the service had read in them stay in the database; an erased comment leaves the page, and the other cards keep their numbers.

@@ -17,6 +17,7 @@
 <h1>How do these comments feel?</h1>
 <p>You read {{.Cards}} comments and say how each writer feels. Every AI is then measured against your answers. It takes about {{.Minutes}} minutes in all. Every tap is saved, so you can stop and go on later.</p>
 <h2>The mood, read under its post</h2>
+<p>A comment often answers the picture or the video, not the post's text. What a program found in them stands under the post. It can be wrong: open the post to see for yourself.</p>
 <ul>
 <li><b>Positive:</b> likes it, supports it, thanks or blesses the page.</li>
 <li><b>Negative:</b> is against it, angry, complains or mocks. Sarcasm counts as what is meant, not as what is written.</li>
@@ -39,7 +40,8 @@
 <div class="post">
 <p class="soft">{{.Site}}{{if .Page}} · <bdi>{{.Page}}</bdi>{{end}}{{if .Link}} · <a href="{{.Link}}" target="_blank" rel="noopener noreferrer">Open the post</a>{{end}}</p>
 {{if .Post}}<p class="words" dir="auto">{{.Post}}</p><button type="button" class="more" hidden>Show all</button>{{else}}<p class="soft">We don't have the post's text.</p>{{end}}
-{{if .Up}}<p class="soft">This comment answers:</p><p class="up" dir="auto">{{.Up}}</p>{{end}}
+{{range .Shows}}<details open data-shows="{{.Kind}}"><summary>{{if eq .Kind "image"}}The picture{{else if eq .Kind "cover"}}The video's cover{{else}}The video{{end}}, as a program read it</summary>{{if .Desc}}<p dir="auto" data-what="desc">{{.Desc}}</p>{{end}}{{if .OCR}}<p dir="auto" data-what="ocr"><b>Written in it:</b> {{.OCR}}</p>{{end}}{{if .Speech}}<p dir="auto" data-what="speech"><b>Said in it:</b> {{.Speech}}</p>{{end}}</details>
+{{end}}{{if .Up}}<p class="soft">This comment answers:</p><p class="up" dir="auto">{{.Up}}</p>{{end}}
 </div>
 <p class="comment" dir="auto">{{.Text}}</p>
 <div class="flags" role="group" aria-label="Where it applies"><button type="button" data-flag="a">Advertising</button><button type="button" data-flag="s">Spam</button><button type="button" data-flag="i">Insult</button></div>
