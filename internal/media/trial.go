@@ -32,21 +32,19 @@ const (
 
 // TrialSample says which pictures a new run of a trial of models reads.
 type TrialSample struct {
-	Each  int // of each platform
-	All   int // or so many in all, the platforms taking turns
-	Since time.Time
-	Seed  uint64
+	Each int // of each platform
+	All  int // or so many in all, the platforms taking turns
+	// Platforms are the only ones it draws from (none: all).
+	Platforms []string
+	Since     time.Time
+	Seed      uint64
 	// Side: each picture is also given along, its longer side at most this
 	// long (0: it isn't), so small writing stays readable.
 	Side int
-	// Widths: a picture with writing in it is also asked about at most so
-	// many pixels wide, where that makes it smaller than it is sent.
+	// Widths: a picture can also be asked about at most so many pixels wide,
+	// where that makes it smaller than it is sent.
 	Widths []int
 }
-
-// trialWritten: a picture has writing in it when so many letters of it were
-// read before. A shop's name on a wall is less, a news card more.
-const trialWritten = 20
 
 // TrialPictures draws a run's pictures, or finds those it has, and asks
 // about each as production does (pipeline.ModelTrial). Pictures whose file
@@ -60,12 +58,8 @@ func (w *Worker) TrialPictures(ctx context.Context, run string, c TrialSample) (
 	if len(ps) == 0 {
 		return w.drawPictures(ctx, run, c)
 	}
-	written, err := w.written(ctx, c, ps)
-	if err != nil {
-		return nil, 0, err
-	}
 	for _, p := range ps {
-		q, err := w.trialQuestion(ctx, p.Job, c, written[p.Job.MediaID])
+		q, err := w.trialQuestion(ctx, p.Job, c)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -85,19 +79,6 @@ func (w *Worker) drawPictures(ctx context.Context, run string, c TrialSample) ([
 		return nil, gone, err
 	}
 	return qs, gone, w.P.Store.SaveTrialPictures(ctx, run, ps)
-}
-
-// written are those of some pictures that have writing in them, if that
-// matters to the sample.
-func (w *Worker) written(ctx context.Context, c TrialSample, ps []store.TrialPicture) (map[string]bool, error) {
-	if len(c.Widths) == 0 {
-		return nil, nil
-	}
-	ids := make([]string, len(ps))
-	for i, p := range ps {
-		ids[i] = p.Job.MediaID
-	}
-	return w.P.Store.PicturesWritten(ctx, ids, trialWritten)
 }
 
 // LoadPictures draws up to n pictures for a load test (pipeline.ServerLoad) as
@@ -128,7 +109,7 @@ func takeTurns(jobs []core.MediaJob) []core.MediaJob {
 }
 
 func (w *Worker) samplePictures(ctx context.Context, c TrialSample) (qs []pipeline.TrialQuestion, ps []store.TrialPicture, gone int, err error) {
-	jobs, err := w.P.Store.SampleTrialPictures(ctx, c.Since, max(c.Each, c.All)*trialSpares, c.Seed)
+	jobs, err := w.P.Store.SampleTrialPictures(ctx, c.Since, c.Platforms, max(c.Each, c.All)*trialSpares, c.Seed)
 	if err != nil {
 		return nil, nil, 0, err
 	}
@@ -136,20 +117,12 @@ func (w *Worker) samplePictures(ctx context.Context, c TrialSample) (qs []pipeli
 	if c.All > 0 {
 		jobs, enough = takeTurns(jobs), func(string, map[string]int) bool { return len(qs) >= c.All }
 	}
-	drawn := make([]store.TrialPicture, len(jobs))
-	for i, j := range jobs {
-		drawn[i].Job = j
-	}
-	written, err := w.written(ctx, c, drawn)
-	if err != nil {
-		return nil, nil, 0, err
-	}
 	have, seen := map[string]int{}, map[string]bool{}
 	for _, j := range jobs {
 		if enough(j.Platform, have) || j.Sha256 != "" && seen[j.Sha256] || w.policySkip(j) != "" {
 			continue
 		}
-		q, err := w.trialQuestion(ctx, j, c, written[j.MediaID])
+		q, err := w.trialQuestion(ctx, j, c)
 		if err != nil {
 			return nil, nil, 0, err
 		}
@@ -185,7 +158,7 @@ func TrialCopy(picture []byte) ([]byte, error) {
 
 // trialQuestion asks about one picture; nil when there is nothing to ask:
 // its file is gone or can't be read, or its post isn't stored yet.
-func (w *Worker) trialQuestion(ctx context.Context, j core.MediaJob, c TrialSample, written bool) (*pipeline.TrialQuestion, error) {
+func (w *Worker) trialQuestion(ctx context.Context, j core.MediaJob, c TrialSample) (*pipeline.TrialQuestion, error) {
 	owner, err := w.P.Store.OwnerContext(ctx, j.OwnerContentID)
 	if err != nil {
 		return nil, err
@@ -204,7 +177,7 @@ func (w *Worker) trialQuestion(ctx context.Context, j core.MediaJob, c TrialSamp
 	}
 	narrow := map[int][]byte{}
 	for _, width := range c.Widths {
-		if side := sideAt(full, w.Cfg.ImageMaxSide, width); err == nil && written && side > 0 {
+		if side := sideAt(full, w.Cfg.ImageMaxSide, width); err == nil && side > 0 {
 			narrow[width], err = shrink(full, side)
 		}
 	}

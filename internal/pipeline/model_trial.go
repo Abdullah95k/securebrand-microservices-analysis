@@ -65,7 +65,8 @@ type ModelWay struct {
 	// (prompt.Form.CommentMedia and PostMedia).
 	Media bool
 	// Width: it reads the pictures at most so many pixels wide, and only
-	// those with writing in them that are wider otherwise (0: as they are).
+	// those that are wider otherwise and in which today's model found writing
+	// (trialWritten) the first time (0: every picture as it is).
 	Width int
 	// Free asks without an enforced schema: the schema stands in the
 	// instructions.
@@ -77,6 +78,10 @@ type ModelWay struct {
 // TrialMedia ends the name of a way that is told what the post's pictures and
 // videos show.
 const TrialMedia = "+media"
+
+// trialWritten: a picture has writing in it when today's model read so many
+// letters in it. A shop's name on a wall is less, a news card more.
+const trialWritten = 20
 
 // trialWidths is how narrow and how wide a picture on trial can be.
 const trialMinWidth, trialMaxWidth = 200, 2000
@@ -193,8 +198,8 @@ type TrialQuestion struct {
 	// show (ModelWay.Media; nil for a picture).
 	Media func(ctx context.Context, model string) (provider.Request, error)
 	// Narrow makes the same request with the picture at most so many pixels
-	// wide (ModelWay.Width). A width is there only when the picture has
-	// writing in it and is wider otherwise.
+	// wide (ModelWay.Width). A width is there only when the picture is wider
+	// otherwise.
 	Narrow map[int]func(ctx context.Context, model string) (provider.Request, error)
 	// Loose is the schema that stands in the instructions when none is
 	// enforced.
@@ -408,18 +413,53 @@ func inTurn(lists map[string][]core.Item, n int) []core.Item {
 	return out
 }
 
-// reads are the requests the way is asked about.
-func (w ModelWay) reads(qs []TrialQuestion) []TrialQuestion {
+// TrialReads is what a way was asked about: so many requests, and for one with
+// a width, how many of the pictures are wider otherwise, and how many of these
+// have writing in them.
+type TrialReads struct{ Asked, Wider, Written int }
+
+// Reads says what a way is asked about, once today's model has read the run's
+// pictures.
+func (t *ModelTrial) Reads(ctx context.Context, w ModelWay, qs []TrialQuestion) (r TrialReads, err error) {
 	if w.Width > 0 {
-		var narrow []TrialQuestion
-		for _, q := range qs {
-			if q.Narrow[w.Width] != nil {
-				narrow = append(narrow, q)
-			}
+		all := w
+		all.Texts = 0
+		written, err := t.reads(ctx, all, qs, true)
+		if err != nil {
+			return r, err
 		}
-		qs = narrow
+		r.Wider, r.Written = len(narrower(qs, w.Width)), len(written)
 	}
-	return some(qs, w.Texts)
+	qs, err = t.reads(ctx, w, qs, true)
+	r.Asked = len(qs)
+	return r, err
+}
+
+// reads are the requests the way is asked about. Which pictures have writing in
+// them is known once today's model has read them (read); before, every one that
+// is wider otherwise may be one.
+func (t *ModelTrial) reads(ctx context.Context, w ModelWay, qs []TrialQuestion, read bool) ([]TrialQuestion, error) {
+	if w.Width > 0 {
+		qs = narrower(qs, w.Width)
+		if read {
+			written, err := t.P.Store.TrialPicturesWritten(ctx, t.Run, TrialToday, trialWritten)
+			if err != nil {
+				return nil, err
+			}
+			qs = slices.DeleteFunc(qs, func(q TrialQuestion) bool { return !written[q.Request] })
+		}
+	}
+	return some(qs, w.Texts), nil
+}
+
+// narrower are the pictures that are wider otherwise, in a slice of their own.
+func narrower(qs []TrialQuestion, width int) (out []TrialQuestion) {
+	for _, q := range qs {
+		if q.Narrow[width] != nil {
+			out = append(out, q)
+		}
+	}
+	return out
 }
 
 // some are the first requests that hold n texts together (0: all).
@@ -452,9 +492,17 @@ func (t *ModelTrial) Expected(ctx context.Context, ways []ModelWay, qs []TrialQu
 	if err != nil {
 		return 0, 0, err
 	}
+	read := !slices.ContainsFunc(qs, func(q TrialQuestion) bool {
+		_, ok := done[trialKey{TrialToday, 1, q.Request}]
+		return !ok
+	})
 	for _, w := range ways {
+		its, err := t.reads(ctx, w, qs, read)
+		if err != nil {
+			return 0, 0, err
+		}
 		for pass := 1; pass <= w.passes(); pass++ {
-			for _, q := range w.reads(qs) {
+			for _, q := range its {
 				if _, ok := done[trialKey{w.Name(), pass, q.Request}]; ok {
 					continue
 				}
@@ -501,7 +549,8 @@ func (t *ModelTrial) answered(ctx context.Context) (map[trialKey]string, error) 
 	return out, nil
 }
 
-// Ask has every model read the requests, all models side by side. It goes on
+// Ask has every model read the requests, all models side by side; only who gets
+// the pictures smaller waits until today's model has read them once. It goes on
 // where a run stopped. It returns ErrTrialSpent when the money is used up;
 // what was answered until then is kept.
 func (t *ModelTrial) Ask(ctx context.Context, ways []ModelWay, qs []TrialQuestion) error {
@@ -513,12 +562,29 @@ func (t *ModelTrial) Ask(ctx context.Context, ways []ModelWay, qs []TrialQuestio
 	if err != nil {
 		return err
 	}
+	today := func(w ModelWay) bool { return w.Name() == TrialToday }
+	read := make(chan struct{}) // closed when today's model has read them once
+	through := sync.OnceFunc(func() { close(read) })
+	if !slices.ContainsFunc(ways, today) {
+		through()
+	}
 	errs := make([]error, len(ways))
 	var wg sync.WaitGroup
 	for i, w := range ways {
 		wg.Go(func() {
+			if today(w) {
+				defer through()
+			}
+			if w.Width > 0 {
+				<-read
+			}
+			its, err := t.reads(ctx, w, qs, true)
+			errs[i] = err
 			for pass := 1; pass <= w.passes() && errs[i] == nil; pass++ {
-				errs[i] = t.read(ctx, w, pass, w.reads(qs), done)
+				errs[i] = t.read(ctx, w, pass, its, done)
+				if today(w) {
+					through()
+				}
 			}
 		})
 	}

@@ -282,31 +282,33 @@ type TrialPictureReading struct {
 const trialPictureSQL = `m.state IN ('done', 'pending') AND m.kind NOT IN ('video', 'reel', 'comment_video')
 	AND coalesce(m.role, '') NOT IN ('profile_picture', 'banner') AND m.kind NOT IN ('profile_pic', 'banner')`
 
-// SampleTrialPictures draws up to n pictures of each platform at random among
-// those announced since a time, read already or still waiting: the same ones
-// for the same seed, as long as no more arrive. Read-only.
-func (s *Store) SampleTrialPictures(ctx context.Context, since time.Time, n int, seed uint64) ([]core.MediaJob, error) {
+// SampleTrialPictures draws up to n pictures of each of some platforms (none:
+// of all) at random among those announced since a time, read already or still
+// waiting: the same ones for the same seed, as long as no more arrive.
+// Read-only.
+func (s *Store) SampleTrialPictures(ctx context.Context, since time.Time, platforms []string, n int, seed uint64) ([]core.MediaJob, error) {
 	rows, err := s.DB.Query(ctx, `SELECT `+mediaJobColumns+` FROM (
 			SELECT m.media_id, row_number() OVER (PARTITION BY m.platform ORDER BY md5(m.media_id || $3), m.media_id) AS nth
-			FROM analysis.media_jobs m WHERE m.received_at >= $1 AND `+trialPictureSQL+`
-		) d JOIN analysis.media_jobs m USING (media_id) WHERE d.nth <= $2 ORDER BY m.platform, d.nth`, since, n, strconv.FormatUint(seed, 10))
+			FROM analysis.media_jobs m WHERE m.received_at >= $1 AND (coalesce(cardinality($4::text[]), 0) = 0 OR m.platform = ANY($4)) AND `+trialPictureSQL+`
+		) d JOIN analysis.media_jobs m USING (media_id) WHERE d.nth <= $2 ORDER BY m.platform, d.nth`, since, n, strconv.FormatUint(seed, 10), platforms)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (core.MediaJob, error) { return scanMediaJob(r) })
 }
 
-// PicturesWritten are those of some pictures in which at least so many letters
-// were read before.
-func (s *Store) PicturesWritten(ctx context.Context, mediaIDs []string, letters int) (map[string]bool, error) {
-	rows, err := s.DB.Query(ctx, `SELECT media_id FROM analysis.media_analyses WHERE media_id = ANY($1) AND char_length(text_in_image) >= $2`, mediaIDs, letters)
+// TrialPicturesWritten are the requests of a run's pictures in which a way's
+// first reading found at least so many letters.
+func (s *Store) TrialPicturesWritten(ctx context.Context, run, way string, letters int) (map[int]bool, error) {
+	rows, err := s.DB.Query(ctx, `SELECT p.request FROM analysis.model_trial_picture_readings r JOIN analysis.model_trial_pictures p USING (run, media_id)
+		WHERE r.run = $1 AND r.way = $2 AND r.pass = 1 AND char_length(r.result->>'text_in_image') >= $3`, run, way, letters)
 	if err != nil {
 		return nil, err
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	out := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		out[id] = true
+	requests, err := pgx.CollectRows(rows, pgx.RowTo[int])
+	out := make(map[int]bool, len(requests))
+	for _, r := range requests {
+		out[r] = true
 	}
 	return out, err
 }

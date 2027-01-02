@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/jpeg"
 	"image/png"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -13,13 +14,15 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
 )
 
-// Today's model also gets the pictures with writing in them as small as a
+// Today's model also gets the pictures in which it found writing as small as a
 // platform may give them, and the report says what was lost, beside what it
-// doesn't find again in the same picture.
+// doesn't find again in the same picture. None was read before the run: the
+// file of one that was is gone.
 func TestModelsWidth(t *testing.T) {
 	p, today, _ := trialPipeline(t, "http://127.0.0.1:1", "own/good")
 	var mu sync.Mutex
 	asked := map[image.Point]int{}
+	number := regexp.MustCompile(`افتتاح جسر رقم (\d)`)
 	today.Media = func(r provider.Request) string {
 		c, err := jpeg.DecodeConfig(bytes.NewReader(r.Images[0].Data))
 		if err != nil {
@@ -28,10 +31,24 @@ func TestModelsWidth(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		asked[image.Pt(c.Width, c.Height)]++
-		if c.Width == 640 {
-			return `{"ocr":"خصم كبير","desc":"لافتة متجر","people":0,"sent":"neutral","conf":80,"topics":[],"flags":[]}`
+		n := number.FindStringSubmatch(r.User)
+		if n == nil {
+			t.Errorf("asked %.300s", r.User)
+			return ""
 		}
-		return `{"ocr":"خصم كبير 50 off","desc":"لافتة متجر ملابس","people":0,"sent":"positive","conf":80,"topics":["other"],"flags":[]}`
+		if c.Width == 640 {
+			if asked[image.Pt(819, 1024)] < 8 {
+				t.Error("asked for a smaller picture before all were read once")
+			}
+			if n[1] > "4" {
+				t.Errorf("picture %s has no writing in it", n[1])
+			}
+			return `{"ocr":"خصم كبير لفترة محدودة","desc":"لافتة متجر","people":0,"sent":"neutral","conf":80,"topics":[],"flags":[]}`
+		}
+		if n[1] > "4" { // one word, or none
+			return `{"ocr":"` + map[string]string{"5": "خصم"}[n[1]] + `","desc":"منظر","people":0,"sent":"neutral","conf":80,"topics":["other"],"flags":[]}`
+		}
+		return `{"ocr":"خصم كبير لفترة محدودة 50 off","desc":"لافتة متجر ملابس","people":0,"sent":"positive","conf":80,"topics":["other"],"flags":[]}`
 	}
 	st, ctx := p.Store, context.Background()
 	posts, jobs := trialPosts(8)
@@ -39,13 +56,6 @@ func TestModelsWidth(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := st.InsertMediaJobs(ctx, jobs, "analysis"); err != nil {
-		t.Fatal(err)
-	}
-	// Five have writing in them, one only a word, and two weren't read yet.
-	if _, err := st.DB.Exec(ctx, `INSERT INTO analysis.media_analyses (media_id, owner_content_id, platform, kind, analyzed_at, provider, model, prompt_version,
-			taxonomy_version, text_in_image, result)
-		SELECT media_id, owner_content_id, platform, kind, now(), 'fake', 'm', 'p5', 't1', CASE WHEN media_id = 'tt:media:5' THEN 'خصم' ELSE repeat('خصم كبير ', 4) END, '{}'
-		FROM analysis.media_jobs WHERE right(media_id, 1) < '6'`); err != nil {
 		t.Fatal(err)
 	}
 	var img bytes.Buffer
@@ -63,8 +73,9 @@ func TestModelsWidth(t *testing.T) {
 	out := strings.Join(strings.Fields(b.String()), " ")
 	for _, want := range []string{
 		"[2] today's again 8 8", "[3] today+640 4 4",
+		"today+640: 8 of the 8 pictures are wider otherwise, and in 5 of these today's model found writing the first time; it was asked about 4",
 		"the 4 pictures with writing in them that today+640 read, at most 640 pixels wide",
-		"writing: all words 16: 100.0%, +0 16: 50.0%, +0", "writing: Arabic words 8: 100.0%, +0 8: 100.0%, +0",
+		"writing: all words 24: 100.0%, +0 24: 66.7%, +0", "writing: Arabic words 16: 100.0%, +0 16: 100.0%, +0",
 		"writing: numbers 4: 100.0%, +0 4: 0.0%, +0", "writing: none at all now 0 0", "description: its words 12: 100.0%, +0 12: 66.7%, +0",
 		"topics 4: 100.0%, +0 4: 0.0%, +0", "the same mood 100.0% 0.0%", "people in it, or none 100.0% 100.0%",
 	} {
@@ -82,9 +93,36 @@ func TestModelsWidth(t *testing.T) {
 	if err := c.ask(ctx, p, pictureFiles{img.Bytes()}, &b); err != nil || today.Calls() != calls {
 		t.Errorf("asked again: %v, %d times", err, today.Calls()-calls)
 	}
-	// A width is for pictures.
-	c.run, c.pictures, c.posts = "w2", 0, 4
+	if strings.Contains(b.String(), "nothing to read") {
+		t.Errorf("nothing to read:\n%s", b.String())
+	}
+	// Another run draws from one platform only; its pictures are as wide as
+	// they are sent, so nobody gets them smaller, and the log says so.
+	img.Reset()
+	if err := png.Encode(&img, image.NewGray(image.Rect(0, 0, 600, 500))); err != nil {
+		t.Fatal(err)
+	}
+	b.Reset()
+	c.run, c.platforms = "w3", "tiktok"
+	if err := c.ask(ctx, p, pictureFiles{img.Bytes()}, &b); err != nil {
+		t.Fatal(err, b.String())
+	}
+	for _, want := range []string{"run w3: 4 pictures (tiktok 4)", "today+640: 0 of the 4 pictures are wider otherwise", "today+640 was asked for and had nothing to read"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("no %q in:\n%s", want, b.String())
+		}
+	}
+	c.platforms = "myspace"
+	if err := c.ask(ctx, p, nil, &b); err == nil || !strings.Contains(err.Error(), "myspace") {
+		t.Errorf("an unknown platform: %v", err)
+	}
+	// A width and a platform are for pictures.
+	c.run, c.pictures, c.posts, c.platforms = "w2", 0, 4, ""
 	if err := c.ask(ctx, p, nil, &b); err == nil || !strings.Contains(err.Error(), "--pictures") {
 		t.Errorf("texts of a width: %v", err)
+	}
+	c.models, c.platforms = "own/good", "tiktok"
+	if err := c.ask(ctx, p, nil, &b); err == nil || !strings.Contains(err.Error(), "--platforms") {
+		t.Errorf("texts of a platform: %v", err)
 	}
 }

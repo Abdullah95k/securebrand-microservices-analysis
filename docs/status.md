@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 2 January 2027, 08:23 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 2 January 2027, 08:39 (Iraq time).*
 
 ## Where it stands
 
@@ -1851,3 +1851,9 @@
   - **The person's marks are counted apart** for posts and comments, with little and with more text. Before, the score gave one sum for all, which could not say which of the two switches to turn on, or for which posts.
   - **A fault found on the way:** a reading keeps 12 names, and the rest was dropped in the answer's order, uncounted, also a name that a client follows. Now names that clients follow stay first, then the others of our list, and `cut_name` and `cut_listed_name` in `sb_analysis_output_repairs_total` count what is cut. Readings of texts with up to 12 names stay as they are. **It was rare:** of 369,351 readings with names in three days 377 hold 12, about 1 in 1,000, and 299 of these are of pictures and videos (the platform's count, 08:20). So no older reading is made again, and it doesn't explain why posts with more text name fewer of our list with their pictures; the third table is to show that.
   - **`names-1` ran on `f064a0a`** (free; 446 posts and 502 comments read twice by today's model, 12,093 names on our list). Of the names both readings gave, code finds 94.4 % in posts by a clear name and 70.9 % in comments; 28.1 % of those in comments aren't written in the comment: 12.3 % stand around it, 15.8 % nowhere. Of 2,793 clear names that code finds in posts, neither reading gave 1,914; ten names are 492 of them. So finding is solved for posts, and what counts as meant isn't. The report now also says how many of the left-out names a client follows, how many stand in texts of which a reading was full, and of what type the names are that a text speaks of without writing them.
+- **2 Jan, 08:24 Iraq time: [#270](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/270) is merged** (`36e648d`): names that clients follow are kept first, and where names get lost. No migration. It goes live on the evening of 2 January in place of `6e0ba90`.
+- **2 Jan, 08:33 Iraq time: `pictures-1` has run** (the platform; $1.21, all trials $5.46 of $15): 298 pictures, about 75 of each platform. Of the words in a picture that two other models both read, Gemma 4 26B has 85.1 %, today's model 84.0 %, Qwen3.5-9B 80.4 %, our own small reader 65.0 % and Gemma 3 12B 58.3 %. No open model comes near today's in the rest: topics 57 % at best (today's again 76 %), logos 56 % (82 %), the same mood 75.5 % (92.3 %). Gemma 3 12B is out. Qwen's answer was cut short for 21 of 298.
+- **2 Jan, 08:39 Iraq time: the smaller pictures are read after all** (built and tested; [runbook](runbooks/analysis.md#what-a-smaller-picture-costs)). No migration.
+  - **The fault:** `pictures-1` was to read 100 pictures once more at 640 pixels wide, those with writing in them as read *before* the run. But a picture that was read has lost its file, so none was left, and the report didn't say so. Now the run's own first reading says which have writing, and the log says how many each model had to read.
+  - **A run can be drawn from one platform** (`--platforms instagram`), since the question is whether Instagram's list picture can stand in for the one that comes a day later. `pictures-2`: about 32 cents.
+  - **The free count of names** would have stopped at a name that left our list after its text was read. Such names now have a line of their own.
