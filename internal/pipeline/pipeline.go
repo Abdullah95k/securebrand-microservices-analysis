@@ -363,6 +363,31 @@ func (p *Pipeline) routing(it *core.Item) (routing string, tracked, keyword []st
 	return "normal", tracked, keyword
 }
 
+// Found sets what routing says of an item, for a stored result that goes out
+// again: none of it is stored.
+func (p *Pipeline) Found(it *core.Item, prov *core.Provenance) {
+	prov.Routing, prov.MatchedEntityIDs, prov.KeywordEntityIDs = p.routing(it)
+}
+
+// Named are the names of our list that stand clearly in an item's own text
+// (entities.Registry.Named), whether the model named them or not. account is
+// the name of the account it is on. A tagged person isn't taken for a public
+// one of the same name.
+func (p *Pipeline) Named(it *core.Item, account string) []entities.Entity {
+	reg := p.Entities()
+	out := reg.Named(it.Text, account)
+	if len(out) > 0 && len(it.RemoveSpans) > 0 {
+		own := reg.Named(textnorm.MaskSpans(it.Text, it.RemoveSpans, textnorm.TagPlaceholder, nil), account)
+		out = slices.DeleteFunc(out, func(e entities.Entity) bool {
+			return e.Type == "person_public" && !slices.ContainsFunc(own, func(o entities.Entity) bool { return o.ID == e.ID })
+		})
+	}
+	for _, e := range out {
+		ametrics.NamedEntities.WithLabelValues(it.Platform, e.Type).Inc()
+	}
+	return out
+}
+
 func (p *Pipeline) trackedHit(text string) bool {
 	for _, m := range p.Entities().Find(text) {
 		if m.Tracked && !m.Ambiguous {

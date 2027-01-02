@@ -23,7 +23,7 @@ import (
 // current one, so the stored versions and the published ones stay the same
 // numbers; its entity mentions move to the new version. It returns how
 // many were published.
-func republishItems(ctx context.Context, tx pgx.Tx, keys []itemKey) (int64, error) {
+func (s *Store) republishItems(ctx context.Context, tx pgx.Tx, keys []itemKey) (int64, error) {
 	if len(keys) == 0 {
 		return 0, nil
 	}
@@ -98,7 +98,7 @@ func republishItems(ctx context.Context, tx pgx.Tx, keys []itemKey) (int64, erro
 		if !ok {
 			continue
 		}
-		published, err := publishCurrent(ctx, tx, &it)
+		published, err := s.publishCurrent(ctx, tx, &it)
 		if err != nil {
 			return n, err
 		}

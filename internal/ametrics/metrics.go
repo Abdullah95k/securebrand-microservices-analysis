@@ -12,6 +12,7 @@ var (
 	CommentsHolding   = metrics.AnalysisCommentsHolding
 	CommentsLeftOut   = metrics.AnalysisCommentsLeftOut
 	CommentsLight     = metrics.AnalysisCommentsLight
+	NamedEntities     = metrics.AnalysisNamedEntities
 	IngestPostsPaused = metrics.AnalysisIngestPostsPaused
 	IngestRecords     = metrics.AnalysisIngestRecords
 	IngestStore       = metrics.AnalysisIngestStore

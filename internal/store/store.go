@@ -18,6 +18,7 @@ import (
 	"github.com/pressly/goose/v3"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
 	analysismigrations "github.com/abdullah95k/securebrand-microservices-analysis/migrations"
 )
 
@@ -81,6 +82,14 @@ type Store struct {
 	// whether such a comment is read all the same, for the page it is on or for
 	// what it names.
 	OldTopStays func(*core.Item) bool
+	// Found sets how an item was found and which names of the registry its text
+	// has (pipeline.Found), for a stored result that goes out again: they
+	// aren't stored. Nil: it goes out without them.
+	Found func(*core.Item, *core.Provenance)
+	// Named, when set (analysis.entities.publish_named), gives the names of
+	// the registry that stand clearly in an item's text, for each result that
+	// goes out; the string is the name of the account it is on.
+	Named func(*core.Item, string) []entities.Entity
 
 	// ReadGoes is analysis.comments.read_leaves: comments that were read
 	// leave, or have left, once ClickHouse is proven to have them and their

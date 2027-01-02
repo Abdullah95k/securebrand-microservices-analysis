@@ -687,7 +687,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 			}
 		}
 		for _, it := range adopt {
-			published, err := publishCurrent(ctx, tx, it)
+			published, err := s.publishCurrent(ctx, tx, it)
 			if err != nil {
 				return err
 			}
@@ -710,7 +710,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 			}
 			st.Edited++
 		}
-		if _, err := republishItems(ctx, tx, moved); err != nil {
+		if _, err := s.republishItems(ctx, tx, moved); err != nil {
 			return err
 		}
 		// The day's counters last: every batch of a platform adds to the same

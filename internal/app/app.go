@@ -161,6 +161,10 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	if a.Comments.OldWaiting.SetAside {
 		st.OldTopStays = p.OldStays
 	}
+	st.Found = p.Found
+	if a.Entities.PublishNamed {
+		st.Named = p.Named
+	}
 	return &App{Cfg: cfg, DB: db, Store: st, Pipeline: p, Kafka: kc, File: tax, depth: depth}, nil
 }
 

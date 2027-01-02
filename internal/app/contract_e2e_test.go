@@ -89,7 +89,7 @@ func TestContractToAnalysisEndToEnd(t *testing.T) {
 	pf.send(ctx, topics.ContentPost, "fb:post:1", &contentv1.Post{Envelope: envelope("post", "fb:post:1", "1", now, v),
 		AccountId: "fb:account:9", Account: account, Text: text("عرض جديد"), PublishedAt: published(now), Status: visible})
 	pf.send(ctx, topics.ContentComment, "fb:post:1", comment("fb:comment:11", "11", 0, "", user("fb:account:501"), "اسياسيل خايسة"))
-	pf.send(ctx, topics.ContentComment, "fb:post:1", comment("fb:comment:12", "12", 1, "fb:comment:11", user("fb:account:502"), "شكرا"))
+	pf.send(ctx, topics.ContentComment, "fb:post:1", comment("fb:comment:12", "12", 1, "fb:comment:11", user("fb:account:502"), "شكرا مصرف الرافدين"))
 	pf.send(ctx, topics.ContentComment, "fb:post:1", comment("fb:comment:13", "13", 0, "",
 		&contentv1.Author{Hidden: true}, "الخدمة زينة"))
 
@@ -160,6 +160,9 @@ func TestContractToAnalysisEndToEnd(t *testing.T) {
 	}
 	if r := res("fb:comment:12"); r.GetDepth() != 1 || r.GetParentCommentId() != "fb:comment:11" || r.GetAuthorId() != "fb:account:502" {
 		t.Errorf("reply 12: %v", r)
+	}
+	if n := res("fb:comment:12").GetNamedEntities(); len(n) != 1 || n[0].GetEntityId() != "rafidain-bank" || n[0].GetType() != "organization" {
+		t.Errorf("reply 12 names %v", n)
 	}
 	if h := res("fb:comment:13"); h.GetAuthorId() != "" {
 		t.Errorf("hidden author's comment carries author_id %q", h.GetAuthorId())

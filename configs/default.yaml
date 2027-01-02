@@ -1124,6 +1124,11 @@ analysis:
     auto: true
     min_seen: 5
     curate_every: 6h
+    # Each result also carries the names of this list that stand clearly in
+    # the text, found by code and without the AI (named_entities, contracts
+    # v1.21.0): several words, a public person, organisation, media outlet or
+    # brand. An empty list means "none" only from the day this is on.
+    publish_named: false
   # Bot and fake-account detection from behaviour (no profile data):
   # bursts, volume, the same text in many threads, the same text from many
   # authors, replies within a minute, round-the-clock posting, spam share.
