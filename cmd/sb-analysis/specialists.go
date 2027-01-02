@@ -235,6 +235,9 @@ func writeSpecialists(o *numbered, r *specialists.Report, texts []specialists.Te
 	for _, n := range r.ByCode {
 		o.line("names | %s | %d texts | of %d names on our list that both readings gave, code finds in the text %s by a clear name and %s by an ambiguous one; only around it %s; nowhere %s",
 			n.Kind, n.Texts, n.Both, of(n.Clear, n.Both), of(n.Unsure, n.Both), of(n.Around, n.Both), of(n.Nowhere, n.Both))
+		for _, b := range n.Beyond {
+			o.line("names | %s | both readings gave it, the text hasn't the name | %s: %d only around the text, %d nowhere", n.Kind, b.Type, b.Around, b.Nowhere)
+		}
 		o.line("names | %s | code finds %d by a clear name: %d of them one reading gave, %d neither | %d by an ambiguous one: %d one reading, %d neither",
 			n.Kind, n.ClearAll, n.ClearOne, n.ClearNone, n.UnsureAll, n.UnsureOne, n.UnsureNone)
 		for _, l := range n.Left {

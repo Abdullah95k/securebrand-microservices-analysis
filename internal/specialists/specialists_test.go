@@ -8,6 +8,7 @@ import (
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/prompt"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/taxonomy"
 )
 
@@ -108,10 +109,10 @@ func TestRead(t *testing.T) {
 // TestLeft: what the names are that the list finds and today's model leaves
 // out, by sort. Ambiguous finds don't count.
 func TestLeft(t *testing.T) {
-	reg := entities.New([]entities.Entity{{ID: "iraq", Name: "Iraq", Type: "place"}, {ID: "korek", Name: "Korek Telecom", Type: "brand"}, {ID: "zain", Name: "Zain", Type: "brand"}, {ID: "news", Name: "News One", Type: "media_outlet"}},
+	reg := entities.New([]entities.Entity{{ID: "iraq", Name: "Iraq", Type: "place"}, {ID: "korek", Name: "Korek Telecom", Type: "brand", Tracked: true}, {ID: "zain", Name: "Zain", Type: "brand"}, {ID: "news", Name: "News One", Type: "media_outlet"}},
 		[]entities.Alias{{Alias: "العراق", EntityID: "iraq"}, {Alias: "كورك", EntityID: "korek"}, {Alias: "كورك تيليكوم", EntityID: "korek"}, {Alias: "زين", EntityID: "zain", Ambiguous: true}, {Alias: "نيوز", EntityID: "news"}}, nil)
 	text := func(s, page string) Text {
-		return Text{own: reg.Find(s), spelt: reg.Spellings(s), page: namedIn(reg, page), begin: namedIn(reg, s[:min(len(s), 60)]), untagd: namedIn(reg, hashtag.ReplaceAllString(s, " "))}
+		return Text{First: &core.Result{}, Second: &core.Result{}, own: reg.Find(s), spelt: reg.Spellings(s), page: namedIn(reg, page), begin: namedIn(reg, s[:min(len(s), 60)]), untagd: namedIn(reg, hashtag.ReplaceAllString(s, " "))}
 	}
 	of := []Text{
 		text("خبر #العراق", "نيوز"),
@@ -122,11 +123,14 @@ func TestLeft(t *testing.T) {
 	for range 36 {
 		of = append(of, text("شي", ""))
 	}
+	// The second text's second reading is full: what it lacks may have been cut.
+	of[1].Second.Entities = make([]core.Entity, prompt.MaxEntities)
 	given := make([]map[string]bool, len(of))
 	given[1] = map[string]bool{"iraq": true}
 	var n Names
 	n.left(reg, of, given)
-	want := []Left{{"brand", 2, 2}, {"place", 1, 2}, {"media_outlet", 1, 1}, {sorts[1], 2, 2}, {sorts[2], 1, 2}, {sorts[3], 1, 1}, {sorts[4], 1, 1}, {sorts[5], 1, 1}, {sorts[6], 1, 1}}
+	want := []Left{{"brand", 2, 2}, {"place", 1, 2}, {"media_outlet", 1, 1}, {sorts[1], 2, 2}, {sorts[2], 1, 2}, {sorts[3], 1, 1}, {sorts[4], 1, 1}, {sorts[5], 1, 1}, {sorts[6], 1, 1},
+		{sortFollowed, 2, 2}, {sortFull, 1, 2}}
 	if !slices.Equal(n.Left, want) || n.Different != 3 || n.Ten != 4 {
 		t.Errorf("%v, %d different, %d; want %v", n.Left, n.Different, n.Ten, want)
 	}

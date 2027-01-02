@@ -1,0 +1,107 @@
+package pipeline
+
+import (
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/prompt"
+)
+
+// NameReadings are three readings of one text: twice the same request, and once
+// with what its post's pictures and videos show.
+type NameReadings struct {
+	Request             int
+	First, Again, Media *core.Result
+	Text, Shown         string // its own text, and what is shown and said
+}
+
+// NamePlaces says where the names on our list stand that a reading gives or
+// leaves out, so that a name lost for the pictures can be told from one that
+// comes and goes by chance. Counts only.
+type NamePlaces struct {
+	Texts int
+	// All three readings' names, each once a text.
+	First, Again, Media int
+	// Readings with as many names as are kept (prompt.MaxEntities): more may
+	// have been cut.
+	FirstFull, AgainFull, MediaFull int
+	// Clear are the names that stand in the texts by a clear spelling, and how
+	// many of them each reading gives.
+	Clear, FirstClear, AgainClear, MediaClear int
+	// Change is the share of Clear that the reading with the pictures gives, less
+	// the mean share of the other two; Margin is twice its standard error.
+	Change, Margin float64
+	// Beside the first reading: what the second leaves out and has besides, and
+	// what the one with the pictures does.
+	AgainLost, AgainNew, MediaLost, MediaNew NamesBeside
+}
+
+// NamesBeside counts names by where they stand: in the text itself, else in what
+// is shown or said; the rest stand in neither.
+type NamesBeside struct{ All, Own, Shown int }
+
+// PlacesOfNames counts them over the texts.
+func PlacesOfNames(reg *entities.Registry, of []NameReadings) NamePlaces {
+	n := NamePlaces{Texts: len(of)}
+	given := func(r *core.Result) map[string]bool {
+		out := map[string]bool{}
+		for _, id := range knownNames(r) {
+			if e, ok := reg.Get(id); ok { // two may have become one since
+				id = e.ID
+			}
+			out[id] = true
+		}
+		return out
+	}
+	found := func(text string) map[string]bool { // whether by a clear name
+		out := map[string]bool{}
+		for _, m := range reg.Find(text) {
+			out[m.EntityID] = !m.Ambiguous
+		}
+		return out
+	}
+	one := func(b bool) int {
+		if b {
+			return 1
+		}
+		return 0
+	}
+	changes := map[int][]float64{}
+	for _, x := range of {
+		first, again, media := given(x.First), given(x.Again), given(x.Media)
+		n.First, n.Again, n.Media = n.First+len(first), n.Again+len(again), n.Media+len(media)
+		full := func(r *core.Result) int { return one(len(r.Entities) >= prompt.MaxEntities) }
+		n.FirstFull, n.AgainFull, n.MediaFull = n.FirstFull+full(x.First), n.AgainFull+full(x.Again), n.MediaFull+full(x.Media)
+		own, shown := found(x.Text), found(x.Shown)
+		for id, isClear := range own {
+			if !isClear {
+				continue
+			}
+			a, b, c := one(first[id]), one(again[id]), one(media[id])
+			n.Clear++
+			n.FirstClear, n.AgainClear, n.MediaClear = n.FirstClear+a, n.AgainClear+b, n.MediaClear+c
+			changes[x.Request] = append(changes[x.Request], float64(c)-float64(a+b)/2)
+		}
+		besides := func(p *NamesBeside, these, those map[string]bool) {
+			for id := range these {
+				if those[id] {
+					continue
+				}
+				p.All++
+				if _, ok := own[id]; ok {
+					p.Own++
+				} else if _, ok := shown[id]; ok {
+					p.Shown++
+				}
+			}
+		}
+		besides(&n.AgainLost, first, again)
+		besides(&n.AgainNew, again, first)
+		besides(&n.MediaLost, first, media)
+		besides(&n.MediaNew, media, first)
+	}
+	if n.Clear > 0 {
+		n.Change = (float64(n.MediaClear) - float64(n.FirstClear+n.AgainClear)/2) / float64(n.Clear)
+		n.Margin = 2 * clusterError(changes, n.Change, n.Clear)
+	}
+	return n
+}

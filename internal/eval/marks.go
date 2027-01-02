@@ -3,7 +3,9 @@ package eval
 import (
 	"fmt"
 	"io"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -56,6 +58,8 @@ type TextPair struct {
 	// Account is whose video it is, to see whether one account decides. It
 	// is never printed.
 	Account string
+	// Groups are what it is counted in besides all, by name.
+	Groups []string
 }
 
 // wins counts marks by the model they speak for.
@@ -136,21 +140,48 @@ func WriteMarks(w io.Writer, second, first string, pairs []TextPair, last int, m
 }
 
 // WriteReadingMarks says the same of two models' readings of texts, where
-// they differ. last: see WriteMarks.
+// they differ, and how the marks went in each of the pairs' groups. last: see
+// WriteMarks.
 func WriteReadingMarks(w io.Writer, second string, pairs []TextPair, last int, marks map[int]Mark) error {
 	var all wins
+	groups := map[string]*wins{}
 	for n := range marks {
 		if n > last {
 			return fmt.Errorf("there is no text %d: the last one is %d (is this line from another page?)", n, last)
 		}
 	}
 	for _, p := range pairs {
-		if m, ok := marks[p.Place]; ok {
-			all.add(p, m)
+		m, ok := marks[p.Place]
+		if !ok {
+			continue
+		}
+		all.add(p, m)
+		for _, g := range p.Groups {
+			if groups[g] == nil {
+				groups[g] = &wins{}
+			}
+			groups[g].add(p, m)
 		}
 	}
 	_, err := fmt.Fprintf(w, "%s beside today's model: %d of %d texts marked\n  %d better, %d today's better, %d as good as each other, %d both wrong\n%s\n",
 		second, all.total(), len(pairs), all.second, all.first, all.same, all.bad, verdict(all, "gave the better reading", "texts"))
+	if err != nil || len(groups) == 0 {
+		return err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%-24s %8s %8s %8s %8s %8s  %s\n", "", "marked", "new", "today's", "alike", "wrong", "decided")
+	for _, g := range slices.Sorted(maps.Keys(groups)) {
+		x := *groups[g]
+		decided := "no"
+		if n, k := x.second+x.first, max(x.second, x.first); n > 0 && signTest(k, n) < 0.05 {
+			if decided = "new"; x.first > x.second {
+				decided = "today's"
+			}
+		}
+		fmt.Fprintf(&b, "%-24s %8d %8d %8d %8d %8d  %s\n", g, x.total(), x.second, x.first, x.same, x.bad, decided)
+	}
+	b.WriteString("(new, today's: whose reading is the better one; decided: so many would go one way by luck less than once in 20 such tests)\n\n")
+	_, err = io.WriteString(w, b.String())
 	return err
 }
 

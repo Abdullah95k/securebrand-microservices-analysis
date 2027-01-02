@@ -25,6 +25,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider/openaicompat"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/taxonomy"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/writing"
 )
 
@@ -180,7 +181,7 @@ func modelsCmd(args []string) error {
 		return err
 	}
 	if args[0] == "score" {
-		return p.score(os.Stdout, line)
+		return p.score(ctx, os.Stdout, st, line)
 	}
 	tax, err := st.LoadTaxonomy(ctx)
 	if err != nil {
@@ -403,8 +404,45 @@ func hashOf(parts ...string) uint64 {
 	return x ^ x>>33
 }
 
+// groups say by what the marks are counted besides all, for each text: whether
+// it is a post or a comment, and, for a model that was told what the post's
+// pictures and videos show, how much text the post has of its own.
+func (p *modelPairs) groups(ctx context.Context, st *store.Store) (map[string][]string, error) {
+	out := map[string][]string{}
+	var media []store.TrialText
+	for _, x := range p.pairs {
+		out[x.text.ContentID] = []string{routeName(x.text.Route)}
+		if strings.HasSuffix(p.names[x.model], pipeline.TrialMedia) {
+			media = append(media, x.text)
+		}
+	}
+	if len(media) == 0 {
+		return out, nil
+	}
+	items, err := st.TrialItems(ctx, media)
+	if err != nil {
+		return nil, err
+	}
+	var need []string
+	for _, it := range items {
+		need = append(need, postOf(it))
+	}
+	posts, err := st.ItemsByID(ctx, need)
+	if err != nil {
+		return nil, err
+	}
+	for id, it := range items {
+		of := ", more text"
+		if textnorm.OwnLetters(pipeline.PostTextOf(it, posts)) < pipeline.LittleText {
+			of = ", little text"
+		}
+		out[id] = append(out[id], out[id][0]+of)
+	}
+	return out, nil
+}
+
 // score reads the page's line and says which model read better.
-func (p *modelPairs) score(w io.Writer, line string) error {
+func (p *modelPairs) score(ctx context.Context, w io.Writer, st *store.Store, line string) error {
 	code, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
 	if code != p.code {
 		return fmt.Errorf("the line begins with %q, but this page's with %s: the run, the models (in the same order) and --texts are those the page was made with", code, p.code)
@@ -413,9 +451,13 @@ func (p *modelPairs) score(w io.Writer, line string) error {
 	if err != nil {
 		return err
 	}
+	groups, err := p.groups(ctx, st)
+	if err != nil {
+		return err
+	}
 	by := make([][]eval.TextPair, len(p.names))
 	for _, x := range p.pairs {
-		by[x.model] = append(by[x.model], eval.TextPair{Place: x.text.Place, SecondFirst: x.otherFirst})
+		by[x.model] = append(by[x.model], eval.TextPair{Place: x.text.Place, SecondFirst: x.otherFirst, Groups: groups[x.text.ContentID]})
 	}
 	for i, name := range p.names {
 		if err := eval.WriteReadingMarks(w, name, by[i], p.last, marks); err != nil {

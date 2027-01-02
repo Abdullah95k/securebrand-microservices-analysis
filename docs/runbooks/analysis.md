@@ -585,6 +585,7 @@ archiveReport.args: ["--run", "context-1", "--models", "today+media", "--with-me
 
 - **`--with-media`** draws only texts of posts with a picture or video that was read, half of them of posts with little text of their own (under 60 letters without links, hashtags, signs and emoji), as evenly as the platforms have them.
 - **The last two tables** of the report say what changes: `12 → 31` means that 12 of 100 readings change when the same request is sent once more, and 31 with what the post shows. Only what is above the first number comes from the picture or video.
+- **Where the names stand** (a third table): of the names of our list that stand clearly in the text, how many each of the three readings gives, with the change and its margin; where the names stand that a reading loses or gains (in the text, only in what is shown or said, in neither); and how many readings hold 12 names, the most that are kept. It is counted from the readings that are there: start the same Job again with this version, and a finished run asks nothing (`expected cost: at most about $0.00`) and prints its report.
 - **Change isn't quality.** A person says which reading is right, on a page of the texts where today's model said the same twice and something else with the picture. It shows the post, its picture's description, the writing, the speech and a link, and doesn't say which reading is whose:
 
 ```bash
@@ -594,6 +595,8 @@ sb-analysis models sheet --run context-1 --models "today+media" --texts 120 > co
 ```bash
 sb-analysis models score --run context-1 --models "today+media" --texts 120 "m1a2b3c 1A 2= 3B 4x"
 ```
+
+- **The score counts posts and comments apart,** each also by whether the post has little or more text of its own, for `media_context.posts` and `.comments` are two switches. `decided` says whether a group is enough by itself: of 20 texts where one reading was better it takes 15, of 30 it takes 21.
 
 - **The page holds what people wrote.** Keep it on that computer, out of chats and git, never print it in a Job, and delete it when the marks are sent.
 - **Other models** can be told the same: `MODEL@none+media`. And [a person's marks](#a-persons-marks) can judge it: `--run measure-1 --models "today+media"` reads the marked comments that way, and `marks report` sets it beside the person.
@@ -958,7 +961,7 @@ archiveReport.args: ["--run", "full"]
 - **`by a clear name`:** a spelling that means only this one. **`by an ambiguous one`:** it can mean something else ("زين" is also "fine").
 - **`neither`** counts what code finds and both readings left out. With clear names, either today's model missed it or the spelling isn't as clear as the list says; with ambiguous ones, the word may simply mean something else there.
 - **`clear finds that neither reading gave | place: 900 of 1200`** says what these are, by sort: the name's type, how long its spelling is, whether it stands only in hashtags, also in the page's own name, or only after the first 1,500 letters, and whether it is found in over 5 % of the texts. The last of these lines says whether a few names make up most of them. Long or several words are hardly ordinary words; one word of up to 3 letters may be.
-- **`--names-only`** measures only this part. It asks nobody and costs nothing: `["--run", "full", "--names-only"]`.
+- **`--names-only`** measures only this part. It asks nobody and costs nothing: `["--run", "full", "--names-only"]`. Of the clear names that neither reading gave it also says how many a client follows, and how many stand in texts of which a reading holds 12 names, the most kept: those may have been cut (until 2 January 2027 in the answer's order). And it says by type which names both readings gave although the text doesn't have them: only around it (its post, the comment it answers, the page's name), or nowhere.
 - **`only around it`:** the name stands in the post, the page's name or the comment it answers. **`our list doesn't have`:** lost without a model.
 - **Today's model sees what code finds** before it answers, so it agrees with the list more than a person might.
 - **The mood toward a name** has no method of its own. The last line says how often it is simply the whole text's mood.
@@ -2751,6 +2754,6 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 | `sb_analysis_spent_today_usd`, `sb_analysis_budget_paused` | budget |
 | `sb_analysis_provider_no_credit_timestamp_seconds{provider}` | when the provider last refused a request because the account has no credit ([No credit at the provider](#no-credit-at-the-provider)) |
 | `sb_analysis_media_total`, `sb_analysis_media_ttl_at_risk`, `sb_analysis_media_ttl_at_risk_new`, `sb_analysis_media_ttl_at_risk_accounts` | media outcomes and deadlines (`_new`: what is meant to be read; `_accounts`: commenters' own pictures) |
-| `sb_analysis_output_repairs_total` | values validation fixed (invalid topics, private persons dropped) |
+| `sb_analysis_output_repairs_total` | values validation fixed (invalid topics, private persons dropped). `cut_name`: names beyond the 12 that a reading keeps; the names that clients follow stay first, then the others of our list. `cut_listed_name`: those of them that are on our list; should stay near 0 |
 | `sb_analysis_fallback_total`, `sb_analysis_refusals_total` | fallback use and refusals |
 | `sb_analysis_outbox_backlog`, `sb_analysis_published_total` | outbox |
