@@ -564,6 +564,7 @@ func TestParseModelWay(t *testing.T) {
 	for in, want := range map[string]string{
 		"a/B-1.5": "a/B-1.5 0", " a/B@none:300 ": "a/B@none 300", "a/B@nothink": "a/B@nothink 0",
 		"a/B@none+single:300": "a/B@none+single 300", "a/B+single": "a/B+single 0", "+single": "",
+		"today+media": "today+media 0", "today+media:40": "today+media 40", "a/B@none+single+media": "a/B@none+single+media 0", "today+single+media": "", "today@low+media": "", "+media": "",
 		"": "", "today": "", "a/B:x": "", "a/B:0": "",
 	} {
 		w, err := pipeline.ParseModelWay(in)

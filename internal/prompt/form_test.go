@@ -15,7 +15,8 @@ func TestForm(t *testing.T) {
 	if plain != textInstructions+tx.Prompt() {
 		t.Error("the instructions changed without a part that is on")
 	}
-	for _, c := range append([][2]string{threadsChange, namesHead}, skipChanges...) {
+	both := Form{CommentMedia: true, PostMedia: true}
+	for _, c := range append([][2]string{threadsChange, namesHead, both.shownChange()}, skipChanges...) {
 		if n := strings.Count(plain, c[0]); n != 1 {
 			t.Errorf("%d times in the instructions: %q", n, c[0])
 		}
@@ -31,6 +32,9 @@ func TestForm(t *testing.T) {
 		{Form{Threads: true}, PromptVersion + "+threads", SchemaVersion, [][2]string{threadsChange}},
 		{Form{ShortNames: true, SkipEmpty: true, Threads: true}, PromptVersion + "+names+skip+threads", SchemaVersion + "+skip",
 			append([][2]string{namesHead, threadsChange}, skipChanges...)},
+		{Form{CommentMedia: true}, PromptVersion + "+cmedia", SchemaVersion, nil},
+		{Form{PostMedia: true}, PromptVersion + "+pmedia", SchemaVersion, nil},
+		{Form{Threads: true, CommentMedia: true, PostMedia: true}, PromptVersion + "+threads+media", SchemaVersion, [][2]string{threadsChange}},
 	} {
 		if p, s := c.f.PromptVersion(), c.f.SchemaVersion(); p != c.prompt || s != c.schema {
 			t.Errorf("%+v is recorded as %s/%s, want %s/%s", c.f, p, s, c.prompt, c.schema)
@@ -40,6 +44,10 @@ func TestForm(t *testing.T) {
 			if strings.Contains(sys, ch[0]) || !strings.Contains(sys, ch[1]) {
 				t.Errorf("%+v doesn't say %q", c.f, ch[1])
 			}
+		}
+		if got, want := strings.Contains(sys, shownComments), c.f.CommentMedia; got != want || strings.Contains(sys, shownPosts) != c.f.PostMedia ||
+			strings.Contains(sys, shownHead) != (c.f.CommentMedia || c.f.PostMedia) {
+			t.Errorf("%+v: what is said about pictures and videos", c.f)
 		}
 		if !strings.Contains(SingleSystem(sys), "Check every item for each of these") {
 			t.Errorf("%+v: the signals aren't asked one by one", c.f)

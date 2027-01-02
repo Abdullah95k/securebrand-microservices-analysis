@@ -229,7 +229,7 @@ func writeModelReport(ctx context.Context, w io.Writer, st *store.Store, run str
 	counts("topics and names, all texts together", pipeline.Given)
 	counts("each mood", pipeline.Moods)
 	counts("what is seldom there", pipeline.Findings)
-	return o.err
+	return writeMediaReport(ctx, o, st, texts, by, order)
 }
 
 // writePictureReport prints what the models saw in the same pictures, beside

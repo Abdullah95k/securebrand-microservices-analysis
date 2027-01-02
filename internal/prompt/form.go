@@ -22,6 +22,10 @@ type Form struct {
 	// Threads: a request may hold the comments of several posts, each under its
 	// own (TextThreads; analysis.grouping.pack_items).
 	Threads bool
+	// CommentMedia tells what the pictures and videos of a post show when its
+	// comments are read, PostMedia when the post itself is (Shown;
+	// analysis.media_context).
+	CommentMedia, PostMedia bool
 }
 
 // PromptVersion is what a text's reading is recorded with: another form is a
@@ -36,6 +40,14 @@ func (f Form) PromptVersion() string {
 	}
 	if f.Threads {
 		v += "+threads"
+	}
+	switch {
+	case f.CommentMedia && f.PostMedia:
+		v += "+media"
+	case f.CommentMedia:
+		v += "+cmedia"
+	case f.PostMedia:
+		v += "+pmedia"
 	}
 	return v
 }

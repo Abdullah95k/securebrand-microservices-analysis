@@ -191,3 +191,13 @@ func TestSimilarity(t *testing.T) {
 		t.Fatalf("arabic %.2f", s)
 	}
 }
+
+func TestOwnLetters(t *testing.T) {
+	for in, want := range map[string]int{
+		"": 0, "عرض جديد": 7, "عرض 50% 🔥 #بغداد_اليوم @user https://t.me/x": 3, "#وسم": 0, "New: 1": 3,
+	} {
+		if got := OwnLetters(in); got != want {
+			t.Errorf("%q: %d, want %d", in, got, want)
+		}
+	}
+}

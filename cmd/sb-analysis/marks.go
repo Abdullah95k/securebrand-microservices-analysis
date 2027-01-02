@@ -18,6 +18,7 @@ import (
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/marks"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/prompt"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
 
@@ -137,6 +138,7 @@ var marksTemplate = template.Must(template.New("marks").Parse(marksSheetHTML))
 type marksCard struct {
 	N, Part                          int
 	Site, Page, Post, Up, Text, Link string
+	Shows                            []prompt.Shown // what the post's pictures and videos show
 }
 
 // sheet writes the page to w, and counts to log.
@@ -180,6 +182,10 @@ func (c marksSheet) sheet(ctx context.Context, st *store.Store, w, log io.Writer
 	if err != nil {
 		return err
 	}
+	shows, err := postsShow(ctx, st, around, pageShown)
+	if err != nil {
+		return err
+	}
 	var cards []marksCard
 	for i, k := range marks.Cards(n, c.twice) {
 		it, ok := items[of[k.Place].ContentID]
@@ -188,7 +194,7 @@ func (c marksSheet) sheet(ctx context.Context, st *store.Store, w, log io.Writer
 		}
 		post := around[it.ThreadID]
 		// As much of the post as a model is told.
-		x := marksCard{N: i + 1, Part: i/marksPart + 1, Page: post.SourceName, Post: firstOf(post.Text, 1500), Text: it.Text, Link: core.PostLink(it.ThreadID)}
+		x := marksCard{N: i + 1, Part: i/marksPart + 1, Page: post.SourceName, Post: firstOf(post.Text, 1500), Text: it.Text, Link: core.PostLink(it.ThreadID), Shows: shows[it.ThreadID]}
 		if up, ok := around[it.ParentID]; ok && it.ParentID != it.ThreadID {
 			x.Up = firstOf(up.Text, 300)
 		}

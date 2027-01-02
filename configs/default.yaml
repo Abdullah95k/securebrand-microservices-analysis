@@ -72,6 +72,12 @@ analysis:
   # Answers to a text request leave out the fields with nothing to say (no
   # proposal, no emotion, no flag). Compare first (topics compare --cheaper).
   answers: {skip_empty: false}
+  # What the pictures and videos of a post show (description, writing, speech),
+  # as far as they were read before, goes along when its comments are read
+  # (comments) and when the post itself is (posts). max_chars: so many letters
+  # for a post, the speech cut first. Compare first: sb-analysis models ask
+  # --with-media --models today+media.
+  media_context: {comments: false, posts: false, max_chars: 900}
   grouping:
     max_items: 40          # items of one thread per request
     max_chars: 12000       # items' text per request

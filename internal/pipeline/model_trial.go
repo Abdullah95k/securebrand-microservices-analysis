@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/prompt"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/textnorm"
 )
 
 // TrialToday is how a trial of models names the model that reads today, the
@@ -59,6 +61,9 @@ type ModelWay struct {
 	// Single asks for each signal and for the kind of advertising on its
 	// own, not for a list of what applies (prompt.SingleSchema).
 	Single bool
+	// Media tells it what the post's pictures and videos show, too
+	// (prompt.Form.CommentMedia and PostMedia).
+	Media bool
 	// Free asks without an enforced schema: the schema stands in the
 	// instructions.
 	Free bool
@@ -66,8 +71,14 @@ type ModelWay struct {
 	Texts int
 }
 
-// ParseModelWay reads MODEL[@EFFORT][+single][:TEXTS], such as
+// TrialMedia ends the name of a way that is told what the post's pictures and
+// videos show.
+const TrialMedia = "+media"
+
+// ParseModelWay reads MODEL[@EFFORT][+single][+media][:TEXTS], such as
 // "moonshotai/Kimi-K2.6@none:300". The effort "nothink" stands for NoThink.
+// Today's model is always there; on its own account it can be named only as
+// "today+media".
 func ParseModelWay(s string) (ModelWay, error) {
 	w := ModelWay{}
 	name, n, some := strings.Cut(strings.TrimSpace(s), ":")
@@ -77,13 +88,14 @@ func ParseModelWay(s string) (ModelWay, error) {
 			return w, fmt.Errorf("model %q: after the colon comes how many texts it reads", s)
 		}
 	}
+	name, w.Media = strings.CutSuffix(name, TrialMedia)
 	name, w.Single = strings.CutSuffix(name, "+single")
 	w.Model, w.Effort, _ = strings.Cut(name, "@")
 	if w.Effort == "nothink" {
 		w.Effort, w.NoThink = "", true
 	}
-	if w.Model == "" || w.Model == TrialToday {
-		return w, fmt.Errorf("model %q: want MODEL[@EFFORT][+single][:TEXTS]", s)
+	if w.Model == "" || w.Model == TrialToday && w != (ModelWay{Model: TrialToday, Media: true, Texts: w.Texts}) {
+		return w, fmt.Errorf("model %q: want MODEL[@EFFORT][+single][+media][:TEXTS], or today+media", s)
 	}
 	return w, nil
 }
@@ -99,6 +111,9 @@ func (w ModelWay) Name() string {
 	}
 	if w.Single {
 		n += "+single"
+	}
+	if w.Media {
+		n += TrialMedia
 	}
 	if w.Free {
 		n += " (free)"
@@ -138,7 +153,15 @@ type TrialSample struct {
 	PerPost         int
 	Since           time.Time
 	Seed            uint64
+	// WithMedia: only texts of posts whose picture or video was read, half of
+	// them of posts with little text of their own (LittleText). Comments and
+	// Posts are then how many in all, as evenly as the platforms have them.
+	WithMedia bool
 }
+
+// LittleText: a post with fewer letters of its own says little without its
+// picture or video.
+const LittleText = 60
 
 // TrialQuestion is one request of a trial: some texts, or one picture.
 type TrialQuestion struct {
@@ -149,6 +172,9 @@ type TrialQuestion struct {
 	Size, Out int
 	// Build makes the request for a model, as production does.
 	Build func(ctx context.Context, model string) (provider.Request, error)
+	// Media makes the same request with what the post's pictures and videos
+	// show (ModelWay.Media; nil for a picture).
+	Media func(ctx context.Context, model string) (provider.Request, error)
 	// Loose is the schema that stands in the instructions when none is
 	// enforced.
 	Loose map[string]any
@@ -202,6 +228,9 @@ func (t *ModelTrial) Plan(ctx context.Context, c TrialSample) ([]TrialQuestion, 
 		form.Threads = true
 		ask = newTextAsk(t.P.Taxonomy(), form)
 	}
+	withMedia := form
+	withMedia.CommentMedia, withMedia.PostMedia = true, true
+	shown := newTextAsk(t.P.Taxonomy(), withMedia)
 	var out []TrialQuestion
 	for i := 0; i < len(texts); {
 		g, request := group{route: texts[i].Route}, texts[i].Request
@@ -211,14 +240,15 @@ func (t *ModelTrial) Plan(ctx context.Context, c TrialSample) ([]TrialQuestion, 
 			}
 		}
 		if len(g.items) > 0 {
-			out = append(out, t.question(g, request, ask, form))
+			out = append(out, t.question(g, request, ask, shown, form))
 		}
 	}
 	return out, nil
 }
 
-// question asks about a request's texts, the way ask (of form) does.
-func (t *ModelTrial) question(g group, request int, ask *textAsk, form prompt.Form) TrialQuestion {
+// question asks about a request's texts, the way ask (of form) does, or the way
+// shown does, with what the posts show.
+func (t *ModelTrial) question(g group, request int, ask, shown *textAsk, form prompt.Form) TrialQuestion {
 	hashes := make([][]byte, len(g.items))
 	for i := range g.items {
 		hashes[i] = g.items[i].InputHash()
@@ -230,11 +260,14 @@ func (t *ModelTrial) question(g group, request int, ask *textAsk, form prompt.Fo
 		}
 	}
 	form.IDs = prompt.TopicIDsNone // they stand in the instructions already
-	return TrialQuestion{Request: request, Route: g.route, Size: len(want), Out: trialOut * len(want),
-		Build: func(ctx context.Context, model string) (provider.Request, error) {
+	as := func(ask *textAsk) func(context.Context, string) (provider.Request, error) {
+		return func(ctx context.Context, model string) (provider.Request, error) {
 			b, err := t.P.buildAs(ctx, g, model, ask)
 			return b.req, err
-		},
+		}
+	}
+	return TrialQuestion{Request: request, Route: g.route, Size: len(want), Out: trialOut * len(want),
+		Build: as(ask), Media: as(shown),
 		Loose: prompt.TextSchema(t.P.Taxonomy(), g.route == core.RoutePost, form),
 		Check: func(answer string) (map[string]any, int) {
 			got, _, probs, err := prompt.ParseText(answer, want, t.P.Taxonomy(), t.P.Entities())
@@ -261,7 +294,13 @@ func (t *ModelTrial) draw(ctx context.Context, c TrialSample) ([]store.TrialText
 		if r.n <= 0 {
 			continue
 		}
-		items, err := t.P.Store.SampleTextsEvenly(ctx, r.route, c.Since, r.n, c.PerPost, c.Seed)
+		var items []core.Item
+		var err error
+		if c.WithMedia {
+			items, err = t.withMedia(ctx, r.route, r.n, c)
+		} else {
+			items, err = t.P.Store.SampleTextsEvenly(ctx, r.route, c.Since, r.n, c.PerPost, c.Seed)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -292,6 +331,62 @@ func (t *ModelTrial) draw(ctx context.Context, c TrialSample) ([]store.TrialText
 	return out, nil
 }
 
+// withMedia draws n texts of a route whose post shows something that was read,
+// half of them of posts with little text of their own, each half as evenly as
+// the platforms have them.
+func (t *ModelTrial) withMedia(ctx context.Context, route string, n int, c TrialSample) ([]core.Item, error) {
+	pool, err := t.P.Store.SampleTextsWithMedia(ctx, route, c.Since, 4*n, c.PerPost, c.Seed)
+	if err != nil {
+		return nil, err
+	}
+	var posts []string
+	for _, it := range pool {
+		if it.ThreadID != "" {
+			posts = append(posts, it.ThreadID)
+		}
+	}
+	slices.Sort(posts)
+	around, err := t.P.Store.ItemsByID(ctx, slices.Compact(posts))
+	if err != nil {
+		return nil, err
+	}
+	// By platform, those with little text and those with more.
+	little, more := map[string][]core.Item{}, map[string][]core.Item{}
+	for _, it := range pool {
+		in := more
+		if textnorm.OwnLetters(PostTextOf(it, around)) < LittleText {
+			in = little
+		}
+		in[it.Platform] = append(in[it.Platform], it)
+	}
+	out := inTurn(little, n/2)
+	out = append(out, inTurn(more, n-len(out))...)
+	return append(out, inTurn(little, n-len(out))...), nil
+}
+
+// PostTextOf is the text of the post that a text belongs to: its own, if it is
+// one.
+func PostTextOf(it core.Item, around map[string]core.Item) string {
+	if it.Kind == core.KindPost {
+		return it.Text
+	}
+	return around[it.ThreadID].Text
+}
+
+// inTurn takes n items from the lists, one of each in turn, off their fronts.
+func inTurn(lists map[string][]core.Item, n int) []core.Item {
+	var out []core.Item
+	for some := true; some; {
+		some = false
+		for _, k := range slices.Sorted(maps.Keys(lists)) {
+			if len(lists[k]) > 0 && len(out) < n {
+				out, lists[k], some = append(out, lists[k][0]), lists[k][1:], true
+			}
+		}
+	}
+	return out
+}
+
 // some are the first requests that hold n texts together (0: all).
 func some(qs []TrialQuestion, n int) []TrialQuestion {
 	if n <= 0 {
@@ -309,7 +404,7 @@ func some(qs []TrialQuestion, n int) []TrialQuestion {
 // passes is how often a way reads the texts: today's model twice, to see how
 // far two equal readings differ.
 func (w ModelWay) passes() int {
-	if w.Model == TrialToday {
+	if w.Model == TrialToday && !w.Media {
 		return 2
 	}
 	return 1
@@ -474,7 +569,13 @@ func (t *ModelTrial) request(ctx context.Context, w ModelWay, q TrialQuestion) (
 	if model == TrialToday {
 		model = t.P.Cfg.Routes[q.Route].Model
 	}
-	req, err := q.Build(ctx, model)
+	build := q.Build
+	if w.Media {
+		if build = q.Media; build == nil {
+			return provider.Request{}, fmt.Errorf("%s: a picture has no picture beside it", w.Name())
+		}
+	}
+	req, err := build(ctx, model)
 	if err != nil {
 		return req, err
 	}

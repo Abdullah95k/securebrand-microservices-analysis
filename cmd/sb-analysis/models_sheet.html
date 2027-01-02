@@ -14,7 +14,7 @@
 <h1>أيّ القراءتين أصحّ؟</h1>
 <p>برنامجان قرآ كل نص وكتبا ما فهماه منه. الصفحة لا تذكر أيّهما كتب A وأيّهما كتب B.</p>
 <ol>
-<li>اقرأ النص كما يفهمه العراقي. إن كان تعليقًا فتحته بداية المنشور الذي كُتب عليه.</li>
+<li>اقرأ النص كما يفهمه العراقي. إن كان تعليقًا فتحته بداية المنشور الذي كُتب عليه. وتحته ما وجده برنامج في صورة المنشور أو في الفيديو، وقد يخطئ: افتح المنشور لترى بنفسك.</li>
 <li>اختر القراءة الأقرب إلى المقصود فعلًا: الشعور أولًا، ثم الموضوع، ثم الأسماء.</li>
 <li>في النهاية انسخ السطر من أسفل الصفحة وأرسله. ليس فيه أيّ نص.</li>
 <li>احذف هذا الملف بعد ذلك، ولا ترسله إلى أحد: فيه كلام أشخاص.</li>
@@ -23,6 +23,7 @@
 <header><h2>{{.Place}}</h2><span>{{.Kind}}{{if .Site}}، {{.Site}}{{end}}</span>{{if .Page}}<span dir="auto">{{.Page}}</span>{{end}}{{if .Link}}<a href="{{.Link}}" target="_blank" rel="noopener noreferrer">افتح المنشور</a>{{end}}</header>
 <blockquote dir="auto">{{.Text}}</blockquote>
 {{if .Post}}<details open><summary>المنشور</summary><p dir="auto">{{.Post}}</p></details>{{end}}
+{{range .Shows}}<details open data-shows="{{.Kind}}"><summary>{{if eq .Kind "image"}}في الصورة{{else if eq .Kind "cover"}}في غلاف الفيديو{{else}}في الفيديو{{end}}</summary>{{if .Desc}}<p dir="auto" data-what="desc">{{.Desc}}</p>{{end}}{{if .OCR}}<p dir="auto" data-what="ocr">المكتوب: {{.OCR}}</p>{{end}}{{if .Speech}}<p dir="auto" data-what="speech">الكلام: {{.Speech}}</p>{{end}}</details>{{end}}
 <div class="texts">
 <div class="text"><h3>A</h3>{{template "reading" .A}}</div>
 <div class="text"><h3>B</h3>{{template "reading" .B}}</div>
