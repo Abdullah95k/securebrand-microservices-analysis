@@ -364,3 +364,41 @@ func TestPostWaitOff(t *testing.T) {
 		t.Errorf("%d waits", n)
 	}
 }
+
+// TestPostWaitsForFilesNamedLater: a post that waits for its files, sent again
+// with them named, waits for that many: it isn't an edit.
+func TestPostWaitsForFilesNamedLater(t *testing.T) {
+	s, at := postWaitStore(t)
+	ctx := context.Background()
+	ingest := func(version int64, media ...string) IngestStats {
+		t.Helper()
+		it := waitPost(at, "named", "افتتاح الجسر الجديد", media...)
+		it.Version = version
+		st, err := s.Ingest(ctx, []*core.Item{it}, postPlan)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	ingest(1)
+	if st := ingest(2, "fb:media:1", "fb:media:2"); st.NewFiles != 1 || st.Edited != 0 {
+		t.Fatalf("stats %+v, want new files", st)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.media_waits WHERE kind = 'first' AND files = 2`); n != 1 {
+		t.Fatal("the post doesn't wait for the files it names now")
+	}
+	file(t, s, at, "named", "fb:media:1", "done")
+	if _, err := s.EndMediaWaits(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.media_waits`); n != 1 {
+		t.Fatal("the post was let go with one of its two files")
+	}
+	file(t, s, at, "named", "fb:media:2", "done")
+	if _, err := s.EndMediaWaits(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, `SELECT count(*) FROM analysis.media_waits`); n != 0 {
+		t.Fatal("the post still waits with both files read")
+	}
+}

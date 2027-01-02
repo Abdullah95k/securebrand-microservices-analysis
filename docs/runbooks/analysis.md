@@ -2747,6 +2747,9 @@ Once a day every author with 5+ items in 30 days is scored from behaviour (burst
 fbs moves from its own `fb.*` topics to the contract's `content.*` (REQ-018, from 13 Nov). It also backfills every stored Facebook post, comment and reply, with the same IDs (`fb:post:<post_id>`, `fb:comment:<comment_id>`).
 
 - **How an item is matched:** by content ID, then by a hash of its kind, its text (whitespace collapsed) and its sorted media IDs. Same ID and same hash: unchanged, so nothing is queued and nothing is paid.
+- **The same text with other files is no edit** (since 2 Jan 2027, every platform; `sb_analysis_items_ingested_total{outcome="new_files"}`). Until then a post or comment whose record named other pictures or videos than before was read and paid for again, though the text is what is read. fbs's posts with a single photo, video or reel came without their file's ID until its `8809921`, so each of them would have been paid twice when Facebook showed it again.
+  - Its version, captions and tags are taken over. The stored list of files and the hash stay as they were, because requests under way and ClickHouse's readings are compared with them.
+  - The files themselves are read as ever, each on its own. With `analysis.media_context` on, a post that still waits for its files waits for as many as it names now.
 - **Adopted** (since 11 Nov, agreed by the master): the first contract version of an item already analysed from `fb.*` is not analysed again, whatever its hash. The two paths word posts (link titles) and name media slightly differently.
   - The item takes the contract's fields and envelope.version.
   - Its stored analysis is published on `analysis.result.v1` in the contract's format, with no AI call. Results of `fb.*` items stayed in Postgres until then (decision 17).
@@ -2765,6 +2768,7 @@ fbs moves from its own `fb.*` topics to the contract's `content.*` (REQ-018, fro
   - What's left unread on `fb.post.v1` and `fb.comment.v1` arrives through fbs's backfill on `content.*` with the same IDs. The comment sample is by ID, so the same 10% is kept.
   - If fbs also announces media on `content.media.ready.v1`, one path must go: then `fb-media` would read each file twice.
 - **Media:** a re-announced file whose SHA-256 was analysed before is reused at no cost, so fbs should send `sha256` on `content.media.ready.v1`.
+  - **Two copies at the same moment** (since 2 Jan 2027): Instagram sends a carousel's own picture and the first one in it together, and they are one file. The second waits a minute at a time while the first is read (`waiting_for_twin`), then takes over its result. Before, two workers could take both, and both were paid. Both keep a result of their own on `analysis.media.v1`.
 - **Older readings are ignored** (since 11 Nov, agreed with fbs): fbs's `envelope.version` is the reading's time (`observed_at` in microseconds) and only rises per item. A contract copy at or below the stored version is the same reading again or an older one: nothing is written, queued, paid or counted in the sample (`sb_analysis_items_ingested_total{outcome="stale"}`).
   - **Why:** a pilot copy (read 1–7 Nov) of a comment production also read (from 10 Nov) would otherwise be an edit: paid for again, its older text replacing the newer. A redelivered older reading arriving after a newer one is the same case.
   - **Not compared:** items stored from fbs's own topics have no version (0), so their first contract copy is adopted or unchanged as before. **Run the production backfill before the pilot's:** it gives those items their production version first, so the pilot's older copies of them are then ignored. The other way round, an analysed one would be adopted with the pilot's older text.
@@ -2832,7 +2836,7 @@ Never make one for a portal organisation unless the owner decides (the master, 2
 
 | Metric | Meaning |
 |---|---|
-| `sb_analysis_items_ingested_total{outcome}` | new, edited, unchanged, skipped, deleted, redacted, suppressed; refiled (a post that took its real ID) and moved (a comment that changed post) |
+| `sb_analysis_items_ingested_total{outcome}` | new, edited, unchanged, new_files (the same text with other pictures or videos in its record: not read again), skipped, deleted, redacted, suppressed; refiled (a post that took its real ID) and moved (a comment that changed post) |
 | `sb_analysis_comment_reads_total{platform,reason}` | new comments queued to be read, by reason: brand, hot, top, sample ([Reading the loud comments](#reading-the-loud-comments)) |
 | `sb_analysis_comments_left_out_total{platform}`, `sb_analysis_comments_holding` | comments of the sample held unread because the queue was full, and 1 while that happens ([Queue backlog](#queue-backlog)) |
 | `sb_analysis_ingest_delay_seconds{part}`, `sb_analysis_ingest_store_seconds_total{part}`, `sb_analysis_ingest_records_total{part}`, `sb_analysis_ingest_retries_total{part}` | each reader of the input topics: the age of its oldest record, its time spent storing, its records, the shares it had to store again ([Comments that arrive faster than they are stored](#comments-that-arrive-faster-than-they-are-stored)) |

@@ -130,7 +130,7 @@ The minimal contract future normalisers emit. Topics:
 | `status` | `VISIBLE`, `DELETED`, `REDACTED`. |
 | `source_event_id` | The collector's event id, for tracing. |
 
-The analysis service computes its own hash. The collector's `content_hash` changes when reaction counts change, so it cannot decide re-analysis. The service's `text_hash` is a SHA-256 over the analysis input: normalised text, kind, and media ids. An unchanged re-scrape therefore never triggers re-analysis, and an edit always does.
+The analysis service computes its own hash. The collector's `content_hash` changes when reaction counts change, so it cannot decide re-analysis. The service's `text_hash` is a SHA-256 over the analysis input: normalised text, kind, and media ids. An unchanged re-scrape therefore never triggers re-analysis, and a changed text always does. The same text with other media ids doesn't (since 2 Jan 2027): the text is what is read, and each file is read on its own.
 
 ### 5.2 `securebrand.analysis.v1` (output, `api/proto/securebrand/analysis/v1/analysis.proto`)
 

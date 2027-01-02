@@ -55,6 +55,9 @@ type Planner func(it *core.Item) Plan
 // IngestStats counts what an ingest batch did.
 type IngestStats struct {
 	New, Edited, Unchanged, Skipped, Deleted, Suppressed int
+	// NewFiles counts items that say what they said, with other pictures or
+	// videos in their record: no edit, as the reading is of the text.
+	NewFiles int
 	// Refiled counts posts stored under their page's number that took
 	// their real ID, and Moved comments sent again under another post
 	// (refilePosts, core.Item.MovedPost).
@@ -119,6 +122,17 @@ type indexRow struct {
 	version int64
 	thread  string
 	author  string
+	media   []string
+}
+
+// newFiles reports whether the item says what it said when it was stored, with
+// other pictures or videos in its record: Facebook's posts came without theirs
+// until January 2027, and a collector may name them anew. The text is what is
+// read, and what the files show is read on its own (analysis.media.v1), so it
+// isn't paid for again. The stored list and hash stay as they are: requests
+// under way and ClickHouse's readings are compared with them.
+func (r indexRow) newFiles(it *core.Item) bool {
+	return !slices.Equal(r.media, it.MediaIDs) && bytes.Equal(r.textHash, textnorm.InputHash(it.Kind, it.Text, r.media))
 }
 
 // takeWriter sets the writer of an item read again, in author_id and
@@ -180,7 +194,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 		}
 		existing := map[string]indexRow{}
 		rows, err := tx.Query(ctx, `SELECT i.content_id, i.created_at, i.text_hash, i.state, i.visible, coalesce(c.content_version, 0),
-				coalesce(c.thread_id, ''), coalesce(c.author_id, '')
+				coalesce(c.thread_id, ''), coalesce(c.author_id, ''), coalesce(c.media_ids, '{}')
 			FROM analysis.content_index i
 			LEFT JOIN analysis.content_items c ON c.created_at = i.created_at AND c.content_id = i.content_id
 			WHERE i.content_id = ANY($1) FOR UPDATE OF i`, ids)
@@ -190,7 +204,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 		for rows.Next() {
 			var id string
 			var r indexRow
-			if err := rows.Scan(&id, &r.createdAt, &r.textHash, &r.state, &r.visible, &r.version, &r.thread, &r.author); err != nil {
+			if err := rows.Scan(&id, &r.createdAt, &r.textHash, &r.state, &r.visible, &r.version, &r.thread, &r.author, &r.media); err != nil {
 				rows.Close()
 				return err
 			}
@@ -504,7 +518,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 				it.CreatedAt = ex.createdAt
 				adopt = append(adopt, it)
 				continue
-			case seen && bytes.Equal(ex.textHash, hash):
+			case seen && (bytes.Equal(ex.textHash, hash) || ex.newFiles(it)):
 				if it.FromContract() && ex.version == 0 {
 					// An item first read from fbs's own topics, not analysed
 					// yet, now through the contract unchanged: it takes the
@@ -542,7 +556,15 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 						WHERE created_at = $1 AND content_id = $2 AND status = 'deleted'`, ex.createdAt, it.ContentID, now)
 					b.Queue(`UPDATE analysis.content_index SET visible = true, updated_at = now() WHERE content_id = $1`, it.ContentID)
 				}
-				st.Unchanged++
+				if bytes.Equal(ex.textHash, hash) {
+					st.Unchanged++
+					continue
+				}
+				st.NewFiles++
+				if s.PostWait.For > 0 || s.PostWait.NoText {
+					// One that waits for its files waits for these.
+					b.Queue(`UPDATE analysis.media_waits SET files = $2 WHERE content_id = $1`, it.ContentID, len(it.MediaIDs))
+				}
 				continue
 			case seen:
 				b.Queue(`UPDATE analysis.content_items SET text = $3, media_ids = $4, hashtags = $5, status = 'visible',

@@ -491,7 +491,7 @@ func (c *Consumer) Flush(ctx context.Context, recs []*kgo.Record) error {
 			return fmt.Errorf("items: %w", err)
 		}
 		platform := group[0].Platform
-		for k, v := range map[string]int{"new": st.New, "edited": st.Edited, "unchanged": st.Unchanged, "skipped": st.Skipped, "adopted": st.Adopted,
+		for k, v := range map[string]int{"new": st.New, "edited": st.Edited, "unchanged": st.Unchanged, "new_files": st.NewFiles, "skipped": st.Skipped, "adopted": st.Adopted,
 			"deleted": st.Deleted, "redacted": st.Redacted, "suppressed": st.Suppressed, "not_sampled": st.NotSampled,
 			"stale": st.Stale, "refiled": st.Refiled, "moved": st.Moved} {
 			if v > 0 {

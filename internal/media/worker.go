@@ -147,6 +147,8 @@ type Worker struct {
 	batches batches
 	// storage: whether the object storage answers (storage.go).
 	storage storageState
+	// inHand holds the SHA-256 of each file this process reads now.
+	inHand sync.Map
 }
 
 // errSTTBusy: every speech-to-text slot is taken; the video goes back to
@@ -705,6 +707,17 @@ func (w *Worker) process(ctx context.Context, j core.MediaJob) {
 	var asked provider.Request
 	var sound heard
 	res, reused, err := w.reuse(ctx, j)
+	if err == nil && !reused && j.Sha256 != "" {
+		if _, busy := w.inHand.LoadOrStore(j.Sha256, true); busy {
+			// A carousel's own picture and the first one in it are one file,
+			// and come together: the second takes over the first's result.
+			err = &batchWait{For: twinSoon, Outcome: "waiting_for_twin"}
+		} else {
+			defer w.inHand.Delete(j.Sha256)
+			// The other may have been stored since it was looked for.
+			res, reused, err = w.reuse(ctx, j)
+		}
+	}
 	if err == nil && reused {
 		if err = w.facesOnly(ctx, j); err == nil {
 			w.finish(ctx, *res, "reused")
