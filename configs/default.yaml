@@ -302,6 +302,13 @@ analysis:
     sample_share: 1
     always_top: 50
     top_min_score: 1
+    # The order in which waiting comments are read, not which are. sample_first:
+    # in each batch round the recent comments of the sample go first, with up to
+    # sample_budget_share of the money open then, and the top comments waiting
+    # with a score (likes plus replies) under top_later_below go behind all
+    # others (0: none). Off, the sample waits behind every top comment.
+    sample_first: false
+    top_later_below: 3
     # Held comments kept without empty and doubled fields: about half the
     # disk. A version from before this setting can't read those, so turn it
     # on once every pod has it.

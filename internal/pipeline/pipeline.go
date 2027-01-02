@@ -294,6 +294,9 @@ type group struct {
 	// request of old items, the first of their places in line
 	// (store.Claimed.Old).
 	priority, old int
+	// sample: it has comments claimed before the others as the sample's
+	// (store.Claimed.Sample).
+	sample bool
 	// prompted and chars are what grouping.max_items and max_chars limit: the
 	// items shown to the model, and their text. alone: it is joined with no
 	// other (packed).

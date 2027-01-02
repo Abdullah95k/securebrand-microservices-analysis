@@ -109,6 +109,9 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	st.NewestFirst, st.OldFirst = cfg.Analysis.History.NewestFirst, cfg.Analysis.History.FirstWithin
 	st.PostsFirst = cfg.Analysis.Batch.PostsFirst
 	st.CompanyWait = cfg.Analysis.Batch.CommentsWait
+	if c := cfg.Analysis.Comments; c.SampleFirst && c.SampleShare < 1 {
+		st.SampleFirst, st.TopLater = c.SampleBudgetShare, c.TopLaterBelow
+	}
 	if m := cfg.Analysis.MediaContext; m.Posts {
 		st.PostWait = store.PostWait{For: m.Wait, First: m.FirstWait, Late: m.AgainWithin, Again: m.AgainDaily > 0, NoText: m.WithoutText}
 	}

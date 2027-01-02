@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -122,7 +123,11 @@ func (p *Pipeline) directRound(ctx context.Context, route string, work chan<- gr
 		return 0, err
 	}
 	requests := 0
-	queue := newTurns(p.Groups(ctx, route, claimed), nil, p.Cfg.Batch.PostsFirst && route == core.RouteComment)
+	sampleUSD := 0.0
+	if p.Store.SampleFirst > 0 {
+		sampleUSD = math.Inf(1) // no money is at stake
+	}
+	queue := newTurns(p.Groups(ctx, route, claimed), nil, p.Cfg.Batch.PostsFirst && route == core.RouteComment, sampleUSD)
 	for {
 		g, ok := queue.next()
 		if !ok {

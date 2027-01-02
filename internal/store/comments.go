@@ -307,6 +307,11 @@ func (s *Store) RankComments(ctx context.Context, top int, minScore int64, posts
 				return err
 			}
 			run.Raised = int(tag.RowsAffected())
+			n, err := s.topsForward(ctx, tx, raise)
+			if err != nil {
+				return err
+			}
+			run.Raised += n
 		}
 		return nil
 	})

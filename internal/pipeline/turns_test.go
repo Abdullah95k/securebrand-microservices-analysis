@@ -222,3 +222,33 @@ func TestNewPostsBeforeComments(t *testing.T) {
 		}
 	}
 }
+
+// TestSampleFirstRound: with comments.sample_first a round pays the sample's
+// requests first, with its part of the open money, though they wait at
+// background priority; the rest is the live comments'. Off, the live ones
+// have it all.
+func TestSampleFirstRound(t *testing.T) {
+	for _, first := range []float64{0, 0.5} {
+		e := setup(t, smallRounds(0.007))
+		e.s.SampleFirst = first
+		waitingThreads(t, e, "fb", 16, 10, 30*time.Hour)
+		if _, err := e.s.DB.Exec(context.Background(), `UPDATE analysis.analysis_queue q SET priority = CASE WHEN s.drawn THEN $1::int ELSE $2::int END,
+			old_order = CASE WHEN s.drawn THEN $3::int ELSE $4::int END
+			FROM (SELECT content_id, right(thread_id, 1)::int % 2 = 0 AS drawn FROM analysis.analysis_queue) s WHERE s.content_id = q.content_id`,
+			core.PriorityBackground, core.PriorityNormal, core.OldSample, core.OldComment); err != nil {
+			t.Fatal(err)
+		}
+		spent := round(t, e)
+		drawn := e.count(t, `SELECT count(*) FROM analysis.analysis_queue WHERE request_id IS NOT NULL AND old_order = $1`, core.OldSample)
+		live := e.count(t, `SELECT count(*) FROM analysis.analysis_queue WHERE request_id IS NOT NULL AND old_order <> $1`, core.OldSample)
+		if first == 0 && (drawn != 0 || live == 0) {
+			t.Errorf("off: sent %d of the sample and %d live, want live ones only", drawn, live)
+		}
+		if first > 0 && (drawn == 0 || live == 0 || drawn > live+20 || live > drawn+20) {
+			t.Errorf("on: sent %d of the sample and %d live, want about half each ($%.4f)", drawn, live, spent["fb"])
+		}
+		if held := e.count(t, `SELECT count(*) FROM analysis.analysis_queue WHERE request_id IS NULL AND lease_until IS NOT NULL`); held != 0 {
+			t.Errorf("%d comments still claimed though no request carries them", held)
+		}
+	}
+}

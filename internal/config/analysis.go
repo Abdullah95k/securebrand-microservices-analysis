@@ -1008,6 +1008,13 @@ type AnalysisComments struct {
 	// the daily cap, and the route's under this share of the route's cap,
 	// so the rest is kept for the comments always read (1 = no reserve).
 	SampleBudgetShare float64 `koanf:"sample_budget_share"`
+	// SampleFirst turns that order round: the waiting comments of the sample,
+	// the recent ones (batch.recent_first) of every platform, go first in each
+	// batch round, with up to SampleBudgetShare of the money open then. The
+	// top comments waiting with a score under TopLaterBelow (0: none) go
+	// behind everything else new. Which comments are read stays the same.
+	SampleFirst   bool  `koanf:"sample_first"`
+	TopLaterBelow int64 `koanf:"top_later_below"`
 	// MetricsTopic: read the comments' counts on content.metrics.v1 too
 	// (with AlwaysTop); off, only the counts on the comment records rank.
 	MetricsTopic bool `koanf:"metrics_topic"`
@@ -1624,6 +1631,9 @@ func (a *Analysis) Validate() error {
 	}
 	if a.Comments.AlwaysTop < 0 || a.Comments.TopMinScore < 0 {
 		errs = append(errs, errors.New("analysis.comments.always_top and top_min_score must be >= 0"))
+	}
+	if a.Comments.TopLaterBelow < 0 {
+		errs = append(errs, errors.New("analysis.comments.top_later_below must be >= 0"))
 	}
 	if a.Comments.SampleBudgetShare <= 0 || a.Comments.SampleBudgetShare > 1 {
 		errs = append(errs, fmt.Errorf("analysis.comments.sample_budget_share %v must be above 0 and at most 1", a.Comments.SampleBudgetShare))

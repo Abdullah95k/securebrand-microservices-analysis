@@ -1,6 +1,6 @@
 # sb-analysis: status
 
-*Kept current for the master session and the owner. Last updated 2 January 2027, 05:16 (Iraq time).*
+*Kept current for the master session and the owner. Last updated 2 January 2027, 05:27 (Iraq time).*
 
 ## Where it stands
 
@@ -1835,3 +1835,5 @@
   - every reading says how many of the post's files it saw, and the counts come by platform;
   - old posts' files can be given no money (`media.history_share: 0`), so it goes to new posts.
   - **Order:** first the result of `context-1` and a person's look at its page, then `media_context.posts` and these.
+- **2 Jan, 05:27 Iraq time: [#265](https://github.com/Abdullah95k/securebrand-microservices-analysis/pull/265) is merged** (`725af4a`): posts wait for their pictures and videos, all off. Migration 00092.
+- **2 Jan, 05:27 Iraq time: the 1 in 10 first** (built; [runbook](runbooks/analysis.md#reading-the-loud-comments)), migration 00093, **off** (`comments.sample_first`). The one comment in ten that stands for all comments waits behind every top comment, those with one or two likes included, so on a day with too little money it is what stays unread. With the setting each batch round reads the sample first, then the others always read, and behind them the top comments with a score under `comments.top_later_below` (3). Which comments are read stays the same (D-166).
