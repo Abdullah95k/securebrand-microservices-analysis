@@ -1,10 +1,22 @@
 package pipeline
 
 import (
+	"slices"
+
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/entities"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/prompt"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
 )
+
+// Followed says whether an entity of our list, which a text names by these
+// spellings, is one that a client follows: marked so in the list, or named so
+// among the names of the portal's organisations (names; nil: none). Only
+// counts may come from it, never which one.
+func Followed(reg *entities.Registry, names *store.NameFinder, id string, spelt []string) bool {
+	e, ok := reg.Get(id)
+	return ok && (e.Tracked || slices.ContainsFunc(append([]string{e.Name, e.NameAR}, spelt...), names.Is))
+}
 
 // NameReadings are three readings of one text: twice the same request, and once
 // with what its post's pictures and videos show.
@@ -27,6 +39,8 @@ type NamePlaces struct {
 	// Clear are the names that stand in the texts by a clear spelling, and how
 	// many of them each reading gives.
 	Clear, FirstClear, AgainClear, MediaClear int
+	// Followed are those of them that a client follows, counted the same way.
+	Followed, FirstFollowed, AgainFollowed, MediaFollowed int
 	// Change is the share of Clear that the reading with the pictures gives, less
 	// the mean share of the other two; Margin is twice its standard error.
 	Change, Margin float64
@@ -39,8 +53,9 @@ type NamePlaces struct {
 // is shown or said; the rest stand in neither.
 type NamesBeside struct{ All, Own, Shown int }
 
-// PlacesOfNames counts them over the texts.
-func PlacesOfNames(reg *entities.Registry, of []NameReadings) NamePlaces {
+// PlacesOfNames counts them over the texts; names are those of the portal's
+// organisations.
+func PlacesOfNames(reg *entities.Registry, names *store.NameFinder, of []NameReadings) NamePlaces {
 	n := NamePlaces{Texts: len(of)}
 	given := func(r *core.Result) map[string]bool {
 		out := map[string]bool{}
@@ -71,7 +86,7 @@ func PlacesOfNames(reg *entities.Registry, of []NameReadings) NamePlaces {
 		n.First, n.Again, n.Media = n.First+len(first), n.Again+len(again), n.Media+len(media)
 		full := func(r *core.Result) int { return one(len(r.Entities) >= prompt.MaxEntities) }
 		n.FirstFull, n.AgainFull, n.MediaFull = n.FirstFull+full(x.First), n.AgainFull+full(x.Again), n.MediaFull+full(x.Media)
-		own, shown := found(x.Text), found(x.Shown)
+		own, shown, spelt := found(x.Text), found(x.Shown), reg.Spellings(x.Text)
 		for id, isClear := range own {
 			if !isClear {
 				continue
@@ -79,6 +94,10 @@ func PlacesOfNames(reg *entities.Registry, of []NameReadings) NamePlaces {
 			a, b, c := one(first[id]), one(again[id]), one(media[id])
 			n.Clear++
 			n.FirstClear, n.AgainClear, n.MediaClear = n.FirstClear+a, n.AgainClear+b, n.MediaClear+c
+			if Followed(reg, names, id, spelt[id]) {
+				n.Followed++
+				n.FirstFollowed, n.AgainFollowed, n.MediaFollowed = n.FirstFollowed+a, n.AgainFollowed+b, n.MediaFollowed+c
+			}
 			changes[x.Request] = append(changes[x.Request], float64(c)-float64(a+b)/2)
 		}
 		besides := func(p *NamesBeside, these, those map[string]bool) {

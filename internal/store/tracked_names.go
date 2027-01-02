@@ -169,6 +169,7 @@ type NameFinder struct {
 	EventID  string
 	StatesAt time.Time // NameSetState.StatesAt, as loaded
 	ids      []int64   // by place
+	words    []int     // so many words each, by place
 	index    *contracts.NameIndex
 	// readable: the names comments are read for (NameReadable), by ID.
 	readable map[int64]bool
@@ -192,6 +193,15 @@ func (f *NameFinder) Find(text string) []int64 {
 		ids = append(ids, f.ids[place])
 	}
 	return ids
+}
+
+// Is says whether a name as a whole is one of the set's, not only holds one.
+func (f *NameFinder) Is(name string) bool {
+	if f.Len() == 0 {
+		return false
+	}
+	words := len(strings.Fields(contracts.NameTokens(name)))
+	return slices.ContainsFunc(f.index.Find(name), func(place int) bool { return f.words[place] == words })
 }
 
 // Readable gives those of the names found that comments are read for: not a
@@ -220,6 +230,7 @@ func (s *Store) LoadNames(ctx context.Context) (*NameFinder, error) {
 	if _, err := pgx.ForEachRow(rows, []any{&f.EventID, &f.StatesAt, &id, &text, &state}, func() error {
 		if id != nil {
 			f.ids, names = append(f.ids, *id), append(names, *text)
+			f.words = append(f.words, len(strings.Fields(contracts.NameTokens(*text))))
 			f.readable[*id] = NameReadable(*state)
 		}
 		return nil

@@ -47,6 +47,11 @@ func TestTextUserShows(t *testing.T) {
 	if got := TextUser(Context{}, []ItemInput{{Kind: "post", Text: "x", ReplyTo: -1, Shows: shows}}); !strings.Contains(got, want) {
 		t.Errorf("a post: %s", got)
 	}
+	// Names of its text and names that only its pictures show stand apart.
+	want = `"hints":[{"id":"a","name":"A"}],"shows_hints":[{"id":"b","name":"B"}]`
+	if got := TextUser(Context{}, []ItemInput{{Kind: "post", Text: "x", ReplyTo: -1, Shows: shows, Hints: []Hint{{ID: "a", Name: "A"}}, ShowsHints: []Hint{{ID: "b", Name: "B"}}}}); !strings.Contains(got, want) {
+		t.Errorf("a post's hints: %s", got)
+	}
 	got := TextUser(Context{Page: "P", Post: "x", Shows: shows}, []ItemInput{{Kind: "comment", Text: "y", ReplyTo: -1}})
 	if !strings.Contains(got, "post: x\npost_shows: [{\"kind\":\"video\"") || strings.Contains(got, `"shows"`) {
 		t.Errorf("a comment: %s", got)

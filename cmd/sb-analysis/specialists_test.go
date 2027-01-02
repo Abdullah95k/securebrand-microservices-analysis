@@ -168,6 +168,7 @@ func TestSpecialists(t *testing.T) {
 		`names \| comments \| clear finds that neither reading gave \| brand: 0 of 6`,
 		`names \| comments \| clear finds that neither reading gave \| one word of 6 or more: 0 of 6`,
 		`names \| posts \| clear finds that neither reading gave \| 0 different names, the ten most frequent are 0 of the 0`,
+		`names \| comments \| names of our list in today's first reading: 12`,
 		`names \| comments \| names that both readings gave and our list doesn't have: 6`,
 		`names \| comments \| all the same as today's first reading: today's again 100\.0 ± 0\.0 \| code, clear names 0\.0 ± 0\.0 \| code, all it finds 0\.0`,
 		`names \| comments \| mood toward the names both gave: the same as the whole text's 50\.0%, the same in both readings 50\.0%`,
@@ -176,6 +177,9 @@ func TestSpecialists(t *testing.T) {
 		if !regexp.MustCompile(want).MatchString(out) {
 			t.Errorf("no %q in:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "followed by a client") {
+		t.Errorf("the portal has sent no name, and our list marks none:\n%s", out)
 	}
 	// A log may sort its lines: each has its number. No text, no name.
 	for i, l := range strings.Split(strings.TrimSpace(out), "\n") {
@@ -206,13 +210,18 @@ func TestSpecialists(t *testing.T) {
 		t.Errorf("%d readings kept, %v", len(rs), err)
 	}
 
-	// The names alone: the same lines, nobody is asked and nothing is paid.
+	// The names alone: the same lines, nobody is asked and nothing is paid. By
+	// now the portal has sent a client's names.
+	if _, err := st.StoreNameSet(ctx, store.NameSet{EventID: "e1", SentAt: time.Now(), Names: []string{"آسياسيل", "asia"}}); err != nil {
+		t.Fatal(err)
+	}
 	alone, before := specialistsAsk{run: "full", namesOnly: true}, srvOf.asks["/v1/openai/embeddings"]
 	b.Reset()
 	if err := alone.measure(ctx, p, &b); err != nil {
 		t.Fatal(err)
 	}
 	if got := b.String(); !strings.Contains(got, "001  run full: only the names, at no cost") || !strings.Contains(got, "| code finds 6 by a clear name: 0") ||
+		!strings.Contains(got, "names | comments | clear finds that neither reading gave | followed by a client: 0 of 6\n") || regexp.MustCompile(`\p{Arabic}|(?i)asia`).MatchString(got) ||
 		strings.Contains(got, "by vectors") || srvOf.asks["/v1/openai/embeddings"] != before {
 		t.Errorf("the names alone:\n%s", got)
 	}

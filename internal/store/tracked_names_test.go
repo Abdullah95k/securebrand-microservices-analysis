@@ -48,6 +48,16 @@ func TestStoreNameSet(t *testing.T) {
 		t.Fatalf("found %v", zain)
 	}
 
+	// A name that is one of the set's as a whole, not one that only holds one.
+	for name, want := range map[string]bool{"Zain": true, "زين": true, "ZAIN": true, "Zain Cash": false, "شبكة زين": false, "": false, "ooredoo": false} {
+		if first.Is(name) != want {
+			t.Errorf("Is(%q) = %v", name, !want)
+		}
+	}
+	if (*NameFinder)(nil).Is("zain") {
+		t.Error("no set: nothing is in it")
+	}
+
 	// Two go, one comes: زين moves from place 3 to 2 and stays the same row.
 	put(nameSet("e2", at.Add(time.Hour), "asiacell", "ooredoo", "زين"), NameSetResult{Outcome: NameSetStored, Names: 3, Before: 4, Added: 1, Lost: 2})
 	f, err := s.LoadNames(ctx)

@@ -266,3 +266,32 @@ func TestPortalSpellings(t *testing.T) {
 		t.Errorf("alike: %v", got)
 	}
 }
+
+// TestInside: a name that stands only inside another entity's longer name; once
+// by itself is enough to count.
+func TestInside(t *testing.T) {
+	r := New([]Entity{{ID: "baghdad", Name: "Baghdad", Type: "place"}, {ID: "uni", Name: "University of Baghdad", Type: "organization"}, {ID: "post", Name: "Baghdad Post", Type: "media_outlet"}},
+		[]Alias{{Alias: "Baghdad", EntityID: "baghdad"}, {Alias: "University of Baghdad", EntityID: "uni"}, {Alias: "Baghdad Post", EntityID: "post", Ambiguous: true}}, nil)
+	for text, want := range map[string][]string{
+		"University of Baghdad opens":                {"baghdad"},
+		"University of Baghdad opens in Baghdad":     nil,
+		"Baghdad post":                               {"baghdad"}, // also inside a name that is unsure
+		"Baghdad":                                    nil,
+		"the University of Baghdad, Baghdad Post":    {"baghdad"},
+		"nothing here":                               nil,
+		"University of Baghdad University of Baghda": {"baghdad"},
+	} {
+		got := r.Inside(text)
+		if len(got) != len(want) {
+			t.Errorf("Inside(%q) = %v, want %v", text, got, want)
+		}
+		for _, id := range want {
+			if !got[id] {
+				t.Errorf("Inside(%q) = %v, want %v", text, got, want)
+			}
+		}
+	}
+	if got := (*Registry)(nil).Inside("Baghdad"); len(got) != 0 {
+		t.Errorf("no registry: %v", got)
+	}
+}

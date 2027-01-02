@@ -64,6 +64,10 @@ type ModelWay struct {
 	// Media tells it what the post's pictures and videos show, too
 	// (prompt.Form.CommentMedia and PostMedia).
 	Media bool
+	// Again names a later version of that request ("+media2"), so that a run
+	// that has one already asks anew. Whichever is named, the request is
+	// today's.
+	Again string
 	// Width: it reads the pictures at most so many pixels wide, and only
 	// those that are wider otherwise and in which today's model found writing
 	// (trialWritten) the first time (0: every picture as it is).
@@ -79,6 +83,25 @@ type ModelWay struct {
 // videos show.
 const TrialMedia = "+media"
 
+// MediaWay says whether the name of a way is that of one told what the posts
+// show, and what the same way without it is called.
+func MediaWay(name string) (base string, ok bool) {
+	base, _, ok = cutMedia(name)
+	return base, ok
+}
+
+func cutMedia(name string) (base, again string, ok bool) {
+	i := strings.LastIndex(name, TrialMedia)
+	if i < 0 {
+		return name, "", false
+	}
+	again = name[i+len(TrialMedia):]
+	if again != "" && (len(again) > 1 || again < "2" || again > "9") {
+		return name, "", false
+	}
+	return name[:i], again, true
+}
+
 // trialWritten: a picture has writing in it when today's model read so many
 // letters in it. A shop's name on a wall is less, a news card more.
 const trialWritten = 20
@@ -86,8 +109,8 @@ const trialWritten = 20
 // trialWidths is how narrow and how wide a picture on trial can be.
 const trialMinWidth, trialMaxWidth = 200, 2000
 
-// ParseModelWay reads MODEL[@EFFORT][+single][+media][+WIDTH][:TEXTS], such
-// as "moonshotai/Kimi-K2.6@none:300". The effort "nothink" stands for
+// ParseModelWay reads MODEL[@EFFORT][+single][+media[2-9]][+WIDTH][:TEXTS],
+// such as "moonshotai/Kimi-K2.6@none:300". The effort "nothink" stands for
 // NoThink. Today's model is always there; on its own account it can be named
 // only as "today+media" or "today+640".
 func ParseModelWay(s string) (ModelWay, error) {
@@ -107,13 +130,13 @@ func ParseModelWay(s string) (ModelWay, error) {
 			name, w.Width = name[:i], n
 		}
 	}
-	name, w.Media = strings.CutSuffix(name, TrialMedia)
+	name, w.Again, w.Media = cutMedia(name)
 	name, w.Single = strings.CutSuffix(name, "+single")
 	w.Model, w.Effort, _ = strings.Cut(name, "@")
 	if w.Effort == "nothink" {
 		w.Effort, w.NoThink = "", true
 	}
-	if w.Model == "" || w.Model == TrialToday && w.Media == (w.Width > 0) || w.Model == TrialToday && w != (ModelWay{Model: TrialToday, Media: w.Media, Width: w.Width, Texts: w.Texts}) {
+	if w.Model == "" || strings.Contains(w.Model+w.Effort, TrialMedia) || w.Model == TrialToday && w.Media == (w.Width > 0) || w.Model == TrialToday && w != (ModelWay{Model: TrialToday, Media: w.Media, Again: w.Again, Width: w.Width, Texts: w.Texts}) {
 		return w, fmt.Errorf("model %q: want MODEL[@EFFORT][+single][+media][+WIDTH][:TEXTS], today+media or today+640", s)
 	}
 	return w, nil
@@ -132,7 +155,7 @@ func (w ModelWay) Name() string {
 		n += "+single"
 	}
 	if w.Media {
-		n += TrialMedia
+		n += TrialMedia + w.Again
 	}
 	if w.Width > 0 {
 		n += "+" + strconv.Itoa(w.Width)

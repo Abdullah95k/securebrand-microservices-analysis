@@ -98,6 +98,8 @@ type Text struct {
 	page   map[string]bool     // those in the page's own name
 	begin  map[string]bool     // those in the text's first 1,500 letters
 	untagd map[string]bool     // those it also has outside its hashtags
+	inside map[string]bool     // those it has only inside a longer name of the list
+	follow map[string]bool     // those that a client follows
 }
 
 // Is says whether the text is of this kind.
@@ -188,6 +190,10 @@ func (t *Trial) Texts(ctx context.Context) ([]Text, error) {
 	if err != nil {
 		return nil, err
 	}
+	followed, err := st.LoadNames(ctx)
+	if err != nil {
+		return nil, err
+	}
 	reg, tax := t.P.Entities(), t.P.Taxonomy()
 	var out []Text
 	for _, p := range places {
@@ -198,7 +204,11 @@ func (t *Trial) Texts(ctx context.Context) ([]Text, error) {
 		}
 		x := Text{Kind: Posts, Request: p.Request, First: first, Second: second, Others: others[p.ContentID], trial: p,
 			Alone: t.P.Outbound(it.Text, it.RemoveSpans, TextMost), own: reg.Find(it.Text), around: map[string]bool{},
-			spelt: reg.Spellings(it.Text), begin: namedIn(reg, textnorm.Truncate(it.Text, TextMost)), untagd: namedIn(reg, hashtag.ReplaceAllString(it.Text, " "))}
+			spelt: reg.Spellings(it.Text), begin: namedIn(reg, textnorm.Truncate(it.Text, TextMost)), untagd: namedIn(reg, hashtag.ReplaceAllString(it.Text, " ")),
+			inside: reg.Inside(it.Text), follow: map[string]bool{}}
+		for id, as := range x.spelt {
+			x.follow[id] = pipeline.Followed(reg, followed, id, as)
+		}
 		x.With = x.Alone
 		x.ask = prompt.TopicsItem{Kind: it.Kind, Text: x.Alone}
 		page := it.SourceName

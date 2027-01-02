@@ -136,7 +136,7 @@ func TestLeft(t *testing.T) {
 	reg := entities.New([]entities.Entity{{ID: "iraq", Name: "Iraq", Type: "place"}, {ID: "korek", Name: "Korek Telecom", Type: "brand", Tracked: true}, {ID: "zain", Name: "Zain", Type: "brand"}, {ID: "news", Name: "News One", Type: "media_outlet"}},
 		[]entities.Alias{{Alias: "العراق", EntityID: "iraq"}, {Alias: "كورك", EntityID: "korek"}, {Alias: "كورك تيليكوم", EntityID: "korek"}, {Alias: "زين", EntityID: "zain", Ambiguous: true}, {Alias: "نيوز", EntityID: "news"}}, nil)
 	text := func(s, page string) Text {
-		return Text{First: &core.Result{}, Second: &core.Result{}, own: reg.Find(s), spelt: reg.Spellings(s), page: namedIn(reg, page), begin: namedIn(reg, s[:min(len(s), 60)]), untagd: namedIn(reg, hashtag.ReplaceAllString(s, " "))}
+		return Text{First: &core.Result{}, Second: &core.Result{}, inside: reg.Inside(s), follow: map[string]bool{"korek": true}, own: reg.Find(s), spelt: reg.Spellings(s), page: namedIn(reg, page), begin: namedIn(reg, s[:min(len(s), 60)]), untagd: namedIn(reg, hashtag.ReplaceAllString(s, " "))}
 	}
 	of := []Text{
 		text("خبر #العراق", "نيوز"),
@@ -154,8 +154,30 @@ func TestLeft(t *testing.T) {
 	var n Names
 	n.left(reg, of, given)
 	want := []Left{{"brand", 2, 2}, {"place", 1, 2}, {"media_outlet", 1, 1}, {sorts[1], 2, 2}, {sorts[2], 1, 2}, {sorts[3], 1, 1}, {sorts[4], 1, 1}, {sorts[5], 1, 1}, {sorts[6], 1, 1},
-		{sortFollowed, 2, 2}, {sortFull, 1, 2}}
+		{sortPlain, 1, 2}, {sortLong, 1, 1}, {sortFollowed, 2, 2}, {sortFull, 1, 2}}
 	if !slices.Equal(n.Left, want) || n.Different != 3 || n.Ten != 4 {
 		t.Errorf("%v, %d different, %d; want %v", n.Left, n.Different, n.Ten, want)
+	}
+}
+
+// TestSortLong: several words of the right type count, unless they are the
+// page's own name or stand only inside a longer name.
+func TestSortLong(t *testing.T) {
+	reg := entities.New([]entities.Entity{{ID: "uni", Name: "University of Baghdad", Type: "organization"}, {ID: "hospital", Name: "University of Baghdad Hospital", Type: "organization"}, {ID: "street", Name: "Street Ten", Type: "place"}},
+		[]entities.Alias{{Alias: "University of Baghdad", EntityID: "uni"}, {Alias: "University of Baghdad Hospital", EntityID: "hospital"}, {Alias: "Street Ten", EntityID: "street"}}, nil)
+	for _, c := range []struct {
+		text, page, id, typ string
+		want                bool
+	}{
+		{"University of Baghdad opens", "", "uni", "organization", true},
+		{"University of Baghdad opens", "University of Baghdad", "uni", "organization", false},
+		{"University of Baghdad Hospital opens", "", "uni", "organization", false},
+		{"University of Baghdad Hospital opens", "", "hospital", "organization", true},
+		{"Street Ten is closed", "", "street", "place", false},
+	} {
+		x := Text{spelt: reg.Spellings(c.text), page: namedIn(reg, c.page), begin: namedIn(reg, c.text), untagd: namedIn(reg, c.text), inside: reg.Inside(c.text)}
+		if got := slices.Contains(x.sortsOf(c.id, c.typ, false), sortLong); got != c.want {
+			t.Errorf("%q, page %q, %s: %v", c.text, c.page, c.id, got)
+		}
 	}
 }

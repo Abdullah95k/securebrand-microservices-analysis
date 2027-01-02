@@ -236,8 +236,10 @@ type ItemInput struct {
 	// one page's, it stands once, in the context.
 	Page      string `json:"-"`
 	PageHints []Hint `json:"-"`
-	// Shows is what a post's own pictures and videos show (Form.PostMedia).
-	Shows []Shown `json:"-"`
+	// Shows is what a post's own pictures and videos show (Form.PostMedia),
+	// ShowsHints the registry entities found there and not in its text.
+	Shows      []Shown `json:"-"`
+	ShowsHints []Hint  `json:"-"`
 }
 
 type itemJSON struct {
@@ -250,6 +252,7 @@ type itemJSON struct {
 	ReplyTo    *int    `json:"reply_to,omitempty"`
 	ParentText string  `json:"parent_text,omitempty"`
 	Hints      []Hint  `json:"hints,omitempty"`
+	ShowsHints []Hint  `json:"shows_hints,omitempty"`
 }
 
 // onePage reports whether every item is of the first one's page.
@@ -297,7 +300,7 @@ func TextUser(c Context, items []ItemInput) string {
 	}
 	out := make([]itemJSON, len(items))
 	for k, it := range items {
-		j := itemJSON{I: it.I, Kind: it.Kind, Text: it.Text, Shows: it.Shows, ParentText: it.ParentText, Hints: it.Hints}
+		j := itemJSON{I: it.I, Kind: it.Kind, Text: it.Text, Shows: it.Shows, ParentText: it.ParentText, Hints: it.Hints, ShowsHints: it.ShowsHints}
 		if own {
 			j.Page, j.PageHints = it.Page, it.PageHints
 		}

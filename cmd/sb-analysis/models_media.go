@@ -69,7 +69,7 @@ var changedFields = []struct{ field, name string }{
 // pictures and videos show, beside what changes when it reads the same once
 // more. Counts only.
 func writeMediaReport(ctx context.Context, o *ew, st *store.Store, texts []store.TrialText, by map[trialPass]map[string]core.Result, order []trialPass) error {
-	if !slices.ContainsFunc(order, func(k trialPass) bool { return strings.HasSuffix(k.way, pipeline.TrialMedia) && len(by[k]) > 0 }) {
+	if !slices.ContainsFunc(order, func(k trialPass) bool { _, ok := pipeline.MediaWay(k.way); return ok && len(by[k]) > 0 }) {
 		return o.err
 	}
 	items, err := st.TrialItems(ctx, texts)
@@ -93,6 +93,10 @@ func writeMediaReport(ctx context.Context, o *ew, st *store.Store, texts []store
 	if err != nil {
 		return err
 	}
+	followed, err := st.LoadNames(ctx)
+	if err != nil {
+		return err
+	}
 	letters, spoken := 0, 0
 	for _, s := range shows {
 		letters += prompt.Letters(s)
@@ -103,7 +107,7 @@ func writeMediaReport(ctx context.Context, o *ew, st *store.Store, texts []store
 	o.printf("\n%d posts of these texts show something that was read, %d of them with speech; on average %d letters go along, at most %d.\n",
 		len(shows), spoken, letters/max(1, len(shows)), shownLetters)
 	for i, k := range order {
-		base, ok := strings.CutSuffix(k.way, pipeline.TrialMedia)
+		base, ok := pipeline.MediaWay(k.way)
 		first, again := by[trialPass{base, 1}], by[trialPass{base, 2}]
 		if !ok || len(by[k]) == 0 || len(first) == 0 {
 			continue
@@ -200,7 +204,7 @@ func writeMediaReport(ctx context.Context, o *ew, st *store.Store, texts []store
 		t.end()
 
 		for _, p := range pairs {
-			p.places = pipeline.PlacesOfNames(reg, p.names)
+			p.places = pipeline.PlacesOfNames(reg, followed, p.names)
 		}
 		o.printf("\nnames on our list: where they stand, by the readings with the same request twice (first / again) and with what the post shows.\n" +
 			"Only a change well above the one from first to again isn't chance.\n")
@@ -224,6 +228,10 @@ func writeMediaReport(ctx context.Context, o *ew, st *store.Store, texts []store
 				return fmt.Sprintf("%+.1f ± %.1f", 100*n.Change, 100*n.Margin)
 			}
 			return "-"
+		})
+		row("  followed by a client, and of 100 of these", func(p *both) string {
+			n := p.places
+			return fmt.Sprintf("%d: %.0f / %.0f → %.0f", n.Followed, per(n.FirstFollowed, n.Followed), per(n.AgainFollowed, n.Followed), per(n.MediaFollowed, n.Followed))
 		})
 		beside := func(name string, of func(pipeline.NamePlaces) (again, media pipeline.NamesBeside)) {
 			for _, r := range []struct {

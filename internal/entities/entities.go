@@ -6,6 +6,7 @@ package entities
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"slices"
@@ -363,6 +364,12 @@ func (r *Registry) Spellings(text string) map[string][]string {
 // walk calls hit with every run of words of a text that could be a name, also
 // without its first word's leading clitic.
 func (r *Registry) walk(text string, hit func(key string)) {
+	r.walkAt(text, func(key string, _, _ int) { hit(key) })
+}
+
+// walkAt also says which of the text's words a name takes: from the first up to
+// the one after its last.
+func (r *Registry) walkAt(text string, hit func(key string, from, to int)) {
 	toks := textnorm.Tokens(textnorm.Normalize(text))
 	for i := range toks {
 		first := []string{toks[i]}
@@ -375,10 +382,45 @@ func (r *Registry) walk(text string, hit func(key string)) {
 				if n > 1 {
 					key += " " + toks[i+n-1]
 				}
-				hit(key)
+				hit(key, i, i+n)
 			}
 		}
 	}
+}
+
+// Inside returns those of the entities that Spellings finds in a text that
+// stand there only as a part of another entity's longer name ("Baghdad" in
+// "University of Baghdad").
+func (r *Registry) Inside(text string) map[string]bool {
+	out := map[string]bool{}
+	if r == nil || len(r.aliases) == 0 {
+		return out
+	}
+	type place struct {
+		id       string
+		from, to int
+	}
+	var all, sure []place
+	r.walkAt(text, func(key string, from, to int) {
+		for _, id := range r.aliases[key] {
+			if e, ok := r.Get(id); ok {
+				p := place{e.ID, from, to}
+				if all = append(all, p); !r.ambiguous[pairKey(key, id)] {
+					sure = append(sure, p)
+				}
+			}
+		}
+	})
+	for _, p := range sure {
+		part := slices.ContainsFunc(all, func(o place) bool {
+			return o.id != p.id && o.from <= p.from && o.to >= p.to && o.to-o.from > p.to-p.from
+		})
+		if was, ok := out[p.id]; !ok || was {
+			out[p.id] = part
+		}
+	}
+	maps.DeleteFunc(out, func(_ string, part bool) bool { return !part })
+	return out
 }
 
 // foundBy is what found an entity in a text: aliases of its own, or
