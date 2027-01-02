@@ -739,10 +739,14 @@ func (p *Pipeline) buildAs(ctx context.Context, g group, model string, ask *text
 		}
 		for i, it := range g.items {
 			if lead[i] == i {
-				own, shown := postHints(reg, it.Text, shows[it.ContentID].list)
 				// A request holds several pages' posts: each names its own.
-				inputs = append(inputs, prompt.ItemInput{I: i, Kind: it.Kind, Text: p.Outbound(it.Text, it.RemoveSpans, 0), ReplyTo: -1,
-					Hints: own, Page: it.SourceName, PageHints: hints(reg.Find(it.SourceName)), Shows: shows[it.ContentID].list, ShowsHints: shown})
+				in := prompt.ItemInput{I: i, Kind: it.Kind, Text: p.Outbound(it.Text, it.RemoveSpans, 0), ReplyTo: -1,
+					Page: it.SourceName, Shows: shows[it.ContentID].list}
+				if !ask.form.Whole { // which is asked for no name
+					in.Hints, in.ShowsHints = postHints(reg, it.Text, in.Shows)
+					in.PageHints = hints(reg.Find(it.SourceName))
+				}
+				inputs = append(inputs, in)
 			}
 		}
 		b.req.User = prompt.TextUser(prompt.Context{}, inputs)

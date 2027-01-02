@@ -80,6 +80,11 @@ func (p *Pipeline) shows(ctx context.Context, posts []core.Item) (map[string]pos
 	if err != nil {
 		return nil, err
 	}
+	return p.showsIn(posts, files), nil
+}
+
+// showsIn is shows from what was read in the posts' files. files is changed.
+func (p *Pipeline) showsIn(posts []core.Item, files map[string][]store.PostMedia) map[string]postShows {
 	out := map[string]postShows{}
 	for i := range posts {
 		post := &posts[i]
@@ -99,7 +104,7 @@ func (p *Pipeline) shows(ctx context.Context, posts []core.Item) (map[string]pos
 		s.list = Shown(post, of, p.Cfg.MediaContext.MaxChars)
 		out[post.ContentID] = s
 	}
-	return out, nil
+	return out
 }
 
 // nameOrigins says of each name in the readings of posts that were read with

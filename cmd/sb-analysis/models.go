@@ -31,6 +31,7 @@ import (
 
 const modelsUsage = `usage: sb-analysis models ask --run r --models "MODEL[@EFFORT][+single][+media][+WIDTH][:TEXTS],..." [--comments 600] [--posts 400 | --pictures 300 [--platforms instagram] [--writing URL]] [--max-usd 15]
        sb-analysis models ask --run r --models today+media --with-media [--comments 600] [--posts 300]
+       sb-analysis models ask --run r --models today+about,today+seen [--posts 200]
        sb-analysis models report --run r
        sb-analysis models sheet --run r --models "MODEL,MODEL" [--texts 200] > models-sheet.html
        sb-analysis models score --run r --models "MODEL,MODEL" [--texts 200] "CODE 1A 2= 3B 4x"
@@ -57,7 +58,7 @@ func modelsCmd(args []string) error {
 	switch args[0] {
 	case "ask":
 		var c modelsAsk
-		fs.StringVar(&c.models, "models", "", `the other models, comma-separated: MODEL[@EFFORT][+single][+media][+WIDTH][:TEXTS]; the effort goes along as reasoning_effort, "nothink" says it in the chat template; +single asks for each label on its own; +media tells it what the post's pictures and videos show, and today+media is today's model told so (+media2 to +media9: the same, asked anew in a run that has it from an older version); +640 (with --pictures) gives it the pictures with writing in them at most 640 pixels wide, and today+640 is today's model; TEXTS: only so many`)
+		fs.StringVar(&c.models, "models", "", `the other models, comma-separated: MODEL[@EFFORT][+single][+media][+WIDTH][:TEXTS]; the effort goes along as reasoning_effort, "nothink" says it in the chat template; +single asks for each label on its own; +media tells it what the post's pictures and videos show, and today+media is today's model told so (+media2 to +media9: the same, asked anew in a run that has it from an older version); today+about asks about posts once more, with what they show, and only what each is about as a whole; today+seen asks the same along with the post's picture, in a run of its own that draws --posts posts whose one picture still waits; +640 (with --pictures) gives it the pictures with writing in them at most 640 pixels wide, and today+640 is today's model; TEXTS: only so many`)
 		fs.StringVar(&c.provider, "provider", "deepinfra", "where the other models are (analysis.providers, an openai_compat one); on a server of our own (server: vllm) they cost nothing")
 		fs.IntVar(&c.comments, "comments", 600, "comments a new run reads, the same number from each platform")
 		fs.IntVar(&c.posts, "posts", 400, "posts a new run reads, the same number from each platform")
@@ -91,7 +92,7 @@ func modelsCmd(args []string) error {
 				return err
 			}
 			var files media.Objects
-			if c.pictures > 0 {
+			if c.pictures > 0 || strings.Contains(c.models, pipeline.TrialSeen) {
 				var err error
 				if files, err = openFiles(ctx, a); err != nil {
 					return err
@@ -222,8 +223,8 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 		if err != nil {
 			return err
 		}
-		if (way.Single || way.Media) && c.pictures > 0 {
-			return fmt.Errorf("%s: +single and +media are for texts", way.Name())
+		if (way.Single || way.Media || way.About || way.Seen) && c.pictures > 0 {
+			return fmt.Errorf("%s: +single, +media, +about and +seen are for texts", way.Name())
 		}
 		if way.Width > 0 && c.pictures == 0 {
 			return fmt.Errorf("%s: a width is for --pictures", way.Name())
@@ -274,6 +275,16 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 	}
 	var plan []pipeline.TrialQuestion
 	gone := 0
+	seen := slices.ContainsFunc(ways, func(w pipeline.ModelWay) bool { return w.Seen })
+	if seen {
+		if c.withMedia {
+			return errors.New("--with-media draws posts whose files were read, and are deleted: today+seen needs a --run of its own without it")
+		}
+		if gone, err = (&media.Worker{P: p, Objects: files, Cfg: p.Cfg.Media}).TrialSeen(ctx, t, media.TrialSample{All: c.posts, Since: since, Seed: c.seed}); err != nil {
+			return err
+		}
+		ways = append(ways, pipeline.ModelWay{Model: pipeline.TrialToday, Picture: true})
+	}
 	if t.Pictures {
 		sample := media.TrialSample{Each: trialEach(c.pictures), Platforms: platforms, Since: since, Seed: c.seed}
 		if n := len(platforms); n > 0 {
@@ -309,6 +320,9 @@ func (c modelsAsk) ask(ctx context.Context, p *pipeline.Pipeline, files media.Ob
 	o.printf("expected cost: at most about $%.2f; all runs so far: $%.2f of $%.2f\n", usd, spent, c.maxUSD)
 	if t.Pictures {
 		o.printf("%d pictures to ask about; %d others passed over, their files gone or unreadable\n", len(plan), gone)
+	}
+	if seen {
+		o.printf("%d posts with one picture to ask about; %d others passed over, their files gone or unreadable\n", len(t.Seen), gone)
 	}
 	if o.err != nil {
 		return o.err
@@ -373,6 +387,8 @@ type modelPairs struct {
 	code  string // tells the page's line from another page's
 	last  int    // the last number given in the run
 	pairs []modelPair
+	// seen is what the run itself read in its posts' pictures.
+	seen map[string]store.SeenPicture
 }
 
 // modelPairsOf picks the page's texts: the first ones, in the order of their
@@ -393,6 +409,7 @@ func modelPairsOf(ctx context.Context, st *store.Store, run string, names []stri
 		return nil, err
 	}
 	by := byWay(readings)
+	p.seen = pipeline.SeenFirst(readings)
 	for _, name := range p.names {
 		if len(by[trialPass{name, 1}]) == 0 {
 			return nil, fmt.Errorf("%q read nothing in run %q: the names are the report's", name, run)
@@ -414,6 +431,9 @@ func modelPairsOf(ctx context.Context, st *store.Store, run string, names []stri
 				// Only where the model says the same twice without the
 				// picture: what differs then comes from the picture.
 				again, twice := by[trialPass{pipeline.TrialToday, 2}][x.ContentID]
+				if pipeline.WholeWay(p.names[m]) { // the names are the first's in both
+					again = pipeline.WholePost(today, again)
+				}
 				ok = ok && (!twice || !pipeline.WorthReading(&today, &again))
 			}
 			if ok && pipeline.WorthReading(&today, &other) {
@@ -544,7 +564,7 @@ func (p *modelPairs) sheet(ctx context.Context, w io.Writer, st *store.Store, ta
 	}
 	posts := maps.Clone(around)
 	maps.Copy(posts, items)
-	shows, err := postsShow(ctx, st, posts, pageShown)
+	shows, err := postsShow(ctx, st, posts, p.seen, pageShown)
 	if err != nil {
 		return 0, err
 	}

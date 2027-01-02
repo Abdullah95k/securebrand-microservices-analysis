@@ -176,6 +176,7 @@ func (p *Provider) textAnswer(req provider.Request) string {
 	kw := wantsKeywords(req.Schema)
 	skip := maySkip(req.Schema)
 	named := asksNamed(req.Schema)
+	whole := !asksNames(req.Schema)
 	for _, it := range items {
 		if p.Drop != nil && p.Drop(it.I) {
 			continue
@@ -255,6 +256,11 @@ func (p *Provider) textAnswer(req provider.Request) string {
 		if named {
 			ans["named"] = lines
 		}
+		if whole { // nothing else is in its schema (prompt.Form.Whole)
+			for _, k := range []string{"lng", "ents", "new_topics", "tox", "ppl", "kw"} {
+				delete(ans, k)
+			}
+		}
 		if skip {
 			for _, k := range []string{"emotion", "tox", "ppl"} {
 				delete(ans, k)
@@ -273,10 +279,14 @@ func (p *Provider) textAnswer(req provider.Request) string {
 }
 
 func mediaAnswer(req provider.Request) string {
-	b, _ := json.Marshal(map[string]any{
+	ans := map[string]any{
 		"logos": []any{}, "ocr": "", "desc": fmt.Sprintf("An image (%d attached).", len(req.Images)), "labels": []string{"image"},
 		"people": 0, "sent": "neutral", "score": 0, "conf": 50, "ents": []any{}, "topics": []string{"other"}, "flags": []string{},
-	})
+	}
+	if schema, _ := json.Marshal(req.Schema); strings.Contains(string(schema), `"post":`) { // about the whole post, too
+		ans["post"] = map[string]any{"sent": "neutral", "score": 0, "conf": 50, "topics": []string{"other"}, "intent": "information", "emotion": "none", "flags": []string{}}
+	}
+	b, _ := json.Marshal(ans)
 	return string(b)
 }
 
@@ -359,6 +369,12 @@ func entityCurationAnswer(req provider.Request) string {
 func wantsKeywords(schema map[string]any) bool {
 	b, _ := json.Marshal(schema)
 	return strings.Contains(string(b), `"kw":`)
+}
+
+// asksNames reports whether the request's schema asks for names at all.
+func asksNames(schema map[string]any) bool {
+	b, _ := json.Marshal(schema)
+	return strings.Contains(string(b), `"ents":`)
 }
 
 // asksNamed reports whether the request's schema asks about each name of a

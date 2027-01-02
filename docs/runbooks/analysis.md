@@ -637,6 +637,30 @@ archiveReport.args: ["--run", "context-1", "--models", "today+media2", "--with-m
 archiveReport.args: ["--run", "context-1", "--models", "today+media3", "--with-media", "--comments", "600", "--posts", "300", "--per-post", "5"]
 ```
 
+  **Its run (2 January 2027): comments pass, posts don't.** Of 100 clear names a post's reading leaves out 7.9 ± 4.7 more with the pictures, 23.5 of 100 get no answer at all. It was the third way of asking one reading for both, so there is no fourth.
+- **The post as a whole, asked apart (`today+about`, `today+seen`):** the names stay those of the reading of the text, which waits for no picture. What the whole post is about (mood, topics, intent, emotion, signals) comes from a second answer that is asked for nothing else, and takes the place of the first one's. There are two ways to get it, both on trial only, and no setting switches them on:
+  - `today+about`: a second, short request with the text and what the files show. For every post with a file that was read: pictures, videos (with what is said in them), several files.
+  - `today+seen`: the picture is read as in production, and the same answer also says what the whole post is about. Only for posts with one file, a picture; for the others `today+about` stays the way.
+
+  `today+about` by itself needs no file and runs on `context-1` (a few cents):
+
+```yaml
+archiveReport.args: ["--run", "context-1", "--models", "today+about", "--with-media", "--comments", "600", "--posts", "300", "--per-post", "5"]
+```
+
+  `today+seen` needs the pictures, and the collectors delete a file once it is read. So it has **a run of its own, `seen-1`, with new posts**: posts with a text whose only file is a picture that still waits for its turn, the platforms taking turns. These are posts of Facebook, Instagram and YouTube: a TikTok post brings a cover beside its video or photos. The Job holds the pictures in its memory and makes no copies, so there is nothing to clear afterwards; production reads the same pictures meanwhile, as always. Each picture is read twice as in production (`today+picture`, which this run adds by itself) and once with the questions about the whole post; each text twice as today and once as `today+about`, which is told what this run's first reading saw in the picture. About $0.40 for 200 posts. By day, not during the nightly copy:
+
+```yaml
+archiveReport.enabled: "true"
+archiveReport.run: "seen-1"
+archiveReport.report: models
+archiveReport.activeDeadlineSeconds: 7200
+archiveReport.args: ["--run", "seen-1", "--models", "today+about,today+seen", "--posts", "200"]
+```
+
+  The report puts today's first names on both sides, so a change is one of the answers about the whole post. Its last table sets the pictures' own fields side by side: read once more, and read with the whole post asked about. **The bars, set before the run:** `what a client sees first` changes at least 15 of 100 more than by repetition; the mood is the opposite of that toward all the post's names in at most 3 of 100 posts more; and for `today+seen` the picture's words, mood and topics are found again at most 3 of 100 less often than when it is simply read once more. If both pass, `today+seen` for posts with one picture, since it is cheaper, and `today+about` for the rest. Whether the changed answers are better, a person says on the page below, made with the way that passes.
+
+  **Posts without a second answer** keep the text's, as today: those without a file, and those whose file isn't read (no money left for it, lost, or not collected yet).
 - **When the posts may go on:** the change of the clear names is within its margin, and names that only the picture shows still come in. The line `followed by a client` shows the same for the names that matter most: how many there are, and how many of 100 each reading gives.
 - **Change isn't quality.** A person says which reading is right, on a page of the texts where today's model said the same twice and something else with the picture. It shows the post, its picture's description, the writing, the speech and a link, and doesn't say which reading is whose:
 

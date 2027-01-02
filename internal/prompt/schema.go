@@ -105,12 +105,18 @@ var optionalFields = []string{"new_topics", "emotion", "tox", "flags", "ppl"}
 // TextSchema is the output schema of the text routes: {"items": [...]}.
 // keywords adds "kw" after "topics" (the post route), and with Form.Named
 // "named" before "ents"; the form says which fields list the topic IDs and
-// whether empty ones may be missing.
+// whether empty ones may be missing. With Form.Whole only WholeFields are
+// asked for.
 func TextSchema(tax *taxonomy.Taxonomy, keywords bool, f Form) map[string]any {
 	listed := f.IDs
 	topic, parent := str(), str()
 	if listed != TopicIDsNone {
 		topic = enum(tax.IDs())
+	}
+	if f.Whole {
+		props := wholeProps(topic)
+		props["i"] = integer()
+		return object(map[string]any{"items": array(object(props, concat([]string{"i"}, WholeFields)))}, []string{"items"})
 	}
 	if listed != TopicIDsNone && listed != TopicIDsTopics {
 		parent = enum(tax.ParentIDs())
@@ -183,6 +189,12 @@ func MediaSchema(tax *taxonomy.Taxonomy, parts MediaParts) map[string]any {
 	if parts.NewsCards {
 		props["card"] = cardSchema()
 		order = append(order, "card")
+	}
+	if parts.Whole {
+		// The topics stand in the schema once: twice was too much for the
+		// provider (TopicIDsAll). One that isn't on the list is dropped.
+		props["post"] = object(wholeProps(str()), WholeFields)
+		order = append(order, "post")
 	}
 	return object(props, order)
 }

@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"math"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/core"
@@ -16,12 +18,15 @@ import (
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/prompt"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/provider"
 	"github.com/abdullah95k/securebrand-microservices-analysis/internal/store"
+	"github.com/abdullah95k/securebrand-microservices-analysis/internal/taxonomy"
 )
 
 const (
 	// trialOut is the answer expected for a picture, in tokens, on the high
 	// side.
 	trialOut = 500
+	// trialWholeOut is what the answer about the whole post adds (TrialSeen).
+	trialWholeOut = 80
 	// trialSpares is how many times the pictures wanted are drawn, since
 	// some files are deleted by now or can't be read.
 	trialSpares = 5
@@ -144,6 +149,129 @@ func (w *Worker) samplePictures(ctx context.Context, c TrialSample) (qs []pipeli
 		qs[i].Request, ps[i].Request = i+1, i+1
 	}
 	return qs, ps, gone, nil
+}
+
+// TrialSeen puts together what a run asks about its posts' pictures: each as
+// production does (t.Picture), and with it about the post as a whole (t.Seen).
+// A new run's posts are drawn here, c.All of them, the platforms taking turns:
+// posts with a text and one file, a picture that still waits to be read, since
+// its file is deleted soon after. The files are held in memory. without is how
+// many were passed over, their file gone or unreadable.
+func (w *Worker) TrialSeen(ctx context.Context, t *pipeline.ModelTrial, c TrialSample) (without int, err error) {
+	st := w.P.Store
+	texts, err := st.TrialTexts(ctx, t.Run)
+	if err != nil {
+		return 0, err
+	}
+	if slices.ContainsFunc(texts, func(x store.TrialText) bool { return x.Route != core.RoutePost }) {
+		return 0, fmt.Errorf("run %q has comments: today+seen draws posts whose picture still waits, in a --run of their own", t.Run)
+	}
+	var jobs []core.MediaJob
+	if len(texts) == 0 {
+		jobs, err = st.SampleOnlyPictures(ctx, c.Since, c.All*trialSpares, c.Seed)
+		jobs = takeTurns(jobs)
+	} else {
+		ids := make([]string, len(texts))
+		for i, x := range texts {
+			ids[i] = x.ContentID
+		}
+		c.All = len(ids)
+		jobs, err = st.PicturesOfPosts(ctx, ids)
+	}
+	if err != nil {
+		return 0, err
+	}
+	owners := make([]string, len(jobs))
+	for i, j := range jobs {
+		owners[i] = j.OwnerContentID
+	}
+	posts, err := st.ItemsByID(ctx, owners)
+	if err != nil {
+		return 0, err
+	}
+	parts, tax := w.P.MediaParts(), w.P.Taxonomy()
+	parts.Whole = true
+	system, schema := prompt.MediaSystem(tax, parts), prompt.MediaSchema(tax, parts)
+	var drawn []core.Item
+	asks := map[string][2]pipeline.TrialQuestion{}
+	for _, j := range jobs {
+		post, ok := posts[j.OwnerContentID]
+		if !ok || post.Kind != core.KindPost || post.Status != core.StatusVisible || strings.TrimSpace(post.Text) == "" || len(post.MediaIDs) > 1 || w.policySkip(j) != "" {
+			continue
+		}
+		if len(drawn) == c.All {
+			break
+		}
+		q, err := w.trialQuestion(ctx, j, TrialSample{})
+		if err != nil {
+			return 0, err
+		}
+		if q == nil {
+			without++
+			continue
+		}
+		drawn = append(drawn, post)
+		asks[post.ContentID] = seenQuestions(j, &post, *q, system, schema, tax)
+	}
+	if len(texts) == 0 {
+		if len(drawn) == 0 {
+			return 0, errors.New("no post to read: none was announced since then whose only file is a picture that still waits")
+		}
+		if err := t.Take(ctx, drawn, c.Seed); err != nil {
+			return 0, err
+		}
+		if texts, err = st.TrialTexts(ctx, t.Run); err != nil {
+			return 0, err
+		}
+	}
+	for _, x := range texts {
+		if qs, ok := asks[x.ContentID]; ok {
+			qs[0].Request, qs[1].Request = x.Place, x.Place
+			t.Picture, t.Seen = append(t.Picture, qs[0]), append(t.Seen, qs[1])
+		}
+	}
+	return without, nil
+}
+
+// seenQuestions are the two requests about a post's picture that q asks about:
+// as production makes it, and the same with what the whole post is about, which
+// system and schema ask for.
+func seenQuestions(j core.MediaJob, post *core.Item, q pipeline.TrialQuestion, system string, schema map[string]any, tax *taxonomy.Taxonomy) [2]pipeline.TrialQuestion {
+	build, check := q.Build, q.Check
+	read := func(answer string) (store.SeenPicture, int, bool) {
+		seen, dropped := check(answer)
+		r, ok := seen[j.MediaID].(core.MediaResult)
+		return store.SeenPicture{MediaID: j.MediaID, Kind: j.Kind, Result: r}, dropped, ok
+	}
+	picture, whole := q, q
+	picture.Check = func(answer string) (map[string]any, int) {
+		seen, dropped, ok := read(answer)
+		if !ok {
+			return nil, 0
+		}
+		return map[string]any{post.ContentID: map[string]any{"seen": seen}}, dropped
+	}
+	whole.Out, whole.Loose = trialOut+trialWholeOut, schema
+	whole.Build = func(ctx context.Context, model string) (provider.Request, error) {
+		req, err := build(ctx, model)
+		req.System, req.Schema = system, schema
+		if post.SourceName != "" { // the text's request says it, too
+			req.User = "page: " + post.SourceName + "\n" + req.User
+		}
+		return req, err
+	}
+	whole.Check = func(answer string) (map[string]any, int) {
+		seen, dropped, ok := read(answer)
+		if !ok {
+			return nil, 0
+		}
+		r, problems, err := prompt.ParseWhole(answer, tax)
+		if err != nil {
+			return nil, 0
+		}
+		return map[string]any{post.ContentID: store.SeenPost{Result: r, Seen: seen}}, dropped + problems.InvalidTopics
+	}
+	return [2]pipeline.TrialQuestion{picture, whole}
 }
 
 // TrialCopy is a small copy of a trial's picture, for a person's page.
