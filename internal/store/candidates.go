@@ -196,13 +196,18 @@ type KeywordTerm struct {
 	Spelling  string
 	VariantID string
 	Ambiguous bool
+	// Everyday: a variant the collectors were told is an everyday word,
+	// whatever the model said (analysis.keywords.discover.everyday). The
+	// comments that name a client's brand don't take it into account: what is
+	// read is the owner's decision (D-093).
+	Everyday bool
 }
 
 // CandidateKeywords returns the listed keywords and their current variants.
 func (s *Store) CandidateKeywords(ctx context.Context) ([]KeywordTerm, error) {
-	rows, err := s.DB.Query(ctx, `SELECT keyword_id, keyword, '', false FROM analysis.keywords WHERE listed
+	rows, err := s.DB.Query(ctx, `SELECT keyword_id, keyword, '', false, false FROM analysis.keywords WHERE listed
 		UNION ALL
-		SELECT v.keyword_id, v.spelling, v.variant_id, v.ambiguous FROM analysis.keyword_variants v
+		SELECT v.keyword_id, v.spelling, v.variant_id, v.ambiguous, v.everyday_out FROM analysis.keyword_variants v
 		JOIN analysis.keywords k ON k.keyword_id = v.keyword_id WHERE k.listed AND v.last_version = k.version
 		ORDER BY 1, 3`)
 	if err != nil {
@@ -210,7 +215,7 @@ func (s *Store) CandidateKeywords(ctx context.Context) ([]KeywordTerm, error) {
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (KeywordTerm, error) {
 		var t KeywordTerm
-		err := r.Scan(&t.KeywordID, &t.Spelling, &t.VariantID, &t.Ambiguous)
+		err := r.Scan(&t.KeywordID, &t.Spelling, &t.VariantID, &t.Ambiguous, &t.Everyday)
 		return t, err
 	})
 }

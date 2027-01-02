@@ -144,10 +144,10 @@ func (s *Store) RecordDiscoveryDecisions(ctx context.Context, meta DecisionMeta,
 			}
 			// Accepted in another group: there, as a term of its own.
 			if _, err := tx.Exec(ctx, `INSERT INTO analysis.discovered_keywords (grp, term, kind, source, spelling, entity_id, items, authors,
-					sources, trend, lift, evidence_day, last_matched_at, decision_id, decided_at, asked_items, next_ask_at, language, script,
-					ambiguous, score, keyword_id, state)
+					sources, trend, lift, evidence_day, last_matched_at, home_posts, away_posts, away_accounts, times, compared_at, everyday,
+					decision_id, decided_at, asked_items, next_ask_at, language, script, ambiguous, score, keyword_id, state)
 				SELECT $3, term, kind, source, spelling, entity_id, items, authors, sources, trend, lift, evidence_day, last_matched_at,
-					$4, $5, items, $6, $7, $8, $9, $10,
+					home_posts, away_posts, away_accounts, times, compared_at, everyday, $4, $5, items, $6, $7, $8, $9, $10,
 					CASE WHEN NOT EXISTS (SELECT 1 FROM analysis.discovered_keywords x WHERE x.keyword_id = $11) THEN $11 END, 'accepted'
 				FROM analysis.discovered_keywords WHERE grp = $1 AND term = $2
 				ON CONFLICT (grp, term) DO UPDATE SET decision_id = EXCLUDED.decision_id, decided_at = EXCLUDED.decided_at,
@@ -182,6 +182,10 @@ type Lifecycle struct {
 	// Publish: write the changes to analysis.discovered_keywords.v1 in the
 	// same transaction; off, they wait (nothing is lost).
 	Publish bool
+	// Everyday: the comparison with posts from abroad counts
+	// (analysis.keywords.discover.everyday.apply): an everyday word goes out
+	// as ambiguous, and a new term waits until it has been compared.
+	Everyday bool
 }
 
 // Settled counts what one lifecycle pass changed.
@@ -199,6 +203,10 @@ type Settled struct {
 	// and blocks set or lifted); OverridesWaiting: overrides set before
 	// their language was kept whose term has none, kept off the topic.
 	Overrides, OverridesWaiting int
+	// Everyday: active terms that became an everyday word for the
+	// collectors, or stopped being one. Waiting: accepted terms that wait to
+	// be compared first.
+	Everyday, Waiting int
 	// Skipped: another replica was settling.
 	Skipped bool
 }
@@ -214,7 +222,8 @@ type Settled struct {
 //     back, without a new model call, when items match it again);
 //   - otherwise accepted, and active (when a cap is set, only among the
 //     MaxPerGroup best of its group by score and the MaxActive best in
-//     all).
+//     all). With l.Everyday a term that was never compared with posts from
+//     abroad stays accepted until it is; one already active goes on.
 //
 // The score is the decision's relevance times the term's latest evidence
 // (1 - e^(-items/20)). The version grows when a term becomes or stops
@@ -243,6 +252,7 @@ func (s *Store) SettleDiscovered(ctx context.Context, now time.Time, l Lifecycle
 		}
 		if err := tx.QueryRow(ctx, `WITH base AS (
 				SELECT d.grp, d.term, d.state AS old_state, d.last_matched_at, d.keyword_id,
+					$5 AND d.compared_at IS NULL AND d.state <> 'active' AS uncompared,
 					EXISTS (SELECT 1 FROM analysis.keyword_overrides o WHERE o.lifted_at IS NULL AND o.action = 'block' AND o.term = d.term
 						AND o.grp IN ('', d.grp)) AS blocked,
 					EXISTS (SELECT 1 FROM analysis.keyword_overrides o WHERE o.lifted_at IS NULL AND o.action = 'pin' AND o.term = d.term
@@ -260,6 +270,7 @@ func (s *Store) SettleDiscovered(ctx context.Context, now time.Time, l Lifecycle
 					WHEN NOT decided THEN 'candidate'
 					WHEN NOT ok OR keyword_id IS NULL THEN 'rejected'
 					WHEN last_matched_at IS NULL OR last_matched_at < $1::timestamptz - make_interval(secs => $2) THEN 'expired'
+					WHEN uncompared THEN 'waiting'
 					ELSE 'eligible' END AS s
 				FROM base),
 			ranked AS (
@@ -271,9 +282,10 @@ func (s *Store) SettleDiscovered(ctx context.Context, now time.Time, l Lifecycle
 				SELECT st.grp, st.term, st.old_state, st.new_score, CASE
 						WHEN st.s = 'pinned' THEN 'active'
 						WHEN st.s = 'eligible' AND c.rn <= $4 THEN 'active'
-						WHEN st.s = 'eligible' THEN 'accepted'
+						WHEN st.s IN ('eligible', 'waiting') THEN 'accepted'
 						ELSE st.s END AS new_state,
-					CASE WHEN st.s IN ('eligible', 'expired') THEN st.last_matched_at + make_interval(secs => $2) END AS new_expires
+					st.s = 'waiting' AS waiting,
+					CASE WHEN st.s IN ('eligible', 'expired', 'waiting') THEN st.last_matched_at + make_interval(secs => $2) END AS new_expires
 				FROM st LEFT JOIN capped c ON c.grp = st.grp AND c.term = st.term),
 			upd AS (
 				UPDATE analysis.discovered_keywords d SET state = f.new_state, expires_at = f.new_expires, score = f.new_score,
@@ -289,15 +301,18 @@ func (s *Store) SettleDiscovered(ctx context.Context, now time.Time, l Lifecycle
 				count(*) FILTER (WHERE old_state = 'active' AND new_state <> 'active'),
 				count(*) FILTER (WHERE new_state = 'expired' AND old_state <> 'expired'),
 				count(*) FILTER (WHERE new_state = 'blocked' AND old_state <> 'blocked'),
-				count(*) FILTER (WHERE new_state <> old_state)
-			FROM upd`, now, l.ExpireAfter.Seconds(), perGroup, total).
-			Scan(&out.Activated, &out.Deactivated, &out.Expired, &out.Blocked, &out.Changed); err != nil {
+				count(*) FILTER (WHERE new_state <> old_state), (SELECT count(*) FROM final WHERE waiting)
+			FROM upd`, now, l.ExpireAfter.Seconds(), perGroup, total, l.Everyday).
+			Scan(&out.Activated, &out.Deactivated, &out.Expired, &out.Blocked, &out.Changed, &out.Waiting); err != nil {
+			return err
+		}
+		var err error
+		if out.Everyday, err = settleEveryday(ctx, tx, l.Everyday); err != nil {
 			return err
 		}
 		if !l.Publish {
 			return nil
 		}
-		var err error
 		if out.Published, out.Withdrawn, err = publishDiscovered(ctx, tx, now); err != nil {
 			return err
 		}

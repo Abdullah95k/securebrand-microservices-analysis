@@ -16,6 +16,7 @@ import (
 )
 
 const keywordsUsage = `usage: sb-analysis keywords discovered [--days n]
+       sb-analysis keywords everyday [--days n]
        sb-analysis keywords pin --group G --language L [--by who] [--note why] TERM
        sb-analysis keywords block [--group G] --language L [--by who] [--note why] TERM
        sb-analysis keywords unpin --group G [--by who] TERM
@@ -24,7 +25,8 @@ const keywordsUsage = `usage: sb-analysis keywords discovered [--days n]
 // keywordsCmd: the keyword list that grows (REQ-027). "discovered" shows
 // the days counted and the discovered terms per group and state (counts
 // only: no term and no keyword of the owner's list is printed;
-// read-only). "pin", "block", "unpin" and "unblock" add or lift a
+// read-only). "everyday" shows what the comparison with posts from abroad
+// found (counts only, read-only). "pin", "block", "unpin" and "unblock" add or lift a
 // person's override, which always wins over the model.
 func keywordsCmd(args []string) error {
 	if len(args) == 0 {
@@ -32,6 +34,8 @@ func keywordsCmd(args []string) error {
 	}
 	switch args[0] {
 	case "discovered":
+	case "everyday":
+		return everydayCmd(args[1:])
 	case "pin", "block", "unpin", "unblock":
 		return overrideCmd(args[0], args[1:])
 	default:
@@ -91,6 +95,47 @@ func printDiscovered(w io.Writer, days []store.CountedDay, counts []store.Discov
 	return flush()
 }
 
+// everydayCmd shows the last comparisons and how the words stand.
+func everydayCmd(args []string) error {
+	fs := flag.NewFlagSet("keywords everyday", flag.ExitOnError)
+	days := fs.Int("days", 3, "the last n comparisons")
+	return withApp("keywords", args, fs, func(ctx context.Context, a *app.App) error {
+		list, err := a.Store.Comparisons(ctx, *days)
+		if err != nil {
+			return err
+		}
+		c := a.Cfg.Analysis.Keywords.Discover.Everyday
+		counts, err := a.Store.ComparedCounts(ctx, c.MinPosts, c.MinAccounts)
+		if err != nil {
+			return err
+		}
+		return printEveryday(os.Stdout, list, counts, a.Store.Loc)
+	})
+}
+
+// printEveryday writes the comparisons, newest first, then one line per kind
+// of word. Counts only.
+func printEveryday(w io.Writer, days []store.Comparison, counts []store.ComparedCount, loc *time.Location) error {
+	var b strings.Builder
+	if len(days) == 0 {
+		b.WriteString("nothing compared yet (analysis.keywords.discover.everyday.enabled; once a day after the count)\n")
+	}
+	for _, d := range days {
+		fmt.Fprintf(&b, "%s  tied to Iraq: accounts %d, posts %d; from abroad: accounts %d, posts %d; terms %d, everyday %d; variants %d, everyday %d  (%s in %.0fs)\n",
+			d.Day.Format(time.DateOnly), d.HomeAccounts, d.HomePosts, d.AwayAccounts, d.AwayPosts, d.Terms, d.EverydayTerms,
+			d.Variants, d.EverydayVariants, d.ComparedAt.In(loc).Format("2006-01-02 15:04"), d.Seconds)
+	}
+	for i, c := range counts {
+		if i == 0 {
+			b.WriteString("times as frequent at accounts tied to Iraq as at those from abroad (few: seen too seldom abroad to judge):\n")
+		}
+		fmt.Fprintf(&b, "%s: %d, compared %d: few %d, under 1 %d, 1-2 %d, 2-3 %d, 3-5 %d, 5-10 %d, 10+ %d; everyday %d, sent as such %d\n", c.Kind, c.Words, c.Compared,
+			c.TooFew, c.Bands[0], c.Bands[1], c.Bands[2], c.Bands[3], c.Bands[4], c.Bands[5], c.Everyday, c.Out)
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
 // overrideCmd pins, blocks, unpins or unblocks a term (a hashtag with its
 // #, or a phrase), then applies the lifecycle at once (else at the job's
 // next pass). A pinned term is always active, outside the caps; a blocked
@@ -121,7 +166,7 @@ func overrideCmd(action string, args []string) error {
 		}
 		d := a.Cfg.Analysis.Keywords.Discover
 		st, err := a.Store.SettleDiscovered(ctx, time.Now(), store.Lifecycle{ExpireAfter: d.ExpireAfter, MaxPerGroup: d.MaxPerGroup,
-			MaxActive: d.MaxActive, Publish: d.Publish})
+			MaxActive: d.MaxActive, Publish: d.Publish, Everyday: d.Everyday.Apply})
 		if err != nil {
 			return err
 		}

@@ -32,6 +32,29 @@ func TestPrintDiscovered(t *testing.T) {
 	}
 }
 
+// TestPrintEveryday: the days compared, then the words by kind and band, in
+// counts only; nothing compared yet says so.
+func TestPrintEveryday(t *testing.T) {
+	var b bytes.Buffer
+	day := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
+	if err := printEveryday(&b, []store.Comparison{{Day: day, HomeAccounts: 900, AwayAccounts: 80, HomePosts: 50000, AwayPosts: 7000,
+		Terms: 400, EverydayTerms: 30, Variants: 200, EverydayVariants: 4, ComparedAt: day.Add(28 * time.Hour), Seconds: 12}},
+		[]store.ComparedCount{{Kind: "1 terms, active", Words: 400, Compared: 390, TooFew: 300, Everyday: 30, Out: 29, Bands: [6]int{5, 10, 15, 20, 25, 15}}},
+		time.UTC); err != nil {
+		t.Fatal(err)
+	}
+	want := "2027-01-02  tied to Iraq: accounts 900, posts 50000; from abroad: accounts 80, posts 7000; terms 400, everyday 30; variants 200, everyday 4  (2027-01-03 04:00 in 12s)\n" +
+		"times as frequent at accounts tied to Iraq as at those from abroad (few: seen too seldom abroad to judge):\n" +
+		"1 terms, active: 400, compared 390: few 300, under 1 5, 1-2 10, 2-3 15, 3-5 20, 5-10 25, 10+ 15; everyday 30, sent as such 29\n"
+	if b.String() != want {
+		t.Fatalf("got\n%s\nwant\n%s", b.String(), want)
+	}
+	b.Reset()
+	if err := printEveryday(&b, nil, nil, time.UTC); err != nil || !strings.Contains(b.String(), "nothing compared yet") {
+		t.Fatalf("empty: %q (%v)", b.String(), err)
+	}
+}
+
 // TestOverride: a hashtag keeps its # in its key, a phrase is normalised;
 // a pin needs a group and a language of the closed list (Arabizi told
 // apart by the script), and gets a keyword ID; a block needs a language

@@ -76,6 +76,10 @@ type Job struct {
 	Store    *store.Store
 	Entities func() *entities.Registry
 	Cfg      config.AnalysisCandidates
+	// Everyday: an account found by a search for an everyday word, or for
+	// one a person blocked, isn't found by a keyword
+	// (analysis.keywords.discover.everyday.apply).
+	Everyday bool
 }
 
 // Run scores waiting candidates: up to 20 batches, while batches come back
@@ -87,6 +91,11 @@ func (j *Job) Run(ctx context.Context) (store.CandidateRun, error) {
 		return total, err
 	}
 	s := &Scorer{Keywords: NewKeywords(terms), Entities: j.Entities(), High: j.Cfg.High, Medium: j.Cfg.Medium}
+	if j.Everyday {
+		if s.Nothing, err = j.Store.EverydayKeywordIDs(ctx); err != nil {
+			return total, err
+		}
+	}
 	for range 20 {
 		run, err := j.Store.ScoreCandidates(ctx, j.Cfg.Batch, j.Cfg.RescoreEvery, j.Cfg.PostsWindow, j.Cfg.PostsLimit, s.Score)
 		total.Scored += run.Scored
@@ -116,6 +125,8 @@ type Scorer struct {
 	Keywords     *Keywords
 	Entities     *entities.Registry
 	High, Medium float64
+	// Nothing: the keyword IDs that say nothing about an account.
+	Nothing map[string]bool
 }
 
 // signals are what a candidate's score found.
@@ -189,12 +200,12 @@ func (s *Scorer) Score(in store.CandidateInput) (*analysisv1.CandidateScore, []b
 		g.keywordBio = true
 	}
 	for _, id := range m.GetRelevance().GetMatchedKeywordIds() {
-		if contracts.ValidKeywordID(id) {
+		if contracts.ValidKeywordID(id) && !s.Nothing[id] {
 			kw.add(s.Keywords.ListID(id))
 		}
 	}
 	for _, e := range m.GetEvidence() {
-		if id := e.GetKeywordId(); contracts.ValidKeywordID(id) {
+		if id := e.GetKeywordId(); contracts.ValidKeywordID(id) && !s.Nothing[id] {
 			kw.add(s.Keywords.ListID(id))
 			g.keywordEvid = true
 		}
@@ -401,7 +412,8 @@ func (s set) sorted() []string {
 // Keywords finds the owner's keywords and their current variants in text,
 // by whole words after normalisation (the entity matcher's rules: a
 // leading Arabic clitic is also tried off), and returns their list IDs.
-// A variant marked ambiguous never counts on its own.
+// A variant marked ambiguous, or found to be an everyday word, never counts
+// on its own.
 type Keywords struct {
 	reg     *entities.Registry
 	joined  map[string]string // a spelling without its spaces (handles) -> list ID
@@ -414,6 +426,7 @@ func NewKeywords(terms []store.KeywordTerm) *Keywords {
 	var ents []entities.Entity
 	var aliases []entities.Alias
 	for _, t := range terms {
+		t.Ambiguous = t.Ambiguous || t.Everyday
 		if t.VariantID == "" {
 			ents = append(ents, entities.Entity{ID: t.KeywordID, Name: t.Spelling})
 		} else {

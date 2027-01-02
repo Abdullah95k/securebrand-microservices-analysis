@@ -46,7 +46,7 @@ type Job struct {
 	Route     config.Route
 	Allow     func(ctx context.Context, route string, est float64) (bool, error)
 
-	waitLogged, downLogged bool
+	waitLogged, downLogged, awayLogged bool
 }
 
 // Run counts one pass.
@@ -63,6 +63,9 @@ type Run struct {
 	Requests, Accepted, Rejected, Skipped, Failed, Deferred int
 	// Settled: what the lifecycle changed.
 	Settled store.Settled
+	// Variants: how many became an everyday word for the collectors, or
+	// stopped being one.
+	Variants int
 }
 
 func (j *Job) now() time.Time {
@@ -128,11 +131,23 @@ func (j *Job) Run(ctx context.Context) (Run, error) {
 			return run, err
 		}
 	}
+	// After the check, so a term accepted in this pass is compared with the
+	// others.
+	if counted[latest] && j.Cfg.Everyday.Enabled {
+		if err := j.compare(ctx, latest); err != nil {
+			return run, err
+		}
+	}
 	if run.Settled, err = j.Store.SettleDiscovered(ctx, now, store.Lifecycle{ExpireAfter: j.Cfg.ExpireAfter,
-		MaxPerGroup: j.Cfg.MaxPerGroup, MaxActive: j.Cfg.MaxActive, Publish: j.Cfg.Publish}); err != nil {
+		MaxPerGroup: j.Cfg.MaxPerGroup, MaxActive: j.Cfg.MaxActive, Publish: j.Cfg.Publish, Everyday: j.Cfg.Everyday.Apply}); err != nil {
 		return run, err
 	}
 	countSettled(run.Settled)
+	// The variants the same way; once the rule is off, back to what the model
+	// said.
+	if run.Variants, err = j.Store.SettleVariants(ctx, j.Cfg.Everyday.Apply); err != nil {
+		return run, err
+	}
 	return run, j.gauge(ctx)
 }
 
