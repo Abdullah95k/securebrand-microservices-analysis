@@ -545,8 +545,10 @@ func (s *Store) eraseAccount(ctx context.Context, tx pgx.Tx, id, rep, consumer s
 	if err := exec("client_sources", `DELETE FROM analysis.client_sources WHERE source_id = $1`, id); err != nil {
 		return nil, err
 	}
-	if err := exec("", `DELETE FROM analysis.full_read_set WHERE key = $1`, id); err != nil {
-		return nil, err
+	for _, table := range []string{"full_read_set", "full_read_from"} {
+		if err := exec("", `DELETE FROM analysis.`+table+` WHERE key = $1`, id); err != nil {
+			return nil, err
+		}
 	}
 	portal, err := s.erasePortalSource(ctx, tx, id, rep)
 	if err != nil {

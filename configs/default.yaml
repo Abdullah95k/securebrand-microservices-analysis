@@ -394,9 +394,13 @@ analysis:
     # own_pages: the pages the portal's organisations list as their own (role own
     # in client_sources, which must be enabled; apply isn't needed) belong to the
     # set as long as they are listed. Pages that they only watch don't.
+    # resend: a comment of the set that was read as one of the sample goes out
+    # once more with reason hot when no other comment of its post waits any more,
+    # so that nobody counts it for ten. No AI call.
     full:
       enabled: false
       own_pages: false
+      resend: false
       days: 30
       line:
         daily_usd: 0
@@ -796,8 +800,10 @@ analysis:
   #   name itself.
   # - daily_limit: at most this many comments a day are read only for a name:
   #   those that arrive first, then those held unread over the last held_days
-  #   days, at background priority like the sample. A name takes at most half
-  #   of it while others wait. The daily budget holds as well.
+  #   days (0: none, only what comes in from now on), at background priority
+  #   like the sample. What the limit left over waits for a later day, up to 30
+  #   days. A name takes at most half of it while others wait. The daily budget
+  #   holds as well.
   tracked_names:
     enabled: false
     consumer_group: analysis-tracked-names

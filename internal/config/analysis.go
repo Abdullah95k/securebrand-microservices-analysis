@@ -985,6 +985,10 @@ type CommentsFull struct {
 	// (analysis.client_sources, role own, whether or not its sets are applied)
 	// belong to the set while they are listed. Not those they only watch.
 	OwnPages bool `koanf:"own_pages"`
+	// Resend sends the set's comments that were read as part of the sample
+	// once more, with reason hot, when no other comment of their post waits to
+	// be read any more: they stand for no others then. No AI call.
+	Resend bool `koanf:"resend"`
 	// Days: its older ones that nobody has read are read back to this many
 	// days, the newest first, paid from Line alone.
 	Days int `koanf:"days"`
@@ -1726,6 +1730,8 @@ func (a *Analysis) Validate() error {
 		errs = append(errs, errors.New("analysis.comments.full.line needs comments.full.enabled and history.newest_first"))
 	} else if f.OwnPages && (!f.Enabled || !a.Clients.Enabled) {
 		errs = append(errs, errors.New("analysis.comments.full.own_pages needs comments.full.enabled and client_sources.enabled"))
+	} else if f.Resend && !f.Enabled {
+		errs = append(errs, errors.New("analysis.comments.full.resend needs comments.full.enabled"))
 	}
 	if p := a.Past; p.Apply && !p.Enabled || p.Enabled && p.SweepEvery <= 0 {
 		errs = append(errs, errors.New("analysis.past_readings needs enabled for apply, and a sweep_every above 0 when enabled"))
@@ -1922,8 +1928,8 @@ func (a *Analysis) Validate() error {
 	if b := a.Brands; b.Enabled && b.ConsumerGroup == "" {
 		errs = append(errs, errors.New("analysis.tracked_brands needs consumer_group when enabled"))
 	}
-	if n := a.Names; n.Apply && (!n.Enabled || n.DailyLimit < 1 || n.HeldDays < 1) {
-		errs = append(errs, errors.New("analysis.tracked_names.apply needs enabled, and daily_limit and held_days >= 1"))
+	if n := a.Names; n.Apply && (!n.Enabled || n.DailyLimit < 1 || n.HeldDays < 0) {
+		errs = append(errs, errors.New("analysis.tracked_names.apply needs enabled, daily_limit >= 1 and held_days >= 0"))
 	}
 	for key, list := range map[string][]string{"release": a.Names.Release, "hold_back": a.Names.HoldBack} {
 		for _, c := range list {

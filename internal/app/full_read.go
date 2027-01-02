@@ -66,8 +66,13 @@ func (a *App) fullRead() func(context.Context) error {
 			maps.DeleteFunc(looked, func(id string, _ time.Time) bool { _, ok := here[id]; return !ok }) // back later: looked at anew
 		}
 		last = here
+		if n, err := a.Store.AgeFull(ctx, since); err != nil {
+			return err
+		} else if n > 0 {
+			slog.Info("analysis: set read in full: comments too old by now are off its list, unread", "comments", n)
+		}
 		var sum store.FullSearch
-		n, left := 0, 0
+		n, left, again := 0, 0, 0
 		for i, f := range sources {
 			if at := looked[f.ID]; !at.IsZero() && time.Since(at) < fullAgain && !f.At.After(at) {
 				continue
@@ -84,6 +89,13 @@ func (a *App) fullRead() func(context.Context) error {
 			if !r.Done {
 				return nil // another pod is at it
 			}
+			if a.Cfg.Analysis.Comments.Full.Resend {
+				sent, err := a.Store.ResendDrawn(ctx, f)
+				again += sent
+				if err != nil {
+					return err
+				}
+			}
 			looked[f.ID] = start
 			n, sum.Aside, sum.Moved, sum.Raised = n+1, sum.Aside+r.Aside, sum.Moved+r.Moved, sum.Raised+r.Raised
 			select {
@@ -95,12 +107,13 @@ func (a *App) fullRead() func(context.Context) error {
 		if n > 0 {
 			ametrics.FullQueued.WithLabelValues("queue").Add(float64(sum.Moved))
 			slog.Info("analysis: set read in full: looked for comments nobody has read", "accounts", n, "accounts_left", left,
-				"posts_not_here", unknown, "found_set_aside", sum.Aside, "moved_in_queue", sum.Moved, "raised_before_sample", sum.Raised)
+				"posts_not_here", unknown, "found_set_aside", sum.Aside, "moved_in_queue", sum.Moved, "raised_before_sample", sum.Raised,
+				"drawn_sent_again", again)
 		}
 		if pays {
 			read := 0
 			for range fullSteps {
-				k, more, err := a.Store.ReadFull(ctx, since, fullBatch, a.Pipeline.Plan)
+				k, more, err := a.Store.ReadFull(ctx, fullBatch, a.Pipeline.Plan)
 				read += k
 				ametrics.FullQueued.WithLabelValues("aside").Add(float64(k))
 				if err != nil {

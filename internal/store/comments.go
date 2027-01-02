@@ -446,25 +446,8 @@ const resendAtOnce = 500
 func (s *Store) resendAsTop(ctx context.Context, ids []string) (int, error) {
 	n := 0
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `WITH i AS (
-				SELECT i.content_id, i.created_at FROM analysis.content_index i
-				JOIN analysis.content_items c ON c.created_at = i.created_at AND c.content_id = i.content_id
-				WHERE i.content_id = ANY($1) AND i.state = 'analyzed' AND c.read_reason = 'sample'
-				FOR UPDATE OF i SKIP LOCKED)
-			UPDATE analysis.content_items c SET read_reason = 'top' FROM i
-			WHERE c.created_at = i.created_at AND c.content_id = i.content_id AND c.read_reason = 'sample'
-			RETURNING c.created_at, c.content_id`, ids)
-		if err != nil {
-			return err
-		}
-		keys, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (k itemKey, err error) {
-			return k, row.Scan(&k.createdAt, &k.contentID)
-		})
-		if err != nil {
-			return err
-		}
-		n = len(keys)
-		if _, err := republishItems(ctx, tx, keys); err != nil {
+		var err error
+		if n, err = resendAs(ctx, tx, ids, core.ReadTop); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO analysis.comment_rank_todo (post_id)
@@ -478,6 +461,31 @@ func (s *Store) resendAsTop(ctx context.Context, ids []string) (int, error) {
 		return 0, fmt.Errorf("sample comments now among the top, sent again: %w", err)
 	}
 	return n, nil
+}
+
+// resendAs gives the comments of the sample among ids that have been read another
+// reason, publishes their results once more with it and says how many. One whose
+// row somebody else holds now is left out.
+func resendAs(ctx context.Context, tx pgx.Tx, ids []string, reason string) (int, error) {
+	rows, err := tx.Query(ctx, `WITH i AS (
+			SELECT i.content_id, i.created_at FROM analysis.content_index i
+			JOIN analysis.content_items c ON c.created_at = i.created_at AND c.content_id = i.content_id
+			WHERE i.content_id = ANY($1) AND i.state = 'analyzed' AND c.read_reason = 'sample'
+			FOR UPDATE OF i SKIP LOCKED)
+		UPDATE analysis.content_items c SET read_reason = $2 FROM i
+		WHERE c.created_at = i.created_at AND c.content_id = i.content_id AND c.read_reason = 'sample'
+		RETURNING c.created_at, c.content_id`, ids, reason)
+	if err != nil {
+		return 0, err
+	}
+	keys, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (k itemKey, err error) {
+		return k, row.Scan(&k.createdAt, &k.contentID)
+	})
+	if err != nil {
+		return 0, err
+	}
+	_, err = republishItems(ctx, tx, keys)
+	return len(keys), err
 }
 
 // groupByPlatform splits items by platform, in first-seen order.

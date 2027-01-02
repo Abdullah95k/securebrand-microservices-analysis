@@ -432,7 +432,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 						if err := queueHold(b, it, leftOut, s.ShortHolds, holds); err != nil {
 							return err
 						}
-						if byName && now.Sub(it.CreatedAt) < time.Duration(s.NamesHeldDays)*24*time.Hour {
+						if byName && s.nameWaits(it, first, now) {
 							queueNameWaiting(b, it, pl.ReadNames)
 						}
 						if pl.Full {

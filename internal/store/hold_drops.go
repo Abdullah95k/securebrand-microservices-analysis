@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -149,23 +150,70 @@ func (s *Store) MoveHeld(ctx context.Context, piece time.Time, ids []string, now
 		return 0, nil
 	}
 	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		at, err := holdsPlace(ctx, tx, now, nil)
-		if err != nil {
-			return err
-		}
-		if !at.piece.After(piece) {
-			return fmt.Errorf("piece %s isn't over", holdPieceName(piece))
-		}
-		const columns = "content_id, created_at, platform, post_id, source_id, author_key, version, observed_at, item, left_out, status, held_at, updated_at, read_at"
-		tag, err := tx.Exec(ctx, `WITH o AS (DELETE FROM analysis.`+holdPieceName(piece)+` WHERE content_id = ANY($1) RETURNING *)
-			INSERT INTO `+at.table+` (`+columns+`, piece) SELECT `+columns+`, $2 FROM o ON CONFLICT (content_id) DO NOTHING`, ids, at.piece)
-		moved = tag.RowsAffected()
+		moved, err = moveHeld(ctx, tx, piece, ids, now)
 		return err
 	})
 	if err != nil {
 		return 0, fmt.Errorf("held comments: %w", err)
 	}
 	return moved, nil
+}
+
+func moveHeld(ctx context.Context, tx pgx.Tx, piece time.Time, ids []string, now time.Time) (int64, error) {
+	at, err := holdsPlace(ctx, tx, now, nil)
+	if err != nil {
+		return 0, err
+	}
+	if !at.piece.After(piece) {
+		return 0, fmt.Errorf("piece %s isn't over", holdPieceName(piece))
+	}
+	const columns = "content_id, created_at, platform, post_id, source_id, author_key, version, observed_at, item, left_out, status, held_at, updated_at, read_at"
+	tag, err := tx.Exec(ctx, `WITH o AS (DELETE FROM analysis.`+holdPieceName(piece)+` WHERE content_id = ANY($1) RETURNING *)
+		INSERT INTO `+at.table+` (`+columns+`, piece) SELECT `+columns+`, $2 FROM o ON CONFLICT (content_id) DO NOTHING`, ids, at.piece)
+	return tag.RowsAffected(), err
+}
+
+// keepAtOnce is how many waiting comments are looked for in a piece at once.
+const keepAtOnce = 5000
+
+// keepWaiting moves the comments of a piece that wait for their turn to be read
+// to the piece of now: those over the day's limit of the followed names
+// (tracked_name_waiting) and those of the set read in full, which wait for its
+// money (full_read_waiting). Who reads them takes their text from here.
+func keepWaiting(ctx context.Context, tx pgx.Tx, piece, now time.Time) error {
+	rows, err := tx.Query(ctx, `SELECT content_id FROM analysis.tracked_name_waiting UNION SELECT content_id FROM analysis.full_read_waiting ORDER BY 1`)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	kept := int64(0)
+	for some := range slices.Chunk(ids, keepAtOnce) {
+		rows, err := tx.Query(ctx, `SELECT content_id FROM analysis.`+holdPieceName(piece)+`
+			WHERE content_id = ANY($1) AND read_at IS NULL AND status = 'visible'`, some)
+		if err != nil {
+			return err
+		}
+		here, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		if len(here) == 0 {
+			continue
+		}
+		n, err := moveHeld(ctx, tx, piece, here, now)
+		if err != nil {
+			return err
+		}
+		kept += n
+	}
+	if kept == 0 {
+		return nil
+	}
+	_, err = tx.Exec(ctx, `UPDATE analysis.comment_hold_pieces SET moved = moved + $2 WHERE piece = $1`, piece, kept)
+	return err
 }
 
 // PieceChecked keeps what a piece's lookup found.
@@ -181,13 +229,25 @@ func (s *Store) PieceChecked(ctx context.Context, piece time.Time, c PieceCheck)
 }
 
 // DropPiece drops a piece whose comments, those that were moved aside, are
-// all in ClickHouse (PieceChecked), and says how many went with it. First it
-// is taken out of the table, for which it waits at most 3 seconds (busy: it
-// didn't get its turn, and nothing changed); then, with nobody waiting, what
-// has to stay is written where it belongs and the piece is dropped.
-func (s *Store) DropPiece(ctx context.Context, piece time.Time) (dropped int64, busy bool, err error) {
+// all in ClickHouse (PieceChecked), and says how many went with it. Those that
+// wait to be read move to the piece of now (keepWaiting). Then it is taken out
+// of the table, for which it waits at most 3 seconds (busy: it didn't get its
+// turn and stays); then, with nobody waiting, what has to stay is written where
+// it belongs and the piece is dropped.
+func (s *Store) DropPiece(ctx context.Context, piece, now time.Time) (dropped int64, busy bool, err error) {
+	if err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error { return keepWaiting(ctx, tx, piece, now) }); err != nil {
+		return 0, false, fmt.Errorf("held comments: piece %s: %w", holdPieceName(piece), err)
+	}
 	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, holdsLockTimeout+`; ALTER TABLE `+holdsTable+` DETACH PARTITION analysis.`+holdPieceName(piece)); err != nil {
+		if _, err := tx.Exec(ctx, holdsLockTimeout+`; LOCK TABLE ONLY `+holdsTable+` IN ACCESS EXCLUSIVE MODE`); err != nil {
+			return err
+		}
+		// Those put on a list since. From here on nobody can put one of the
+		// piece on it, nor look for one and not find it.
+		if err := keepWaiting(ctx, tx, piece, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `ALTER TABLE `+holdsTable+` DETACH PARTITION analysis.`+holdPieceName(piece)); err != nil {
 			return err
 		}
 		tag, err := tx.Exec(ctx, `UPDATE analysis.comment_hold_pieces SET detached_at = now() WHERE piece = $1`, piece)

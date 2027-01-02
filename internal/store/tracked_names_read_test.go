@@ -279,8 +279,8 @@ func TestReadByNames(t *testing.T) {
 // TestReadHeldNames: the comments held unread over the last 30 days are
 // searched once a name is read, in slices, and read newest first at
 // background priority: a name past its half after the others, the room for
-// the day's new ones left alone, and nothing while the queue's background
-// is full. A new name has them searched again, for itself alone.
+// the day's new ones left alone, however full the queue is. A new name has
+// them searched again, for itself alone.
 func TestReadHeldNames(t *testing.T) {
 	old := nameSettle
 	nameSettle = 0
@@ -340,10 +340,9 @@ func TestReadHeldNames(t *testing.T) {
 	if x.read(zain[0].ContentID) != "brand/2" || x.read(korek[0].ContentID) != "held" {
 		t.Fatal("a name past its half came before the others")
 	}
+	// However many wait at their priority, as the sample's do for hours.
 	x.exec(`INSERT INTO analysis.analysis_queue (content_id, route, created_at, lane, priority, reason)
-		SELECT 'fill' || i, 'comment', now(), 'batch', 2, 'new' FROM generate_series(1, $1) i`, nameQueueMost)
-	read(0)
-	x.exec(`DELETE FROM analysis.analysis_queue WHERE content_id LIKE 'fill%'`)
+		SELECT 'fill' || i, 'comment', now(), 'batch', 2, 'new' FROM generate_series(1, 5000) i`)
 	read(1)
 	if n := x.count(`SELECT count(*) FROM analysis.tracked_name_waiting`); n != 0 {
 		t.Fatalf("%d still waiting", n)
@@ -372,6 +371,57 @@ func TestReadHeldNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	search(100, 11, 0)
+}
+
+// TestNamesNoLookBack: with held_days 0 only what comes in from now on is read:
+// what is held already isn't looked through, nor read when it is sent again. A
+// comment over the day's limit still waits for its turn, and no longer than
+// nameWaitDays.
+func TestNamesNoLookBack(t *testing.T) {
+	old := nameSettle
+	nameSettle = 0
+	defer func() { nameSettle = old }()
+	x := newNames(t, "korek")
+	x.s.NamesLimit, x.s.NamesHeldDays = 0, 0
+	before := unsampled("fb:comment:b", 2, "korek", x.now.Add(-time.Hour))
+	x.ingest(before...)
+	x.exec(`UPDATE analysis.tracked_names SET state = 'passed', state_at = $1`, x.now.Add(-time.Hour))
+	x.load()
+	x.s.NamesLimit = 4
+	if r, err := x.s.SearchHeldNames(x.ctx, x.now, x.f, 100); err != nil || r != (NameSearch{}) {
+		t.Fatalf("searched: %+v %v", r, err)
+	}
+	waiting := func(want int64) {
+		t.Helper()
+		if n := x.count(`SELECT count(*) FROM analysis.tracked_name_waiting`); n != want {
+			t.Fatalf("%d waiting, want %d", n, want)
+		}
+	}
+	x.ingest(before...)
+	waiting(0)
+	came := unsampled("fb:comment:k", 4, "korek", x.now.AddDate(0, 0, -3))
+	if st := x.ingest(came...); st.NamesNew != 2 {
+		t.Fatalf("%+v", st)
+	}
+	waiting(2)
+	r, err := x.s.NamesReport(x.ctx, time.Now(), 7, 7)
+	if err != nil || r.Reading.Searching || r.Reading.OneOff != 0 || r.Reading.Waiting != 2 {
+		t.Fatalf("%+v %v", r.Reading, err)
+	}
+	// The next day one has its turn; the other gets too old.
+	x.exec(`UPDATE analysis.tracked_name_waiting SET created_at = $2 WHERE content_id = $1`, came[2].ContentID, x.now.AddDate(0, 0, -nameWaitDays))
+	x.now = x.now.AddDate(0, 0, 1)
+	run, err := x.s.ReadHeldNames(x.ctx, x.now, x.f, 100, x.plan)
+	if err != nil || run.N != 1 || x.read(came[3].ContentID) != "brand/2" || x.read(came[2].ContentID) != "held" {
+		t.Fatalf("%+v %v", run, err)
+	}
+	waiting(0)
+	// Off: nothing is left waiting for a turn that doesn't come.
+	x.exec(`INSERT INTO analysis.tracked_name_waiting (content_id, name_id, created_at) VALUES ('fb:comment:x', $1, now())`, x.f.ids[0])
+	if err := x.s.ForgetNameSearch(x.ctx); err != nil {
+		t.Fatal(err)
+	}
+	waiting(0)
 }
 
 // TestCountStoredNamesAgain: a set counted over too few stored comments is
