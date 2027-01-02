@@ -99,7 +99,21 @@ func (s *Store) SampleTextsWithMedia(ctx context.Context, route string, since ti
 		AND (m.description <> '' OR m.text_in_image <> '' OR m.transcript <> ''))`, route, since, n, perThread, seed)
 }
 
-func (s *Store) sampleTexts(ctx context.Context, also, route string, since time.Time, n, perThread int, seed uint64) ([]core.Item, error) {
+// SampleTextsWithSpeech draws as SampleTextsEvenly does, among the texts of posts
+// with a video in which at least so many letters are said, by what was written
+// down or by the platform's captions. A post that any run had a text of is left
+// out: what was seen in those can't be proved with them.
+func (s *Store) SampleTextsWithSpeech(ctx context.Context, route string, since time.Time, n, perThread int, seed uint64, letters int) ([]core.Item, error) {
+	return s.sampleTexts(ctx, `AND (EXISTS (SELECT 1 FROM analysis.media_analyses m WHERE m.owner_content_id = coalesce(c.thread_id, a.content_id)
+			AND length(m.transcript) >= $6)
+		OR EXISTS (SELECT 1 FROM analysis.content_index i JOIN analysis.content_items p ON p.created_at = i.created_at AND p.content_id = i.content_id
+			WHERE i.content_id = coalesce(c.thread_id, a.content_id) AND length(p.captions) >= $6))
+		AND coalesce(c.thread_id, a.content_id) NOT IN (SELECT coalesce(x.thread_id, x.content_id) FROM analysis.model_trial_texts t
+			JOIN analysis.content_items x ON x.created_at = t.created_at AND x.content_id = t.content_id)`, route, since, n, perThread, seed, letters)
+}
+
+// sampleTexts draws the texts that also lets in; more is for its $6 and on.
+func (s *Store) sampleTexts(ctx context.Context, also, route string, since time.Time, n, perThread int, seed uint64, more ...any) ([]core.Item, error) {
 	rows, err := s.DB.Query(ctx, `
 		SELECT created_at, content_id FROM (
 			SELECT created_at, content_id, thread, nth, row_number() OVER (PARTITION BY platform ORDER BY md5(thread || $4), thread, nth) AS place
@@ -111,7 +125,7 @@ func (s *Store) sampleTexts(ctx context.Context, also, route string, since time.
 				WHERE a.is_current AND NOT a.refused AND a.route = $1 AND a.created_at >= $2 AND c.status = 'visible' AND c.text <> '' `+also+`
 			) t WHERE nth <= $5
 		) u WHERE place <= $3
-		ORDER BY md5(thread || $4), thread, nth`, route, since, n, strconv.FormatUint(seed, 10), perThread)
+		ORDER BY md5(thread || $4), thread, nth`, append([]any{route, since, n, strconv.FormatUint(seed, 10), perThread}, more...)...)
 	if err != nil {
 		return nil, err
 	}

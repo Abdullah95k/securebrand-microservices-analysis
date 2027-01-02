@@ -127,7 +127,7 @@ func New(ctx context.Context, cfg *config.Config, db *pgxpool.Pool, kc kafka.Cli
 	st.HistoryAfter = cfg.Analysis.History.After
 	st.NewestFirst, st.OldFirst = cfg.Analysis.History.NewestFirst, cfg.Analysis.History.FirstWithin
 	st.PostsFirst = cfg.Analysis.Batch.PostsFirst
-	st.CompanyWait = cfg.Analysis.Batch.CommentsWait
+	st.CompanyWait, st.TitleWait = cfg.Analysis.Batch.CommentsWait, cfg.Analysis.Batch.TitleWait
 	if c := cfg.Analysis.Comments; c.SampleFirst && c.SampleShare < 1 {
 		st.SampleFirst, st.TopLater = c.SampleBudgetShare, c.TopLaterBelow
 	}

@@ -45,7 +45,8 @@ type Plan struct {
 	// isn't core.OldOrder's.
 	Place int
 	// NoWait: a post whose text names a client's brand. It is read at once,
-	// not when its pictures and videos are (Store.PostWait).
+	// not when its pictures and videos are (Store.PostWait), nor its
+	// description (Store.TitleWait).
 	NoWait bool
 }
 
@@ -621,9 +622,12 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 				// the same place, or it would be read and paid for on both.
 				priority = `LEAST($6, (SELECT min(o.priority) FROM analysis.analysis_queue o WHERE o.content_id = $1 AND o.route = ANY(` + postRoutes + `)))`
 			}
-			from := `now()`
-			if s.waitsForMedia(it, p) {
+			from, wait := `now()`, s.waitForCompany(it, p, read)
+			switch {
+			case s.waitsForMedia(it, p):
 				from = `GREATEST(now(), ` + mediaUntilSQL + `)` // NULL counts for nothing
+			case !seen && it.TitleOnly && waitsInBatch(it, p):
+				wait = s.TitleWait // the description comes as an edit, which ends it
 			}
 			b.Queue(`INSERT INTO analysis.analysis_queue (content_id, route, created_at, thread_id, source_id, lane, priority, reason, old_order, not_before)
 				VALUES ($1,$2,$3,$4,$8,$5,`+priority+`,$7,$9,`+from+` + make_interval(secs => $10))
@@ -632,7 +636,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 					not_before = `+from+`, lease_until = NULL, request_id = NULL, attempts = 0, enqueued_at = now(),
 					source_id = EXCLUDED.source_id, old_order = EXCLUDED.old_order`,
 				it.ContentID, p.Route, it.CreatedAt, nilIfEmpty(it.ThreadID), p.Lane, p.Priority, reason, QueueSource(*it, p.Route),
-				cmp.Or(p.Place, core.OldOrder(it.ContentID, share)), s.waitForCompany(it, p, read).Seconds())
+				cmp.Or(p.Place, core.OldOrder(it.ContentID, share)), wait.Seconds())
 			if seen && it.Kind == core.KindPost {
 				b.Queue(`DELETE FROM analysis.analysis_queue WHERE content_id = $1 AND route <> $2 AND route = ANY(`+postRoutes+`)`, it.ContentID, p.Route)
 			}

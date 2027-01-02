@@ -108,6 +108,9 @@ Credentials come from the platform's secrets (`platform-credentials`, `ai-provid
   - **What it costs in time:** a comment's reading comes up to that much later. A client's page is spared only if it is on the hot list.
   - **Switching off:** comments that wait already keep their time, so the last ones go within the old waiting time.
   - **It isn't a backlog:** the route's oldest item (`sb_analysis_queue_oldest_seconds`) and the number waiting go up by design. The alarm starts at 30 hours.
+- **A new YouTube video waits for its description** (`batch.title_wait`, `0s` = off by default, at most 6h; since 2 January 2027): YouTube's collector sends a video with its title first and with its description about 12 minutes later. 2,860 videos a day were read in between and then again, for about $0.40 a day (the platform's count). With `20m`, a new post that came with its title alone waits so long and is read at once when the description comes. One that has none is read 20 minutes later than before; the collector can't tell us which these are.
+  - **Who doesn't wait:** posts of hot and clients' accounts, those that name a client's brand, old posts, and edited ones.
+  - **To see it work:** YouTube's second readings of posts go down; the number waiting goes up by some hundreds. With `media_context.wait` on, that wait counts instead.
 - **Each post names its own page** (since 29 Dec): a request of the posts' route holds posts of several pages. Until then it named only the first post's page, so the others were read as if that page had published them. Now each post carries its page and what the registry finds in the page's name; with posts of one page alone, the page stands once above them. The accuracy check (`sb-eval`) had the same fault and is corrected too. The instructions are the same, so the prompt's version stays `p5`.
 - **A post waits on one route** (since 29 Dec): the length of its text picks the route. A YouTube video comes first with its title alone (short) and then with its description (long). It then stood on both routes and was read, and paid for, twice. An edited post now leaves its other route. The hourly step above also takes out the double entries from before, and those of posts read with this text already.
 - **A round fills its threads** (since 11 Nov; the platform agreed): after claiming the oldest `batch.max_items` items, a round also claims each claimed thread's other waiting comments, up to `grouping.max_items` (40) a thread and `batch.top_up_items` (10,000) in all. The platforms' threads take turns (since 25 Dec).
@@ -608,16 +611,18 @@ Most posts say the main thing in their picture or video, not in their text (the 
 
 | Setting | What changes |
 |---|---|
-| `analysis.media_context.comments: true` | A request about comments also says what the post's pictures and videos show. |
+| `analysis.media_context.comments: true` | A request about comments also says what the post's pictures and videos show, if at least `comments_speech` letters are said in one of its videos. |
+| `analysis.media_context.comments_speech: 60` | How many letters that is. `0`: the comments under every post, also under a picture. |
 | `analysis.media_context.posts: true` | A post is read together with what its pictures and videos show: mood, topics, names and signals are those of the whole post. |
 | `analysis.media_context.max_chars: 900` | So many letters of it go along for one post. |
 
 - **What goes along** is what the AI read in each file before: the description, the writing in it and what is said, in the post's order. When it doesn't fit, the speech is cut first, then the writing; descriptions take at most half. A video's cover counts only while the video itself isn't read. The platform's own captions stand in where no speech was written down.
 - **Only what was read before.** A post or comment that comes before its picture was read is read as until now, unless posts wait (below).
+- **Comments, only under a video with speech** (since 2 January 2027): on 120 texts marked for `context-1` the readings with the media were no better in general (58 to 56), but better where the video has speech (28 to 12; comments 14 to 6). That group was picked afterwards, so [a fresh sample](#the-sample-under-videos-with-speech) decides first. What counts is the longest speech of one video as far as it goes along, or the platform's captions. Under a shorter one, a picture or a post without files the request is letter for letter the one sent without the setting, and so is every request about posts. By the platform's count of 2 January that is 50,800 of 212,200 comments a day under videos with speech, some of them too short, and about $0.28 a day more. With `grouping.pack_items` above 0, a request that holds one such post carries the longer instructions for all of its posts.
 - **Privacy:** the same rules as for the post's text (`privacy.mask_pii`, `privacy.mask_tagged_users`); a person tagged in the text is hidden in the picture's text, too.
 - **Names of the text come first.** The names of our list that code finds in a post's text go along in one list (`hints`), those found only in what is shown in another (`shows_hints`), and the instructions say: first every name of the text, as if there were no picture, then those only shown that the post is about. Until 2 January 2027 they were one list, and names from the pictures took the place of names from the text: of 100 names that stand clearly in a post's text, 42 and 45 were given without the pictures and 32 with them.
 - **Where a name stands:** each name of a post's reading has an origin. `text`: the post's own text holds it. `image` or `video`: only a picture or video shows, writes or says it, and the first that does counts. A name that nothing holds word for word stays `text`, unless the post has no word of its own. The same name is in that picture's own reading, too: whoever adds up mentions counts the post once.
-- **In the readings:** the stored version ends in `+media` (both), `+cmedia` (comments only) or `+pmedia` (posts only). To go back: `false`. The first requests after a change write the prompt's cache once more (a few cents).
+- **In the readings:** the stored version ends in `+media` (both), `+cmedia` (comments only) or `+pmedia` (posts only). With `comments_speech` above 0 a comment carries the ending of its own request: those under other posts, and all posts, keep theirs. To go back: `false`. The first requests after a change write the prompt's cache once more (a few cents).
 
 **Compare first** (paid; about $0.50 for these numbers). The Job reads the same texts three times with today's model: twice as today, once with what the posts show.
 
@@ -698,6 +703,49 @@ sb-analysis models sheet --run context-1,seen-1 --models "today+about" --texts 6
 
 - **The page holds what people wrote.** Keep it on that computer, out of chats and git, never print it in a Job, and delete it when the marks are sent.
 - **Other models** can be told the same: `MODEL@none+media`. And [a person's marks](#a-persons-marks) can judge it: `--run measure-1 --models "today+media"` reads the marked comments that way, and `marks report` sets it beside the person.
+
+### The sample under videos with speech
+
+Whether `media_context.comments` goes on is decided by two pages (the rule was set on 2 January 2027, before the sample was drawn):
+
+1. **Two runs, of new posts only.** `--with-speech 60` draws only texts of posts in whose video at least 60 letters are said, each platform in the share it really has, and none of a post that any run had before. About $0.50 for both, by what `context-1` cost. Comments, then posts:
+
+```yaml
+archiveReport.enabled: "true"
+archiveReport.run: "speech-1"
+archiveReport.report: models
+archiveReport.activeDeadlineSeconds: 7200
+archiveReport.args: ["--run", "speech-1", "--models", "today+media", "--with-speech", "60", "--comments", "400", "--posts", "0", "--per-post", "3"]
+```
+
+```yaml
+archiveReport.enabled: "true"
+archiveReport.run: "speech-2"
+archiveReport.report: models
+archiveReport.activeDeadlineSeconds: 7200
+archiveReport.args: ["--run", "speech-2", "--models", "today+about", "--with-speech", "60", "--comments", "0", "--posts", "400"]
+```
+
+2. **A page for each.** `--hide-shown` leaves out what our AI found in the video. One of the two readings was made from it, so a judge who reads it there only finds its own source again. 90 texts, so that 60 are left:
+
+```bash
+sb-analysis models sheet --run speech-1 --models "today+media" --texts 90 --only speech --hide-shown > speech-comments.html
+```
+
+```bash
+sb-analysis models sheet --run speech-2 --models "today+about" --texts 90 --only speech --hide-shown > speech-posts.html
+```
+
+3. **The judge opens every post and plays its video.** Where it doesn't play, the text stays without a mark and the next one comes. The judge ends after 60 texts where A or B was better; `=` and `x` don't count. If the page ends before, draw one more run and put both on one page (`--run speech-1,speech-3`).
+4. **The bar: 39 of these 60** for the reading with the media, each page by itself. If both readings were equally good, luck alone would bring that in about 1 or 2 of 100 samples; if the true figure is 7 of 10, it is found in 84 of 100.
+
+```bash
+sb-analysis models score --run speech-1 --models "today+media" --texts 90 --only speech "m1a2b3c 1A 2= 3B"
+```
+
+The pages hold what people wrote. Keep them on that computer, and delete them when the marks are in. Giving one to a company's AI is the owner's decision each time.
+
+5. **If the comments pass:** `media_context.comments: "true"`, nothing else. Watch `sb_analysis_read_with_media_total{kind="comment"}`: about a quarter `with`. The posts' second answer isn't built, and waits for its own page.
 
 ### Posts wait for their pictures and videos
 

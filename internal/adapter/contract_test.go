@@ -130,6 +130,29 @@ func TestContractPartialAndHiddenAuthor(t *testing.T) {
 	}
 }
 
+// A YouTube post that came with its title alone says so: its description comes
+// later, or never.
+func TestTitleOnly(t *testing.T) {
+	for name, c := range map[string]struct {
+		platform           string
+		title, text, about *contentv1.Text
+		want               bool
+	}{
+		"a title alone":     {"yt", text("عنوان"), nil, nil, true},
+		"an empty rest":     {"yt", text("عنوان"), nil, text(""), true},
+		"with its own text": {"yt", text("عنوان"), nil, text("وصف"), false},
+		"no title either":   {"yt", nil, nil, nil, false},
+		"another platform":  {"fb", text("عنوان"), nil, nil, false},
+		"a post's text":     {"yt", nil, text("منشور"), nil, false},
+	} {
+		it := FromContractPost(&contentv1.Post{Envelope: &contentv1.Envelope{Id: c.platform + ":post:1", Platform: c.platform, Version: 1, ObservedAt: timestamppb.Now()},
+			AccountId: c.platform + ":account:2", Title: c.title, Text: c.text, Description: c.about})
+		if it == nil || it.TitleOnly != c.want {
+			t.Errorf("%s: %+v", name, it)
+		}
+	}
+}
+
 func TestDecodeContractAndFB(t *testing.T) {
 	d := NewDecoder([]string{"fb", "content"})
 	if len(d.ItemTopics()) != 5 || len(d.ContentTopics()) != 4 || len(d.MediaTopics()) != 3 {
