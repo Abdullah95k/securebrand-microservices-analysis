@@ -47,6 +47,26 @@ func TestPlanFull(t *testing.T) {
 	}
 }
 
+// TestPlanPostOfTheSet: a post of an account read in full concerns a client,
+// so it waits for its files only as long as such a post does.
+func TestPlanPostOfTheSet(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		e := setup(t, func(c *config.Analysis) {
+			c.Comments.Full.Enabled, c.MediaContext.Posts, c.MediaContext.Wait = on, true, 36*time.Hour
+		})
+		if _, err := e.s.SetFull(context.Background(), []store.FullKey{{Kind: store.FullAccount, Key: "tt:account:1"}}, false); err != nil {
+			t.Fatal(err)
+		}
+		for source, want := range map[string]bool{"tt:account:1": on, "tt:account:2": false} {
+			it := post()
+			it.SourceID, it.Text = source, "نص عادي"
+			if pl := e.p.Plan(it); pl.Client != want {
+				t.Errorf("on %v, %s: %+v", on, source, pl)
+			}
+		}
+	}
+}
+
 // TestFullLine: the set's old comments are paid from money of their own. It
 // counts against no cap and not as the line for old text; new comments go
 // first; its amount for the day and its total stop it.

@@ -85,6 +85,13 @@ func (s *Store) InsertMediaJobs(ctx context.Context, jobs []*core.MediaJob, cons
 				return err
 			}
 			n += int(tag.RowsAffected())
+			if s.PostWait.Client > 0 && tag.RowsAffected() > 0 {
+				if _, err := tx.Exec(ctx, filesFirstSQL+` AND media_id = $1 AND EXISTS (
+					SELECT 1 FROM analysis.media_waits WHERE content_id = $2 AND client AND kind IN ('`+waitFirst+`', '`+waitNoText+`'))`,
+					j.MediaID, j.OwnerContentID); err != nil {
+					return err
+				}
+			}
 		}
 		return nil
 	})
@@ -150,7 +157,8 @@ type MediaOrder struct {
 	// DueWithin > 0 (and no Newest): only the files due within it, nearest
 	// deadline first (analysis.media.deadline_within).
 	DueWithin time.Duration
-	// Pages: only the pages' own pictures (media_jobs.page), the longest
+	// Pages: only the pages' own pictures and the files that posts wait for
+	// most (media_jobs.page), the longest
 	// due first; the rest of the order doesn't matter then.
 	Pages bool
 	// Files leaves out the files marked as history (NewFiles), or all
@@ -693,13 +701,24 @@ func ackTx(ctx context.Context, tx pgx.Tx, j *core.MediaJob, consumer, status, r
 // acknowledgement is owed. A picture in a batch the provider has accepted
 // isn't lost: its answer comes, so its job stays. It returns how many jobs
 // it closed.
+//
+// A file that will never be stored (core.NeverStored) has no job. It is
+// remembered, as nothing waits for it any more: a post that names it may come
+// later than this.
 func (s *Store) MediaGone(ctx context.Context, gone []*core.MediaGone) (int, error) {
 	n := 0
 	for _, g := range gone {
+		id := core.FileID(g.MediaID)
+		if g.Reason == core.NeverStored && (s.PostWait.For > 0 || s.PostWait.NoText) {
+			if _, err := s.DB.Exec(ctx, `INSERT INTO analysis.media_never (media_id, platform) VALUES ($1, $2)
+				ON CONFLICT (media_id) DO UPDATE SET at = now()`, id, g.Platform); err != nil {
+				return n, err
+			}
+		}
 		tag, err := s.DB.Exec(ctx, `UPDATE analysis.media_jobs SET state = 'gone', lease_until = NULL, done_at = now(),
 			last_error = 'file deleted: ' || $2 WHERE media_id = $1 AND state = 'pending' AND NOT EXISTS (
 				SELECT 1 FROM analysis.provider_requests r WHERE r.request_id = batch_request AND r.batch_id IS NOT NULL AND r.status = 'submitted')`,
-			g.MediaID, g.Reason)
+			id, g.Reason)
 		if err != nil {
 			return n, err
 		}

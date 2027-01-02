@@ -22,7 +22,7 @@ func postPlan(it *core.Item) Plan {
 	case "fb:page:old":
 		p.Priority = core.PriorityHistory
 	}
-	p.NoWait = strings.Contains(it.Text, "زين العراق")
+	p.Client = strings.Contains(it.Text, "زين العراق")
 	return p
 }
 
@@ -123,19 +123,19 @@ func TestPostsWaitForTheirFiles(t *testing.T) {
 		t.Errorf("claimed %d (%v), want the two, the old one and the brand's", len(cs), err)
 	}
 	end(map[string]int64{})
-	// Half an hour later: the one without a file goes, and the one whose
-	// second file was never announced.
+	// Half an hour later the one without a file goes. The one whose second file
+	// was never announced waits to the end: nobody said that it won't come.
 	later := func(minutes int) {
 		exec(t, s, `UPDATE analysis.media_waits SET since = since - make_interval(mins => $1), until = until - make_interval(mins => $1)`, minutes)
 		exec(t, s, `UPDATE analysis.media_jobs SET received_at = received_at - make_interval(mins => $1)`, minutes)
 		exec(t, s, `UPDATE analysis.analysis_queue SET not_before = not_before - make_interval(mins => $1)`, minutes)
 	}
 	later(31)
-	end(map[string]int64{"none": 1, "ready": 1})
+	end(map[string]int64{"none": 1})
 	later(200)
 	end(map[string]int64{})
 	later(10)
-	end(map[string]int64{"missing": 2})
+	end(map[string]int64{"missing": 2, "unfinished": 1})
 	if n := count(t, s, `SELECT count(*) FROM analysis.media_waits`); n != 0 {
 		t.Errorf("%d waits left", n)
 	}
@@ -387,18 +387,238 @@ func TestPostWaitsForFilesNamedLater(t *testing.T) {
 	if n := count(t, s, `SELECT count(*) FROM analysis.media_waits WHERE kind = 'first' AND files = 2`); n != 1 {
 		t.Fatal("the post doesn't wait for the files it names now")
 	}
-	file(t, s, at, "named", "fb:media:1", "done")
+	file(t, s, at, "named", "1", "done") // fbs announces it without the contract's "fb:media:"
 	if _, err := s.EndMediaWaits(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, s, `SELECT count(*) FROM analysis.media_waits`); n != 1 {
 		t.Fatal("the post was let go with one of its two files")
 	}
-	file(t, s, at, "named", "fb:media:2", "done")
+	file(t, s, at, "named", "2", "done")
 	if _, err := s.EndMediaWaits(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, s, `SELECT count(*) FROM analysis.media_waits`); n != 0 {
 		t.Fatal("the post still waits with both files read")
+	}
+}
+
+// A post waits for each file it names, until it was read, given up, deleted or
+// will never be stored, which its collector can say before the post is here.
+func TestPostWaitsUntilWhole(t *testing.T) {
+	s, at := postWaitStore(t)
+	ctx := context.Background()
+	gone := func(reason string, ids ...string) {
+		t.Helper()
+		for _, id := range ids {
+			if _, err := s.MediaGone(ctx, []*core.MediaGone{{MediaID: id, Platform: "facebook", Reason: reason}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	gone(core.NeverStored, "fb:media:a2", "b1", "b1") // before their posts, and twice
+	shared := waitPost(at, "c", "خبر", "c1", "c2")
+	shared.SharedMediaIDs = []string{"fb:media:c3", "c1"} // of the post it shares
+	if _, err := s.Ingest(ctx, []*core.Item{waitPost(at, "a", "خبر", "fb:media:a1", "fb:media:a2"), waitPost(at, "b", "خبر", "fb:media:b1"), shared,
+		waitPost(at, "d", "خبر", "d1")}, postPlan); err != nil {
+		t.Fatal(err)
+	}
+	waiting := func(want string) {
+		t.Helper()
+		var got string
+		if err := s.DB.QueryRow(ctx, `SELECT coalesce(string_agg(right(content_id, 1), ' ' ORDER BY content_id), '') FROM analysis.media_waits`).Scan(&got); err != nil || got != want {
+			t.Errorf("waiting %q (%v), want %q", got, err, want)
+		}
+	}
+	end := func(want map[string]int64) {
+		t.Helper()
+		cs, err := s.EndMediaWaits(ctx)
+		if got := counts(cs); err != nil || !maps.Equal(got, want) {
+			t.Errorf("ended %v (%v), want %v", got, err, want)
+		}
+	}
+	end(map[string]int64{"unread": 1}) // b
+	waiting("a c d")
+	file(t, s, at, "a", "a1", "pending")
+	file(t, s, at, "c", "c1", "failed")
+	file(t, s, at, "c", "c2", "done")
+	end(map[string]int64{})
+	gone("expired", "c3") // its job never came here: no end
+	end(map[string]int64{})
+	gone(core.NeverStored, "c3")
+	exec(t, s, `UPDATE analysis.media_jobs SET state = 'done' WHERE media_id = 'a1'`)
+	end(map[string]int64{"ready": 2})
+	waiting("d")
+	if a, c, d := due(t, s, "a"), due(t, s, "c"), due(t, s, "d"); a != 0 || c != 0 || d != 240 {
+		t.Errorf("they wait %d, %d and %d minutes, want 0, 0 and 240", a, c, d)
+	}
+	// The post of the file that came all the same waits for its reading.
+	gone(core.NeverStored, "d1")
+	file(t, s, at, "d", "d1", "pending")
+	end(map[string]int64{})
+	if n := count(t, s, `SELECT files FROM analysis.media_waits WHERE content_id LIKE '%d'`); n != 1 {
+		t.Errorf("d waits for %d files, want 1", n)
+	}
+	// What was said is forgotten after a week.
+	exec(t, s, `UPDATE analysis.media_never SET at = now() - interval '8 days' WHERE media_id <> 'd1'`)
+	end(map[string]int64{})
+	if n := count(t, s, `SELECT count(*) FROM analysis.media_never`); n != 1 {
+		t.Errorf("%d files remembered, want 1", n)
+	}
+	// With the rule off nothing is kept.
+	s.PostWait = PostWait{}
+	gone(core.NeverStored, "x")
+	if n := count(t, s, `SELECT count(*) FROM analysis.media_never`); n != 1 {
+		t.Errorf("%d files remembered with the rule off, want 1", n)
+	}
+}
+
+// A post whose own page is still to come waits for it: Instagram's list shows
+// fewer files than the post has, and a YouTube video comes with its title alone.
+func TestPostWaitsForItsRest(t *testing.T) {
+	s, at := postWaitStore(t)
+	s.PostWait.Names, s.TitleWait = []string{"youtube", "instagram"}, 20*time.Minute
+	ctx := context.Background()
+	post := func(platform, name, text string, more, title bool, media ...string) *core.Item {
+		it := waitPost(at, name, text, media...)
+		it.Platform, it.More, it.TitleOnly = platform, more, title
+		return it
+	}
+	ingest := func(version int64, its ...*core.Item) {
+		t.Helper()
+		for _, it := range its {
+			it.Version, it.ObservedAt = version, at.Add(time.Duration(version)*time.Minute)
+		}
+		if _, err := s.Ingest(ctx, its, postPlan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	end := func(want map[string]int64) {
+		t.Helper()
+		cs, err := s.EndMediaWaits(ctx)
+		if got := counts(cs); err != nil || !maps.Equal(got, want) {
+			t.Errorf("ended %v (%v), want %v", got, err, want)
+		}
+	}
+	ingest(1, post("instagram", "a", "صور", true, false, "a1"), post("instagram", "b", "صورة", true, false, "b1"), post("instagram", "c", "صور", true, false, "c1"),
+		post("instagram", "n", "صور", true, false), post("instagram", "z", "كلام", false, false),
+		post("youtube", "d", "عنوان", false, true), post("youtube", "e", "عنوان", false, true), post("youtube", "f", "عنوان ووصف", false, false))
+	for name, want := range map[string]int{"a": 240, "b": 240, "c": 240, "n": 240, "z": 0, "d": 30, "e": 30, "f": 0} {
+		if got := due(t, s, name); got != want {
+			t.Errorf("%s waits %d minutes, want %d", name, got, want)
+		}
+	}
+	for _, id := range []string{"a1", "b1", "c1"} {
+		file(t, s, at, id[:1], id, "done")
+	}
+	end(map[string]int64{})
+	// a's page names two more, b's says that this was all, c's never comes;
+	// d gets its description.
+	ingest(2, post("instagram", "a", "صور", false, false, "a1", "a2", "a3"), post("instagram", "b", "صورة", false, false, "b1"), post("youtube", "d", "عنوان ووصف", false, false))
+	end(map[string]int64{"ready": 1, "none": 1})
+	if b, d, a := due(t, s, "b"), due(t, s, "d"), due(t, s, "a"); b != 0 || d != 0 || a != 240 {
+		t.Errorf("they wait %d, %d and %d minutes, want 0, 0 and 240", b, d, a)
+	}
+	file(t, s, at, "a", "a2", "skipped")
+	end(map[string]int64{})
+	file(t, s, at, "a", "a3", "done")
+	end(map[string]int64{"ready": 1})
+	later := func(minutes int) {
+		exec(t, s, `UPDATE analysis.media_waits SET since = since - make_interval(mins => $1), until = until - make_interval(mins => $1),
+			rest_until = rest_until - make_interval(mins => $1)`, minutes)
+		exec(t, s, `UPDATE analysis.media_jobs SET received_at = received_at - make_interval(mins => $1)`, minutes)
+		exec(t, s, `UPDATE analysis.analysis_queue SET not_before = not_before - make_interval(mins => $1)`, minutes)
+	}
+	later(21) // e's description didn't come
+	end(map[string]int64{"none": 1})
+	later(220)
+	end(map[string]int64{"ready": 1, "none": 1}) // c and n, without their pages
+	if n := count(t, s, `SELECT count(*) FROM analysis.media_waits`) + count(t, s, `SELECT count(*) FROM analysis.analysis_queue WHERE not_before > now()`); n != 0 {
+		t.Errorf("%d still wait", n)
+	}
+}
+
+// What concerns a client waits an hour at most, and its files go before all
+// others; those of any other post do after a third of the time.
+func TestClientsPostsAndTheirFiles(t *testing.T) {
+	s, at := postWaitStore(t)
+	s.PostWait.For, s.PostWait.Client, s.PagesFirst = 36*time.Hour, time.Hour, true
+	ctx := context.Background()
+	hot := waitPost(at, "hot", "عاجل", "h1")
+	hot.SourceID = "fb:page:hot"
+	file(t, s, at, "brand", "g0", "pending") // before its post
+	if _, err := s.Ingest(ctx, []*core.Item{hot, waitPost(at, "brand", "خبر عن زين العراق", "g0", "g1"), waitPost(at, "empty", "", "m1"), waitPost(at, "other", "خبر", "o1")}, postPlan); err != nil {
+		t.Fatal(err)
+	}
+	if h, b, o := due(t, s, "hot"), due(t, s, "brand"), due(t, s, "other"); h != 60 || b != 60 || o != 36*60 {
+		t.Errorf("they wait %d, %d and %d minutes, want 60, 60 and 2160", h, b, o)
+	}
+	for id, post := range map[string]string{"h1": "hot", "g1": "brand", "m1": "empty", "o1": "other"} {
+		file(t, s, at, post, id, "pending")
+	}
+	first := func(where string) string {
+		t.Helper()
+		var got string
+		if err := s.DB.QueryRow(ctx, `SELECT coalesce(string_agg(media_id, ' ' ORDER BY media_id), '') FROM analysis.media_jobs WHERE `+where).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := first(`page AND batch_off AND not_before = 'epoch'`); got != "g0 g1 h1" || first(`page`) != got {
+		t.Errorf("files first: %q and %q", got, first(`page`))
+	}
+	// One that names a client only after an edit.
+	o := waitPost(at, "other", "خبر عن زين العراق", "o1")
+	o.Version, o.ObservedAt = 2, at.Add(time.Minute)
+	exec(t, s, `UPDATE analysis.media_waits SET since = since - interval '20 minutes', until = until - interval '20 minutes'`)
+	if _, err := s.Ingest(ctx, []*core.Item{o}, postPlan); err != nil {
+		t.Fatal(err)
+	}
+	if got := due(t, s, "other"); got != 40 || first(`page AND batch_off`) != "g0 g1 h1 o1" {
+		t.Errorf("after the edit it waits %d minutes, want 40; files first: %q", got, first(`page AND batch_off`))
+	}
+	jobs, err := s.ClaimMediaJobs(ctx, 1, time.Minute, false, 0, MediaOrder{Pages: true})
+	if err != nil || len(jobs) != 1 || !jobs[0].BatchOff {
+		t.Errorf("claimed %+v, %v", jobs, err)
+	}
+	if _, err := s.EndMediaWaits(ctx); err != nil || first(`page`) != "g0 g1 h1 o1" {
+		t.Errorf("files first before the 12 hours: %q, %v", first(`page`), err)
+	}
+	exec(t, s, `UPDATE analysis.media_waits SET since = since - interval '12 hours' WHERE content_id = 'fb:post:empty'`)
+	if _, err := s.EndMediaWaits(ctx); err != nil || first(`page`) != "g0 g1 h1 m1 o1" || first(`page AND NOT batch_off`) != "m1" {
+		t.Errorf("files first after the 12 hours: %q, in a batch %q, %v", first(`page`), first(`page AND NOT batch_off`), err)
+	}
+	exec(t, s, `UPDATE analysis.media_waits SET since = since - interval '1 hour', until = until - interval '1 hour' WHERE client`)
+	cs, err := s.EndMediaWaits(ctx)
+	if got := counts(cs); err != nil || !maps.Equal(got, map[string]int64{"unfinished": 3}) || due(t, s, "hot") != 0 {
+		t.Errorf("ended %v, %v; hot waits %d", got, err, due(t, s, "hot"))
+	}
+}
+
+// A post whose queue entry another job holds when its wait ends goes the next
+// minute: it isn't forgotten there until the longest wait is over.
+func TestPostWaitWhileItsEntryIsHeld(t *testing.T) {
+	s, at := postWaitStore(t)
+	ctx := context.Background()
+	if _, err := s.Ingest(ctx, []*core.Item{waitPost(at, "a", "خبر", "a1")}, postPlan); err != nil {
+		t.Fatal(err)
+	}
+	file(t, s, at, "a", "a1", "done")
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // rolled back below
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM analysis.analysis_queue FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	if cs, err := s.EndMediaWaits(ctx); err != nil || len(cs) != 0 || count(t, s, `SELECT count(*) FROM analysis.media_waits`) != 1 {
+		t.Errorf("with its entry held: %v, %v", cs, err)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if cs, err := s.EndMediaWaits(ctx); err != nil || counts(cs)["ready"] != 1 || due(t, s, "a") != 0 {
+		t.Errorf("after that: %v, %v, due in %d", cs, err, due(t, s, "a"))
 	}
 }

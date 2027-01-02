@@ -48,6 +48,15 @@ func TestShown(t *testing.T) {
 	}
 }
 
+// Facebook's posts name "fb:media:<id>" what its files call "<id>".
+func TestShownOrderFacebook(t *testing.T) {
+	post := &core.Item{MediaIDs: []string{"fb:media:b", "fb:media:a"}}
+	got := pipeline.Shown(post, []store.PostMedia{{MediaID: "a", Kind: "image", Description: "Second."}, {MediaID: "b", Kind: "image", Description: "First."}}, 900)
+	if len(got) != 2 || got[0].Desc != "First." {
+		t.Errorf("%+v", got)
+	}
+}
+
 // A post and its comments are read with what the post's picture shows, each
 // behind its own setting, under the rules for what may leave the service.
 func TestMediaContext(t *testing.T) {

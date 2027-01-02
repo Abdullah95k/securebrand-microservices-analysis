@@ -3,6 +3,7 @@
 package core
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -109,6 +110,9 @@ type Item struct {
 	LangHint       string
 	Hashtags       []string
 	MediaIDs       []string
+	// SharedMediaIDs: the files of the post that this one shares, when they
+	// were collected with it. Not stored.
+	SharedMediaIDs []string
 	Status         string
 	// RemoveSpans are byte ranges of the text that carry no content of
 	// their own (tagged accounts), for the analyzable check.
@@ -134,6 +138,10 @@ type Item struct {
 	// Its collector says the same of one not read yet and of one that isn't
 	// there. Not stored (analysis.batch.title_wait).
 	TitleOnly bool
+	// More: the post came from a list that doesn't show all of its pictures and
+	// videos, and the rest comes with its own page, for Instagram about a day
+	// later. Not stored (analysis.media_context.wait).
+	More bool
 	// Selection: the comment came with a reading that left others of its post
 	// out, because its page is followed lightly (the owner's D-232), and says
 	// which it took: "top", the platform's own best, or "newest". Empty: all
@@ -231,6 +239,30 @@ func (it *Item) FromContract() bool { return it.Version > 0 }
 func (it *Item) Analyzable() bool { return textnorm.Analyzable(it.Text, it.RemoveSpans) }
 
 // InputHash is the item's analysis idempotency key.
+// FileID is the ID that a file's job has here. fbs announces its files under
+// IDs of its own ("<id>"), while the contract's records name the same file
+// "fb:media:<id>"; every other file has one ID everywhere.
+func FileID(mediaID string) string {
+	if id, ok := strings.CutPrefix(mediaID, "fb:media:"); ok && id != "" {
+		return id
+	}
+	return mediaID
+}
+
+// Files are the jobs' IDs (FileID) of the files that the item names, the
+// shared post's after its own, each once.
+func (it *Item) Files() []string {
+	out := make([]string, 0, len(it.MediaIDs)+len(it.SharedMediaIDs))
+	for _, ids := range [][]string{it.MediaIDs, it.SharedMediaIDs} {
+		for _, id := range ids {
+			if id = FileID(id); !slices.Contains(out, id) {
+				out = append(out, id)
+			}
+		}
+	}
+	return out
+}
+
 func (it *Item) InputHash() []byte { return textnorm.InputHash(it.Kind, it.Text, it.MediaIDs) }
 
 // MediaJob is a downloaded media file to analyse and acknowledge.
@@ -285,9 +317,14 @@ const (
 // MediaGone says a media file was deleted from storage
 // (content.media.deleted.v1): a job still waiting for it can't run.
 type MediaGone struct {
-	MediaID string
-	Reason  string
+	MediaID  string
+	Platform string
+	Reason   string
 }
+
+// NeverStored is the Reason of a file that its post or comment names and that
+// will never come (contracts v1.24.0).
+const NeverStored = "never_stored"
 
 // OwnPicture reports an account's own profile picture or banner, a page's or
 // a commenter's (store.mediaOwn is the same in SQL).

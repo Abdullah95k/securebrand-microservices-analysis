@@ -44,10 +44,10 @@ type Plan struct {
 	// Place is an old item's place in line (analysis_queue.old_order) when it
 	// isn't core.OldOrder's.
 	Place int
-	// NoWait: a post whose text names a client's brand. It is read at once,
-	// not when its pictures and videos are (Store.PostWait), nor its
-	// description (Store.TitleWait).
-	NoWait bool
+	// Client: a post that concerns a client: its text names their brand, or its
+	// page is in the set read in full. It doesn't wait for its pictures and
+	// videos or its description, or only PostWait.Client.
+	Client bool
 }
 
 // Planner decides an item's route, lane and priority.
@@ -565,13 +565,13 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 				}
 				if bytes.Equal(ex.textHash, hash) {
 					st.Unchanged++
+					if !it.More { // it was the rest of the post that came
+						s.queueWaitFiles(b, it)
+					}
 					continue
 				}
 				st.NewFiles++
-				if s.PostWait.For > 0 || s.PostWait.NoText {
-					// One that waits for its files waits for these.
-					b.Queue(`UPDATE analysis.media_waits SET files = $2 WHERE content_id = $1`, it.ContentID, len(it.MediaIDs))
-				}
+				s.queueWaitFiles(b, it)
 				continue
 			case seen:
 				b.Queue(`UPDATE analysis.content_items SET text = $3, media_ids = $4, hashtags = $5, status = 'visible',
@@ -630,7 +630,7 @@ func (s *Store) Ingest(ctx context.Context, items []*core.Item, plan Planner) (I
 			}
 			from, wait := `now()`, s.waitForCompany(it, p, read)
 			switch {
-			case s.waitsForMedia(it, p):
+			case s.waitFor(it, p) > 0:
 				from = `GREATEST(now(), ` + mediaUntilSQL + `)` // NULL counts for nothing
 			case !seen && it.TitleOnly && waitsInBatch(it, p):
 				wait = s.TitleWait // the description comes as an edit, which ends it

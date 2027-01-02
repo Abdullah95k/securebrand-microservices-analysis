@@ -110,7 +110,7 @@ Credentials come from the platform's secrets (`platform-credentials`, `ai-provid
   - **It isn't a backlog:** the route's oldest item (`sb_analysis_queue_oldest_seconds`) and the number waiting go up by design. The alarm starts at 30 hours.
 - **A new YouTube video waits for its description** (`batch.title_wait`, `0s` = off by default, at most 6h; since 2 January 2027): YouTube's collector sends a video with its title first and with its description about 12 minutes later. 2,860 videos a day were read in between and then again, for about $0.40 a day (the platform's count). With `20m`, a new post that came with its title alone waits so long and is read at once when the description comes. One that has none is read 20 minutes later than before; the collector can't tell us which these are.
   - **Who doesn't wait:** posts of hot and clients' accounts, those that name a client's brand, old posts, and edited ones.
-  - **To see it work:** YouTube's second readings of posts go down; the number waiting goes up by some hundreds. With `media_context.wait` on, that wait counts instead.
+  - **To see it work:** YouTube's second readings of posts go down; the number waiting goes up by some hundreds. With `media_context.wait` on, this is part of [that wait](#posts-wait-for-their-pictures-and-videos).
 - **Each post names its own page** (since 29 Dec): a request of the posts' route holds posts of several pages. Until then it named only the first post's page, so the others were read as if that page had published them. Now each post carries its page and what the registry finds in the page's name; with posts of one page alone, the page stands once above them. The accuracy check (`sb-eval`) had the same fault and is corrected too. The instructions are the same, so the prompt's version stays `p5`.
 - **A post waits on one route** (since 29 Dec): the length of its text picks the route. A YouTube video comes first with its title alone (short) and then with its description (long). It then stood on both routes and was read, and paid for, twice. An edited post now leaves its other route. The hourly step above also takes out the double entries from before, and those of posts read with this text already.
 - **A round fills its threads** (since 11 Nov; the platform agreed): after claiming the oldest `batch.max_items` items, a round also claims each claimed thread's other waiting comments, up to `grouping.max_items` (40) a thread and `batch.top_up_items` (10,000) in all. The platforms' threads take turns (since 25 Dec).
@@ -555,6 +555,7 @@ This takes that platform's last column off the list, 1,000 at a time. **Only the
   - **How:** such a picture is marked (`media_jobs.page`) as it is announced, when its account has a stored item already. One that came before its page's first post waits `monitored_wait` as before, and is marked and due at once when that post is stored.
   - **The order alone changes:** no picture is read more or less, and the caps hold as before. A page's picture that waits for the budget isn't taken before its time.
   - **To see it:** `sb_analysis_media_page_pictures_total{event}`: `moved_up` (waited among the commenters', then its page's first post came), `taken` (claimed before the others).
+  - **Files that posts wait for** go the same way, with `media_context.wait` on ([which ones](#posts-wait-for-their-pictures-and-videos)).
   - **After switching it on,** pictures already waiting are marked with their page's next stored post or comment.
   - **What it costs:** under 1 ms a claim with 300,000 files waiting (measured here).
 - **A post's cover with its video** (`media.video.with_cover`, since 1 Jan; off). On TikTok every video post comes with a cover, and each was read in a request of its own: 9,714 in 24 hours for about $2.90, nearly all of it for the instructions. On, the cover goes into its video's request as one more picture, at `image_max_side`, and the request says which one it is.
@@ -807,29 +808,41 @@ The pages hold what people wrote. Keep them on that computer, and delete them wh
 
 ### Posts wait for their pictures and videos
 
-Most posts are read before their files: 92 of 100 on TikTok, whose videos are read 1.4 hours later in the middle (the platform's count, 2 January 2027). With `media_context.posts` on, these settings (migration 00092, **all off by default**) give a post its files:
+Most posts are read before their files: 92 of 100 on TikTok, whose videos are read 1.4 hours later in the middle (the platform's count, 2 January 2027). The owner's D-234: a post is read once, when everything of it is there. With `media_context.posts` on, these settings (migrations 00092 and 00099, **all off by default**) do that:
 
 | Setting | What changes |
 |---|---|
-| `media_context.wait: 4h` | A new post waits until its files were read, at most this long, then it is read without them. |
+| `media_context.wait: 36h` | A new post waits until it is whole, at most this long, then it is read with what is there. At most 48h. |
+| `media_context.client_wait: 60m` | The same for the posts that concern a client. `0s`: they are read at once. Needs `media.pages_first`. |
 | `media_context.first_wait: 30m` | One that names no file waits only this long for a first one to be announced. Once one is, it waits as the others do. |
-| `media_context.again_daily: 5000` | A post read without its files is read once more when they come, at most so many a day. 0: never. |
-| `media_context.again_within: 72h` | How long after the reading that is possible, and how long a post without text waits. |
-| `media_context.without_text: true` | A post without a word of its own, which is never read otherwise, is read once one of its files was. |
+| `media_context.names_files: [facebook, instagram, tiktok, youtube]` | Platforms whose posts name all their files. There, a post that names none has none, and doesn't wait. |
+| `media_context.without_text: true` | A post without a word of its own, which is never read otherwise, is read once it is whole and one of its files was read; at the limit with what was read by then. |
+| `media_context.again_daily: 0` | A post read without its files is read once more when they come, at most so many a day. 0: never, as D-234 wants it. |
+| `media_context.again_within: 72h` | How long after the reading that is possible. |
 
-- **Who doesn't wait:**
-  - posts of hot and clients' accounts, everything in real time, and old posts (`history.after`);
-  - posts whose text names a client's brand: a tracked entity, a keyword tied to one (while `comments.always_brand` is on), or a followed name that isn't held back (`tracked_names`, also with `apply` off). Alerts look at a post's reading, and would come up to `wait` later. Such a post is read at once, and once more when its files bring something new. A brand that only the picture shows is known when the picture is read, as before.
-- **An edit** neither ends the wait nor begins it again, unless the post names a client's brand now: then it is read at once.
-- **Read once more only where it can matter:** the post has under 60 letters of its own, or its files bring a name, a topic or a mood its reading lacks. Once a post, at the priority of the comment sample, so new posts come first. Of more than the day's number, those with little text go first, then those read last: Instagram's files come about a day after the post, for some 12,000 posts a day (the platform's count, 2 January 2027). The reading before it stays, as with every new version. What the day's number leaves over is looked at the next day, while `again_within` lasts.
-- **Comments don't wait for it.** Nearly all are read later anyway (89 of 100 on TikTok come after their post's video was read).
+- **A post is whole** when each file it names, or that was announced for it, has an end: it was read, given up, skipped or deleted, or its collector said that it will never be stored. The pictures of a post that it shares count too, where the collector names them.
+  - **A file that will never be stored** (contracts v1.24.0, `content.media.deleted.v1` with `NEVER_STORED`) is kept in `analysis.media_never` for a week, as this can be said before the post comes. If the file comes all the same, the post waits for its reading.
+  - **Instagram's list** shows fewer files than a post can have. Such a post (`coverage.reason: list_only`, and fewer files than `ig.media_count`, or no number) waits for its own page, which comes about a day later.
+  - **A YouTube video** waits for its description, `batch.title_wait` long.
+- **The posts that concern a client** are those of hot and clients' accounts, of the set read in full, those read in real time, and those whose text names a client's brand: a tracked entity, a keyword tied to one (while `comments.always_brand` is on), or a followed name that isn't held back (`tracked_names`, also with `apply` off). Alerts look at a post's reading.
+- **Their files go first:** before all others, in real time and not in a batch. Every other post's files go first once it has waited a third of `wait` (12 of 36 hours); those may still go in a batch. Both need `media.pages_first`. The money of the day holds as before.
+- **Old posts don't wait** (`history.after`): most of their files aren't read.
+- **An edit** neither ends the wait nor begins it again, unless the post names a client's brand now: then the shorter limit counts, from when it first came.
+- **Read once more** (only with `again_daily`) where it can matter: the post has under 60 letters of its own, or its files bring a name, a topic or a mood its reading lacks. Once a post, at the priority of the comment sample. Of more than the day's number, those with little text go first, then those read last. The reading before it stays.
+- **Comments don't wait for it.**
 - **Each reading says how many of the post's files it saw** (`analyses.media_seen`; empty: the settings give none).
 - **To watch:**
-  - `sb_analysis_read_with_media_total{platform, kind, media}`: readings with and without what the post shows.
-  - `sb_analysis_post_media_waits_total{platform, outcome}`: of new posts `ready`, `unread` (none of their files could be read), `missing` (not read in time) and `none` (they have none); of the others `read_again`, `first_read`, `same` (the files add nothing), `too_late` and `no_files`. Many `missing` on one platform: its files are read too late, or don't come.
+  - `sb_analysis_post_media_waits_total{platform, outcome}`. Of whole posts: `ready`, `unread` (none of their files could be read) and `none` (they have none). Of those read at the limit:
+    - `missing`: a file the post names never came, and nobody said that it won't. Many on one platform: its collector doesn't send `NEVER_STORED`, or its files don't arrive.
+    - `rest`: Instagram's own page of the post never came.
+    - `unfinished`: the files came, and we hadn't read them yet. Many: the money or the workers don't reach.
+    - `none`: no file was ever announced.
+    - Of posts read before: `read_again`, `first_read`, `same` (the files add nothing), `too_late` and `no_files`.
   - `sb_analysis_posts_waiting_for_media{kind}`: waiting now.
+  - `sb_analysis_read_with_media_total{platform, kind, media}`: readings with and without what the post shows.
   - The log line `analysis: posts whose pictures and videos were read after them` gives each round's counts, posts without text among them.
-- **To go back:** `wait: 0s`. Posts already waiting go at their time or when their files are read.
+- **What it costs the database:** once a minute, all waiting posts are looked at. With 50,000 posts and 400,000 files that took 1 to 3 seconds in a test, beside other work.
+- **To go back:** `wait: 0s`. Posts already waiting go at their time or when they are whole. Files marked to go first stay so.
 
 **Old posts' files** (`analysis.media.history_share`, 0.5 by default, as before): the share of the picture and the video money up to which the files of posts older than `history.after` are read. With `0` they take none, at any hour, so it is all there for new posts. They wait until their collector deletes them; their faces were looked for. Texts keep `history.budget_share`.
 

@@ -80,12 +80,20 @@ analysis:
   # comments_speech: with comments on, only those under a video in which at least
   # so many letters are said; every other request stays exactly as it is (0 =
   # the comments under every post).
-  # A post whose files aren't read yet, with posts on (all off; a hot or
-  # client's account's post, one that names a client's brand, and an old one
-  # never wait):
-  #   wait: a new post waits this long for them, then it is read without (0 =
-  #     it doesn't; planned 4h). One that names no file waits first_wait for a
-  #     first one to be announced.
+  # A post that isn't whole yet, with posts on (all off; an old one never
+  # waits):
+  #   wait: a new post waits until each of its files has an end (read, given up,
+  #     skipped, deleted, or never to be stored) and, from Instagram's list,
+  #     until its own page came; at most this long, then it is read with what is
+  #     there (0 = it doesn't; planned 36h, at most 48h). After a third of the
+  #     time its files are read before all others of their kind.
+  #   client_wait: the same for the posts of hot and clients' accounts, of the
+  #     set read in full, and those that name a client's brand (0 = they are read
+  #     at once; planned 60m). Their files are read before all others, not in a
+  #     batch. Needs media.pages_first.
+  #   first_wait: one that names no file waits this long for a first one to be
+  #     announced. names_files: the platforms whose posts name all their files
+  #     (facebook, instagram, tiktok, youtube): one that names none doesn't wait.
   #   again_daily: one read without them is read once more when they come within
   #     again_within, if it has little text of its own or they bring a name, a
   #     topic or a mood that its reading lacks: at most so many a day.
@@ -97,7 +105,9 @@ analysis:
     posts: false
     max_chars: 900
     wait: 0s
+    client_wait: 0s
     first_wait: 30m
+    names_files: []
     again_daily: 0
     again_within: 72h
     without_text: false

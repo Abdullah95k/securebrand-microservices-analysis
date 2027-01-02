@@ -105,7 +105,20 @@ func FromContractPost(m *contentv1.Post) *core.Item {
 			it.MediaIDs = append(it.MediaIDs, md.GetMediaId())
 		}
 	}
+	for _, md := range m.GetReshare().GetMedia() {
+		if md.GetMediaId() != "" {
+			it.SharedMediaIDs = append(it.SharedMediaIDs, md.GetMediaId())
+		}
+	}
+	it.More = m.GetCoverage().GetReason() == "list_only" && moreFiles(m)
 	return finish(it)
+}
+
+// moreFiles reports whether a post from a list has files that the list doesn't
+// show: fewer came than it says it has, or it doesn't say.
+func moreFiles(m *contentv1.Post) bool {
+	n := m.GetExtras().GetFields()[m.GetEnvelope().GetPlatform()+".media_count"].GetNumberValue()
+	return n < 1 || float64(len(m.GetMedia())) < n
 }
 
 // backfill reports whether the collector sent the record from a backfill
